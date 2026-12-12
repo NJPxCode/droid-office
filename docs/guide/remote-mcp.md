@@ -519,6 +519,7 @@ Read a floor's Whiteboard cards (Markdown/HTML, state, marks, CHANGED pieces, an
 | `floor` | string | no | Building agents only (floor workers omit): floor id, name, or path. |
 | `cards` | string[] | no | Card ids; omit for whole board. |
 | `onlyChanged` | boolean | no | Return only cards and removals with unread changes since your last read. |
+| `feedbackOnly` | boolean | no | Limit each card to new feedback and change summaries, without the page or earlier discussion. Pair with `cards` to read one card. |
 | `peek` | boolean | no | Inspect without advancing your read points. |
 | `json` | boolean | no | Format text output as JSON. |
 | `png` | boolean | no | Include rendered PNG tiles with marks. |

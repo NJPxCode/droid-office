@@ -1103,7 +1103,7 @@ type ClientMessage =
   /** Send this connection a fresh snapshot of a floor's Whiteboard, with its epoch for that floor. */
   | { t: 'whiteboard.sync'; floor: string }
   /** Type the Whiteboard line into a worker's terminal (see shared/whiteboard-ping.ts); answered with `whiteboard.pinged`. */
-  | { t: 'whiteboard.ping'; worker: string }
+  | { t: 'whiteboard.ping'; worker: string; card?: { floor: string; id: string } }
   /** The answer to an `automation.run`: what the command resolved with, or why it rejected. */
   | { t: 'automation.result'; id: string; ok: boolean; value?: unknown; error?: string }
   /**

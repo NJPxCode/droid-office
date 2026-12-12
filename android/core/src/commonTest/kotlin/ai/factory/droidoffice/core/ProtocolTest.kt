@@ -506,6 +506,7 @@ class ProtocolTest {
         val p = Protocol.decode("""{"t":"whiteboard.pinged","worker":"w1","ok":true,"how":"resume"}""") as ServerMsg.Pinged
         assertEquals("resume", p.result.how)
         assertTrue(Protocol.decode("""{"t":"whiteboard.pinged","ok":true}""") is ServerMsg.Ignored)
+        assertEquals("""{"t":"whiteboard.ping","worker":"w1","card":{"floor":"home","id":"draft"}}""", WbPinged.ping("w1", "home", "draft"))
     }
 
     @Test

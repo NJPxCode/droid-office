@@ -1,7 +1,9 @@
 import type http from 'node:http';
 import type { Floor } from '../floor.js';
 import { officePrompt, type OfficePrompts } from '../prompts.js';
-import { MAX_ASSET_BYTES, MAX_HTML_BYTES, OWNER_AUTHOR, PINGED_KEY, findCard, parseEnvelope, pinged, type Author } from '../../shared/whiteboard.js';
+import type { ClientMsg } from '../../shared/protocol.js';
+import { workerMessageVars } from '../../shared/prompts.js';
+import { MAX_ASSET_BYTES, MAX_HTML_BYTES, OWNER_AUTHOR, PINGED_KEY, findCard, parseEnvelope, pinged, readPoint, type Author, type Card, type Message } from '../../shared/whiteboard.js';
 import { floorCardBases } from '../whiteboard/card-files.js';
 import { pingEligibility } from '../../shared/whiteboard-ping.js';
 import { cardResponse, renderInfo, renderStatus, type CardResponse } from '../whiteboard.js';
@@ -19,6 +21,23 @@ interface WhiteboardContext {
   warn(c: Client, error: string | undefined): void;
   /** Whether `c` may have the office tell worker `workerId` something (a share link's guest: only workers its link sees). */
   sees(c: Client, workerId: string): boolean;
+}
+
+function pingPreview(card: Card, since: number) {
+  let latest: { thread: string; resolved: boolean; message: Message } | undefined;
+  for (const thread of card.threads) {
+    for (const message of thread.messages) {
+      if (message.author.kind !== 'owner' || message.stamp.author.kind !== 'owner' || message.stamp.rev <= since) continue;
+      if (!latest || message.stamp.rev >= latest.message.stamp.rev) latest = { thread: thread.id, resolved: thread.resolved, message };
+    }
+  }
+  // Card text is data, never terminal input or part of the office's instructions.
+  const line = (text: string) => text.replace(/[\s\p{Cc}]+/gu, ' ').trim();
+  const title = `Title: ${line(card.title)}`;
+  if (!latest) return title;
+  const body = Array.from(line(latest.message.text));
+  const preview = body.slice(0, 400).join('') + (body.length > 400 ? '…' : '');
+  return `${title}\nLatest unread comment (${latest.thread}/${latest.message.id}${latest.resolved ? ', resolved' : ''}): ${preview}`;
 }
 
 /** HTTP capability/file/render routes and the window's committed Whiteboard batches. */
@@ -191,7 +210,8 @@ export function createWhiteboardRuntime({ floors, cardBases, prompts, sendTo, wa
     }
   };
   /** Ping a worker: the Whiteboard line typed into its terminal, as its status allows (see whiteboard-ping.ts). */
-  const pingWorker = (c: Client, id: string, settle: (error?: string) => void = () => {}) => {
+  const pingWorker = (c: Client, msg: Extract<ClientMsg, { t: 'whiteboard.ping' }>, settle: (error?: string) => void = () => {}) => {
+    const id = str(msg.worker, 32);
     const pinged = (ok: boolean, rest: { how?: 'type' | 'resume' | 'queue'; error?: string }) => {
       settle(ok ? undefined : (rest.error ?? 'Not pinged'));
       sendTo(c, { t: 'whiteboard.pinged', worker: id, ok, ...rest });
@@ -208,7 +228,16 @@ export function createWhiteboardRuntime({ floors, cardBases, prompts, sendTo, wa
     if (!floor || !info) return pinged(false, { error: 'That worker is no longer in the office' });
     const can = pingEligibility(info);
     if (!can.ok) return pinged(false, { error: can.reason });
-    const text = officePrompt(prompts, 'whiteboard.ping', { floor: floor.def.name });
+    let text: string;
+    if (msg.card === undefined) {
+      text = officePrompt(prompts, 'whiteboard.ping', { floor: floor.def.name });
+    } else {
+      const board = floor.whiteboard.board;
+      const card = msg.card?.floor === floor.id && findCard(board, msg.card.id);
+      if (!card) return pinged(false, { error: 'That card is no longer on this worker’s Whiteboard.' });
+      const preview = pingPreview(card, readPoint(board, id, card.id));
+      text = officePrompt(prompts, 'whiteboard.cardPing', { card: card.id, ...workerMessageVars(preview) });
+    }
     // Mid-turn, its hooks hand the line over with its next tool call; a hook command that can't, gets it queued behind the turn.
     const err = can.how === 'resume' ? floor.workers.resume(id, text) : can.how === 'queue' && floor.workers.notice(id, text) ? undefined : floor.workers.prompt(id, text, [], can.how === 'queue');
     if (err) return pinged(false, { error: `${info.name}: ${err}` });

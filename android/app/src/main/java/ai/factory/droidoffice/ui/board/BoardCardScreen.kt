@@ -463,7 +463,7 @@ fun BoardCardScreen(floorId: String, cardId: String, onBack: () -> Unit, onNavig
             },
         )
     }
-    if (pinging) PingSheet(onDismiss = { pinging = false }, author = WhiteboardPing.author(card))
+    if (pinging) PingSheet(onDismiss = { pinging = false }, floorId = floorId, cardId = cardId, author = WhiteboardPing.author(card))
 }
 
 /** Use or Mark up, a picture to add, and the comments, under the live card. */

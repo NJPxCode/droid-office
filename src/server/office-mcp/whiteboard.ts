@@ -276,6 +276,7 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
         floor: floorArg,
         cards: z.array(z.string()).optional().describe('Card ids; omit for whole board.'),
         onlyChanged: z.boolean().optional().describe('Return only cards and removals with unread changes since your last read.'),
+        feedbackOnly: z.boolean().optional().describe('Only unread messages, changed marks and state fields, plus change summaries. Omit page source, assets and old discussion.'),
         peek: z.boolean().optional().describe('Inspect without advancing your read points.'),
         json: z.boolean().optional().describe('Format text output as JSON.'),
         png: z.boolean().optional().describe('Include rendered PNG tiles with marks.'),
@@ -286,7 +287,7 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
     async (args, caller, signal) => {
       const floor = resolveBoardFloor(caller, deps, args.floor);
       if (typeof floor === 'string') return officeError(floor);
-      const out = await readBoard(floor.whiteboard, readerOf(workerAuthor(caller.worker)), { id: floor.id, name: floor.name }, { cards: args.cards, onlyChanged: args.onlyChanged, png: args.png, signal });
+      const out = await readBoard(floor.whiteboard, readerOf(workerAuthor(caller.worker)), { id: floor.id, name: floor.name }, { cards: args.cards, onlyChanged: args.onlyChanged, feedbackOnly: args.feedbackOnly, png: args.png, signal });
       const result = officeResult('');
       result.content = [];
       const pngs = new Map<string, string>();

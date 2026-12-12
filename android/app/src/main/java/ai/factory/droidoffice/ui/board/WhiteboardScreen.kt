@@ -149,7 +149,7 @@ fun WhiteboardScreen(onOpenCard: (floor: String, card: String) -> Unit) {
             }
         }
     }
-    if (pinging) PingSheet(onDismiss = { pinging = false })
+    if (pinging && floorId != null) PingSheet(onDismiss = { pinging = false }, floorId = floorId)
 }
 
 @Composable

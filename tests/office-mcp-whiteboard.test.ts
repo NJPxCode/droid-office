@@ -9,6 +9,9 @@ import path from 'node:path';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import Ajv from 'ajv';
 import { Answers } from '../src/server/answers.js';
+import type { Floor } from '../src/server/floor.js';
+import { OfficePrompts } from '../src/server/prompts.js';
+import { createWhiteboardRuntime } from '../src/server/server-runtime/whiteboard.js';
 import { closedUnionAt, createOfficeMcp, OFFICE_MCP_PATH, OFFICE_MCP_WORKER_HEADER, type OfficeMcpDeps, type OfficeMcpFloor } from '../src/server/office-mcp/index.js';
 import { Team, type TeamWorkers } from '../src/server/team.js';
 import { Visits } from '../src/server/visits.js';
@@ -304,6 +307,70 @@ test('reads move only returned read points, preserve full feedback, and sanitize
   assert.equal(removed.cards[0].removed[0].id, 'note');
   assert.deepEqual(removed.returned, [a, b]);
   assert.equal(readPoint(r.store.board, 'sub', b), removed.rev);
+});
+
+test('a card ping previews the latest unread comment and never broadens a stale target to the grid', async (t) => {
+  const r = await rig(t);
+  const card = (await r.card('Draft')).card as string;
+  const anchor = { kind: 'point', point: { x: 10, y: 20 } } as const;
+  r.owner({ op: 'comment.add', card, thread: 't1', message: 'm1', anchor, text: 'First' });
+  const text = `${'New ```\x1b[31m'.padEnd(399, 'x')}\u{1f4ac}tail`;
+  r.owner({ op: 'comment.add', card, thread: 't2', message: 'm2', anchor, text });
+  const sent: string[] = [];
+  const floor = { ...r.floors[0], everyone: () => r.people, workers: { prompt: (_: string, text: string) => void sent.push(text) } } as unknown as Floor;
+  const runtime = createWhiteboardRuntime({ floors: new Map([[floor.id, floor]]), prompts: new OfficePrompts(r.dir, () => {}), sendTo() {}, warn() {}, sees: () => true });
+  const ping = (target?: { floor: string; id: string }) => runtime.pingWorker({} as never, { t: 'whiteboard.ping', worker: 'sub', card: target });
+  const target = { floor: floor.id, id: card };
+  ping(target);
+  r.owner({ op: 'comment.resolve', card, thread: 't2' });
+  ping(target);
+  assert.match(sent[1], /t2\/m2.*resolved/);
+  assert.match(sent[0], /````text\nTitle: Draft\nLatest unread comment \(t2\/m2\): New ```.*\u{1f4ac}…\n````/u);
+  assert.doesNotMatch(sent[0], /First|\x1b|tail/);
+  assert.ok(sent[0].includes(JSON.stringify({ cards: [card], feedbackOnly: true })));
+  assert.equal(readPoint(r.store.board, 'sub', card), 0);
+  await r.ok('whiteboard_read', { cards: [card], feedbackOnly: true });
+  ping(target);
+  assert.doesNotMatch(sent[2], /Latest unread comment/);
+  ping({ ...target, floor: 'other' });
+  r.owner({ op: 'card.rm', card });
+  ping(target);
+  assert.equal(sent.length, 3);
+  ping();
+  assert.match(sent[3], /from the Whiteboard\.\nCall `whiteboard_read`/);
+});
+
+test('a card ping can read just new feedback without loading the page or clearing other cards', async (t) => {
+  const r = await rig(t);
+  const card = (await r.card()).card as string;
+  const other = (await r.card()).card as string;
+  const anchor = { kind: 'point', point: { x: 10, y: 20 } } as const;
+  r.owner(
+    { op: 'comment.add', card, thread: 't1', message: 'm1', anchor, text: 'Old comment' },
+    { op: 'sticky.add', card, id: 'note', anchor, text: 'Old note' },
+    { op: 'state.set', card, path: ['fields', 'old'], value: 'old field' },
+    { op: 'card.title', card: other, title: 'Unrelated' },
+  );
+  await r.ok('whiteboard_read', { cards: [card] });
+  r.owner({ op: 'comment.reply', card, thread: 't1', message: 'm2', text: 'What changed?' }, { op: 'state.set', card, path: ['fields', 'decision'], value: false });
+  const rev = r.store.board.rev;
+  const args = { cards: [card], feedbackOnly: true };
+  const result = await r.call('whiteboard_read', args);
+  assert.match(textOf(result), /What changed\?/);
+  assert.doesNotMatch(textOf(result), /Old comment|Old note|old field|Unrelated|HTML:|Page:|Files:/);
+  const [feedback] = readOf(result.structuredContent).cards;
+  assert.equal(feedback.content, undefined);
+  assert.deepEqual(feedback.state, { fields: { decision: false } });
+  assert.deepEqual(
+    feedback.threads[0].messages.map((m) => m.id),
+    ['m2'],
+  );
+  assert.equal(readPoint(r.store.board, 'sub', card), rev);
+  assert.equal(readPoint(r.store.board, 'sub', other), 0);
+  assert.doesNotMatch(textOf(await r.call('whiteboard_read', { ...args, peek: true })), /What changed\?/);
+  r.owner({ op: 'comment.edit', card, thread: 't1', message: 'm1', text: 'Edited' }, { op: 'sticky.edit', card, id: 'note', text: 'New note' });
+  assert.match(textOf(await r.call('whiteboard_read', { ...args, peek: true })), /Edited[\s\S]*New note/);
+  assert.equal(readPoint(r.store.board, 'sub', card), rev);
 });
 
 test('PNG reads return labeled MCP images for snapshot tiles, no duplicated base64, and snapshot freshness', async (t) => {

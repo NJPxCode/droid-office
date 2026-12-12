@@ -366,7 +366,7 @@ class WhiteboardTest {
         assertFalse(no.ok)
         assertNull(no.how)
         assertEquals("Atlas is busy", no.error)
-        assertEquals("""{"t":"whiteboard.ping","worker":"w1"}""", WbPinged.ping("w1"))
+        assertEquals("""{"t":"whiteboard.ping","worker":"w1"}""", WbPinged.ping("w1", "home"))
     }
 
     private fun page(by: String) =

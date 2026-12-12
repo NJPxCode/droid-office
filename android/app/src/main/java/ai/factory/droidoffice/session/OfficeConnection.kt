@@ -513,7 +513,7 @@ class OfficeConnection(
     fun refreshBoard(floorId: String) = whiteboard.refresh(floorId)
 
     /** Types the Whiteboard line into a worker's terminal, as its status allows; [pinged] says how it went. */
-    fun pingBoard(workerId: String): Boolean = send(WbPinged.ping(workerId))
+    fun pingBoard(workerId: String, floorId: String, cardId: String?): Boolean = send(WbPinged.ping(workerId, floorId, cardId))
 
     suspend fun boardRenderStatus(floor: String, card: String): WbRenderStatus? {
         val (base, auth) = current ?: return null

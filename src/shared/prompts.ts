@@ -441,9 +441,21 @@ const DEFS = {
   'whiteboard.ping': {
     group: 'whiteboard',
     label: 'Ping a worker',
-    used: "Typed into a worker's terminal by the Whiteboard window's Ping a worker button: queued behind its turn when it's working, and waking it when it's asleep.",
+    used: "Sent by Ping a worker from the Whiteboard grid, when there's no specific card to read.",
     vars: { floor: "The floor's name" },
     text: 'Droid Office notice: the owner pinged you from the Whiteboard.\nCall `whiteboard_read` to read the feedback.',
+  },
+  'whiteboard.cardPing': {
+    group: 'whiteboard',
+    label: 'Ping a worker about a card',
+    used: 'Sent by Ping a worker from an open Whiteboard card.',
+    vars: {
+      card: "The card's id",
+      text: 'Card title and a preview of the latest unread comment, if any',
+      fence: 'Message boundary, longer than any backtick run in the preview',
+    },
+    needs: ['card', 'text'],
+    text: 'Droid Office notice: you were pinged on Whiteboard card {{card}}.\n{{fence}}text\n{{text}}\n{{fence}}\nRead the new feedback with `whiteboard_read` using `{"cards":["{{card}}"],"feedbackOnly":true}`. For more context, omit `feedbackOnly` but keep the same `cards` filter.',
   },
   'whiteboard.button': {
     group: 'whiteboard',

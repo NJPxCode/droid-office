@@ -47,22 +47,26 @@ import kotlinx.coroutines.launch
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PingSheet(onDismiss: () -> Unit, author: String? = null) {
+fun PingSheet(onDismiss: () -> Unit, floorId: String, cardId: String? = null, author: String? = null) {
     val graph = LocalGraph.current
     val snackbar = LocalSnackbar.current
     val connection = graph.connection
     val data by connection.data.collectAsStateWithLifecycle()
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
-    val rows = WhiteboardPing.order(data.workers.values, author)
+    val rows = WhiteboardPing.order(if (data.floorId == floorId) data.workers.values else emptyList(), author)
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = Palette.Surface, shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)) {
         Column(Modifier.fillMaxWidth().tagged(Tags.Board.PING_SHEET).padding(horizontal = 20.dp).navigationBarsPadding().padding(bottom = 14.dp)) {
             Eyebrow("Ping a worker", color = Palette.Accent)
             Spacer(Modifier.height(4.dp))
-            Text("Who should look at the board?", style = MaterialTheme.typography.headlineSmall)
+            Text(if (cardId != null) "Who should look at this card?" else "Who should look at the board?", style = MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.height(4.dp))
-            Text("The office types a line into its terminal telling it to read the Whiteboard.", style = MaterialTheme.typography.bodySmall)
+            Text(
+                if (cardId != null) "The worker gets a preview of the latest unread comment and a prompt to read new feedback on this card only."
+                else "The worker gets a prompt to read the whole Whiteboard.",
+                style = MaterialTheme.typography.bodySmall,
+            )
             Spacer(Modifier.height(14.dp))
             if (rows.isEmpty()) {
                 Text("Nobody works on this floor yet.", style = MaterialTheme.typography.bodyMedium, color = Palette.TextSecondary, modifier = Modifier.padding(vertical = 18.dp))
@@ -75,7 +79,7 @@ fun PingSheet(onDismiss: () -> Unit, author: String? = null) {
                         Modifier.fillMaxWidth()
                             .panel(RoundedCornerShape(12.dp), if (made) Palette.AccentMuted else Palette.SurfaceRaised, if (made) Palette.Accent else Palette.Border)
                             .clickable(enabled = ok, onClickLabel = "Ping ${w.name}") {
-                                if (connection.pingBoard(w.id)) {
+                                if (connection.pingBoard(w.id, floorId, cardId)) {
                                     scope.launch { sheet.hide() }.invokeOnCompletion { onDismiss() }
                                 } else {
                                     scope.launch { snackbar.showSnackbar("Not connected to the office") }

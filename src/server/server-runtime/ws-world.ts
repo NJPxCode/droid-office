@@ -59,7 +59,7 @@ export function createWorldHandler({ transport: { toFloor, broadcast }, whiteboa
         break;
       }
       case 'whiteboard.ping':
-        pingWorker(c, str(msg.worker, 32), auditOutcome());
+        pingWorker(c, msg, auditOutcome());
         break;
       case 'decor.add': {
         const floor = here();

@@ -81,7 +81,7 @@ export {
 } from './whiteboard-model/model.js';
 export { isServerOnly, type Op, type OpName } from './whiteboard-model/operations.js';
 export { pruneTombstones, readPoint } from './whiteboard-model/read-points.js';
-export { jsonEqual, parseStatePath, parseStatePathKey, pinged, stateAt, statePathKey, utf8Length } from './whiteboard-model/state.js';
+export { jsonEqual, parseStatePath, parseStatePathKey, pickState, pinged, stateAt, statePathKey, utf8Length } from './whiteboard-model/state.js';
 
 export interface OpError {
   /** The failing operation's index in the batch, or -1 when the batch as a whole was refused. */

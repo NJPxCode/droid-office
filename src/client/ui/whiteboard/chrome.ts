@@ -167,7 +167,7 @@ export function createBoardChrome({ net, floor, inline, readOnly, queueOffline, 
     actions.replaceChildren(
       ...(editMdBtn ? [editMdBtn] : []),
       copyBtn,
-      h('button.btn.sm', { type: 'button', onclick: () => openPing(net, c.author.kind === 'worker' ? c.author.id : undefined) }, 'Ping a worker'),
+      h('button.btn.sm', { type: 'button', onclick: () => openPing(net, { floor, card: c }) }, 'Ping a worker'),
       h(
         'button.btn.sm.danger',
         {

@@ -29,17 +29,25 @@ export function routePinged(msg: Pinged) {
 
 /**
  * The picker: every worker on the floor, whether the office can type the line in now, and a Ping button.
- * `author` is the worker id that made the open card; its row is first and tagged while it's on the floor.
+ * The worker that made the open card comes first and is tagged while it's on the floor.
  */
-export function openPing(net: Net, author?: string) {
+export function openPing(net: Net, target?: { floor: string; card: Card }) {
+  const author = target?.card.author.kind === 'worker' ? target.card.author.id : undefined;
+  const card = target && { floor: target.floor, id: target.card.id };
   const results = new Map<string, { ok: boolean; text: string } | 'sending'>();
   const list = h('ul.list.boxed.wb-ping-list');
   const none = emptyState('🤖', 'No workers on this floor', 'Hire one at a desk first.');
-  const body = h('div.body.stack.tight', {}, h('p.wb-dialog-lead', {}, 'The office types a line into the worker’s terminal telling it to read the Whiteboard. Edit the line in ⚙️ Settings → Workers → Prompts.'), list, none);
+  const body = h(
+    'div.body.stack.tight',
+    {},
+    h('p.wb-dialog-lead', {}, card ? 'The worker gets a preview of the latest unread comment and a prompt to read new feedback on this card only.' : 'The worker gets a prompt to read the whole Whiteboard.'),
+    list,
+    none,
+  );
   const el = h(
     'div.modal.wb-ping',
     { 'aria-label': 'Ping a worker', tabindex: '-1' },
-    windowHeader('Ping a worker', 'Tell a worker on this floor to look at the board'),
+    windowHeader('Ping a worker', card ? 'Who should look at this card?' : 'Who should look at the board?'),
     body,
     h('footer', {}, h('span.grow', {}, 'Cloud workers can’t use the board yet'), h('button.btn.ghost', { type: 'button', onclick: () => modal.close() }, 'Done')),
   );
@@ -56,7 +64,7 @@ export function openPing(net: Net, author?: string) {
         const btn = h('button.btn.sm', { type: 'button', class: r.ok ? 'accent' : '', disabled: !r.ok || res === 'sending', title: r.note }, res === 'sending' ? 'Pinging…' : 'Ping');
         btn.addEventListener('click', () => {
           results.set(r.id, 'sending');
-          if (!net.send({ t: 'whiteboard.ping', worker: r.id })) results.set(r.id, { ok: false, text: 'The office is offline. Ping again once it’s back.' });
+          if (!net.send({ t: 'whiteboard.ping', worker: r.id, card })) results.set(r.id, { ok: false, text: 'The office is offline. Ping again once it’s back.' });
           paint();
         });
         const meta = res && res !== 'sending' ? h('span.list-meta', { class: res.ok ? 'wb-ok' : 'wb-bad', title: res.text }, res.text) : h('span.list-meta', { title: r.note }, r.note);

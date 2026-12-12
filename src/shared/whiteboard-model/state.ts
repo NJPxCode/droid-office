@@ -130,6 +130,16 @@ function walk(state: StateObject, path: readonly string[]): StateObject {
   return cur;
 }
 
+/** Keep the nesting of the selected leaves, including keys that contain dots. */
+export function pickState(state: StateObject, paths: string[][]): StateObject {
+  const out: StateObject = {};
+  for (const path of paths) {
+    const value = stateAt(state, path);
+    if (value !== undefined && path.length) walk(out, path.slice(0, -1))[path[path.length - 1]] = value;
+  }
+  return out;
+}
+
 /** Sets each leaf of `src` in `target`, recursing into objects and replacing arrays whole. */
 function mergeInto(target: StateObject, src: StateObject) {
   for (const k of Object.keys(src)) {

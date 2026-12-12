@@ -809,9 +809,13 @@ data class WbPinged(val worker: String, val ok: Boolean, val how: String?, val e
             )
         }
 
-        fun ping(worker: String): String = buildJsonObject {
+        fun ping(worker: String, floor: String, card: String? = null): String = buildJsonObject {
             put("t", "whiteboard.ping")
             put("worker", worker)
+            if (card != null) put("card", buildJsonObject {
+                put("floor", floor)
+                put("id", card)
+            })
         }.toString()
     }
 }

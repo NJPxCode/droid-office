@@ -8,6 +8,7 @@ The Whiteboard is the floor's shared board of cards that agents and the owner ma
 - `wb-cards` shows every card on the floor newest first with format badges (`MD`, `VIDEO`, `IMG`, `HTML`, `CANVAS`), search (`input.wb-search`, `/` shortcut, `Escape` clears) and filter chips (`.wb-filters button.chip`).
 - `wb-add-edit` creates Markdown, video/image, pasted Factory HTML, file/folder or dropped cards (`.modal.wb-add[aria-label="Add card"]` or drop onto `.wb-grid-wrap`), edits unlinked Markdown in place (`.modal.wb-add[aria-label="Edit Markdown"]`), edits owner comments inline (`button.wb-msg-act`), seeks live videos from `@mm:ss` timestamps (`button.wb-timecode`), and switches adjacent cards (`[` / `]` or `.wb-nav`).
 - `wb-marks` starts with the Marks side panel hidden in each new Whiteboard window. The Marks button toggles it, and opening or posting a comment reveals it.
+- `wb-ping` asks a worker to read new feedback on the open card. Ping from the grid to ask about the whole board.
 - `wb-companion` opens the same board from the web companion's **Whiteboard** button (`/dashboard`).
 - `wb-android` lists and filters the same cards in the Android Board tab (`board.grid`, `board.search`, `board.filter/<id>`, `board.card/<id>`, `board.card.format`).
 
@@ -30,6 +31,7 @@ Preconditions:
 - **Markdown reader.** Open a Markdown card with at least three indexed headings. At Fit, expanding **Document index** must not change the article bounds. Drag the badge and follow a heading; repeat after zooming and opening Marks. Zoom below Fit and toggle the document theme: sample a pixel outside each page edge for black (dark) and white (light).
 - **Marks panel.** Open a card from the menu, wall or web companion. Assert the **Marks** button has `aria-pressed="false"` and `.wb-panel` is hidden. Toggle it on and off, post a comment in **Mark up**, then hide the panel and click its `.wb-pin`. Both comment actions reveal the panel. Close the Whiteboard with Escape and reopen the card to check that Marks starts off again.
 - **Companion.** Open `/dashboard` in a second page and click the `Whiteboard` button. The same cards, format badges and live card frames render.
+- **Ping a worker.** On a populated board with an idle Droid, pin a comment in **Mark up**. Click **Ping a worker**, then **Ping** in `.wb-ping [data-worker="<id>"]`. Check the notice names the card and previews the comment. The worker's `whiteboard_read` with `cards: [id], feedbackOnly: true` should return the new comment, not the page. Check that only this card's read point moved. Repeat with a second comment: the first shouldn't come back. On Android use `board.ping` and `board.ping/<id>`. In both pickers, going back to the grid should change the scope from this card to the board.
 - **Android.** On a paired device, tap `tab.board`. `board.grid` lists `board.card/<id>` nodes with `board.card.format` and `board.card.title` matching the office's cards, filtered via `board.search` and `board.filter/<id>`.
 
 ## Gotchas

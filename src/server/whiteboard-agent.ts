@@ -3,7 +3,7 @@
 // whiteboard_read (office-mcp/whiteboard.ts) returns it.
 
 import type { WorkerInfo } from '../shared/protocol.js';
-import { OWNER, cardFormat, changesFor, findCard, readPoint, type ArtifactFormat, type Author, type Board, type Card, type CardFormat, type FileRef, type PieceRef, type Tombstone } from '../shared/whiteboard.js';
+import { OWNER, cardFormat, changesFor, findCard, pickState, readPoint, type ArtifactFormat, type Author, type Board, type Card, type CardFormat, type FileRef, type PieceRef, type Tombstone } from '../shared/whiteboard.js';
 import { type PinnedCard, type RenderImage, type RenderStatus, type WhiteboardStore, renderKey, renderStatus, sameKey } from './whiteboard.js';
 
 /** How long a read with PNGs waits on each card's render by default. */
@@ -74,7 +74,7 @@ export async function readBoard(
   store: WhiteboardStore,
   reader: string,
   floor: { id: string; name: string },
-  opts: { cards?: string[]; onlyChanged?: boolean; png?: boolean; timeoutMs?: number; signal?: AbortSignal } = {},
+  opts: { cards?: string[]; onlyChanged?: boolean; feedbackOnly?: boolean; png?: boolean; timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<ReadOut> {
   const board = store.board;
   const wanted = opts.cards ? [...new Set(opts.cards)] : undefined;
@@ -88,7 +88,7 @@ export async function readBoard(
     // Every card is pinned to the same snapshot, so a few render side by side, and slow cards don't
     // each add their whole timeout to the read. A read's renders skip the renderer's queue, so the
     // pool here is what bounds the browser pages open at once.
-    const cards: CardOut[] = onBoard.map((card) => cardOut(store, board, reader, card));
+    const cards: CardOut[] = onBoard.map((card) => cardOut(store, board, reader, card, opts.feedbackOnly));
     let next = 0;
     const renderNext = async () => {
       for (let i = next++; i < onBoard.length && !opts.signal?.aborted; i = next++) {
@@ -113,12 +113,30 @@ export async function readBoard(
   }
 }
 
-function cardOut(store: WhiteboardStore, board: Board, reader: string, card: Card): CardOut {
+function feedback(card: Card, changes: PieceRef[]) {
+  // Mark and message ids are unique within a card. A reply still needs its thread's anchor.
+  const ids = new Set(changes.flatMap((piece) => ('id' in piece ? [piece.id] : [])));
+  return {
+    state: pickState(
+      card.state,
+      changes.flatMap((piece) => (piece.kind === 'state' ? [piece.path] : [])),
+    ),
+    threads: card.threads.flatMap((thread) => {
+      const messages = thread.messages.filter((m) => ids.has(m.id));
+      return messages.length || ids.has(thread.id) ? [{ ...thread, messages }] : [];
+    }),
+    stickies: card.stickies.filter((s) => ids.has(s.id)),
+    pictures: card.pictures.filter((p) => ids.has(p.id)),
+  };
+}
+
+function cardOut(store: WhiteboardStore, board: Board, reader: string, card: Card, feedbackOnly = false): CardOut {
   const ch = changesFor(board, reader, card.id);
   const format = cardFormat(card);
+  const marks = feedbackOnly ? feedback(card, ch.pieces) : card;
   const file = (ref: FileRef): FileOut => ({ ...ref, file: store.blobFile(ref.hash) });
   let content: CardOut['content'];
-  if (card.content) {
+  if (card.content && !feedbackOnly) {
     const entry = card.content.files[card.content.entry];
     const page = entry && /^text\/html\b/i.test(entry.mime) && entry.size <= HTML_INLINE_MAX ? store.readBlob(entry.hash)?.toString('utf8') : undefined;
     const mdRef = Object.hasOwn(card.content.files, 'document.md') ? card.content.files['document.md'] : undefined;
@@ -145,12 +163,12 @@ function cardOut(store: WhiteboardStore, board: Board, reader: string, card: Car
     changes: ch.pieces,
     removed: ch.removed,
     ...(content ? { content } : {}),
-    ...(card.link ? { link: card.link } : {}),
-    state: card.state,
+    ...(card.link && !feedbackOnly ? { link: card.link } : {}),
+    state: marks.state,
     ...(card.view ? { view: card.view } : {}),
-    threads: card.threads,
-    stickies: card.stickies,
-    pictures: card.pictures.map((p) => ({ ...p, file: file(p.file) })),
+    threads: marks.threads,
+    stickies: marks.stickies,
+    pictures: marks.pictures.map((p) => ({ ...p, file: file(p.file) })),
     render: renderStatus(store.renderer, card, card.id),
   };
 }
