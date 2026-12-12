@@ -768,6 +768,81 @@ function statusFor(base: string, host: string): Promise<number> {
   });
 }
 
+/** An HTTP call on the loopback socket that presents `name` as both Host and Origin. */
+function namedRequest(port: number, method: string, pathname: string, name: string, body?: string): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        host: '127.0.0.1',
+        port,
+        path: pathname,
+        method,
+        headers: {
+          host: `${name}:${port}`,
+          origin: `http://${name}:${port}`,
+          ...(body ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } : {}),
+        },
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') }));
+      },
+    );
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+/** The status of a WebSocket upgrade that presents `name` as both Host and Origin. 101 means it was accepted. */
+function namedUpgrade(port: number, name: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const req = http.request({
+      host: '127.0.0.1',
+      port,
+      path: '/ws',
+      headers: {
+        host: `${name}:${port}`,
+        origin: `http://${name}:${port}`,
+        connection: 'Upgrade',
+        upgrade: 'websocket',
+        'sec-websocket-version': '13',
+        'sec-websocket-key': Buffer.from('0123456789abcdef').toString('base64'),
+      },
+    });
+    req.on('upgrade', (res, socket) => {
+      socket.destroy();
+      resolve(res.statusCode ?? 101);
+    });
+    req.on('response', (res) => {
+      res.resume();
+      resolve(res.statusCode ?? 0);
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+test('a DNS-rebound Host and Origin is not the owner, and a loopback Host still is', async (t) => {
+  const { port } = await office(t);
+  const rebound = 'evil.example';
+  const pair = await namedRequest(port, 'POST', '/api/mobile/pair', rebound, '{"device":"rebind"}');
+  assert.equal(pair.status, 403);
+  assert.equal(pair.body.includes('token'), false);
+  assert.equal((await namedRequest(port, 'GET', '/api/guest-links', rebound)).status, 403);
+  assert.equal((await namedRequest(port, 'GET', '/api/remote-mcp', rebound)).status, 403);
+  assert.equal(await namedUpgrade(port, rebound), 403);
+
+  for (const name of ['localhost', '127.0.0.1', '[::1]']) {
+    const paired = await namedRequest(port, 'POST', '/api/mobile/pair', name, `{"device":"${name}"}`);
+    assert.equal(paired.status, 200, name);
+    assert.equal(paired.body.includes('"token"'), true, name);
+    assert.equal((await namedRequest(port, 'GET', '/api/guest-links', name)).status, 200, name);
+    assert.equal((await namedRequest(port, 'GET', '/api/remote-mcp', name)).status, 200, name);
+    assert.equal(await namedUpgrade(port, name), 101, name);
+  }
+});
+
 test('the web companion switch refuses browsers while off, keeps their pairing, leaves phones alone and survives a restart', async (t) => {
   const first = await office(t);
   const { base, dir } = first;

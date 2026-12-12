@@ -45,8 +45,9 @@ export function statusRequest(req: http.IncomingMessage): boolean {
   return isLocalRequest(req) && loopbackHost(req.headers.host) && !req.headers.origin;
 }
 
-export function refuseUpgrade(socket: Duplex) {
-  socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+export function refuseUpgrade(socket: Duplex, status = 401) {
+  const reason = status === 403 ? 'Forbidden' : 'Unauthorized';
+  socket.write(`HTTP/1.1 ${status} ${reason}\r\nConnection: close\r\n\r\n`);
   socket.destroy();
 }
 

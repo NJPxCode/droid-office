@@ -43,17 +43,21 @@ test('the token compare needs the exact token', () => {
   assert.equal(lanTokenOk(undefined, token), false);
 });
 
-test('the gate passes loopback and checks ?t= everywhere else', () => {
+test('the gate passes a loopback host and checks ?t= everywhere else', () => {
   const token = mintLanToken();
-  const req = (remoteAddress: string | undefined) => ({ socket: { remoteAddress } }) as unknown as IncomingMessage;
+  const req = (remoteAddress: string | undefined, host = 'localhost') => ({ socket: { remoteAddress }, headers: { host } }) as unknown as IncomingMessage;
   const url = (t: string | null) => new URL(t === null ? '/' : `/?t=${t}`, 'http://x');
   assert.equal(lanAllowed(req('127.0.0.1'), url(null), token), true);
-  assert.equal(lanAllowed(req('::1'), url(null), token), true);
-  assert.equal(lanAllowed(req('::ffff:127.0.0.1'), url(null), token), true);
-  assert.equal(lanAllowed(req('192.168.1.5'), url(token), token), true);
-  assert.equal(lanAllowed(req('192.168.1.5'), url(null), token), false);
-  assert.equal(lanAllowed(req('192.168.1.5'), url('wrong'), token), false);
-  assert.equal(lanAllowed(req(undefined), url(null), token), false);
+  assert.equal(lanAllowed(req('127.0.0.1', 'localhost:4600'), url(null), token), true);
+  assert.equal(lanAllowed(req('127.0.0.1', '127.0.0.1:4677'), url(null), token), true);
+  assert.equal(lanAllowed(req('::1', '[::1]:4600'), url(null), token), true);
+  assert.equal(lanAllowed(req('::ffff:127.0.0.1', '127.0.0.1'), url(null), token), true);
+  assert.equal(lanAllowed(req('127.0.0.1', 'evil.example:4600'), url(null), token), false, 'a rebound name is not the owner');
+  assert.equal(lanAllowed(req('127.0.0.1', 'evil.example:4600'), url(token), token), true, 'the pairing token still opens the LAN path');
+  assert.equal(lanAllowed(req('192.168.1.5', '192.168.1.5:4600'), url(token), token), true);
+  assert.equal(lanAllowed(req('192.168.1.5', '192.168.1.5:4600'), url(null), token), false);
+  assert.equal(lanAllowed(req('192.168.1.5', '192.168.1.5:4600'), url('wrong'), token), false);
+  assert.equal(lanAllowed(req(undefined, 'localhost'), url(null), token), false);
 });
 
 test('a marked proxy never inherits loopback trust, and forwarded headers cannot grant it', () => {

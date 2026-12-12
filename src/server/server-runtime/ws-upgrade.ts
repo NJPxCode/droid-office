@@ -62,6 +62,8 @@ export function registerSocketUpgrade({ server, guestLinks, onConnection, access
     // A share link's token opens nothing outside the guest backend.
     if (offersGuestProtocol(req)) return refuseUpgrade(socket);
     const gate = access(req, url);
+    // A rebound Host matches its own Origin, so sameOrigin is not enough on a loopback socket.
+    if (gate.rebound) return refuseUpgrade(socket, 403);
     if (!gate.ok || (!(gate.device && gate.header) && !sameOrigin(req, cfg))) return refuseUpgrade(socket);
     if (!companion.on && (gate.device?.kind === 'browser' || url.searchParams.get('client') === 'dashboard')) return refuseUpgrade(socket);
     if (gate.device) devices.seen(gate.device.id);

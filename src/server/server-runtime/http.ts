@@ -5,7 +5,7 @@ import { DEEP_LINK_OPEN_PREFIX } from '../../shared/deep-links.js';
 import { COMPANION_OFF } from '../../shared/devices.js';
 import { CHAT_PICTURE_MAX, CHAT_PROFILE_PATH } from '../../shared/floor-chat.js';
 import { parseChatProfile, type ChatProfile } from '../chat-profile.js';
-import { isGuestRequest, isLocalRequest, lanAllowed } from '../lan.js';
+import { isGuestRequest, isLocalRequest, lanAllowed, lanTokenOk, reboundLoopback } from '../lan.js';
 import type { DevicesStore } from '../devices.js';
 import type { WebCompanion } from '../web-companion.js';
 import type { TailnetHttps } from '../tailnet-https.js';
@@ -161,6 +161,8 @@ export function createHttpHandler(ctx: HttpContext) {
       // A phone pairing: it scanned this start's QR code, so it has the LAN token (or it's on this
       // machine). A device token doesn't pair another device. A web page's cross-origin POST is refused.
       if (p === '/api/mobile/pair' && req.method === 'POST') {
+        // Loopback transport is not enough: Host must name this machine, or a rebinding mints a device token.
+        if (reboundLoopback(req) && !lanTokenOk(url.searchParams.get('t'), lanToken)) return send(res, 403, { error: 'Forbidden' });
         if (!lanAllowed(req, url, lanToken)) return refuseHttp(res, true);
         if (req.headers.origin && !sameOrigin(req, cfg)) return send(res, 403, { error: 'Forbidden' });
         let body: { device?: unknown; kind?: unknown } | null;
@@ -181,6 +183,7 @@ export function createHttpHandler(ctx: HttpContext) {
       }
       // Everything else needs this start's token or a paired phone's from off the machine (loopback connects freely).
       const gate = access(req, url);
+      if (gate.rebound) return send(res, 403, { error: 'Forbidden' });
       if (!gate.ok) return refuseHttp(res, p.startsWith('/api/'), gate.unpaired);
       // Off, the companion's own check-in and every paired browser's request hear why, not a bare refusal.
       if (!companion.on && (gate.device?.kind === 'browser' || (p === '/api/mobile/hello' && url.searchParams.get('client') === 'dashboard'))) return send(res, 403, { error: COMPANION_OFF, companionOff: true });

@@ -44,6 +44,21 @@ export function isLocalRequest(req: IncomingMessage): boolean {
   return !proxied.has(req) && isLoopback(req.socket.remoteAddress);
 }
 
+/** The Host header, when it is a single value. A list is not a name the office can trust. */
+export function hostHeader(req: IncomingMessage): string | undefined {
+  const host = req.headers.host;
+  return typeof host === 'string' ? host : undefined;
+}
+
+/**
+ * A loopback socket whose Host is some other name. Browsers send the name they
+ * loaded; a DNS rebinding makes that name resolve to 127.0.0.1 while Host and
+ * Origin still match each other, so the name itself has to be loopback.
+ */
+export function reboundLoopback(req: IncomingMessage): boolean {
+  return isLocalRequest(req) && !loopbackHost(hostHeader(req));
+}
+
 /** Whether a Host header names this machine by a loopback name or address (any port), not by a site's name. */
 export function loopbackHost(host: string | undefined): boolean {
   if (!host) return false;
@@ -66,7 +81,8 @@ export function lanTokenOk(candidate: string | null | undefined, token: string):
  */
 export function lanAllowed(req: IncomingMessage, url: URL, token: string): boolean {
   if (guests.has(req)) return false;
-  if (isLocalRequest(req)) return true;
+  // Loopback is the office's own machine only when the browser asked for a loopback name.
+  if (isLocalRequest(req) && loopbackHost(hostHeader(req))) return true;
   return lanTokenOk(url.searchParams.get('t'), token);
 }
 

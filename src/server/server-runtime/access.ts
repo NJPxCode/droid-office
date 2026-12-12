@@ -1,7 +1,7 @@
 import type http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Config } from '../config.js';
-import { bearerToken, isGuestRequest, isLocalRequest, lanAllowed } from '../lan.js';
+import { bearerToken, hostHeader, isGuestRequest, isLocalRequest, lanAllowed, lanTokenOk, loopbackHost, reboundLoopback } from '../lan.js';
 import type { TailnetHttps } from '../tailnet-https.js';
 import { machineName, pairingAddresses, type DevicesStore } from '../devices.js';
 import type { TailscaleWatch } from '../tailscale.js';
@@ -35,7 +35,7 @@ export function createAccess({ cfg, lanToken, devices, tailscale, companion, tai
    * token (`Authorization: Bearer`, or `?d=`). A device token that isn't paired (any more) is refused
    * outright, even on loopback, so a forgotten phone always hears that it was forgotten.
    */
-  const access = (req: http.IncomingMessage, url: URL): { ok: boolean; device?: PairedDevice; header?: boolean; unpaired?: boolean } => {
+  const access = (req: http.IncomingMessage, url: URL): { ok: boolean; device?: PairedDevice; header?: boolean; unpaired?: boolean; rebound?: boolean } => {
     // The guest backend authenticates only share links (guest-http.ts); no office credential works there.
     if (isGuestRequest(req)) return { ok: false };
     const header = bearerToken(req);
@@ -44,14 +44,18 @@ export function createAccess({ cfg, lanToken, devices, tailscale, companion, tai
       const device = devices.verify(token);
       return device ? { ok: true, device, header: header !== undefined } : { ok: false, unpaired: true };
     }
+    // A rebound name is not the owner, even though the socket is loopback. A pairing token still
+    // reaches the LAN path below; it does not become the office's own page.
+    if (reboundLoopback(req) && !lanTokenOk(url.searchParams.get('t'), lanToken)) return { ok: false, rebound: true };
     return { ok: lanAllowed(req, url, lanToken) };
   };
   /**
-   * The office's own page on its own machine: loopback, and a same-origin request (the Origin header,
-   * or for a GET, which carries none, the browser's Sec-Fetch-Site). What the Phone window reads and
-   * changes (the pairing link, the paired phones) answers nothing else: no phone, no LAN browser.
+   * The office's own page on its own machine: loopback, a loopback Host (not a name a DNS rebinding
+   * pointed here), and a same-origin request (the Origin header, or for a GET, which carries none,
+   * the browser's Sec-Fetch-Site). What the Phone window reads and changes (the pairing link, the
+   * paired phones) answers nothing else: no phone, no LAN browser.
    */
-  const ownPage = (req: http.IncomingMessage) => isLocalRequest(req) && !bearerToken(req) && (sameOrigin(req, cfg) || (!req.headers.origin && req.headers['sec-fetch-site'] === 'same-origin'));
+  const ownPage = (req: http.IncomingMessage) => isLocalRequest(req) && loopbackHost(hostHeader(req)) && !bearerToken(req) && (sameOrigin(req, cfg) || (!req.headers.origin && req.headers['sec-fetch-site'] === 'same-origin'));
   const officeCard = () => ({ name: machineName(), version });
   /** The Phone window's view: the pairing link with the addresses it carries, and the paired phones. */
   const pairingState = async (): Promise<PairingState> => {
