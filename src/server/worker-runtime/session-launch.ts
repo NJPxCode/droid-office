@@ -9,6 +9,7 @@ import { type ScrollbackStore, terminalTail } from '../history.js';
 import type { ServerTerminal } from '../screen.js';
 import { interactiveShell } from '../shell-integration.js';
 import type { Worker } from './state.js';
+import { ensureCardFolder } from '../whiteboard/card-files.js';
 import { type WorkerLaunchSettings, enforcedAgentArgs } from './launch-settings.js';
 import { childEnv, defaultShell, setupLine, WIN, shellRun, shq } from './process.js';
 import type { SessionProvisioner } from '../local-daemon.js';
@@ -123,6 +124,8 @@ export function createSessionLaunch(ctx: SessionLaunchDependencies) {
       DROID_OFFICE_HOOK_TOKEN: w.hookToken,
     });
     const cwd = ctx.cwd(info);
+    // Before the agent can write a card file, so git never sees one. SSH workers' files are remote.
+    if (!isShell && !info.ssh) ensureCardFolder(cwd, info.id);
     // A workspace isn't a repository, but it's inside this floor's checkout: git run in it must not
     // find that checkout (and switch its branch, say) instead of saying it's no repository.
     if (info.repos?.length) env.GIT_CEILING_DIRECTORIES = [path.dirname(cwd), env.GIT_CEILING_DIRECTORIES].filter(Boolean).join(path.delimiter);

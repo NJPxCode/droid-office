@@ -5,14 +5,15 @@
 import type { ServerMsg } from '../../shared/protocol';
 import { FACTORY_HTML_STARTER, type DesignTheme } from '../../shared/whiteboard-design';
 import { extractMarkdownTitle, renderImageArtifact, renderMarkdownArtifact, renderVideoArtifact } from '../../shared/whiteboard-markdown';
-import { MAX_ASSET_BYTES, MAX_CARD_BYTES, MAX_FILES_PER_CARD, MAX_HTML_BYTES, MAX_TITLE_LENGTH, type Card, type CardContent, type FileRef, type Op } from '../../shared/whiteboard';
+import { MAX_ASSET_BYTES, MAX_CARD_BYTES, MAX_FILES_PER_CARD, MAX_HTML_BYTES, MAX_TITLE_LENGTH, type Card, type CardContent, type CardLink, type FileRef, type Op } from '../../shared/whiteboard';
 import type { Net } from '../net';
 import { store, words } from '../state';
-import { STATUS_LABEL, h, openModal } from './dom';
+import { withToken } from '../token';
+import { STATUS_LABEL, h, openModal, toast } from './dom';
 import { colorDot, emptyState, field, windowHeader } from './kit';
 import { uploadBlob } from './whiteboard-surface';
 import { droppedCardKind, folderFiles, mimeFor, pingRows, pingedText } from './whiteboard-picker';
-import { deleteConfirmText, newId } from './whiteboard-view';
+import { authorName, deleteConfirmText, newId } from './whiteboard-view';
 
 const MB = 1024 * 1024;
 
@@ -84,6 +85,26 @@ export function openPing(net: Net, author?: string) {
   paint();
   // Take focus from a card's frame, where the office never hears Esc.
   setTimeout(() => el.focus({ preventScroll: true }), 30);
+}
+
+// ---- App builds ----
+
+/** An app card's last failed install or build: the office's reason and the tail of npm's output. */
+export function openBuildLog(card: Card) {
+  const build = card.link?.app?.build;
+  const el = h(
+    'div.modal',
+    { 'aria-label': 'Build log' },
+    windowHeader('Build failed', card.title),
+    h(
+      'div.body.stack.tight',
+      {},
+      h('p.wb-dialog-lead', {}, card.link?.app?.builtSig ? 'You can still use the last working version. The office will try again on the next save.' : 'This app hasn’t built successfully yet. The office will try again on the next save.'),
+      h('pre.wb-build-log', {}, build?.log ?? 'No log was kept.'),
+    ),
+    h('footer', {}, h('span.grow'), h('button.btn', { type: 'button', onclick: () => modal.close() }, 'Close')),
+  );
+  const modal = openModal(el, { size: 'lg' });
 }
 
 // ---- Delete ----
@@ -549,6 +570,86 @@ export function openEditMarkdown(floor: string, card: Card, initialMarkdown: str
     windowHeader(`Edit “${card.title}”`, 'Comments, stickies, and state stay attached to matching sections'),
     h('div.body.stack', {}, field('Markdown', mdArea, 'Press ⌘/Ctrl+Enter to save.'), field('Surface mood', themeSelect), error),
     h('footer', {}, h('span.grow', {}, 'Relative images attached to this card are preserved'), h('button.btn.ghost', { type: 'button', onclick: () => modal.close() }, 'Cancel'), saveBtn),
+  );
+  const modal = openModal(el, { size: 'lg' });
+  setTimeout(() => mdArea.focus(), 30);
+}
+
+/**
+ * Edit a card that follows a Markdown file in a worker's card folder: the office writes the file and
+ * stamps the change as the owner's. `baseHash` is the sha256 of the file the dialog opened with; a save
+ * after the file changed is refused (409), keeping the draft and offering the file as it is now.
+ */
+export function openEditLinkedMarkdown(floor: string, card: Card, initialMarkdown: string, baseHash: string, reload: () => Promise<{ markdown: string; hash: string; link: CardLink } | undefined>) {
+  // The file, its author and its hash move together: a save names the link it was drafted against.
+  let base = { path: card.link!.path, author: card.link!.author };
+  let hash = baseHash;
+  const savesTo = h('span', {});
+  const seenBy = h('span.grow', {});
+  const showBase = () => {
+    savesTo.textContent = `Saves to ${base.path}, the file the card follows`;
+    seenBy.textContent = `${authorName(base.author)} sees this as your change`;
+    seenBy.title = base.path;
+  };
+  showBase();
+  const mdArea = h('textarea.wb-paste.wb-md-edit', { spellcheck: 'false', 'aria-label': 'Markdown source' });
+  mdArea.value = initialMarkdown;
+  const error = h('p.note.bad.hidden');
+  const reloadBtn = h('button.btn.sm.hidden', { type: 'button' }, 'Load the file as it is now');
+  const saveBtn = h('button.btn.accent', { type: 'button' }, 'Save Markdown');
+  const say = (text: string, stale = false) => {
+    error.textContent = text;
+    error.classList.toggle('hidden', !text);
+    reloadBtn.classList.toggle('hidden', !stale);
+  };
+  reloadBtn.addEventListener('click', async () => {
+    const now = await reload();
+    if (!now) return say('The file could not be read again. Close this window and try once the card updates.');
+    mdArea.value = now.markdown;
+    hash = now.hash;
+    base = { path: now.link.path, author: now.link.author };
+    showBase();
+    say('');
+  });
+  const commit = async () => {
+    say('');
+    const markdown = mdArea.value;
+    if (!markdown.trim()) return say('Markdown cannot be empty.');
+    if (new Blob([markdown]).size > MAX_HTML_BYTES) return say(`The document exceeds the ${MAX_HTML_BYTES / MB} MB limit.`);
+    saveBtn.disabled = true;
+    try {
+      const r = await fetch(withToken(`/api/whiteboard/linked-markdown?${new URLSearchParams({ floor })}`), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ card: card.id, baseLink: base, baseHash: hash, markdown }),
+      });
+      const j = (await r.json().catch(() => null)) as { error?: string; stale?: boolean; saved?: boolean } | null;
+      if (r.ok || j?.saved) {
+        modal.close();
+        if (!r.ok) toast(j?.error ?? 'The file was saved; the card picks it up by itself.', 'warn');
+        return;
+      }
+      if (r.status === 409 && j?.stale) return say(`${j.error ?? 'The file changed since you opened it.'} Your text is still here.`, true);
+      say(j?.error ?? `The save failed (HTTP ${r.status}).`);
+    } catch (err) {
+      say(`The save failed: ${(err as Error).message}`);
+    } finally {
+      saveBtn.disabled = false;
+    }
+  };
+  mdArea.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      void commit();
+    }
+  });
+  saveBtn.addEventListener('click', () => void commit());
+  const el = h(
+    'div.modal.wb-add',
+    { 'aria-label': 'Edit Markdown' },
+    windowHeader(`Edit “${card.title}”`, savesTo),
+    h('div.body.stack', {}, field('Markdown', mdArea, 'Press ⌘/Ctrl+Enter to save. The theme and buttons live in the file (frontmatter theme:, ```wb-actions fences).'), error, reloadBtn),
+    h('footer', {}, seenBy, h('button.btn.ghost', { type: 'button', onclick: () => modal.close() }, 'Cancel'), saveBtn),
   );
   const modal = openModal(el, { size: 'lg' });
   setTimeout(() => mdArea.focus(), 30);

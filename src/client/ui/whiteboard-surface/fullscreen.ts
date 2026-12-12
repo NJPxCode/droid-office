@@ -129,7 +129,7 @@ export class FullscreenController {
     const vp = this.ctx.getViewport();
     this.hold = {
       mode: zm.fit ? { fit: true } : { fit: false, zoom: zm.zoom },
-      art: { zoom: art.zoom, panX: art.panX, scrollY: art.scrollY },
+      art: { ...art },
       canvas: { zoom: canvas.zoom, x: canvas.x, y: canvas.y },
       viewport: { w: vp.w, h: vp.h },
     };

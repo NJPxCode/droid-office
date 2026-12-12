@@ -44,6 +44,24 @@ class WhiteboardTest {
     private fun obj(s: String): JsonObject = Json.parseToJsonElement(s).jsonObject
 
     @Test
+    fun readsAnAppCardsBuild() {
+        val card = OfficeJson.decodeFromString(
+            WbCard.serializer(),
+            """{"id":"a1","kind":"html","title":"Planner","author":$atlas,"content":{"entry":"index.html","format":"app","files":{}},
+               "link":{"path":"/w/.droid-office/cards/w1/planner","dir":true,"status":"ok","author":$atlas,
+                       "app":{"builtSig":"abc","build":{"state":"failed","at":5,"log":"error TS1005"}}}}""",
+        )
+        assertEquals("app", card.format)
+        assertEquals("APP", WhiteboardView.formatBadge(card))
+        assertEquals("error TS1005", card.link?.app?.build?.log)
+        assertEquals("Build failed", WhiteboardView.buildLabel(card))
+        assertTrue(WhiteboardView.meta(card, onWall = false, now = 10).contains("Build failed"))
+        val b = WbBoard(cards = listOf(card))
+        assertTrue(WhiteboardView.matchesFilter(b, card, "html"))
+        assertEquals(null, WhiteboardView.buildLabel(card.copy(link = card.link?.copy(app = WbApp(build = WbBuild("ok"))))))
+    }
+
+    @Test
     fun readsASnapshotBoard() {
         val b = decodeBoard()
         assertEquals(12, b.rev)

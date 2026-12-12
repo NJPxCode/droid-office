@@ -748,6 +748,8 @@ function wallFormatTag(fmt: CardFormat): string {
       return 'CANVAS';
     case 'html':
       return 'HTML';
+    case 'app':
+      return 'APP';
   }
 }
 

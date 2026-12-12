@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const workflow = /^(?:\.github\/workflows\/release\.yml|\.github\/scripts\/release-[^/]+\.mjs|\.github\/scripts\/runner-toolchain\.sh|\.github\/scripts\/free-port\.mjs)$/;
+const workflow = /^(?:\.github\/workflows\/release\.yml|\.github\/scripts\/release-[^/]+\.mjs|\.github\/scripts\/runner-toolchain\.sh|\.github\/scripts\/free-port\.mjs|\.github\/scripts\/app-card-smoke\.mjs)$/;
 const packages = /^package(?:-lock)?\.json$/;
 const config = /^(?:tsconfig[^/]*\.json|vite\.config\.ts|tools\/scene-hash\.mjs)$/;
 
@@ -17,11 +17,11 @@ export function checksFor(files, { manual = false, androidVersionChanged = false
       touches(config) ||
       touches(/^tools\/orchestration-eval\//) ||
       touches(
-        /^(?:src\/|bin\/|skills\/|tests\/|native\/|\.husky\/|android\/app\/src\/main\/assets\/|android\/core\/src\/androidHostTest\/resources\/|android\/core\/src\/commonMain\/kotlin\/ai\/factory\/droidoffice\/core\/(?:EffortDial|FactoryLimits|MissionControl|ModelBrand|Protocol|SlashCommands)\.kt$|tools\/(?:props|frame-bench)\/|tools\/(?:android-terminal|android-model-icons|thread-fixture)\.mjs$|README\.md$|docs\/guide\/|biome\.jsonc$|\.oxlintrc\.json$|\.env\.example$|\.gitignore$|\.agents\/skills\/(?:office-clone|office-3d-testing|office-thermals|performance-proof|verify-droid-office)\/|\.agents\/skills\/office-video-capture\/references\/example-launch\/example-composition\.html$)/,
+        /^(?:src\/|bin\/|skills\/|templates\/|tests\/|native\/|\.husky\/|android\/app\/src\/main\/assets\/|android\/core\/src\/androidHostTest\/resources\/|android\/core\/src\/commonMain\/kotlin\/ai\/factory\/droidoffice\/core\/(?:EffortDial|FactoryLimits|MissionControl|ModelBrand|Protocol|SlashCommands)\.kt$|tools\/(?:props|frame-bench)\/|tools\/(?:android-terminal|android-model-icons|thread-fixture)\.mjs$|README\.md$|docs\/guide\/|biome\.jsonc$|\.oxlintrc\.json$|\.env\.example$|\.gitignore$|\.agents\/skills\/(?:office-clone|office-3d-testing|office-thermals|performance-proof|verify-droid-office)\/|\.agents\/skills\/office-video-capture\/references\/example-launch\/example-composition\.html$)/,
       ),
     website: all || touches(packages) || touches(/^(?:website\/|firebase\.json$|\.firebaserc$|biome\.jsonc$|\.oxlintrc\.json$)/),
     // Client changes also rebuild the Mac app that ships them.
-    mac: all || touches(packages) || touches(config) || touches(/^(?:src\/|bin\/|skills\/|build\/|native\/|electron-builder\.yml$)/),
+    mac: all || touches(packages) || touches(config) || touches(/^(?:src\/|bin\/|skills\/|templates\/|build\/|native\/|electron-builder\.yml$)/),
     // Root npm dependency/script edits don't rebuild Android; its terminal dependencies are vendored.
     android: all || androidVersionChanged || touches(/^(?:android\/(?!docs\/|mobile\/|.*\.md$)|tools\/android-model-icons\.mjs$)/),
     ios:

@@ -11,6 +11,7 @@ import { midTurn, type Worker } from './state.js';
 import type { WorkerDelivery } from './delivery.js';
 import { type WorkerHookSpool, SPOOL_RECHECK_MS } from './hook-transport.js';
 import { truncate } from './activity.js';
+import { ensureCardFolder } from '../whiteboard/card-files.js';
 
 import { CARRY_ON_PROMPT, type WorkerEvents } from './contracts.js';
 import { lostMessage, clockWork } from './clock-and-banners.js';
@@ -32,6 +33,7 @@ interface LifecycleDependencies {
     landedRepos?: Record<string, string | undefined> | undefined,
   ) => Promise<{ note?: string | undefined; error?: string | undefined }>;
   readonly closing: () => boolean;
+  readonly cwd: (info: WorkerInfo) => string;
   readonly current: (wt: { path: string; branch: string; base: string; from?: string | undefined; made?: string | undefined }) => Promise<{ path: string; branch: string; base: string; from?: string | undefined; made?: string | undefined }>;
   readonly dataDir: string;
   readonly delivery: WorkerDelivery;
@@ -80,6 +82,7 @@ export function createLifecycle(ctx: LifecycleDependencies) {
         if (adopted) {
           if (ctx.workers.get(w.info.id) !== w || ctx.closing()) adopted.pty.kill();
           else {
+            if (w.info.kind === 'agent' && !w.info.ssh) ensureCardFolder(ctx.cwd(w.info), w.info.id);
             ctx.adopt(w, adopted, saved);
             // Its droid kept running while the office was down: what it said meanwhile, before any live hook.
             ctx.spool.replay(w);

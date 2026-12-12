@@ -91,7 +91,14 @@ data class WbPicture(
 )
 
 @Serializable
-data class WbLink(val path: String = "", val dir: Boolean = false, val status: String = "ok", val reason: String? = null)
+data class WbLink(val path: String = "", val dir: Boolean = false, val status: String = "ok", val reason: String? = null, val app: WbApp? = null)
+
+/** An app card's builds (`CardLink.app`): `build.state` is `installing`, `building`, `ok`, `failed` or `off`. */
+@Serializable
+data class WbApp(val builtSig: String? = null, val build: WbBuild? = null)
+
+@Serializable
+data class WbBuild(val state: String = "ok", val at: Long = 0, val log: String? = null)
 
 @Serializable
 data class WbContent(
@@ -121,13 +128,13 @@ data class WbCard(
     val isCanvas: Boolean get() = kind == "canvas"
     val openThreads: Int get() = threads.count { !it.resolved }
 
-    /** The artifact's format (`canvas`, `markdown`, `video`, `image` or `html`), mirroring `cardFormat`. */
+    /** The artifact's format (`canvas`, `markdown`, `video`, `image`, `app` or `html`), mirroring `cardFormat`. */
     val format: String
         get() {
             if (isCanvas) return "canvas"
             val c = content ?: return "html"
             when (c.format) {
-                "markdown", "video", "image", "html" -> return c.format
+                "markdown", "video", "image", "app", "html" -> return c.format
             }
             if ("document.md" in c.files) return "markdown"
             val keys = c.files.keys
@@ -598,7 +605,17 @@ object WhiteboardView {
         "markdown" -> "MD"
         "video" -> "VIDEO"
         "image" -> "IMG"
+        "app" -> "APP"
         else -> "HTML"
+    }
+
+    /** An app card's build pill (`Build failed`, `Installing…`, `Building…`, `Builds off`), or null when its build is fine. */
+    fun buildLabel(card: WbCard): String? = when (card.link?.app?.build?.state) {
+        "failed" -> "Build failed"
+        "installing" -> "Installing…"
+        "building" -> "Building…"
+        "off" -> "Builds off"
+        else -> null
     }
 
     /** Who made the card, when it last changed, its link and whether the wall shows it. */
@@ -606,6 +623,7 @@ object WhiteboardView {
         author(card.author),
         Workers.ago(card.updatedAt, now),
         card.link?.let { if (it.status == "ok") "Linked" else "Link broken" },
+        buildLabel(card),
         "On the wall".takeIf { onWall },
     ).joinToString(" · ")
 
@@ -621,7 +639,8 @@ object WhiteboardView {
         "markdown" -> card.format == "markdown"
         "video" -> card.format == "video"
         "image" -> card.format == "image"
-        "html" -> card.format == "html"
+        // An app card is a built HTML page, with no chip of its own.
+        "html" -> card.format == "html" || card.format == "app"
         else -> true
     }
 

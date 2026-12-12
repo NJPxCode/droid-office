@@ -12,6 +12,7 @@ export function renderMarkdownArtifact(markdown: string, opts: MarkdownArtifactO
   const theme: DesignTheme = opts.theme === 'light' ? 'light' : 'dark';
   const { meta, body } = stripFrontmatter(markdown);
   const effectiveTheme: DesignTheme = meta.theme === 'light' ? 'light' : meta.theme === 'dark' ? 'dark' : theme;
+  const solidBackground = meta.background?.trim().toLowerCase() === 'solid';
   const { html, toc, taskSeq, taskChecked } = renderMarkdownBlocks(body);
   const blocks = [html];
   if (opts.actions?.length) blocks.push(renderActionButtons(opts.actions, 'actions-card'));
@@ -26,15 +27,16 @@ export function renderMarkdownArtifact(markdown: string, opts: MarkdownArtifactO
   const hasH1 = /<h1\b/.test(html);
   const titleHeader = hasH1 ? '' : `<h1 class="md-auto-title" data-wb-id="title">${escapeHtml(opts.title)}</h1>`;
   const metaBadges = Object.entries(meta)
-    .filter(([k]) => k !== 'theme')
+    .filter(([k]) => k !== 'theme' && k !== 'background')
     .slice(0, 4)
     .map(([k, v]) => `<span class="wb-badge">${escapeHtml(k)}: ${escapeHtml(v)}</span>`)
     .join('');
   const taskBadge = taskSeq > 0 ? `<span id="wb-task-progress" class="wb-badge${taskChecked === taskSeq ? ' accent' : ''}">${taskChecked}/${taskSeq} DONE</span>` : '';
   const embeddedMd = markdown.length <= 131_072 ? `<script type="text/plain" id="wb-md-src">${markdown.replace(/<\/script/gi, '<\\/script')}</script>` : '';
+  const bgAttr = solidBackground ? ' data-background="solid"' : '';
 
   return `<!doctype html>
-<html lang="en" data-theme="${effectiveTheme}">
+<html lang="en" data-theme="${effectiveTheme}"${bgAttr}>
 <head>
 <meta charset="utf-8">
 <title>${escapeHtml(opts.title)}</title>
@@ -149,6 +151,22 @@ ${FACTORY_ARTIFACT_CSS}
 .md-lightbox.open { display: flex; }
 .md-lightbox img { max-width: 100%; max-height: calc(100vh - 96px); object-fit: contain; border: 1px solid rgba(255, 255, 255, 0.18); border-radius: var(--radius); background: #0a0a0a; cursor: default; }
 .md-lightbox-bar { display: flex; align-items: center; gap: 12px; color: #eeeeee; font: 500 13px/1.3 var(--font-sans); }
+[data-background="solid"], [data-background="solid"] body { background: var(--bg); }
+[data-theme="dark"]:not([data-background="solid"]) :is(
+  .wb-shell,
+  .wb-band,
+  .md-rail,
+  .md-toc-link.active,
+  .md-doc code,
+  .md-code,
+  .md-code-bar,
+  .md-table-wrap,
+  .wb-table th,
+  .md-quote,
+  .wb-callout,
+  .md-task-label input[type="checkbox"]:not(:checked),
+  .md-actions
+) { background: transparent; }
 [data-rendering="true"] .md-copy, [data-rendering="true"] #wb-copy-md, [data-rendering="true"] #wb-theme-toggle, [data-rendering="true"] .md-lightbox { display: none; }
 </style>
 </head>

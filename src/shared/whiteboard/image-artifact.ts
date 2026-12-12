@@ -38,23 +38,29 @@ body { display: flex; flex-direction: column; min-height: 100%; }
 }
 .img-title { font: 500 14px/1.3 var(--font-sans); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .img-end { display: flex; align-items: center; gap: 8px; flex: none; }
+.img-bg-group { display: inline-flex; align-items: center; }
+.img-bg-group .wb-btn { border-radius: 0; margin-left: -1px; }
+.img-bg-group .wb-btn:first-child { margin-left: 0; border-radius: var(--radius) 0 0 var(--radius); }
+.img-bg-group .wb-btn:last-child { border-radius: 0 var(--radius) var(--radius) 0; }
+.img-bg-group .wb-btn[aria-pressed="true"] { position: relative; z-index: 1; }
 .img-stage {
   position: relative;
   display: flex;
   justify-content: center;
   align-items: flex-start;
   padding: ${hasChrome ? '24px' : '0'};
-  background: var(--bg);
+  background: transparent;
 }
+.img-stage[data-bg="none"] { background: transparent; }
 .img-stage[data-bg="light"] { background: #f5f5f5; }
 .img-stage[data-bg="dark"] { background: #020202; }
-.img-stage.checker {
+.img-stage[data-bg="grid"] {
   background-color: #0e0e0e;
   background-image: linear-gradient(45deg, #181818 25%, transparent 25%), linear-gradient(-45deg, #181818 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #181818 75%), linear-gradient(-45deg, transparent 75%, #181818 75%);
   background-size: 20px 20px;
   background-position: 0 0, 0 10px, 10px -10px, -10px 0;
 }
-.img-stage.checker[data-bg="light"] {
+[data-theme="light"] .img-stage[data-bg="grid"] {
   background-color: #ffffff;
   background-image: linear-gradient(45deg, #e5e5e5 25%, transparent 25%), linear-gradient(-45deg, #e5e5e5 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #e5e5e5 75%), linear-gradient(-45deg, transparent 75%, #e5e5e5 75%);
 }
@@ -78,7 +84,7 @@ body { display: flex; flex-direction: column; min-height: 100%; }
 .img-stage:fullscreen .img-fs-exit, .img-stage:-webkit-full-screen .img-fs-exit { display: inline-flex; }
 .img-caption { padding: 14px 24px 20px; border-top: 1px solid var(--border); background: var(--surface); color: var(--text-secondary); font-size: 14px; white-space: pre-wrap; }
 [data-wv="true"] #img-dl { display: none; }
-[data-rendering="true"] #img-grid-btn, [data-rendering="true"] #img-light-btn, [data-rendering="true"] #img-dl, [data-rendering="true"] #img-fs, [data-rendering="true"] #img-fs-exit { display: none; }
+[data-rendering="true"] #img-bg-group, [data-rendering="true"] #img-dl, [data-rendering="true"] #img-fs, [data-rendering="true"] #img-fs-exit { display: none; }
 </style>
 </head>
 <body>
@@ -89,13 +95,17 @@ body { display: flex; flex-direction: column; min-height: 100%; }
   </div>
   <div class="img-end">
     <span id="img-meta" class="wb-badge">${escapeHtml(meta)}</span>
-    <button type="button" id="img-grid-btn" class="wb-btn sm" aria-pressed="false" title="Toggle transparency checkerboard" data-wb-ignore>GRID BG</button>
-    <button type="button" id="img-light-btn" class="wb-btn sm" aria-pressed="${theme === 'light' ? 'true' : 'false'}" title="Toggle light backdrop for dark transparent assets" data-wb-ignore>LIGHT BG</button>
+    <div id="img-bg-group" class="img-bg-group" role="group" aria-label="Stage backdrop" data-wb-ignore>
+      <button type="button" class="wb-btn sm" data-bg-opt="none" aria-pressed="true" title="Transparent stage backdrop" data-wb-ignore>NONE</button>
+      <button type="button" class="wb-btn sm" data-bg-opt="dark" aria-pressed="false" title="Dark stage backdrop" data-wb-ignore>DARK</button>
+      <button type="button" class="wb-btn sm" data-bg-opt="light" aria-pressed="false" title="Light stage backdrop" data-wb-ignore>LIGHT</button>
+      <button type="button" class="wb-btn sm" data-bg-opt="grid" aria-pressed="false" title="Transparency checkerboard backdrop" data-wb-ignore>GRID</button>
+    </div>
     <a id="img-dl" class="wb-btn sm" href="${escapeHtml(opts.imageSrc)}" download="${escapeHtml(dlName)}" title="Download image" aria-label="Download image" data-wb-ignore>${DOWNLOAD_ICON_SVG}</a>
     <button type="button" id="img-fs" class="wb-btn sm" aria-pressed="false" aria-label="Full screen image" title="Full screen image (double-click image)" data-wb-ignore>${EXPAND_ICON_SVG}<span>FULL</span></button>
   </div>
 </header>
-<div id="img-stage" class="img-stage" data-bg="${theme}">
+<div id="img-stage" class="img-stage" data-bg="none">
   <img id="wb-image" data-wb-id="image" src="${escapeHtml(opts.imageSrc)}" alt="${escapeHtml(opts.title)}"${sizeAttrs}>
   <button type="button" id="img-fs-exit" class="wb-btn sm img-fs-exit" title="Exit full screen (F or Esc)" data-wb-ignore>${COLLAPSE_ICON_SVG}<span>EXIT</span></button>
 </div>
@@ -111,22 +121,19 @@ ${hasChrome ? `<div class="img-caption" data-wb-id="caption">${escapeHtml(opts.c
   var stage = document.getElementById('img-stage');
   var img = document.getElementById('wb-image');
   var metaEl = document.getElementById('img-meta');
-  var gridBtn = document.getElementById('img-grid-btn');
-  var lightBtn = document.getElementById('img-light-btn');
+  var bgBtns = Array.prototype.slice.call(document.querySelectorAll('#img-bg-group [data-bg-opt]'));
   var fsBtn = document.getElementById('img-fs');
   var fsExitBtn = document.getElementById('img-fs-exit');
 
-  if (gridBtn && stage) {
-    gridBtn.addEventListener('click', function () {
-      var on = stage.classList.toggle('checker');
-      gridBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
-    });
-  }
-  if (lightBtn && stage) {
-    lightBtn.addEventListener('click', function () {
-      var next = stage.getAttribute('data-bg') === 'light' ? 'dark' : 'light';
-      stage.setAttribute('data-bg', next);
-      lightBtn.setAttribute('aria-pressed', next === 'light' ? 'true' : 'false');
+  if (bgBtns.length && stage) {
+    bgBtns.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var next = btn.getAttribute('data-bg-opt') || 'none';
+        stage.setAttribute('data-bg', next);
+        bgBtns.forEach(function (other) {
+          other.setAttribute('aria-pressed', other === btn ? 'true' : 'false');
+        });
+      });
     });
   }
   if (!HAS_DIMS && img && metaEl) {

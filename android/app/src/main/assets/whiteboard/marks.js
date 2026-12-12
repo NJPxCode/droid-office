@@ -21,6 +21,15 @@ export function isMarkdown(card) {
   if (['markdown', 'video', 'image', 'html'].includes(format)) return format === 'markdown';
   return Object.hasOwn(files ?? {}, 'document.md');
 }
+/** Normalizes a frame's reported color-scheme to 'dark', 'light' or 'normal'. */
+export function normalizeColorScheme(v) {
+  return v === 'dark' || v === 'light' ? v : 'normal';
+}
+/** Frame element CSS color-scheme and backdrop mode for a reported document scheme. */
+export function frameAppearance(v) {
+  const scheme = normalizeColorScheme(v);
+  return scheme === 'dark' ? { scheme: 'dark', frameColorScheme: 'dark', transparent: true } : { scheme, frameColorScheme: 'light', transparent: false };
+}
 export const STICKY_COLORS = { yellow: '#ffd866', pink: '#ff9fc6', blue: '#8fd3ff', green: '#a6e3a1', orange: '#ffb070', purple: '#cdb4ff' };
 export const STICKY_SIZE = { w: 200, h: 160 };
 const DRAG_MIN = 40;

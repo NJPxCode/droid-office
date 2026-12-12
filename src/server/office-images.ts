@@ -10,6 +10,7 @@ import { dropName, type DropStore, pictureExt, pictureType } from './drops.js';
 import { sendResponse } from './office-mcp/node-http.js';
 import { DROP_IMAGE_ID, imageSize } from './thread-images.js';
 import type { WhiteboardStore } from './whiteboard.js';
+import { cardFolderAt, cardFolderName, officePlace } from './whiteboard/card-files.js';
 import type { CardOut } from './whiteboard-agent.js';
 
 export const OFFICE_IMAGES_PATH = '/office/images';
@@ -101,24 +102,22 @@ function isWithinRoot(realFile: string, realRoot: string | undefined): boolean {
   return realFile === realRoot || realFile.startsWith(realRoot + path.sep);
 }
 
-/** Rejects sensitive dot-directories and internal `.droid-office` state files outside worktrees, worker drops, or whiteboard blobs. */
+/** Rejects sensitive dot-directories and internal `.droid-office` state files outside worktrees, worker drops, whiteboard blobs, or the worker's card folder. */
 function forbiddenWorkerFileReason(realFile: string, workerId: string): string | undefined {
   const parts = realFile.split(path.sep).filter(Boolean);
   for (const seg of parts) {
     if (FORBIDDEN_SEGMENTS.has(seg)) return `Refusing to read image inside ${seg}.`;
   }
-  const officeIdx = parts.lastIndexOf('.droid-office');
-  if (officeIdx >= 0) {
-    const sub = parts[officeIdx + 1];
-    const sub2 = parts[officeIdx + 2];
-    const allowedWorktree = sub === 'worktrees' && Boolean(sub2);
-    const allowedDrop = sub === 'drops' && sub2 === workerId;
-    const allowedBlob = sub === 'whiteboard' && sub2 === 'blobs';
-    if (!allowedWorktree && !allowedDrop && !allowedBlob) {
-      return 'Refusing to read internal .droid-office state files.';
-    }
+  const place = officePlace(parts);
+  if (place.in === 'work') return undefined;
+  if (place.in === 'state') {
+    const sub2 = place.rest[0];
+    const allowedDrop = place.sub === 'drops' && sub2 === workerId;
+    const allowedBlob = place.sub === 'whiteboard' && sub2 === 'blobs';
+    const allowedCard = cardFolderAt(place) === cardFolderName(workerId);
+    if (allowedDrop || allowedBlob || allowedCard) return undefined;
   }
-  return undefined;
+  return 'Refusing to read internal .droid-office state files.';
 }
 
 /**

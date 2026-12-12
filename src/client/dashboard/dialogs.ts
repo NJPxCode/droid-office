@@ -18,12 +18,13 @@ interface DialogOptions {
   usable(id: string, floor: string): boolean;
   goFloor(id: string): void;
   openBesideHere(id: string): void;
+  onCardOpened?(card: string): void;
 }
 export function warn(error: string | undefined) {
   if (error) toast(error, 'warn');
 }
 
-export function createDashboardDialogs({ connection, nativeCompanion, action, usable, goFloor, openBesideHere }: DialogOptions) {
+export function createDashboardDialogs({ connection, nativeCompanion, action, usable, goFloor, openBesideHere, onCardOpened }: DialogOptions) {
   const { net, live, status } = connection;
   let terminal: typeof import('../ui/terminal') | undefined;
   let whiteboard: typeof import('../ui/whiteboard') | undefined;
@@ -33,7 +34,12 @@ export function createDashboardDialogs({ connection, nativeCompanion, action, us
   let addFloorUi: typeof import('../ui/add-floor') | undefined;
   let folderUi: typeof import('../ui/folder-browser') | undefined;
   async function loadWhiteboard() {
-    if (!whiteboard) whiteboard = await import('../ui/whiteboard');
+    if (!whiteboard) {
+      whiteboard = await import('../ui/whiteboard');
+      whiteboard.onCardOpenedByOwner((floor, card) => {
+        if (floor === status.floor) onCardOpened?.(card);
+      });
+    }
     return whiteboard;
   }
   async function loadTerminal() {
@@ -144,11 +150,11 @@ export function createDashboardDialogs({ connection, nativeCompanion, action, us
       });
     });
   }
-  async function openBoard() {
+  async function openBoard(card?: string) {
     if (!connection.abilities.whiteboard) return;
     const intended = status.floor;
     const ui = await loadWhiteboard();
-    if (live() && intended === status.floor && store.currentFloor()) ui.openWhiteboard(net, { queueOffline: false, readOnly: !connection.abilities.work });
+    if (live() && intended === status.floor && store.currentFloor()) ui.openWhiteboard(net, { ...(card ? { card } : {}), queueOffline: false, readOnly: !connection.abilities.work });
   }
 
   function route(msg: ServerMsg) {

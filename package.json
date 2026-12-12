@@ -24,7 +24,7 @@
     "dev": "concurrently -k \"vite\" \"tsx watch src/server/cli.ts --port 4600\"",
     "build": "npm run build:client && npm run build:server && npm run build:desktop && npm run build:native",
     "build:client": "vite build",
-    "build:server": "tsc -p tsconfig.server.json",
+    "build:server": "tsc -p tsconfig.server.json && node dist/server/server/whiteboard-app-template.js",
     "build:desktop": "tsc -p tsconfig.desktop.json && tsc -p tsconfig.desktop-page.json",
     "build:native": "node native/build.mjs",
     "build:website": "npm run build --workspace website",

@@ -9,6 +9,7 @@ import { midTurn, type Worker } from './state.js';
 
 import type { RepoSource, WorkerEvents } from './contracts.js';
 import { originRepo } from './pr-workflow.js';
+import { clearCardFolders } from '../whiteboard/card-files.js';
 type Worktree = NonNullable<WorkerInfo['worktree']>;
 
 interface WorkspaceDependencies {
@@ -376,6 +377,7 @@ export function workspaceNames(dirs: string[]): string[] {
 
 /** Takes a workspace folder away once its worktrees are gone: only the brief the office wrote, never anything else left in it. */
 export function clearWorkspace(abs: string) {
+  clearCardFolders(abs);
   try {
     for (const name of readdirSync(abs)) if (WORKSPACE_FILES.has(name)) unlinkSync(path.join(abs, name));
     rmdirSync(abs);

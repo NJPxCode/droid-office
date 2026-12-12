@@ -141,7 +141,8 @@ export interface CanvasPlan {
 }
 
 export type Harness = {
-  state(): { ready: boolean; loaded: boolean; height: number };
+  state(): { ready: boolean; loaded: boolean; scheme: string | null; height: number };
+  reveal(): void;
   locate(a: unknown): Promise<unknown>;
   setHeight(h: number): void;
   draw(marks: Draw[], padTo: number): void;

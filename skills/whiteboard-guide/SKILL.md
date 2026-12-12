@@ -7,17 +7,18 @@ description: Designing or styling any Droid Office Whiteboard card (HTML, Markdo
 
 ## Choosing the Right Whiteboard Artifact Type
 
-Prefer dedicated artifact sources in `whiteboard_card` before hand-writing boilerplate HTML:
-- **Markdown (`source: { markdown: "# ..." }` or `source: { markdownFile: "plan.md" }`):** Rendered automatically in Factory dark (or `theme: "light"`) industrial typography at 1280px, with numbered `01` eyebrows on `##` headings, a sticky section index rail, stable `data-wb-id` anchors on every section and table row, copyable code blocks, `COPY MD`, GitHub `[!NOTE]`/`[!WARNING]` callouts, interactive task-list checkboxes (`- [ ]` saved to `state.fields` with a live completion badge), click-to-zoom embedded images, relative local images collected automatically, and optional `actions` buttons (`[{ action, label, ping, primary }]`) or a ```wb-actions``` JSON block.
-- **Video (`source: { video: "demo.mp4", poster?: "poster.jpg", caption?: "..." }`):** Dedicated 1280px Factory cinema player with play/pause, hover-preview scrub timeline, frame-step (`-1F` / `+1F`, `,` / `.`), speed (`0.5×–2×`), loop, mute, `PIN @TIME` timecode helper, direct download, built-in full-screen player mode (`FULL` button or double-click), clickable timestamp seek from comments, and safe headless PNG rendering without decoding huge video streams.
-- **Image (`source: { image: "proof.png", caption?: "..." }`):** Supports PNG, JPEG, WebP, GIF, and SVG on a clean Factory frame with pixel dimensions, `GRID BG` and `LIGHT BG` backdrop toggles for transparent assets, direct download, and full-screen inspection, anchored at `data-wb-id="image"`.
-- **Live links (`source: { link: "path" }`):** Works with `.html`, `.md`, images (`.png`/`.jpg`/`.webp`/`.gif`/`.svg`), videos (`.mp4`/`.webm`/`.mov`), or a folder package (`entry?: "index.html"`). Editing the file on disk updates the card live.
-- **Custom HTML (`source: { html }`, `{ file }`, or `{ dir }`):** Use when building bespoke interactive tools, charts, side-by-side diffs, configurators, or multi-step forms. Start from the Base Stylesheet and 1280px Starter Page below. Pass `show: true` on `create` or `update` to put the card on the 3D office wall in the same call.
+Write the card's content to a file in your card folder (`office_whoami` prints it as `Card folder`; git ignores it), then create the card with `whiteboard_card` `source: { path }`. The card follows the file live: to change it, edit the file (a few lines is a small diff) and the card, its marks and the owner's open views update in place. Pass `present: true` on `create` or `init` (or `action: "present"` later) when the owner should look now; it opens the card beside them in the web companion. Don't present routine edits. Prefer the generated kinds before hand-writing boilerplate HTML:
+- **Markdown (`source: { path: "<card folder>/plan.md" }`):** Rendered automatically in Factory dark industrial typography at 1280px, with numbered `01` eyebrows on `##` headings, a sticky section index rail, stable `data-wb-id` anchors on every section and table row, copyable code blocks, `COPY MD`, GitHub `[!NOTE]`/`[!WARNING]` callouts, interactive task-list checkboxes (`- [ ]` saved to `state.fields` with a live completion badge), click-to-zoom embedded images, and relative local images collected automatically. Settings live in the file: frontmatter `theme: light` for the light mood, and a ```wb-actions``` JSON block (`[{ "action": "approve", "label": "Approve", "ping": "Approved", "primary": true }]`) for buttons. Dark Markdown is text-only with a transparent canvas so companion themes show through; add `background: solid` in frontmatter to opt into an opaque `#020202` page.
+- **Video (`source: { path: "demo.mp4", poster?: "poster.jpg", caption?: "..." }`):** Dedicated 1280px Factory cinema player with a transparent stage (keeping `<video>` opaque), play/pause, hover-preview scrub timeline, frame-step (`-1F` / `+1F`, `,` / `.`), speed (`0.5×–2×`), loop, mute, `PIN @TIME` timecode helper, direct download, built-in full-screen player mode (`FULL` button or double-click), clickable timestamp seek from comments, and safe headless PNG rendering without decoding huge video streams. A `demo.poster.jpg` next to the video is picked up by itself.
+- **Image (`source: { path: "proof.png", caption?: "...", theme?: "light" }`):** Supports PNG, JPEG, WebP, GIF, and SVG on a clean Factory frame with a transparent default stage (`NONE` alongside `DARK`, `LIGHT`, and `GRID` backdrop toggles), pixel dimensions, direct download, and full-screen inspection, anchored at `data-wb-id="image"`.
+- **Kinds by path:** `.md`/`.markdown`, `.html`/`.htm`, images (`.png`/`.jpg`/`.jpeg`/`.webp`/`.gif`/`.svg`), videos (`.mp4`/`.m4v`/`.webm`/`.mov`/`.ogv`), or a folder package (`entry?: "index.html"`). Other extensions are refused. Use `action: "checkout"` to get an editable file for a card that has none (unlinked, a broken link, or another worker's).
+- **App card (`whiteboard_card { action: "init", template: "app", title }`):** Use for an interactive tool a document can't hold: a planner, a board you drag things around in, a dashboard or a configurator. The office copies a Vite, React and TypeScript app into your card folder and rebuilds the card after every save; see [Starting from a template](#starting-from-a-template-init). Pick it over a hand-written HTML page whenever the owner asks for something they will use rather than read.
+- **Custom HTML (`source: { path: "page.html" }`, or a folder `{ path: "site", entry?: "index.html" }`):** Use for bespoke static layouts: charts, side-by-side diffs, decision pages or short forms. Start from the Base Stylesheet and 1280px Starter Page below. Pass `show: true` on `create` or `update` to put the card on the 3D office wall in the same call.
 
 ## Factory Design Language (Whiteboard Standard)
 
 Factory has two moods:
-- **Dark product mood (default for apps, dashboards, proofs, tools, video, diagrams):** `#020202` base, `#0A0A0A` panel, `#101010` raised, `#EEEEEE` primary ink, `#8C8C8C` secondary ink, light-filled primary CTAs (`#EEEEEE` fill, `#020202` ink).
+- **Dark product mood (default for apps, dashboards, proofs, tools, video, diagrams):** transparent page canvas with `color-scheme: dark` (the host supplies pane glass + wallpaper in themed companion views and `#020202` in OG, wallpaper off, the 3D office and renders), `#0A0A0A` panel, `#101010` raised, `#EEEEEE` primary ink, `#8C8C8C` secondary ink, light-filled primary CTAs (`#EEEEEE` fill, `#020202` ink). Keep this default transparent canvas unless the design specifically needs a solid page (custom HTML can paint its own page background; Markdown takes frontmatter `background: solid`).
 - **Light document mood (opt-in for print-style specs or marketing copy):** `#F5F5F5` page, `#FFFFFF` raised, `#EBEBEB` sunken, `#020202` ink, black-filled primary CTAs.
 
 Core rules, in priority order:
@@ -196,10 +197,15 @@ html, body {
   margin: 0;
   padding: 0;
   width: 1280px;
-  background: var(--bg);
+  background: transparent;
+  color-scheme: dark;
   color: var(--text);
   font: 400 15px/1.6 var(--font-sans);
   -webkit-font-smoothing: antialiased;
+}
+[data-theme="light"], [data-theme="light"] body {
+  background: var(--bg);
+  color-scheme: light;
 }
 a { color: var(--accent-bright); text-decoration: none; border-bottom: 1px solid rgba(238, 96, 24, 0.35); transition: border-color var(--dur) var(--ease), color var(--dur) var(--ease); }
 a:hover { color: var(--accent); border-bottom-color: var(--accent); }
@@ -373,10 +379,15 @@ html, body {
   margin: 0;
   padding: 0;
   width: 1280px;
-  background: var(--bg);
+  background: transparent;
+  color-scheme: dark;
   color: var(--text);
   font: 400 15px/1.6 var(--font-sans);
   -webkit-font-smoothing: antialiased;
+}
+[data-theme="light"], [data-theme="light"] body {
+  background: var(--bg);
+  color-scheme: light;
 }
 a { color: var(--accent-bright); text-decoration: none; border-bottom: 1px solid rgba(238, 96, 24, 0.35); transition: border-color var(--dur) var(--ease), color var(--dur) var(--ease); }
 a:hover { color: var(--accent); border-bottom-color: var(--accent); }
@@ -541,15 +552,26 @@ h2 { margin: 6px 0 10px; font-size: 17px; font-weight: 500; }
 </html>
 ```
 
+## Starting from a template (`init`)
+
+- `whiteboard_card { action: "init", template: "markdown", title }` writes `<card folder>/<slug>.md` with `theme:` frontmatter, an H1, a hidden note and a `wb-actions` fence with one **Approve** button, and links it (`present: true` presents it at once). Edit the file; the card follows.
+- `whiteboard_card { action: "init", template: "app", title, present?: true }` starts an **app card** for interactive tools a document can't hold (planners, boards, configurators). The result names the app folder and the files to edit (`src/App.tsx`, `src/app.css`, `src/whiteboard.ts`, `index.html`, `AGENTS.md`). Read the folder's `AGENTS.md` first.
+  - It's Vite, React and TypeScript with the Factory tokens (`src/factory.css`), Geist and Geist Mono bundled, and a transparent dark page. Keep the page transparent and the layout 1280px wide.
+  - Save files and the office rebuilds the card by itself (`npm run build`, never `dist/`). Don't run a dev server or a watcher.
+  - Keep state with the hooks in `src/whiteboard.ts`: `useCardState()`, `setState`, `mergeState`, `action(name, data)`, `card` and `rendering`. State survives rebuilds.
+  - Add packages with `npm install <pkg>` in the folder; the office notices and builds without reinstalling.
+  - A broken build keeps the last good one and shows **Build failed**; you're told once. Read the log with `whiteboard_read { cards: [id] }`, fix, and save.
+  - Refused for SSH workers, when the owner turned off **Build app cards automatically**, or when `node`/`npm` are missing. Use Markdown or HTML then.
+
 ## Atomic Batch Operations (`whiteboard_apply`)
 
 Use the focused tools (`whiteboard_card`, `whiteboard_state`, `whiteboard_marks`) for ordinary work. When you need an all-or-nothing batch, pass an ordered `ops` array to `whiteboard_apply`; any invalid op rejects the whole batch and names the failed operation. New ids are yours to choose (1–64 letters, digits, `_`, or `-`).
 
-- **Cards:** `card.create {card, kind: "html"|"canvas", title, content?}`; `card.title {card, title}`; `card.content {card, content}`; `card.rm {card}`; `card.linkTo {card, path, dir?, entry?}`; `card.unlink {card}`; `card.view {card, view: {x, y, w, h} | null}`.
+- **Cards:** `card.create {card, kind: "html"|"canvas", title, content?}`; `card.title {card, title}`; `card.content {card, content}`; `card.rm {card}`; `card.linkTo {card, path, dir?, entry?, caption?, poster?, theme?, takeover?}`; `card.unlink {card}` (SSH workers only, like `card.content`); `card.view {card, view: {x, y, w, h} | null}`.
 - **State:** `state.set|merge {card, path: [keys], value}`; `state.del {card, path}`; `state.action {card, name, data?}`.
 - **Comments:** `comment.add {card, thread, message, anchor, text}`; `comment.reply|edit {card, thread, message, text}`; `comment.resolve|reopen {card, thread}`; `comment.reattach {card, thread, anchor}`; `comment.rm {card, thread, message?}`.
 - **Stickies:** `sticky.add {card, id, anchor, box?, text?, color?}`; `sticky.edit {card, id, text?, color?}`; `sticky.move {card, id, box}`; `sticky.reattach {card, id, anchor}`; `sticky.rm {card, id}`.
 - **Pictures:** `picture.add {card, id, file, anchor, box?}`; `picture.file {card, id, file}`; `picture.move {card, id, box}`; `picture.reattach {card, id, anchor}`; `picture.rm {card, id}`.
 - **Board:** `show {selection: {kind: "grid"} | {kind: "card", id}}`; `read {cards: [ids], rev}`.
-- **Content & files:** `content` is `{load: {html} | {markdown, theme?, actions?} | {markdownFile, theme?, actions?} | {file} | {dir, entry?} | {video, poster?, caption?, theme?} | {image, caption?, theme?} | {link, entry?}}`. Picture `file` is `{load: "path"}`. Disk inputs resolve against your working folder; package entries stay inside their folder.
+- **Content & files:** `card.create` takes `kind: "canvas"` with no content, or `content: {load: {path, entry?, caption?, poster?, theme?}}`, which links the file live (SSH workers send `{load: {html}}` or `{load: {markdown, theme?, actions?}}` instead). Picture `file` is `{load: "path"}`. Disk inputs resolve against your working folder; package entries stay inside their folder.
 - **Batch anchors:** Use the stored form `{kind: "point", point: {x, y}}` or `{kind: "element", wbId?, selector?, quote?, offset?: {x, y}, point: {x, y}}`, not `whiteboard_marks` shorthand.

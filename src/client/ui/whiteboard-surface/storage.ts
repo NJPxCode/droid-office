@@ -1,6 +1,6 @@
 import type { WhiteboardRenderInfo } from '../../../shared/protocol';
-import type { BridgeMode, FocusedField } from '../../../shared/whiteboard-bridge';
-import type { ActionPing, Anchor, Card, CardView, FileRef, Op, Picture, Point, Sticky, Thread } from '../../../shared/whiteboard';
+import type { BridgeMode, FocusedField, FrameColorScheme } from '../../../shared/whiteboard-bridge';
+import { CANONICAL_WIDTH, cardFormat, type ActionPing, type Anchor, type Card, type CardView, type FileRef, type Op, type Picture, type Point, type Sticky, type Thread } from '../../../shared/whiteboard';
 import type { ButtonTarget } from '../../../shared/whiteboard-ping';
 import { withToken } from '../../token';
 import { canvasBounds } from '../../../shared/whiteboard-marks';
@@ -46,6 +46,10 @@ export interface SurfaceHost {
   navigate?(dir: -1 | 1): void;
   /** Opens at Fit without reading or writing the window's remembered view or `card.view`; pinch and ⌘-scroll still zoom locally. */
   ephemeralView?: boolean;
+  /** Opened by a worker present: gates write, saveTyped and action until the owner engages the iframe. */
+  presented?: boolean;
+  /** Called when the owner engages, wheels, or pans the iframe. */
+  onInteract?(kind: 'engage' | 'wheel' | 'pan'): void;
 }
 
 export interface Slot {
@@ -66,6 +70,10 @@ export interface Slot {
   sendFocus?: FocusedField;
   /** The `buttons` message it was last sent, as JSON. */
   buttons?: string;
+  /** Document color-scheme reported by the SDK; undefined until reported or timed out. */
+  scheme?: FrameColorScheme;
+  /** True once a swap's scroll-restore wait has finished and only `scheme` is pending. */
+  swapReady?: boolean;
 }
 
 export interface Located {
@@ -161,6 +169,14 @@ export function findCardMark(card: Card, kind: MarkKind, id: string): Thread | S
   return list.find((m) => m.id === id);
 }
 
+/** Only the Board pane can reflow a card: it has no artifact marks or shared view coordinates. */
+export function fitArtifact(host: SurfaceHost, card: Card, viewport: Size, scrollY: number): ArtifactView {
+  const format = cardFormat(card);
+  const reflow = host.ephemeralView && (format === 'markdown' || format === 'app');
+  const width = reflow ? Math.min(viewport.w, CANONICAL_WIDTH) : CANONICAL_WIDTH;
+  return { width, zoom: fitZoom(viewport.w, width), panX: 0, scrollY };
+}
+
 /** Resolves the initial view to open a card at: remembered view, else card.view, else Fit at the top. */
 export function resolveInitialView(host: SurfaceHost, card: Card, viewport: Size, art: ArtifactView, canvas: CanvasView): { zoomMode: ZoomMode; art: ArtifactView; canvas: CanvasView } {
   const saved = host.ephemeralView ? undefined : loadSaved(host.floor, card.id);
@@ -182,7 +198,7 @@ export function resolveInitialView(host: SurfaceHost, card: Card, viewport: Size
   if (saved) {
     return {
       zoomMode: saved.fit ? { fit: true } : { fit: false, zoom: saved.zoom },
-      art: { zoom: saved.fit ? fitZoom(viewport.w) : clampZoom(saved.zoom), panX: saved.a ?? 0, scrollY: saved.b ?? 0 },
+      art: { width: CANONICAL_WIDTH, zoom: saved.fit ? fitZoom(viewport.w) : clampZoom(saved.zoom), panX: saved.a ?? 0, scrollY: saved.b ?? 0 },
       canvas,
     };
   }
@@ -190,5 +206,5 @@ export function resolveInitialView(host: SurfaceHost, card: Card, viewport: Size
     const r = artifactFromCardView(viewport, cv);
     return { zoomMode: r.mode, art: r.view, canvas };
   }
-  return { zoomMode: { fit: true }, art: { zoom: fitZoom(viewport.w), panX: 0, scrollY: 0 }, canvas };
+  return { zoomMode: { fit: true }, art: fitArtifact(host, card, viewport, 0), canvas };
 }

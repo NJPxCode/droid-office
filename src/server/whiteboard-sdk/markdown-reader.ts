@@ -13,7 +13,34 @@ html, body, .wb-shell { width: 100%; }
 .md-rail nav { gap: 2px; margin: 6px 0 0; }
 .md-toc-link { margin: 0; padding: 7px 6px; }
 .md-toc-link:hover { background: var(--surface-raised); }
-@media(max-width: 620px) { .wb-band { padding: 12px 16px; flex-wrap: wrap; } }
+@media (width < 1280px) and (height >= 180px) {
+  .md-doc { mask-image: linear-gradient(black calc(var(--reader-bottom) - 64px), transparent calc(var(--reader-bottom) - 44px)); }
+}
+@media (width < 1280px) {
+  html { scroll-padding-bottom: 64px; }
+  .wb-shell { --gutter: clamp(16px, 4vw, 32px); overflow-wrap: anywhere; }
+  .idx-button { backdrop-filter: blur(8px); }
+  .wb-band { padding: 12px var(--gutter); gap: 10px; flex-wrap: wrap; }
+  .wb-band-left, .md-band-end { flex-wrap: wrap; gap: 8px; }
+  .md-layout { padding: var(--gutter) var(--gutter) 64px; }
+  .md-doc h1 { font-size: clamp(23px, 4.5vw, 30px); padding-bottom: 12px; margin-bottom: 12px; text-wrap: balance; }
+  .md-h2-block { margin: 24px 0 10px; padding-top: 16px; }
+  .md-h2-block h2 { font-size: 18px; margin-top: 4px; }
+  .md-table-wrap { overflow-x: auto; }
+  .wb-table th, .wb-table td { min-width: 8em; padding: 8px 10px; }
+  .md-actions { padding: 14px; }
+  .md-actions-row .wb-btn { min-height: 34px; height: auto; padding: 8px 12px; line-height: 1.4; }
+}
+@media (max-width: 440px) {
+  .wb-band-left .wb-eyebrow { display: none; }
+  .wb-band .wb-btn { padding: 0 7px; }
+  .md-actions-row .wb-btn { flex: 1 1 auto; }
+}
+@media (max-width: 200px) {
+  .idx-button { font-size: 0; gap: 0; padding: 0 7px; }
+  .idx-note { display: none; }
+  .md-actions { padding: 8px; }
+}
 @media(pointer: coarse) { .idx-button { min-height: 44px; } .md-toc-link { min-height: 40px; } }
 [data-wb-mode="markup"] .md-rail,
 [data-rendering="true"] .md-rail { display: none; }
@@ -23,10 +50,18 @@ html, body, .wb-shell { width: 100%; }
 // served so existing cards get the same layout as new ones, without rewriting a card or its marks.
 export const MARKDOWN_READER = `
 document.addEventListener('DOMContentLoaded', () => {
-  if (!document.querySelector('.wb-shell > .md-layout > article.md-doc[data-wb-id="document"]')) return;
+  const article = document.querySelector('.wb-shell > .md-layout > article.md-doc[data-wb-id="document"]');
+  if (!article) return;
   const style = document.createElement('style');
   style.textContent = ${JSON.stringify(READER_CSS)};
   document.head.append(style);
+  // Fade only the text passing behind the pane controls, leaving the wallpaper untouched.
+  function alignControls() {
+    if (innerWidth < 1280) article.style.setProperty('--reader-bottom', (innerHeight - article.getBoundingClientRect().top) + 'px');
+  }
+  window.addEventListener('scroll', alignControls, { passive: true });
+  window.addEventListener('resize', alignControls);
+  alignControls();
   const rail = document.querySelector('.md-rail');
   if (!rail) return;
   const nav = rail.querySelector('nav');

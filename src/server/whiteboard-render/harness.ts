@@ -60,8 +60,11 @@ export function harnessPage(pin: PinnedCard, nonce: string, plan?: CanvasPlan): 
 <html><head><meta charset="utf-8"><title>render</title>
 <style>
 html,body{margin:0;padding:0;background:${plan ? '#141414' : '#fff'};overflow:hidden}
+html[data-color-scheme="dark"],html[data-color-scheme="dark"] body{background:#020202}
 #stage{position:relative;${stage}}
-#wb-card{display:block;border:0;margin:0;padding:0;width:${CANONICAL_WIDTH}px;height:${FRAME_HEIGHT}px;background:#fff}
+#wb-card{display:block;border:0;margin:0;padding:0;width:${CANONICAL_WIDTH}px;height:${FRAME_HEIGHT}px;background:#fff;color-scheme:light;visibility:hidden}
+#wb-card[data-color-scheme="dark"]{background:#020202;color-scheme:dark}
+#wb-card.revealed{visibility:visible}
 #marks{position:absolute;left:0;top:0;width:0;height:0;overflow:visible}
 .m{position:absolute;box-sizing:border-box}
 .sticky{padding:10px 12px;font:15px/1.35 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:#1d1d1d;border-radius:3px;box-shadow:0 2px 8px rgba(0,0,0,.28);overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere}
@@ -86,9 +89,19 @@ const HARNESS_SCRIPT = `(function () {
   var CHANNEL = ${JSON.stringify(BRIDGE_CHANNEL)};
   var cfg = JSON.parse(document.getElementById('wb-init').textContent);
   var frame = document.getElementById('wb-card');
-  var st = { ready: false, loaded: !frame, height: 0 };
+  var st = { ready: false, loaded: !frame, scheme: null, height: 0 };
   var req = 0;
   var waiting = {};
+  function applyScheme(raw) {
+    var scheme = raw === 'dark' || raw === 'light' ? raw : 'normal';
+    st.scheme = scheme;
+    document.documentElement.dataset.colorScheme = scheme;
+    if (frame) {
+      frame.dataset.colorScheme = scheme;
+      frame.style.colorScheme = scheme === 'dark' ? 'dark' : 'light';
+      frame.classList.add('revealed');
+    }
+  }
   function post(msg) {
     msg.channel = CHANNEL;
     msg.nonce = cfg.nonce;
@@ -102,6 +115,8 @@ const HARNESS_SCRIPT = `(function () {
     if (d.type === 'ready') {
       st.ready = true;
       post({ type: 'init', card: cfg.card, state: cfg.state, rendering: true, mode: 'use', width: cfg.width });
+    } else if (d.type === 'colorScheme') {
+      applyScheme(d.scheme);
     } else if (d.type === 'layout') {
       if (typeof d.height === 'number' && isFinite(d.height)) st.height = d.height;
     } else if (d.type === 'positions') {
@@ -113,7 +128,11 @@ const HARNESS_SCRIPT = `(function () {
     }
   });
   window.__wb = {
-    state: function () { return { ready: st.ready, loaded: st.loaded, height: st.height }; },
+    state: function () { return { ready: st.ready, loaded: st.loaded, scheme: st.scheme, height: st.height }; },
+    reveal: function () {
+      if (st.scheme === null) applyScheme('normal');
+      else if (frame) frame.classList.add('revealed');
+    },
     locate: function (anchors) {
       return new Promise(function (resolve) {
         var r = ++req;

@@ -9,13 +9,14 @@ import type { WorkerInfo } from '../../shared/protocol';
 interface LayoutMenuOptions {
   workspace(): Workspace;
   ordered(): WorkerInfo[];
+  keepSlot(id: string): boolean;
   changed(): void;
   changeLayout(mode: LayoutMode): void;
   closeFloorSwitcher(): void;
   nativeCompanion: boolean;
 }
 
-export function createLayoutMenu({ workspace, ordered, changed, changeLayout, closeFloorSwitcher, nativeCompanion }: LayoutMenuOptions) {
+export function createLayoutMenu({ workspace, ordered, keepSlot, changed, changeLayout, closeFloorSwitcher, nativeCompanion }: LayoutMenuOptions) {
   const autoButton = h(
     'button.dash-layout.dash-layout-auto',
     {
@@ -23,7 +24,7 @@ export function createLayoutMenu({ workspace, ordered, changed, changeLayout, cl
       role: 'radio',
       'aria-label': 'Automatic layout',
       onclick: () => {
-        autoLayout(workspace(), ordered());
+        autoLayout(workspace(), ordered(), keepSlot);
         changed();
       },
     },

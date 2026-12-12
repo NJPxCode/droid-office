@@ -2,20 +2,23 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import Ajv from 'ajv';
 import { Answers } from '../src/server/answers.js';
-import { closedUnionAt, createOfficeMcp, OFFICE_MCP_PATH, OFFICE_MCP_WORKER_HEADER, type OfficeMcpFloor } from '../src/server/office-mcp/index.js';
+import { closedUnionAt, createOfficeMcp, OFFICE_MCP_PATH, OFFICE_MCP_WORKER_HEADER, type OfficeMcpDeps, type OfficeMcpFloor } from '../src/server/office-mcp/index.js';
 import { Team, type TeamWorkers } from '../src/server/team.js';
 import { Visits } from '../src/server/visits.js';
 import { WhiteboardStore, type CardRenders, type PinnedCard, type RenderImage, type RenderOutcome, type WhiteboardRenderer } from '../src/server/whiteboard.js';
 import type { RemoteOffice } from '../src/server/remote-office.js';
+import type { AppBuildOptions } from '../src/server/whiteboard-apps.js';
+import { stubTemplate } from './helpers/app-stub.js';
 import { SUBAGENT_DEFAULTS, type WorkerInfo } from '../src/shared/protocol.js';
 import { OWNER, OWNER_AUTHOR, findCard, readPoint, type Op } from '../src/shared/whiteboard.js';
+import { buttonAuthor } from '../src/shared/whiteboard-ping.js';
 import type { ReadOut } from '../src/server/whiteboard-agent.js';
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
@@ -52,7 +55,7 @@ class Renderer implements WhiteboardRenderer {
   stop() {}
 }
 
-async function rig(t: { after(fn: () => void | Promise<void>): void }, building = false) {
+async function rig(t: { after(fn: () => void | Promise<void>): void }, building = false, opts: { apps?: AppBuildOptions; queuePresent?: OfficeMcpDeps['queuePresent'] } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'office-mcp-whiteboard-'));
   const cwd = path.join(dir, '.droid-office', 'worktrees', 'sub');
   mkdirSync(cwd, { recursive: true });
@@ -89,7 +92,7 @@ async function rig(t: { after(fn: () => void | Promise<void>): void }, building 
   const team = new Team(workers, { dataDir: dir, dir, git: true, settings: () => settings, toast() {} });
   const visits = new Visits({ ...workers, cancelTurn: () => false, turnScreen: () => undefined }, { on: () => settings.visits, emit() {} });
   const renderer = new Renderer();
-  const store = new WhiteboardStore(dir, { renderer, readers: () => [OWNER, ...people.map((person) => person.id)] });
+  const store = new WhiteboardStore(dir, { renderer, readers: () => [OWNER, ...people.map((person) => person.id)], ...(opts.apps ? { apps: opts.apps } : {}) });
   store.start();
   const floor: OfficeMcpFloor = { id: 'floor', name: 'Main', dir, workers, team, visits, whiteboard: store };
   const otherDir = path.join(dir, 'other');
@@ -108,6 +111,7 @@ async function rig(t: { after(fn: () => void | Promise<void>): void }, building 
     floor: (id) => (workers.get(id) ? floor : undefined),
     remote,
     orchestrator: building ? { cwd, authenticate: (id, token) => (id === 'orchestrator' && token === 'token-orchestrator' ? orchestrator : undefined) } : undefined,
+    queuePresent: opts.queuePresent,
   });
   let disconnected: (() => void) | undefined;
   const http = createServer((req, res) => {
@@ -148,13 +152,24 @@ async function rig(t: { after(fn: () => void | Promise<void>): void }, building 
     assert.notEqual(result.isError, true, JSON.stringify(result));
     return result.structuredContent!;
   };
-  const card = (title = 'Plan', source: Record<string, unknown> = { html: '<h1 data-wb-id="title">Plan</h1>' }) => ok('whiteboard_card', { action: 'create', title, source });
+  const cardFiles = path.join(cwd, '.droid-office', 'cards', 'sub');
+  let fileSeq = 0;
+  /** A card from a file in the worker's card folder; inline html or markdown is written there first. */
+  const card = (title = 'Plan', source: Record<string, unknown> = { html: '<h1 data-wb-id="title">Plan</h1>' }) => {
+    if (typeof source.html === 'string' || typeof source.markdown === 'string') {
+      mkdirSync(cardFiles, { recursive: true });
+      const file = path.join(cardFiles, `card-${++fileSeq}.${typeof source.html === 'string' ? 'html' : 'md'}`);
+      writeFileSync(file, String(source.html ?? source.markdown));
+      source = { path: file };
+    }
+    return ok('whiteboard_card', { action: 'create', title, source });
+  };
   const owner = (...ops: Op[]) => {
     const result = store.apply({ epoch: store.issueEpoch(), seq: 1, ops }, OWNER_AUTHOR, 'window');
     assert.equal(result.kind, 'ack', JSON.stringify(result));
   };
   const url = new URL(`http://127.0.0.1:${(http.address() as AddressInfo).port}${OFFICE_MCP_PATH}`);
-  return { dir, cwd, url, disconnect, client, connect, call, ok, card, owner, store, otherStore, floors, renderer };
+  return { dir, cwd, url, disconnect, client, connect, call, ok, card, owner, store, otherStore, floors, renderer, people };
 }
 
 const textOf = (result: { content: unknown }) =>
@@ -176,7 +191,24 @@ test('both lead and subagent discover all six Whiteboard tools and their complet
       TOOL_NAMES,
     );
   const instructions = r.client.getInstructions() ?? '';
-  for (const detail of ['reviewable screenshots', 'name its title and id', 'Read feedback', 'window.whiteboard', 'data-wb-id', '1280', 'Never put secrets', 'state.fields', 'Linked cards', 'board.json', 'whiteboard-guide'])
+  for (const detail of [
+    'reviewable screenshots',
+    'card folder',
+    'source: {path}',
+    'edit the file',
+    'wb-actions',
+    'template: "app"',
+    'checkout',
+    'name its title and id',
+    'Read feedback',
+    'window.whiteboard',
+    'data-wb-id',
+    '1280',
+    'Never put secrets',
+    'state.fields',
+    '.droid-office/whiteboard/',
+    'whiteboard-guide',
+  ])
     assert.ok(instructions.includes(detail), detail);
   for (const detail of ['data-wb-ping="', 'pinged.<name>', 'data-wb-ping-state']) assert.ok(instructions.includes(detail), detail);
 });
@@ -213,7 +245,7 @@ test('the Orchestrator writes to the selected floor through every Whiteboard too
   assert.equal(r.store.board.cards.length, 0);
   assert.equal(r.otherStore.board.cards.length, 0);
   writeFileSync(path.join(r.cwd, 'plan.md'), '# From scratch folder\n');
-  await ok('whiteboard_card', { floor: 'other', action: 'create', card: 'plan', source: { markdownFile: 'plan.md' }, show: true });
+  await ok('whiteboard_card', { floor: 'other', action: 'create', card: 'plan', source: { path: 'plan.md' }, show: true });
   assert.equal(r.otherStore.board.cards[0].title, 'From scratch folder');
   assert.equal(r.store.board.cards.length, 0);
   await ok('whiteboard_card', { floor: r.floors[1].dir, action: 'update', card: 'plan', title: 'Revised' });
@@ -302,42 +334,76 @@ test('PNG reads return labeled MCP images for snapshot tiles, no duplicated base
   assert.equal(readOf(await r.ok('whiteboard_read', { cards: [card] })).cards[0].changed, true);
 });
 
-test('card sources load from the calling worktree, preserve assets and marks, and support canvas/image/link/show', async (t) => {
+test('card sources load from the calling worktree as live links, preserve assets and marks, and support canvas/image/show', async (t) => {
   const r = await rig(t);
   writeFileSync(path.join(r.cwd, 'plan.html'), '<link rel="stylesheet" href="style.css"><h1>Worktree</h1><img src="../outside.png">');
   writeFileSync(path.join(r.dir, 'plan.html'), '<h1>Wrong working folder</h1>');
   writeFileSync(path.join(r.cwd, 'style.css'), 'h1 { color: teal }');
   writeFileSync(path.join(r.cwd, 'shot.png'), PNG);
-  const created = await r.call('whiteboard_card', { action: 'create', title: 'Plan', source: { file: 'plan.html' } });
+  const created = await r.call('whiteboard_card', { action: 'create', title: 'Plan', source: { path: 'plan.html' } });
   const card = created.structuredContent!.card as string;
+  assert.equal(created.structuredContent!.path, path.join(r.cwd, 'plan.html'));
+  assert.match(textOf(created), new RegExp(`File: ${path.join(r.cwd, 'plan.html').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
   const stored = findCard(r.store.board, card)!;
+  assert.equal(stored.link?.path, path.join(r.cwd, 'plan.html'));
   assert.match(r.store.readBlob(stored.content!.files['plan.html'].hash)!.toString(), /Worktree/);
   assert.ok(stored.content!.files['style.css']);
   assert.match(textOf(created), /Not collected: \.\.\/outside.png/);
   const sticky = await r.ok('whiteboard_marks', { card, kind: 'sticky', op: 'add', text: 'Keep this' });
-  await r.ok('whiteboard_card', { action: 'update', card, title: 'Renamed', source: { html: '<p>New content</p>' } });
+  const withSource = await r.call('whiteboard_card', { action: 'update', card, title: 'Renamed', source: { path: 'plan.html' } });
+  assert.equal(withSource.isError, true);
+  assert.match(textOf(withSource), /title only\. Edit .*plan\.html/);
+  await r.ok('whiteboard_card', { action: 'update', card, title: 'Renamed' });
   assert.equal(findCard(r.store.board, card)!.stickies[0].id, sticky.id);
   assert.equal(findCard(r.store.board, card)!.title, 'Renamed');
   const canvas = await r.card('Canvas', { canvas: true });
   assert.equal(findCard(r.store.board, canvas.card as string)!.kind, 'canvas');
-  const image = await r.card('Screenshot', { image: 'shot.png' });
-  assert.ok(Object.values(findCard(r.store.board, image.card as string)!.content!.files).some((file) => file.mime === 'image/png'));
-  const live = (await r.card('Live', { link: 'plan.html' })).card as string;
-  assert.equal(findCard(r.store.board, live)!.link?.path, path.join(r.cwd, 'plan.html'));
-  const refused = await r.call('whiteboard_card', { action: 'update', card: live, source: { file: 'plan.html' } });
-  assert.equal(refused.isError, true);
-  assert.match(textOf(refused), /unlink the card first/);
-  await r.ok('whiteboard_card', { action: 'unlink', card: live });
-  await r.ok('whiteboard_card', { action: 'update', card: live, source: { file: 'plan.html' } });
-  await r.ok('whiteboard_card', { action: 'link', card: live, source: { link: 'plan.html' } });
-  assert.equal(findCard(r.store.board, live)!.link?.status, 'ok');
+  const image = await r.card('Screenshot', { path: 'shot.png', caption: 'Hero', theme: 'light' });
+  const imageCard = findCard(r.store.board, image.card as string)!;
+  assert.ok(Object.values(imageCard.content!.files).some((file) => file.mime === 'image/png'));
+  assert.deepEqual(imageCard.link?.render, { caption: 'Hero', theme: 'light' });
   await r.ok('whiteboard_card', { action: 'show', card });
   assert.deepEqual(r.store.board.selection, { kind: 'card', id: card });
   await r.ok('whiteboard_card', { action: 'show', grid: true });
   assert.deepEqual(r.store.board.selection, { kind: 'grid' });
   assert.equal((await r.call('whiteboard_card', { action: 'show', card, grid: true })).isError, true);
-  await r.ok('whiteboard_card', { action: 'remove', card: live });
-  assert.equal(findCard(r.store.board, live), undefined);
+  for (const action of ['link', 'unlink']) assert.equal((await r.call('whiteboard_card', { action, card })).isError, true, `${action} is gone`);
+  await r.ok('whiteboard_card', { action: 'remove', card });
+  assert.equal(findCard(r.store.board, card), undefined);
+  assert.ok(existsSync(path.join(r.cwd, 'plan.html')), 'removing a card leaves its file');
+});
+
+test('every file kind makes its card, titles come from the H1 or the file name, and the card folder is printed and ignored', async (t) => {
+  const r = await rig(t);
+  const who = await r.call('office_whoami');
+  const folder = path.join(r.cwd, '.droid-office', 'cards', 'sub');
+  assert.match(textOf(who), new RegExp(`Card folder: ${folder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+  assert.equal((who.structuredContent as { cardFolder?: string }).cardFolder, folder);
+  assert.equal(readFileSync(path.join(r.cwd, '.droid-office', 'cards', '.gitignore'), 'utf8'), '*\n');
+  writeFileSync(path.join(folder, 'plan.md'), '# The plan\n\nBody');
+  writeFileSync(path.join(folder, 'notes.markdown'), 'No heading here');
+  writeFileSync(path.join(folder, 'page.htm'), '<p>Page</p>');
+  writeFileSync(path.join(folder, 'shot.jpeg'), Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 74, 70, 73, 70, 0]));
+  writeFileSync(path.join(folder, 'clip.m4v'), Buffer.from('00000018667479706d703432', 'hex'));
+  writeFileSync(path.join(folder, 'poster.png'), PNG);
+  mkdirSync(path.join(folder, 'site'));
+  writeFileSync(path.join(folder, 'site', 'home.html'), '<p>Home</p>');
+  const make = async (source: Record<string, unknown>) => {
+    const { card } = await r.ok('whiteboard_card', { action: 'create', source });
+    return findCard(r.store.board, card as string)!;
+  };
+  const md = await make({ path: `${folder}/plan.md` });
+  assert.deepEqual([md.title, md.content?.format, md.link?.path], ['The plan', 'markdown', path.join(folder, 'plan.md')]);
+  assert.equal((await make({ path: `${folder}/notes.markdown` })).title, 'notes');
+  const page = await make({ path: `${folder}/page.htm` });
+  assert.deepEqual([page.title, page.content?.entry], ['page', 'page.htm']);
+  assert.equal((await make({ path: `${folder}/shot.jpeg`, theme: 'light' })).content?.format, 'image');
+  const video = await make({ path: `${folder}/clip.m4v`, poster: `${folder}/poster.png`, caption: 'Demo' });
+  assert.equal(video.content?.format, 'video');
+  assert.deepEqual(video.link?.render, { caption: 'Demo', poster: path.join(folder, 'poster.png') });
+  assert.ok(Object.keys(video.content!.files).includes('poster.png'));
+  const site = await make({ path: `${folder}/site`, entry: 'home.html' });
+  assert.deepEqual([site.title, site.link?.dir, site.content?.entry], ['site', true, 'home.html']);
 });
 
 test('Droid validation with Ajv removeAdditional keeps every source and anchor shape intact', async (t) => {
@@ -349,11 +415,12 @@ test('Droid validation with Ajv removeAdditional keeps every source and anchor s
   const compile = (name: string) => ajv.compile({ ...listed.get(name)!, $schema: undefined });
   const card = compile('whiteboard_card');
   const marks = compile('whiteboard_marks');
-  const site = { dir: '/repo/.droid-office/artifacts/setup', entry: 'index.html' };
   const calls: [typeof card, Record<string, unknown>][] = [
-    [card, { action: 'update', card: 'atlas-mcp-setup', title: 'Setup', source: site }],
-    [card, { action: 'update', card: 'atlas-mcp-setup', source: { file: '/repo/index.html' } }],
-    ...[{ html: '<p>x</p>' }, { image: 'shot.png' }, { canvas: true }, { link: 'site', entry: 'page.html' }, { dir: 'site' }].map((source): [typeof card, Record<string, unknown>] => [card, { action: 'create', title: 'T', source }]),
+    [card, { action: 'update', card: 'atlas-mcp-setup', title: 'Setup' }],
+    [card, { action: 'checkout', card: 'atlas-mcp-setup', takeover: true }],
+    ...[{ path: 'plan.md' }, { path: 'shot.png', caption: 'x', theme: 'light' }, { canvas: true }, { path: 'site', entry: 'page.html' }, { path: 'demo.mp4', poster: 'p.png' }, { markdown: '# SSH' }].map(
+      (source): [typeof card, Record<string, unknown>] => [card, { action: 'create', title: 'T', source }],
+    ),
     ...[{ on: 'title', offset: { x: 1, y: 2 } }, { selector: 'h1', quote: 'Plan', at: { x: 1, y: 2 } }, { at: { x: 3, y: 4 } }].map((anchor): [typeof card, Record<string, unknown>] => [
       marks,
       { card: 'c', kind: 'comment', op: 'add', text: 'Hi', anchor },
@@ -366,32 +433,32 @@ test('Droid validation with Ajv removeAdditional keeps every source and anchor s
   }
   for (const [name, schema] of listed) assert.equal(closedUnionAt(schema), undefined, name);
   assert.equal(closedUnionAt({ properties: { source: { anyOf: [{ type: 'object', additionalProperties: false }] } } }), '/properties/source/anyOf');
-
-  writeFileSync(path.join(r.cwd, 'v1.html'), '<p>First</p>');
-  mkdirSync(path.join(r.cwd, 'site'));
-  writeFileSync(path.join(r.cwd, 'site', 'index.html'), '<p>Revised</p>');
-  const id = (await r.card('Setup', { file: 'v1.html' })).card as string;
-  await r.ok('whiteboard_card', { action: 'update', card: id, title: 'Setup, revised', source: { dir: 'site', entry: 'index.html' } });
-  const stored = findCard(r.store.board, id)!;
-  assert.equal(stored.title, 'Setup, revised');
-  assert.match(r.store.readBlob(stored.content!.files['index.html'].hash)!.toString(), /Revised/);
 });
 
 test('source and anchor mistakes get errors that say how to fix them and change nothing', async (t) => {
   const r = await rig(t);
   const card = (await r.card()).card as string;
+  writeFileSync(path.join(r.cwd, 'a.html'), '<p>a</p>');
+  writeFileSync(path.join(r.cwd, 'plan.md'), '# Plan');
+  writeFileSync(path.join(r.cwd, 'shot.png'), PNG);
+  writeFileSync(path.join(r.cwd, 'notes.txt'), 'notes');
   const before = r.store.board.rev;
   const refusal = async (name: string, args: Record<string, unknown>, expected: RegExp) => {
     const result = await r.call(name, args);
     assert.equal(result.isError, true, JSON.stringify(args));
     assert.match(textOf(result), expected);
   };
-  await refusal('whiteboard_card', { action: 'update', card, source: {} }, /source needs one of html, markdown, markdownFile, file, dir, video, image, link or canvas, for example/);
-  await refusal('whiteboard_card', { action: 'update', card, source: { file: 'a.html', dir: 'site' } }, /exactly one of .*not file and dir/);
-  await refusal('whiteboard_card', { action: 'update', card, source: { file: 'a.html', entry: 'index.html' } }, /entry goes with dir or link, not file/);
-  await refusal('whiteboard_card', { action: 'update', card, source: { link: 'a.html' } }, /Use the link action/);
-  await refusal('whiteboard_card', { action: 'link', card, source: { dir: 'site' } }, /Link needs source/);
-  await refusal('whiteboard_card', { action: 'create', title: 'X', source: { canvas: true, html: '<p>x</p>' } }, /not html and canvas/);
+  const folder = path.join(r.cwd, '.droid-office', 'cards', 'sub').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  await refusal('whiteboard_card', { action: 'create', title: 'X', source: { html: '<p>x</p>' } }, new RegExp(`Write the content to a file in your card folder \\(${folder}; git ignores it\\) and pass source: \\{path\\}`));
+  await refusal('whiteboard_card', { action: 'create', title: 'X', source: { markdown: '# x' } }, /card folder/);
+  await refusal('whiteboard_card', { action: 'create', title: 'X' }, /Create needs source: \{path\}/);
+  await refusal('whiteboard_card', { action: 'create', source: { path: 'notes.txt' } }, /notes\.txt isn't a kind of file a card can show/);
+  await refusal('whiteboard_card', { action: 'create', source: { path: 'plan.md', caption: 'x' } }, /caption goes with an image or video, not a Markdown file/);
+  await refusal('whiteboard_card', { action: 'create', source: { path: 'plan.md', theme: 'light' } }, /frontmatter/);
+  await refusal('whiteboard_card', { action: 'create', source: { path: 'shot.png', poster: 'shot.png' } }, /poster goes with a video, not an image/);
+  await refusal('whiteboard_card', { action: 'create', source: { path: 'a.html', entry: 'index.html' } }, /entry goes with a folder, not an HTML page/);
+  await refusal('whiteboard_card', { action: 'create', title: 'X', source: { canvas: true, path: 'a.html' } }, /canvas takes no path/);
+  await refusal('whiteboard_card', { action: 'update', card }, /Update needs a title/);
   await refusal('whiteboard_card', { action: 'update', card, source: { dirr: 'site' } }, /Unrecognized key/);
   const mark = { card, kind: 'comment', op: 'add', text: 'Hi' };
   await refusal('whiteboard_marks', { ...mark, anchor: { on: 'title', selector: 'h1' } }, /on or selector, not both/);
@@ -401,7 +468,7 @@ test('source and anchor mistakes get errors that say how to fix them and change 
   assert.equal(r.store.board.rev, before);
 });
 
-test('directory and batch file loads preserve CLI containment and resolve paths without changing the server cwd', async (t) => {
+test('folder sources keep CLI containment, and whiteboard_apply allows only file links', async (t) => {
   const r = await rig(t);
   const site = path.join(r.cwd, 'site');
   mkdirSync(site);
@@ -409,50 +476,94 @@ test('directory and batch file loads preserve CLI containment and resolve paths 
   writeFileSync(path.join(site, 'page.html'), '<p>Page</p>');
   writeFileSync(path.join(site, 'data.json'), '{"answer":42}');
   writeFileSync(path.join(site, '.secret'), 'not collected');
-  const bundled = await r.card('Site', { dir: 'site', entry: 'page.html' });
+  const bundled = await r.card('Site', { path: 'site', entry: 'page.html' });
   const content = findCard(r.store.board, bundled.card as string)!.content!;
   assert.equal(content.entry, 'page.html');
   assert.deepEqual(Object.keys(content.files).sort(), ['data.json', 'index.html', 'page.html']);
   const before = r.store.board.rev;
-  const escapedEntry = await r.call('whiteboard_card', { action: 'create', title: 'No', source: { dir: 'site', entry: '../plan.html' } });
+  const escapedEntry = await r.call('whiteboard_card', { action: 'create', title: 'No', source: { path: 'site', entry: '../plan.html' } });
   assert.equal(escapedEntry.isError, true);
   assert.match(textOf(escapedEntry), /inside the folder/);
   assert.equal(r.store.board.rev, before);
   writeFileSync(path.join(r.cwd, 'outside.png'), PNG);
   symlinkSync(path.join(r.cwd, 'outside.png'), path.join(site, 'escaped.png'));
-  const symlink = await r.call('whiteboard_card', { action: 'create', title: 'No symlinks', source: { dir: 'site' } });
+  const symlink = await r.call('whiteboard_card', { action: 'create', title: 'No symlinks', source: { path: 'site' } });
   assert.equal(symlink.isError, true);
   assert.match(textOf(symlink), /outside the folder/);
   writeFileSync(path.join(site, 'page.html'), '<img src="escaped.png">');
-  const page = (await r.card('One page', { file: 'site/page.html' })).card as string;
+  const page = (await r.card('One page', { path: 'site/page.html' })).card as string;
   assert.match(findCard(r.store.board, page)!.content!.missing![0].reason, /outside the folder/);
+
+  const refusedOps: [Record<string, unknown>, RegExp][] = [
+    [{ op: 'card.create', card: 'x', kind: 'html', title: 'X', content: { load: { file: 'site/index.html' } } }, /takes path/],
+    [{ op: 'card.create', card: 'x', kind: 'html', title: 'X', content: { load: { link: 'site/index.html' } } }, /takes path/],
+    [{ op: 'card.create', card: 'x', kind: 'html', title: 'X', content: { load: { markdown: '# x' } } }, /takes path/],
+    [{ op: 'card.create', card: 'x', kind: 'html', title: 'X', content: { entry: 'index.html', files: {} } }, /card folder/],
+    [{ op: 'card.create', card: 'x', kind: 'html', title: 'X', content: { load: { path: 'site/index.html', caption: 'x' } } }, /caption goes with an image or video/],
+    [{ op: 'card.create', card: 'x', kind: 'canvas', title: 'X', content: { load: { path: 'site/index.html' } } }, /canvas has no content/],
+    [{ op: 'card.content', card: page, content: { load: { path: 'site/index.html' } } }, /Edit the file it follows/],
+    [{ op: 'card.unlink', card: page }, /card\.linkTo instead/],
+    [{ op: 'card.linkTo', card: page, path: 'site/notes.txt' }, /isn't a kind of file/],
+  ];
+  for (const [op, expected] of refusedOps) {
+    const out = await r.call('whiteboard_apply', { ops: [{ op: 'card.title', card: page, title: 'Should roll back' }, op] });
+    assert.equal(out.isError, true, JSON.stringify(op));
+    assert.match(textOf(out), expected);
+    assert.match(textOf(out), /Operation 1/);
+  }
+  assert.equal(findCard(r.store.board, page)!.title, 'One page');
+  rmSync(path.join(site, 'escaped.png'));
   await r.ok('whiteboard_apply', {
     ops: [
-      { op: 'card.create', card: 'batch', kind: 'html', title: 'Batch', content: { load: { file: 'site/index.html' } } },
+      { op: 'card.create', card: 'batch', kind: 'html', title: 'Batch', content: { load: { path: 'site', entry: 'index.html' } } },
       { op: 'picture.add', card: 'batch', id: 'pic', anchor: { kind: 'point', point: { x: 0, y: 0 } }, file: { load: 'outside.png' } },
+      { op: 'card.create', card: 'sketch', kind: 'canvas', title: 'Sketch' },
     ],
   });
-  assert.equal(findCard(r.store.board, 'batch')!.content!.entry, 'index.html');
+  assert.equal(findCard(r.store.board, 'batch')!.link?.dir, true);
   assert.equal(findCard(r.store.board, 'batch')!.pictures[0].file.mime, 'image/png');
   await r.ok('whiteboard_apply', { ops: [{ op: 'card.linkTo', card: 'batch', path: 'site/index.html' }] });
   assert.equal(findCard(r.store.board, 'batch')!.link?.path, path.join(site, 'index.html'));
-  // Absolute and parent-relative source paths were allowed by the CLI; only collected assets and entries are contained.
+  // Absolute and parent-relative source paths are allowed; only collected assets and entries are contained.
   const parent = path.join(r.cwd, '..', 'parent.html');
   writeFileSync(parent, '<p>Parent</p>');
-  await r.card('Parent path', { file: '../parent.html' });
-  await r.card('Absolute path', { file: parent });
-  const invalid = await r.call('whiteboard_apply', {
-    ops: [
-      { op: 'card.title', card: page, title: 'Should roll back' },
-      { op: 'card.content', card: page, content: { load: { file: 'missing.html' } } },
-    ],
-  });
-  assert.equal(invalid.isError, true);
-  assert.match(textOf(invalid), /Operation 1 \(card.content\)/);
-  assert.equal(findCard(r.store.board, page)!.title, 'One page');
+  await r.card('Parent path', { path: '../parent.html' });
+  await r.card('Absolute path', { path: parent });
   assert.equal(readFileSync(parent, 'utf8'), '<p>Parent</p>');
 });
 
+test("card.linkTo and checkout refuse another active worker's healthy link without takeover, and a takeover moves the buttons", async (t) => {
+  const r = await rig(t);
+  const lead = await r.connect('lead');
+  const leadOk = async (name: string, args: Record<string, unknown>) => {
+    const out = await lead.callTool({ name, arguments: args });
+    assert.notEqual(out.isError, true, JSON.stringify(out));
+    return out;
+  };
+  const leadFolder = path.join(r.dir, '.droid-office', 'cards', 'lead');
+  mkdirSync(leadFolder, { recursive: true });
+  writeFileSync(path.join(leadFolder, 'plan.md'), '# Lead plan\n');
+  const card = (await leadOk('whiteboard_card', { action: 'create', source: { path: path.join(leadFolder, 'plan.md') } })).structuredContent!.card as string;
+  writeFileSync(path.join(r.cwd, 'mine.md'), '# Mine\n');
+  const linkTo = await r.call('whiteboard_apply', { ops: [{ op: 'card.linkTo', card, path: 'mine.md' }] });
+  assert.equal(linkTo.isError, true);
+  assert.match(textOf(linkTo), /lead linked and still edits\. Pass takeover: true/);
+  const checkout = await r.call('whiteboard_card', { action: 'checkout', card });
+  assert.equal(checkout.isError, true);
+  assert.match(textOf(checkout), /lead linked/);
+  const out = await r.ok('whiteboard_card', { action: 'checkout', card, takeover: true });
+  const exported = path.join(r.cwd, '.droid-office', 'cards', 'sub', card, 'document.md');
+  assert.equal(out.path, exported);
+  assert.equal(readFileSync(exported, 'utf8'), '# Lead plan\n');
+  const now = findCard(r.store.board, card)!;
+  assert.equal(now.link?.author.kind === 'worker' && now.link.author.id, 'sub');
+  assert.equal(now.stamps.content?.author.kind === 'worker' && now.stamps.content.author.id, 'lead', 'identical bytes leave the content stamp');
+  assert.equal(buttonAuthor(now)?.kind === 'worker' && (buttonAuthor(now) as { id: string }).id, 'sub');
+  const again = await r.ok('whiteboard_card', { action: 'checkout', card });
+  assert.equal(again.noop, true);
+  await leadOk('whiteboard_apply', { ops: [{ op: 'card.linkTo', card, path: path.join(leadFolder, 'plan.md'), takeover: true }] });
+  assert.equal(findCard(r.store.board, card)!.link?.path, path.join(leadFolder, 'plan.md'));
+});
 test('whiteboard_state supports set, merge and del with dotted paths, rejects get and invalid roots, and peek reads do not advance read points', async (t) => {
   const r = await rig(t);
   const card = (await r.card()).card as string;
@@ -547,4 +658,86 @@ test('invalid atomic batches and uncertain commit failures report what to do wit
   assert.match(textOf(uncertain), /Read the current state before retrying/);
   assert.doesNotMatch(textOf(uncertain), /Nothing was changed|private failure/);
   assert.equal(findCard(r.store.board, card)!.title, 'Committed');
+});
+
+test('init app: copies the template into the card folder, returns at once with the folder and files, builds, and a present waits for the first build', async (t) => {
+  const presents: [{ id: string; name: string }, string, { id: string }][] = [];
+  const root = mkdtempSync(path.join(tmpdir(), 'office-mcp-init-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const stub = stubTemplate(root);
+  const r = await rig(t, false, { apps: { templateDir: () => stub.dir, toolchain: stub.toolchain, debounceMs: 20 }, queuePresent: (floor, card, caller) => void presents.push([floor, card, caller]) });
+  const out = await r.ok('whiteboard_card', { action: 'init', template: 'app', title: 'Little planner', present: true });
+  const card = out.card as string;
+  const dir = path.join(r.cwd, '.droid-office', 'cards', 'sub', 'little-planner');
+  assert.equal(out.dir, dir);
+  assert.equal(out.build, 'installing');
+  assert.equal(out.present, 'pending');
+  assert.ok((out.files as string[]).includes(path.join(dir, 'src', 'App.tsx')));
+  assert.ok(existsSync(path.join(dir, 'package.json')));
+  assert.deepEqual(
+    presents.map(([floor, id, caller]) => [floor.id, id, caller.id]),
+    [['floor', card, 'sub']],
+  );
+  const app = () => findCard(r.store.board, card)!.link!.app!;
+  for (let i = 0; app().build?.state !== 'ok'; i++) {
+    assert.ok(i < 500, 'the first build');
+    await new Promise((done) => setTimeout(done, 20));
+  }
+  assert.equal(findCard(r.store.board, card)!.content?.format, 'app');
+  writeFileSync(path.join(dir, 'build.sh'), 'echo "error TS1005: oops" >&2\nexit 2\n');
+  for (let i = 0; app().build?.state !== 'failed'; i++) {
+    assert.ok(i < 500, 'the failing build');
+    await new Promise((done) => setTimeout(done, 20));
+  }
+  const read = textOf(await r.call('whiteboard_read', { cards: [card], peek: true }));
+  assert.match(read, /App build: failed .*keeps its last good build/);
+  assert.match(read, /\| .*error TS1005: oops/);
+  const again = await r.ok('whiteboard_card', { action: 'init', template: 'app', title: 'Little planner' });
+  assert.equal(again.dir, `${dir}-2`, 'never overwrites');
+  assert.equal(again.present, undefined);
+  await r.store.apps.idle();
+});
+
+test('init refuses SSH workers and app cards while builds are off or npm is missing, but a Markdown init still works; a folder with package.json made by create stays a plain card', async (t) => {
+  let on = false;
+  const r = await rig(t, false, { apps: { enabled: () => on, toolchain: async () => ({ ok: false, reason: "The office can't find `npm`. Install Node.js." }) } });
+  const off = await r.call('whiteboard_card', { action: 'init', template: 'app', title: 'Nope' });
+  assert.equal(off.isError, true);
+  assert.match(textOf(off), /App cards are off/);
+  on = true;
+  const noNpm = await r.call('whiteboard_card', { action: 'init', template: 'app', title: 'Nope' });
+  assert.equal(noNpm.isError, true);
+  assert.match(textOf(noNpm), /can't find `npm`/);
+  on = false;
+  const md = await r.ok('whiteboard_card', { action: 'init', template: 'markdown', title: 'Field notes' });
+  const file = path.join(r.cwd, '.droid-office', 'cards', 'sub', 'field-notes.md');
+  assert.equal(md.path, file);
+  assert.match(readFileSync(file, 'utf8'), /^---\ntheme: dark\n---\n\n# Field notes\n/);
+  const mdCard = findCard(r.store.board, md.card as string)!;
+  assert.equal(mdCard.link?.path, file);
+  assert.equal(mdCard.content?.format, 'markdown');
+  assert.equal(mdCard.title, 'Field notes');
+  const missing = await r.call('whiteboard_card', { action: 'init', title: 'No template' });
+  assert.match(textOf(missing), /template: "app"/);
+
+  const site = path.join(r.cwd, '.droid-office', 'cards', 'sub', 'site');
+  mkdirSync(site, { recursive: true });
+  writeFileSync(path.join(site, 'package.json'), JSON.stringify({ scripts: { build: 'echo built > built.txt' } }));
+  writeFileSync(path.join(site, 'index.html'), '<p>Site</p>');
+  on = true;
+  const plain = await r.ok('whiteboard_card', { action: 'create', source: { path: site } });
+  const linked = findCard(r.store.board, plain.card as string)!;
+  assert.equal(linked.link?.dir, true);
+  assert.equal(linked.link?.app, undefined, 'create never makes an app card');
+  await new Promise((done) => setTimeout(done, 400));
+  await r.store.apps.idle();
+  assert.ok(!existsSync(path.join(site, 'built.txt')), 'its build never runs');
+
+  r.people.push({ ...r.people[1], id: 'remote', name: 'Remote', ssh: { computerId: 'computer-1', computerName: 'orb', cwd: '/remote/checkout' } });
+  const remote = await r.connect('remote');
+  for (const template of ['app', 'markdown']) {
+    const out = await remote.callTool({ name: 'whiteboard_card', arguments: { action: 'init', template, title: 'Remote' } });
+    assert.equal(out.isError, true);
+    assert.match(textOf(out), /SSH workers can’t start template cards/);
+  }
 });

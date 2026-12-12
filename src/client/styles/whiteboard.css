@@ -1,8 +1,10 @@
 /* ---------- The Whiteboard window (ui/whiteboard*.ts): the grid of cards, a card large in its sandbox with its marks, the side panel ---------- */
 .modal.wb { outline: none; }
 .modal.wb.inline { width: 100%; height: 100%; max-height: none; flex: 1; min-height: 0; border: 0; border-radius: 0; box-shadow: none; animation: none; }
-.modal.wb.inline .wb-grid-wrap { padding: var(--space-4); }
+.modal.wb.inline .wb-grid-wrap { margin-top: var(--space-8); padding: var(--space-2) var(--space-3) var(--space-3); }
 .modal.wb.inline .wb-grid { grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); gap: var(--space-3); }
+.wb-app-status { flex: none; display: flex; align-items: center; height: 44px; padding-left: 44px; }
+.wb-app-status .wb-build-pill { min-height: 28px; }
 /* The pane is a viewer: the artifact alone, without the navigation hint or marks over it (a canvas's stickies and pictures are its content). */
 .modal.wb.inline :where(.wb-navigation-hint, .wb-surface.html .wb-marks) { display: none; }
 .modal.wb > header .wb-back { flex: none; }
@@ -16,6 +18,9 @@
 .modal.wb .titles .sub { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .wb-who { display: inline-flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
 .wb-who > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.wb-build-pill { cursor: pointer; }
+.wb-build-pill:is(:hover, :focus-visible) { border-color: currentColor; }
+.wb-build-log { margin: 0; max-height: 50vh; overflow: auto; padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-xs); background: var(--surface); color: var(--text); font: 400 12px/1.5 var(--font-mono); white-space: pre-wrap; word-break: break-word; }
 .wb-link-why { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--danger); }
 .wb-bars { display: flex; flex-direction: column; gap: var(--space-1); flex: none; }
 .wb-bars:not(:empty) { padding: var(--space-2) var(--space-4); border-bottom: 1px solid var(--border); }
@@ -78,7 +83,7 @@
 .wb-surface:is(:fullscreen, .fs) { width: 100%; height: 100%; background-color: #1a1a1a; }
 .wb-surface.canvas:is(:fullscreen, .fs) { background-color: #141414; }
 /* During a content reload, the gutter follows the visible document until its replacement is shown. */
-.wb-surface:has(.wb-frame:not(.incoming)[data-markdown-theme="dark"]) { background-color: #000; }
+.wb-surface:has(.wb-frame:not(.incoming)[data-markdown-theme="dark"]) { background-color: #020202; }
 .wb-surface:has(.wb-frame:not(.incoming)[data-markdown-theme="light"]) { background-color: #fff; }
 .wb-surface:is(:fullscreen, .fs) .wb-fs-exit { display: inline-flex; }
 .wb-surface:is(:fullscreen, .fs) .wb-navigation-hint { display: none; }
@@ -89,8 +94,17 @@
 .wb-surface.panning, .wb-surface.panning * { cursor: grabbing !important; }
 .wb-stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
 .wb-page { position: relative; overflow: hidden; background: #fff; box-shadow: 0 0 0 1px rgba(255, 255, 255, .08); }
-.wb-frame { position: absolute; left: 0; top: 0; display: block; border: 0; background: #fff; }
+.wb-page:has(.wb-frame:not(.incoming)[data-color-scheme="dark"]) { background: #020202; }
+.wb-frame { position: absolute; left: 0; top: 0; display: block; border: 0; background: #fff; color-scheme: light; }
+.wb-frame[data-color-scheme="dark"] { background: #020202; color-scheme: dark; }
 .wb-frame.incoming { visibility: hidden; }
+.companion-artwork .wb-surface.html,
+.companion-artwork .wb-surface.html:is(:fullscreen, .fs),
+.companion-artwork .wb-surface.html:has(.wb-frame:not(.incoming)[data-markdown-theme="dark"]) { background-color: transparent; }
+.companion-artwork .wb-surface.html:has(.wb-frame:not(.incoming)[data-markdown-theme="light"]) { background-color: #fff; }
+.companion-artwork .wb-surface.html .wb-placeholder { background: transparent; }
+.companion-artwork .wb-page:has(.wb-frame:not(.incoming)[data-color-scheme="dark"]) { background: transparent; box-shadow: none; }
+.companion-artwork .wb-frame[data-color-scheme="dark"] { background: transparent; }
 .wb-catcher { position: absolute; inset: 0; z-index: 1; display: none; cursor: crosshair; }
 .wb-surface:is(.markup, .picking, .dropping) .wb-catcher { display: block; }
 .wb-surface.pan-tool, .wb-surface.pan-tool .wb-catcher { cursor: grab; }

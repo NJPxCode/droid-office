@@ -41,6 +41,12 @@ export interface PaneHost {
   changes?(id: string): void;
   /** Puts a file from a worker's workspace on this floor's Whiteboard. */
   toWhiteboard?(workerId: string, path: string, intendedFloor: string): void;
+  /** Opens the full Whiteboard window, optionally directly on a card. */
+  openWhiteboardWindow?(card?: string): void;
+  /** Called when the owner leaves a presented card via the Board pane. */
+  onBoardLeavePresented?(card: string): void;
+  /** Rechecks blockers after a lazy Board mount before presenting the pending card. */
+  onBoardLazyPresent?(card: string): boolean;
   /** False on a view-only share link: the pane only watches. Absent means true. */
   work?(): boolean;
   /** False on a share link: Settings and other owner-only surfaces are left out. Absent means true. */
@@ -84,5 +90,13 @@ export interface Pane {
   focusContent(): void;
   /** A Board pane on a card goes back to its grid; false when there was no card to leave. */
   showBoardGrid(): boolean;
+  /** Current card id displayed by a Board pane, or null on the grid / non-board pane. */
+  boardCard(): string | null;
+  /** True when this Board pane is currently showing a presented card that hasn't been engaged yet. */
+  boardPresented(): boolean;
+  /** Opens a card on behalf of a worker present; returns true when queued for a lazy mount. */
+  presentBoardCard(cardId: string): boolean;
+  /** Restores a card or grid without sending a show op or stealing focus. */
+  restoreBoardCard(cardId: string | null): void;
   dispose(): void;
 }

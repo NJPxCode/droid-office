@@ -1,5 +1,5 @@
-import { CARD_FRAME, actionOp, parseFrameMsg, wrap, writeOp, type FocusedField, type FrameMsg, type HostMsg } from '../../../shared/whiteboard-bridge';
-import { CANONICAL_WIDTH, OWNER_AUTHOR, applyOps, cardFormat, emptyBoard, findCard, jsonEqual, parseStatePathKey, pinged, type Anchor, type Author, type Card, type Op, type Point, type StateObject } from '../../../shared/whiteboard';
+import { CARD_FRAME, actionOp, parseFrameMsg, wrap, writeOp, type FocusedField, type FrameColorScheme, type FrameMsg, type HostMsg } from '../../../shared/whiteboard-bridge';
+import { OWNER_AUTHOR, applyOps, cardFormat, emptyBoard, findCard, jsonEqual, parseStatePathKey, pinged, type Anchor, type Author, type Card, type Op, type Point, type StateObject } from '../../../shared/whiteboard';
 import { h } from '../dom';
 import { artifactLayout, type ArtifactView, type Size } from '../whiteboard-view';
 import { TYPING_IDLE_MS, makeNonce, type Mode, type Slot, type SurfaceHost } from './storage';
@@ -37,6 +37,27 @@ export interface FrameBridgeHost {
   panBy(dx: number, dy: number): void;
 }
 
+/** Gates write, saveTyped and action on presented mounts until a write or action arrives while the iframe is focused with active user activation. */
+export class PresentEngagementGate {
+  engaged: boolean;
+
+  constructor(presented = false) {
+    this.engaged = !presented;
+  }
+
+  canSaveTyped(): boolean {
+    return this.engaged;
+  }
+
+  /** Returns 'allow' when already engaged, 'engaged' on the first qualifying message, or 'drop'. */
+  check(iframe: unknown, activeElement: unknown, userActivationActive: boolean): 'allow' | 'engaged' | 'drop' {
+    if (this.engaged) return 'allow';
+    if (activeElement !== iframe || !userActivationActive) return 'drop';
+    this.engaged = true;
+    return 'engaged';
+  }
+}
+
 /** Owns the sandboxed card iframe, double-buffered reload swap, and postMessage bridge. */
 export class FrameController {
   slot: Slot | null = null;
@@ -48,9 +69,19 @@ export class FrameController {
   private reloadWait: { poll: number } | null = null;
   private framePan: Point | null = null;
   private offMessage: (() => void) | null = null;
+  private gate: PresentEngagementGate;
 
   constructor(private ctx: FrameBridgeHost) {
     this.frameState = ctx.getCard().state;
+    this.gate = new PresentEngagementGate(ctx.surfaceHost.presented);
+  }
+
+  private tryEngage(slot: Slot): boolean {
+    const active = typeof navigator !== 'undefined' && navigator.userActivation?.isActive === true;
+    const status = this.gate.check(slot.iframe, document.activeElement, active);
+    if (status === 'drop') return false;
+    if (status === 'engaged') this.ctx.surfaceHost.onInteract?.('engage');
+    return true;
   }
 
   wire() {
@@ -119,19 +150,36 @@ export class FrameController {
       src: url,
     });
     const slot: Slot = { iframe, nonce, contentRev: card.stamps.content?.rev ?? 0, ready: false, loadedAt: performance.now(), typedAt: 0 };
+    // Keep the frame hidden until its colorScheme report arrives (first load and swaps alike).
+    iframe.classList.add('incoming');
     if (!this.slot) {
       this.slot = slot;
       this.ctx.showPlaceholder('Loading…');
       slot.restore = { x: 0, y: this.ctx.getArt().scrollY };
+      iframe.addEventListener('load', () => setTimeout(() => this.slot === slot && !slot.ready && slot.scheme === undefined && this.revealInitial(slot), 200), { once: true });
+      setTimeout(() => this.slot === slot && slot.iframe.classList.contains('incoming') && this.revealInitial(slot), 5000);
     } else {
       this.incoming = slot;
-      iframe.classList.add('incoming');
       slot.restore = { x: this.slot.layout?.scrollX ?? 0, y: this.slot.layout?.scrollY ?? this.ctx.getArt().scrollY };
+      iframe.addEventListener('load', () => setTimeout(() => this.incoming === slot && !slot.ready && slot.scheme === undefined && this.swapIn(slot), 200), { once: true });
       // A page that never says it's ready still comes in.
       setTimeout(() => this.incoming === slot && this.swapIn(slot), 5000);
     }
     this.frameSize(slot);
     this.ctx.getPage().insertBefore(iframe, this.ctx.getCatcher());
+  }
+
+  private applyColorScheme(slot: Slot, scheme: FrameColorScheme) {
+    slot.scheme = scheme;
+    slot.iframe.dataset.colorScheme = scheme;
+    slot.iframe.style.colorScheme = scheme === 'dark' ? 'dark' : 'light';
+  }
+
+  private revealInitial(slot: Slot) {
+    if (this.ctx.isDisposed() || this.slot !== slot) return;
+    if (slot.scheme === undefined) this.applyColorScheme(slot, 'normal');
+    slot.iframe.classList.remove('incoming');
+    this.ctx.hidePlaceholder();
   }
 
   /** A content change: reload now, or once the owner stops typing in the frame. */
@@ -172,6 +220,7 @@ export class FrameController {
     const hadFocus = !!old && document.activeElement === old.iframe;
     this.incoming = null;
     this.slot = slot;
+    if (slot.scheme === undefined) this.applyColorScheme(slot, 'normal');
     slot.iframe.classList.remove('incoming');
     old?.iframe.remove();
     if (hadFocus) {
@@ -184,6 +233,7 @@ export class FrameController {
 
   /** Writes what the frame says was typed in its focused field and not saved yet (the SDK saves after a second idle, or on blur). */
   saveTyped(f: FocusedField | null | undefined) {
+    if (!this.gate.canSaveTyped()) return;
     if (f?.key === undefined || f.value === undefined) return;
     const fields = this.frameState.fields;
     const saved = fields && typeof fields === 'object' && !Array.isArray(fields) ? fields[f.key] : undefined;
@@ -204,11 +254,11 @@ export class FrameController {
     const { iframe } = slot;
     const art = this.ctx.getArt();
     const viewport = this.ctx.getViewport();
-    const { frameH: height, panX: x } = artifactLayout(viewport, art.zoom, art.panX);
-    iframe.style.width = `${CANONICAL_WIDTH}px`;
+    const { frameH: height, panX: x } = artifactLayout(viewport, art);
+    iframe.style.width = `${art.width}px`;
     iframe.style.height = `${height}px`;
     if (!slot.ready || !iframe.hasAttribute('data-markdown-theme')) return;
-    const width = Math.min(CANONICAL_WIDTH, viewport.w / art.zoom);
+    const width = Math.min(art.width, viewport.w / art.zoom);
     const last = slot.indexViewport;
     if (width <= 0 || (last && last.x === x && last.width === width && last.height === height && last.zoom === art.zoom)) return;
     slot.indexViewport = { x, width, height, zoom: art.zoom };
@@ -248,7 +298,7 @@ export class FrameController {
         slot.ready = true;
         slot.indexViewport = undefined;
         this.frameSize(slot);
-        this.post(slot, { type: 'init', card: { id: card.id, title: card.title, author: card.author }, state: card.state, rendering: false, mode: this.ctx.getMode(), width: CANONICAL_WIDTH });
+        this.post(slot, { type: 'init', card: { id: card.id, title: card.title, author: card.author }, state: card.state, rendering: false, mode: this.ctx.getMode(), width: this.ctx.getArt().width });
         if (slot === this.slot) this.frameState = card.state;
         slot.buttons = undefined;
         this.refreshButtons();
@@ -256,6 +306,11 @@ export class FrameController {
           this.post(slot, { type: 'focus', field: slot.sendFocus });
           slot.sendFocus = undefined;
         }
+        break;
+      case 'colorScheme':
+        this.applyColorScheme(slot, msg.scheme);
+        if (slot === this.slot && slot.layout) this.revealInitial(slot);
+        else if (slot === this.incoming && slot.swapReady) this.swapIn(slot);
         break;
       case 'markdownTheme':
         if (slot.iframe.hasAttribute('data-markdown-theme')) slot.iframe.dataset.markdownTheme = msg.theme;
@@ -270,8 +325,9 @@ export class FrameController {
         break;
       case 'wheel': {
         if (slot !== this.slot) break;
+        this.ctx.surfaceHost.onInteract?.('wheel');
         const art = this.ctx.getArt();
-        const lay = artifactLayout(this.ctx.getViewport(), art.zoom, art.panX);
+        const lay = artifactLayout(this.ctx.getViewport(), art);
         const zoom = this.ctx.getZoom();
         this.ctx.queueNavigation({ x: lay.left + msg.point.x * zoom, y: msg.point.y * zoom }, msg.dx, msg.dy, msg.deltaMode, msg.shift, msg.zoom);
         break;
@@ -292,6 +348,7 @@ export class FrameController {
       case 'pan':
         if (slot !== this.slot) break;
         if (msg.phase === 'start') {
+          this.ctx.surfaceHost.onInteract?.('pan');
           this.ctx.flushNavigation();
           this.framePan = msg.point;
           this.ctx.getEl().classList.add('panning');
@@ -307,23 +364,27 @@ export class FrameController {
         if (first && slot.restore && (slot.restore.y > 0 || slot.restore.x > 0)) this.post(slot, { type: 'scrollTo', x: slot.restore.x, y: slot.restore.y });
         if (slot === this.incoming) {
           if (first) {
-            // The old content stays up until the new one has its scroll back.
+            // The old content stays up until the new one has its scroll and color-scheme back.
             this.frameState = card.state;
-            setTimeout(() => this.swapIn(slot), 120);
+            setTimeout(() => {
+              if (this.incoming !== slot) return;
+              slot.swapReady = true;
+              if (slot.scheme !== undefined) this.swapIn(slot);
+            }, 120);
           }
           break;
         }
-        if (first) this.ctx.hidePlaceholder();
+        if (first && slot.scheme !== undefined) this.revealInitial(slot);
         this.ctx.onLayout(slot, slot.layout, first);
         break;
       }
       case 'write':
-        if (slot !== this.slot) break;
+        if (slot !== this.slot || !this.tryEngage(slot)) break;
         this.frameState = this.stateWith(writeOp(card.id, msg.write));
         this.ctx.surfaceHost.apply([writeOp(card.id, msg.write)], 'Saving the form');
         break;
       case 'action': {
-        if (slot !== this.slot) break;
+        if (slot !== this.slot || !this.tryEngage(slot)) break;
         const op = actionOp(card.id, msg.name, msg.data, msg.ping);
         const fresh = msg.ping && !pinged(this.frameState, msg.name) ? msg.ping : undefined;
         this.frameState = this.stateWith(op);
@@ -353,12 +414,12 @@ export class FrameController {
     const s = this.slot;
     if (!s) return;
     const art = this.ctx.getArt();
-    const maxY = Math.max(0, (s.layout?.height ?? 0) - artifactLayout(this.ctx.getViewport(), art.zoom, art.panX).frameH);
+    const maxY = Math.max(0, (s.layout?.height ?? 0) - artifactLayout(this.ctx.getViewport(), art).frameH);
     const ny = Math.max(0, Math.min(maxY, y));
     this.ctx.setArtScrollY(ny);
     if (s.ready) {
       s.scrollSeq = (s.scrollSeq ?? 0) + 1;
-      this.post(s, { type: 'scrollTo', x: 0, y: ny, seq: s.scrollSeq });
+      this.post(s, { type: 'scrollTo', x: s.layout?.scrollX ?? 0, y: ny, seq: s.scrollSeq });
     }
     this.ctx.positionMarks();
     this.ctx.scheduleView();

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { MESSAGE_DELIVERY, MESSAGE_REPLY } from '../../shared/prompts.js';
 import { teamBoardText, type TeamBoardMember, type TeamMember } from '../team.js';
+import { cardFolder, ensureCardFolder } from '../whiteboard/card-files.js';
 import { floorDeepLink, mcpDeepLinkBase, workerDeepLink } from './deep-links.js';
 import { officeAccess, officeError, officeResult, ownFloor, type OfficeMcpCaller, type OfficeMcpDeps, type OfficeMcpServer } from './index.js';
 import { hasOwnerAccess } from './owner.js';
@@ -43,7 +44,7 @@ function buildingWhoami(deps: OfficeMcpDeps, caller: OfficeMcpCaller) {
     room: 'Mission Control',
     floor: null,
     deepLink: workerDeepLink(caller.worker.id, undefined, linkBase),
-    ...(caller.cwd ? { cwd: caller.cwd } : {}),
+    ...(caller.cwd ? { cwd: caller.cwd, cardFolder: cardFolder(caller.cwd, caller.worker.id) } : {}),
     canHire: true,
     subagents,
     teams,
@@ -56,7 +57,7 @@ function buildingWhoami(deps: OfficeMcpDeps, caller: OfficeMcpCaller) {
   return officeResult(
     [
       `${caller.worker.name} (${caller.worker.id}), ${kind === 'external' ? (grokBot ? 'a Grok Bot' : 'an external bot') : "the office's Orchestrator"} in Mission Control: no floor or desk.`,
-      ...(caller.cwd ? [`Working folder: ${caller.cwd} (scratch space, not a checkout).`] : []),
+      ...(caller.cwd ? [`Working folder: ${caller.cwd} (scratch space, not a checkout).`, `Card folder: ${ensureCardFolder(caller.cwd, caller.worker.id)} (write Whiteboard card files here; git ignores it).`] : []),
       `May hire: yes, on any open floor, with no team size limit. Subagents: ${subagents}${teams.length ? ` (${teams.map((t) => `${t.subagents} on ${t.name}`).join(', ')})` : ''}.`,
       caller.worker.remote
         ? grokBot
@@ -231,12 +232,15 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
       const visitRefusal = floor.visits.cannotVisit(caller.worker);
       const leadPush = Boolean(caller.worker.lead && deps.remote?.store.isGrokBot(caller.worker.lead));
       const linkBase = mcpDeepLinkBase(deps);
+      // SSH workers' files are on another machine: they keep inline Whiteboard content.
+      const folder = caller.cwd && !caller.worker.ssh ? ensureCardFolder(caller.cwd, caller.worker.id) : undefined;
       const identity = {
         ...body,
         floor: { id: floor.id, name: floor.name },
         deepLink: workerDeepLink(caller.worker.id, floor.id, linkBase),
         floorDeepLink: floorDeepLink(floor.id, linkBase),
         cwd: caller.cwd,
+        ...(folder ? { cardFolder: folder } : {}),
         canVisit: !visitRefusal,
         ...(visitRefusal ? { visitRefusal } : {}),
         ...(leadPush ? { leadPush: true } : {}),
@@ -247,6 +251,7 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
         [
           `${caller.worker.name} (${caller.worker.id}), ${floor.name}, ${lead ? `subagent of ${lead}` : 'independent worker'}.`,
           `Working folder: ${caller.cwd}`,
+          ...(folder ? [`Card folder: ${folder} (write Whiteboard card files here; git ignores it).`] : []),
           `May hire: ${body.canHire ? 'yes' : 'no'}. Subagents: ${body.subagents ?? 0}${typeof body.max === 'number' ? `/${body.max}` : ', no limit'}. Wake the lead: ${body.wakeLead ? 'on' : 'off'}.`,
           ...(leadPush ? [`Grok Bot push: on (team_report and lead_notify wake ${lead} immediately by webhook).`] : []),
           ...(typeof body.why === 'string' ? [body.why] : []),

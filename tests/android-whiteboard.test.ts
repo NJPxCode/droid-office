@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { applyLocal, indexViewport, isMarkdown, normalize, parseStatePathKey, stateChanges, stateWith, writeOp as phoneWriteOp } from '../android/app/src/main/assets/whiteboard/marks.js';
+import { applyLocal, frameAppearance, indexViewport, isMarkdown, normalize, normalizeColorScheme, parseStatePathKey, stateChanges, stateWith, writeOp as phoneWriteOp } from '../android/app/src/main/assets/whiteboard/marks.js';
 import { OWNER_AUTHOR, applyOps, emptyBoard, findCard, statePathKey, type Board, type Card, type Op } from '../src/shared/whiteboard.js';
 import { writeOp } from '../src/shared/whiteboard-bridge.js';
 
@@ -46,6 +46,18 @@ test("the phone's host page frames cards with the sandbox and loads nothing but 
   const host = readFileSync('android/app/src/main/assets/whiteboard/host.js', 'utf8');
   assert.match(host, /setAttribute\('sandbox', CARD_SANDBOX\)/);
   assert.match(host, /setAttribute\('allow', CARD_ALLOW\)/);
+});
+
+test('the phone wrapper matches frame color-scheme and transparency to reported document scheme', () => {
+  assert.equal(normalizeColorScheme('dark'), 'dark');
+  assert.equal(normalizeColorScheme('light'), 'light');
+  assert.equal(normalizeColorScheme('normal'), 'normal');
+  for (const bogus of [undefined, null, 'auto', 42]) assert.equal(normalizeColorScheme(bogus), 'normal');
+
+  assert.deepEqual(frameAppearance('dark'), { scheme: 'dark', frameColorScheme: 'dark', transparent: true });
+  assert.deepEqual(frameAppearance('light'), { scheme: 'light', frameColorScheme: 'light', transparent: false });
+  assert.deepEqual(frameAppearance('normal'), { scheme: 'normal', frameColorScheme: 'light', transparent: false });
+  assert.deepEqual(frameAppearance('unexpected'), { scheme: 'normal', frameColorScheme: 'light', transparent: false });
 });
 
 test('state writes land as the board reducer writes them', () => {

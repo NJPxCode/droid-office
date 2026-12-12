@@ -25,6 +25,7 @@ import { createFloorNavigation } from './dashboard/floors';
 import { bindDashboardKeys } from './dashboard/keys';
 import { createLayoutMenu } from './dashboard/layouts';
 import { bindDashboardMessages } from './dashboard/messages';
+import { createDashboardPresenter } from './dashboard/present';
 import { createDashboardSidebar } from './dashboard/sidebar';
 import { createWorkspaceFrame, place } from './dashboard/splitter';
 import { read, remember } from './dashboard/storage';
@@ -35,13 +36,29 @@ const nativeCompanion = /Macintosh/.test(navigator.userAgent) && /Electron\//.te
 const connection = createDashboardConnection(paint, () => workspace.scopeChanged(), followWorkerLink);
 const { net, live, status, workerLink, guestToken } = connection;
 let showingWorkers = false;
-const workspace = createWorkspace(connection, paint, usable, () => {
-  showingWorkers = false;
-});
+let markPresentedLeft: ((card: string) => void) | undefined;
+const workspace = createWorkspace(
+  connection,
+  paint,
+  usable,
+  () => {
+    showingWorkers = false;
+  },
+  (card) => markPresentedLeft?.(card),
+);
 const { panes, workerOf, workerAbsent, floorClosed, openBesideHere, inMission } = workspace;
 const busy = new Set<string>();
-const dialogs = createDashboardDialogs({ connection, nativeCompanion, action, usable, goFloor, openBesideHere });
+let clearTurnedAway: ((card: string) => void) | undefined;
+const dialogs = createDashboardDialogs({ connection, nativeCompanion, action, usable, goFloor, openBesideHere, onCardOpened: (card) => clearTurnedAway?.(card) });
 const { loadWhiteboard, loadTerminal, toBoard, showChanges, sendHome, showSettings, openBoard } = dialogs;
+const presenter = createDashboardPresenter({
+  connection,
+  workspace,
+  showingWorkers: () => showingWorkers,
+  openBoardWindow: (card) => void openBoard(card),
+});
+markPresentedLeft = presenter.markTurnedAway;
+clearTurnedAway = presenter.clearTurnedAway;
 const shellBtn = h('button.btn.dash-hire', { type: 'button', title: 'Open a plain shell at the next free desk', onclick: () => openShell() }, icon('terminal', 14), h('span', {}, 'Shell'));
 const sidebar = createDashboardSidebar({ connection, workspace, busy, nativeCompanion, shellBtn, openHere, openAcross, hire: () => hire(), sendHome, showOrchestratorSettings: () => void showSettings('orchestrator'), action, paint });
 const { roster, missionRoster, workerMenu, boardBtn, side } = sidebar;
@@ -59,7 +76,7 @@ const floorNav = createFloorNavigation({
   openHere,
 });
 const { showQuiet, lowerDeck, gitPill, pulse } = floorNav;
-const layoutMenu = createLayoutMenu({ workspace: () => workspace.ws, ordered, changed: workspace.changed, changeLayout: workspace.changeLayout, closeFloorSwitcher: () => showQuiet(false), nativeCompanion });
+const layoutMenu = createLayoutMenu({ workspace: () => workspace.ws, ordered, keepSlot: workspace.keepSlot, changed: workspace.changed, changeLayout: workspace.changeLayout, closeFloorSwitcher: () => showQuiet(false), nativeCompanion });
 const { showLayouts } = layoutMenu;
 const { colHandle, rowHandle, workspaceEl, mainEl } = createWorkspaceFrame(() => workspace.ws, workspace.changed, workspace.saveWorkspace, paintWorkspace);
 const access = createDashboardAccess(connection, paint, floorClosed, workerAbsent, () => workspace.pinnedLast?.name);
@@ -102,7 +119,7 @@ const buildingView = createBuildingView({
   hire: () => hire(),
 });
 
-$('dashboard').replaceChildren(h('a.dash-skip', { href: '#worker-detail' }, 'Skip to the work'), top, banner, authPanel, content, buildingView.el, live$);
+$('dashboard').replaceChildren(h('a.dash-skip', { href: '#worker-detail' }, 'Skip to the work'), top, banner, authPanel, content, buildingView.el, presenter.noticeEl, live$);
 
 function showWorkers(show: boolean) {
   showingWorkers = show;
@@ -148,7 +165,10 @@ function openHere(id: string, focusIt = false, targetPane?: number) {
   if (!workerOf(id)) return;
   showingWorkers = false;
   roster.reveal(id);
+  const boardBefore = paneOf(ws, WHITEBOARD_PANE_ID);
+  const presentedCard = boardBefore >= 0 && panes[boardBefore]?.boardPresented() ? panes[boardBefore]?.boardCard() : null;
   openWorker(ws, id, targetPane);
+  if (presentedCard && paneOf(ws, WHITEBOARD_PANE_ID) < 0) presenter.markTurnedAway(presentedCard);
   workspace.takeFocus = focusIt;
   workspace.changed();
   workspace.takeFocus = true;
@@ -176,6 +196,12 @@ const paneHost: PaneHost = {
   remember,
   terminal: loadTerminal,
   whiteboard: loadWhiteboard,
+  openWhiteboardWindow: (card) => {
+    if (card) presenter.clearTurnedAway(card);
+    void openBoard(card);
+  },
+  onBoardLeavePresented: (card) => presenter.markTurnedAway(card),
+  onBoardLazyPresent: (card) => presenter.confirmLazyPresent(card),
   ...workspace.paneControls,
   openBeside: (id) => openBesideHere(id),
   sendHome: (w) => sendHome(w),
@@ -436,15 +462,19 @@ function hire(deskId = 'auto', targetPane?: number) {
     });
   });
 }
-bindDashboardMessages({ connection, workspace, chat, routeDialogs: dialogs.route, paint, schedulePaint: () => paints.schedule(), followWorkerLink });
+bindDashboardMessages({ connection, workspace, chat, presenter, routeDialogs: dialogs.route, paint, schedulePaint: () => paints.schedule(), followWorkerLink });
 bindDashboardKeys({ nativeCompanion, connection, workspace, floorNav, layoutMenu, sidebar, dialogs, busy, showingWorkers: () => showingWorkers, showWorkers, goFloor, openHere, hire });
 document.addEventListener('visibilitychange', () => {
   document.body.classList.toggle('companion-background', document.hidden);
-  if (document.hidden) workspace.cancelPreviews();
+  if (document.hidden) {
+    workspace.cancelPreviews();
+    presenter.onHidden();
+  }
   // State keeps arriving while hidden. Restore directly from the latest store, not queued paints.
   if (!document.hidden) {
     floorNav.rerank();
     paint();
+    presenter.onVisible();
   }
   paints.visibilityChanged();
   if (!document.hidden && (status.authorized || connection.gate === 'off')) void net.connect();

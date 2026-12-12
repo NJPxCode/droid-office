@@ -1,7 +1,8 @@
 import type http from 'node:http';
 import type { Floor } from '../floor.js';
 import { officePrompt, type OfficePrompts } from '../prompts.js';
-import { MAX_ASSET_BYTES, OWNER_AUTHOR, PINGED_KEY, findCard, parseEnvelope, pinged } from '../../shared/whiteboard.js';
+import { MAX_ASSET_BYTES, MAX_HTML_BYTES, OWNER_AUTHOR, PINGED_KEY, findCard, parseEnvelope, pinged, type Author } from '../../shared/whiteboard.js';
+import { floorCardBases } from '../whiteboard/card-files.js';
 import { pingEligibility } from '../../shared/whiteboard-ping.js';
 import { cardResponse, renderInfo, renderStatus, type CardResponse } from '../whiteboard.js';
 import { deliverPress, freshPresses, type ButtonPress } from '../whiteboard-buttons.js';
@@ -11,6 +12,8 @@ import { str } from './validation.js';
 
 interface WhiteboardContext {
   floors: Map<string, Floor>;
+  /** Working folders off any floor whose card folders count (the Orchestrator's). */
+  cardBases?: () => string[];
   prompts: OfficePrompts;
   sendTo: SendTo;
   warn(c: Client, error: string | undefined): void;
@@ -19,7 +22,7 @@ interface WhiteboardContext {
 }
 
 /** HTTP capability/file/render routes and the window's committed Whiteboard batches. */
-export function createWhiteboardRuntime({ floors, prompts, sendTo, warn, sees }: WhiteboardContext) {
+export function createWhiteboardRuntime({ floors, cardBases, prompts, sendTo, warn, sees }: WhiteboardContext) {
   /** `/whiteboard/c/<cap>/<path>`: whichever floor's store the capability belongs to answers, or nobody does. */
   const serveCard = (req: http.IncomingMessage, res: http.ServerResponse, rest: string) => {
     const slash = rest.indexOf('/');
@@ -107,6 +110,23 @@ export function createWhiteboardRuntime({ floors, prompts, sendTo, warn, sees }:
         return (err as Error).message === 'too large' ? send(res, 413, { error: tooBig }) : send(res, 400, { error: 'Bad request' });
       }
       return send(res, 200, store.stage(body, mime));
+    }
+    if (p === '/api/whiteboard/linked-markdown') {
+      if (req.method !== 'POST') return send(res, 405, { error: 'POST the Markdown' }, { allow: 'POST' });
+      if (!own) return send(res, 403, { error: 'Forbidden' });
+      let body: unknown;
+      try {
+        body = JSON.parse((await readBytes(req, MAX_HTML_BYTES * 2)).toString('utf8'));
+      } catch (err) {
+        return (err as Error).message === 'too large' ? send(res, 413, { error: 'That Markdown is too big for a card' }) : send(res, 400, { error: 'Send JSON { card, baseLink, baseHash, markdown }' });
+      }
+      const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+      const base = (b.baseLink && typeof b.baseLink === 'object' ? b.baseLink : {}) as Record<string, unknown>;
+      if (typeof b.card !== 'string' || typeof b.markdown !== 'string' || typeof b.baseHash !== 'string' || typeof base.path !== 'string' || !base.author || typeof base.author !== 'object') {
+        return send(res, 400, { error: 'Send JSON { card, baseLink: { path, author }, baseHash, markdown }' });
+      }
+      const out = store.writeLinkedMarkdown({ card: b.card, baseLink: { path: base.path, author: base.author as Author }, baseHash: b.baseHash, markdown: b.markdown }, floorCardBases(floor.dir, cardBases?.() ?? []));
+      return send(res, out.status, out);
     }
     return send(res, 404, { error: 'Not found' });
   };

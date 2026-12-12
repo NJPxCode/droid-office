@@ -35,7 +35,8 @@ export const LAYOUT_DIVIDERS: Record<LayoutMode, { col: boolean; row: boolean }>
 export const MAX_SLOTS = 8;
 /** Reserved slot id for the floor's Whiteboard pane (not a worker id). */
 export const WHITEBOARD_PANE_ID = 'whiteboard';
-export const isWhiteboardSlot = (id: string | null | undefined): boolean => id === WHITEBOARD_PANE_ID;
+export const isBoardSlot = (id: string | null | undefined): boolean => id === WHITEBOARD_PANE_ID;
+export const isWhiteboardSlot = isBoardSlot;
 /** Same gating as the footer Shell button plus Whiteboard availability: owner-only and requires `abilities.whiteboard`. */
 export const boardPaneAllowed = (abilities: { guest: boolean; whiteboard: boolean }): boolean => !abilities.guest && abilities.whiteboard;
 export const FULL_RECT: Rect = [0, 0, 1, 1];
@@ -201,19 +202,79 @@ function panePriority(w: LayoutWorker): number {
   return w.status === 'needs_input' ? 1 : 3;
 }
 
+export interface PresentSlotContext {
+  /** All workers view, a modal, or full screen is showing. */
+  blocked: boolean;
+  /** The Board pane is focused (or maximized) and showing a different card. */
+  boardBusy: boolean;
+  /** The Board pane already shows the presented card. */
+  alreadyShowing?: boolean;
+}
+
+export type PresentSlotOutcome =
+  | { kind: 'noop'; slot: number; ws: Workspace }
+  | { kind: 'notice'; ws: Workspace }
+  | { kind: 'switch'; slot: number; ws: Workspace }
+  | { kind: 'place'; slot: number; ws: Workspace }
+  | { kind: 'grow'; slot: number; ws: Workspace };
+
+/**
+ * Pure placement decision for a worker presenting a Whiteboard card in the web companion.
+ * Never changes focused, maximized, or auto.
+ */
+export function presentSlot(ws: Workspace, slotId: string, ctx: PresentSlotContext): PresentSlotOutcome {
+  const count = SLOT_COUNT[ws.layout];
+  const shown = ws.slots.slice(0, count);
+  const boardAt = shown.indexOf(slotId);
+  if (boardAt >= 0 && ctx.alreadyShowing) return { kind: 'noop', slot: boardAt, ws };
+  if (ctx.blocked) return { kind: 'notice', ws };
+  if (ws.maximized !== null && ws.maximized !== boardAt) return { kind: 'notice', ws };
+  if (boardAt >= 0 && ctx.boardBusy) return { kind: 'notice', ws };
+  if (boardAt >= 0) return { kind: 'switch', slot: boardAt, ws };
+  const emptyAt = shown.findIndex((id, i) => id === null && i !== ws.focused);
+  if (emptyAt >= 0) {
+    const slots = [...ws.slots];
+    const parkedAt = slots.indexOf(slotId, count);
+    if (parkedAt >= 0) slots[parkedAt] = null;
+    slots[emptyAt] = slotId;
+    return { kind: 'place', slot: emptyAt, ws: { ...ws, slots } };
+  }
+  const parkedAt = ws.slots.indexOf(slotId, count);
+  if (count < MAX_SLOTS && (ws.slots[MAX_SLOTS - 1] === null || parkedAt >= 0)) {
+    const hidden = ws.slots.slice(count);
+    if (parkedAt >= 0) {
+      hidden.splice(parkedAt - count, 1);
+      hidden.push(null);
+    }
+    const slots = [...shown, slotId, ...hidden.slice(0, MAX_SLOTS - count - 1)];
+    const next: Workspace = { ...ws, slots };
+    changeLayout(next, LAYOUT_ORDER[count]);
+    return { kind: 'grow', slot: count, ws: next };
+  }
+  return { kind: 'notice', ws };
+}
+
 /** Rebalance without moving surviving panes unnecessarily or losing their focus, views or ratios. */
-export function autoLayout(ws: Workspace, workers: readonly LayoutWorker[]): boolean {
+export function autoLayout(ws: Workspace, workers: readonly LayoutWorker[], keep: (id: string) => boolean = () => false): boolean {
   const before = serializeWorkspace(ws);
   const focused = focusedWorker(ws);
   const maximized = ws.maximized === null ? null : ws.slots[ws.maximized];
-  const visible = new Set(visibleSlots(ws));
+  const currentShown = visibleSlots(ws);
+  const visible = new Set(currentShown);
+  const boardId = currentShown.find((id): id is string => !!id && isBoardSlot(id) && keep(id));
   const mains = workers.filter((w) => !w.lead).length;
   // A busy floor must not become denser just because an orchestrator hires a team.
-  const count = Math.max(1, Math.min(MAX_SLOTS, mains >= 5 ? mains : workers.length));
+  const workerWant = Math.min(MAX_SLOTS, mains >= 5 ? mains : workers.length);
+  // Reserve a visible Board slot unless workers need all 8 panes.
+  const keepBoard = !!boardId && workerWant < MAX_SLOTS;
+  const workerSlots = keepBoard ? Math.min(workerWant, MAX_SLOTS - 1) : workerWant;
+  const count = Math.max(1, workerSlots + (keepBoard ? 1 : 0));
   const ranked = [...workers].sort((a, b) => panePriority(a) - panePriority(b) || Number(visible.has(b.id)) - Number(visible.has(a.id)) || a.createdAt - b.createdAt || a.id.localeCompare(b.id));
-  const selected = new Set(ranked.slice(0, count).map((w) => w.id));
+  const selected = new Set(ranked.slice(0, workerSlots).map((w) => w.id));
+  if (keepBoard && boardId) selected.add(boardId);
   const slots = ws.slots.slice(0, count).map((id) => (id && selected.has(id) ? id : null));
   const queue = ranked.filter((w) => selected.has(w.id) && !slots.includes(w.id)).map((w) => w.id);
+  if (keepBoard && boardId && !slots.includes(boardId)) queue.push(boardId);
   for (let i = 0; i < count; i++) if (!slots[i]) slots[i] = queue.shift() ?? null;
   const present = new Set(workers.map((w) => w.id));
   const parked = ws.slots.filter((id): id is string => !!id && present.has(id) && !selected.has(id));
@@ -232,11 +293,11 @@ export function syncWorkspace(ws: Workspace, workers: readonly LayoutWorker[], p
   const present = new Map(workers.map((w) => [w.id, panePriority(w)]));
   const arrivals = workers.filter((w) => !previous.has(w.id)).map((w) => w.id);
   const changed = present.size !== previous.size || workers.some((w) => previous.get(w.id) !== panePriority(w));
-  // `keep` holds panes open on what isn't the floor's, such as a building agent.
+  // `keep` holds panes open on what isn't the floor's, such as a building agent or the inline Whiteboard.
   const gone = prune(ws, (id) => present.has(id) || keep(id));
   previous.clear();
   for (const [id, priority] of present) previous.set(id, priority);
-  return { gone, filled: ws.auto ? changed && autoLayout(ws, workers) : fillPanes(ws, arrivals) };
+  return { gone, filled: ws.auto ? changed && autoLayout(ws, workers, keep) : fillPanes(ws, arrivals) };
 }
 
 /** A floor's saved workspace, or a first one from its workers, less the panes on whoever has gone since. */
@@ -244,7 +305,7 @@ export function restoreWorkspace(saved: string, workers: readonly LayoutWorker[]
   const ws = parseWorkspace(saved) ?? seedWorkspace(workers.map((w) => w.id));
   previous.clear();
   syncWorkspace(ws, workers, previous, keep);
-  if (ws.auto && !previous.size) autoLayout(ws, []);
+  if (ws.auto && !previous.size) autoLayout(ws, [], keep);
   return ws;
 }
 
@@ -381,6 +442,41 @@ export function parseWorkspace(raw: string | null | undefined): Workspace | unde
 /** How long a worker has worked, from its finished stretches and the one it's in now. */
 export function workedFor(workedMs: number | undefined, workingSince: number | undefined, now: number): number {
   return Math.max(0, (workedMs ?? 0) + (workingSince ? now - workingSince : 0));
+}
+
+export const TURNED_AWAY_LIMIT = 20;
+
+/**
+ * Tracks the last 20 turned-away presented cards per page (LRU order).
+ * Opening a card manually clears it; subsequent presents for turned-away cards show a notice only.
+ */
+export class TurnedAwayCards {
+  private readonly ids = new Set<string>();
+
+  constructor(private readonly limit = TURNED_AWAY_LIMIT) {}
+
+  add(cardId: string) {
+    if (!cardId) return;
+    this.ids.delete(cardId);
+    this.ids.add(cardId);
+    while (this.ids.size > this.limit) {
+      const oldest = this.ids.values().next().value;
+      if (oldest === undefined) break;
+      this.ids.delete(oldest);
+    }
+  }
+
+  has(cardId: string): boolean {
+    return this.ids.has(cardId);
+  }
+
+  clear(cardId: string) {
+    this.ids.delete(cardId);
+  }
+
+  size(): number {
+    return this.ids.size;
+  }
 }
 
 /** 31s, 12m, 2h 14m. */

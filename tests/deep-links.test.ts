@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
@@ -439,9 +439,12 @@ test('Office MCP tools and Grok Bot webhooks return clickable Tailscale deepLink
   assert.equal((reviewRes.structuredContent as { deepLink: string }).deepLink, `${TAILNET_BASE}/open/worker/${subId}?floor=alpha`);
 
   // 4. Whiteboard tools (whiteboard_card, whiteboard_read, whiteboard_state, whiteboard_marks)
+  const proofFile = path.join(alphaDir, '.droid-office', 'cards', localLead.id, 'proof.md');
+  mkdirSync(path.dirname(proofFile), { recursive: true });
+  writeFileSync(proofFile, '# Proof\n\nAll links verified.');
   const createCardRes = await leadClient.callTool({
     name: 'whiteboard_card',
-    arguments: { action: 'create', title: 'Deep Link Proof', source: { markdown: '# Proof\n\nAll links verified.' } },
+    arguments: { action: 'create', title: 'Deep Link Proof', source: { path: proofFile } },
   });
   const cardStruct = createCardRes.structuredContent as { card: string; deepLink: string };
   assert.equal(cardStruct.deepLink, `${TAILNET_BASE}/open/card/${cardStruct.card}?floor=alpha`);

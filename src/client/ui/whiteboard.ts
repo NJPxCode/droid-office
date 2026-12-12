@@ -24,6 +24,14 @@ import { createBoardUploads } from './whiteboard/upload';
 
 export interface InlineWhiteboardHandle {
   floor: string;
+  /** The open card id, or null when showing the grid. */
+  cardId(): string | null;
+  /** True while the currently displayed card was opened by a worker present and not yet interacted with. */
+  isPresented(): boolean;
+  /** Opens a card on behalf of a worker present: no show op, no focus, no read mark until interaction. */
+  present(cardId: string): boolean;
+  /** Restores a card or grid without sending a show op or stealing focus (used to undo a switch). */
+  showCard(cardId: string | null): void;
   focus(): void;
   /** Leaves an open card for the grid; false when the grid is already showing. */
   showGrid(): boolean;
@@ -40,6 +48,17 @@ interface WindowCtl {
 
 let open: WindowCtl | null = null;
 const inlineControllers = new Set<WindowCtl>();
+const manualOpenListeners = new Set<(floor: string, card: string) => void>();
+
+/** Fires when the owner manually opens a card in the Whiteboard window or Board pane. */
+export function onCardOpenedByOwner(fn: (floor: string, card: string) => void): () => void {
+  manualOpenListeners.add(fn);
+  return () => manualOpenListeners.delete(fn);
+}
+
+function notifyManualOpen(floor: string, card: string) {
+  for (const fn of manualOpenListeners) fn(floor, card);
+}
 
 /** Cards changed since the owner last opened them, for the ☰ menu's count. */
 export function whiteboardChanged(): number {
@@ -67,11 +86,11 @@ export function routeWhiteboardMessage(msg: ServerMsg) {
 export function openWhiteboard(net: Net, opts?: { card?: string; queueOffline?: boolean; readOnly?: boolean; floor?: string }): void;
 export function openWhiteboard(
   net: Net,
-  opts: { card?: string; queueOffline?: boolean; readOnly?: boolean; floor?: string; mount: HTMLElement; focus?: boolean; onCardChange?: (card: string | null) => void },
+  opts: { card?: string; queueOffline?: boolean; readOnly?: boolean; floor?: string; mount: HTMLElement; focus?: boolean; onCardChange?: (card: string | null) => void; onLeavePresented?: (card: string) => void },
 ): InlineWhiteboardHandle | undefined;
 export function openWhiteboard(
   net: Net,
-  opts: { card?: string; queueOffline?: boolean; readOnly?: boolean; floor?: string; mount?: HTMLElement; focus?: boolean; onCardChange?: (card: string | null) => void } = {},
+  opts: { card?: string; queueOffline?: boolean; readOnly?: boolean; floor?: string; mount?: HTMLElement; focus?: boolean; onCardChange?: (card: string | null) => void; onLeavePresented?: (card: string) => void } = {},
 ): InlineWhiteboardHandle | undefined {
   const inline = opts.mount;
   if (!inline && open) {
@@ -106,6 +125,7 @@ export function openWhiteboard(
     : h('div.modal.wb', { 'aria-label': 'Whiteboard', tabindex: '-1', class: readOnly ? 'wb-readonly' : '' }, header, bars, main);
 
   let card: string | null = null;
+  let cardPresented = false;
   let notifiedCard: string | null = null;
   const notifyCard = () => {
     if (card === notifiedCard) return;
@@ -223,25 +243,64 @@ export function openWhiteboard(
   });
   // ---- Navigation ----
 
-  function go(id: string | null, explicit = true) {
+  const presentedOpenOpts = () => ({
+    presented: true,
+    focus: false,
+    onInteract: () => {
+      cardPresented = false;
+      markRead();
+    },
+  });
+
+  function go(id: string | null, explicit = true, optsGo?: { focus?: boolean; notifyManual?: boolean }) {
     keepFocus(() => {
       const b = board();
       if (id && b && !findCard(b, id)) id = null;
-      if (id === card && (id !== null || main.querySelector('.wb-grid-wrap'))) return;
+      if (id === card && (id !== null || main.querySelector('.wb-grid-wrap'))) {
+        if (id && cardPresented && optsGo?.notifyManual !== false) {
+          cardPresented = false;
+          notifyManualOpen(floor, id);
+        }
+        return;
+      }
+      const prev = card;
+      const wasPresented = cardPresented;
       leaveCard();
       card = id;
+      cardPresented = false;
+      if (wasPresented && prev && prev !== id && optsGo?.notifyManual !== false) opts.onLeavePresented?.(prev);
       if (id) grid.stopSelecting(false);
       if (explicit) show(id ? { kind: 'card', id } : { kind: 'grid' });
       if (id && b) {
         since = ownerReadPoint(b, id);
-        detail.open(findCard(b, id)!);
+        detail.open(findCard(b, id)!, optsGo?.focus === false ? { focus: false } : undefined);
         markRead();
+        if (optsGo?.notifyManual !== false) notifyManualOpen(floor, id);
       } else grid.paint();
       chrome.paintBars();
       chrome.paintHeader();
       notifyCard();
     });
   }
+
+  function presentCard(id: string): boolean {
+    if (!alive) return false;
+    const b = board();
+    const c = b ? findCard(b, id) : undefined;
+    if (!b || !c) return false;
+    if (card === id) return true;
+    leaveCard();
+    card = id;
+    cardPresented = true;
+    grid.stopSelecting(false);
+    since = ownerReadPoint(b, id);
+    detail.open(c, presentedOpenOpts());
+    chrome.paintBars();
+    chrome.paintHeader();
+    notifyCard();
+    return true;
+  }
+
   function leaveCard() {
     detail.leave();
     clearTimeout(readTimer);
@@ -258,17 +317,18 @@ export function openWhiteboard(
           const gone = b.tombstones.find((t) => t.kind === 'card' && t.id === card);
           toast(gone && gone.author.kind === 'worker' ? `${gone.author.name} deleted that card` : 'That card is gone from the board', 'warn');
           card = null;
+          cardPresented = false;
           leaveCard();
           grid.paint();
           notifyCard();
         } else if (detail.surface) {
           detail.surface.update(c);
           detail.panel?.render(c);
-          markRead();
+          if (!cardPresented) markRead();
         } else {
           since = ownerReadPoint(b, c.id);
-          detail.open(c);
-          markRead();
+          detail.open(c, cardPresented ? presentedOpenOpts() : undefined);
+          if (!cardPresented) markRead();
         }
       } else grid.paint();
       chrome.paintHeader();
@@ -350,6 +410,13 @@ export function openWhiteboard(
   if (!inline) return;
   return {
     floor,
+    cardId: () => card,
+    isPresented: () => cardPresented,
+    present: presentCard,
+    showCard(id: string | null) {
+      if (!alive) return;
+      go(id, false, { focus: false, notifyManual: false });
+    },
     focus() {
       if (alive) (detail.surface?.el ?? el).focus({ preventScroll: true });
     },

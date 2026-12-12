@@ -1,12 +1,12 @@
-import { cardsNewestFirst, cardFormat, findCard, type Board, type Card } from '../../../shared/whiteboard';
+import { canEditLinkedMarkdown, cardsNewestFirst, cardFormat, findCard, type Board, type Card } from '../../../shared/whiteboard';
 import type { Net } from '../../net';
 import { store } from '../../state';
-import { withToken } from '../../token';
+import { guestTokenOn, withToken } from '../../token';
 import { copy } from '../clipboard';
 import { h, timeAgo, toast } from '../dom';
 import { colorDot } from '../kit';
-import { confirmDelete, openAddCard, openEditMarkdown, openPing } from '../whiteboard-dialogs';
-import { authorColor, authorName, cardFormatBadge, changedCount, copyForAgent, newId, selectedOnBoard } from '../whiteboard-view';
+import { confirmDelete, openAddCard, openBuildLog, openEditLinkedMarkdown, openEditMarkdown, openPing } from '../whiteboard-dialogs';
+import { authorColor, authorName, buildLabel, cardFormatBadge, changedCount, copyForAgent, newId, selectedOnBoard } from '../whiteboard-view';
 import type { createBoardGrid } from './grid';
 import type { ApplyBoardOps } from './types';
 
@@ -31,15 +31,38 @@ interface ChromeOptions {
   apply: ApplyBoardOps;
 }
 
+function buildBadge(card: Card) {
+  const build = card.link?.app?.build;
+  if (!build || build.state === 'ok') return null;
+  const label = buildLabel(card);
+  if (build.state === 'failed') return h('button.pill.needs_input.wb-build-pill', { type: 'button', title: 'See the build log', 'aria-haspopup': 'dialog', onclick: () => openBuildLog(card) }, label);
+  if (build.state === 'off') return h('span.pill', { title: 'Settings → Subagents & visits → Build app cards automatically is off' }, label);
+  return h('span.pill.working', { title: `Since ${timeAgo(build.at)}` }, label);
+}
+
 export function createBoardChrome({ net, floor, inline, readOnly, queueOffline, el, bars, titleEl, sub, actions, back, navSlot, board, cardId, go, getGrid, alive, apply }: ChromeOptions) {
   const sync = store.whiteboard;
+  const appStatus = h('div.wb-app-status', { role: 'status' });
+  let shownBuild = '';
   let notice: { by: string; card: string; timer: number } | null = null;
   let dismissedError: unknown = null;
   function paintHeader() {
     const b = board();
     const card = cardId();
-    const { selecting, selected, paintSelection, startSelecting, stopSelecting, deleteSelected, currentNeighbors } = getGrid();
     const c = b && card ? findCard(b, card) : undefined;
+    if (inline) {
+      // Apps own every pixel of the frame. Keep the pane controls and live build status outside it.
+      if (!c || cardFormat(c) !== 'app') return appStatus.remove();
+      const build = c.link?.app?.build;
+      const key = `${c.id}:${build?.at}:${build?.state}:${c.title}`;
+      // Don't reannounce the status or drop focus from the log button on every state write.
+      if (appStatus.parentElement && key === shownBuild) return;
+      shownBuild = key;
+      appStatus.replaceChildren(buildBadge(c) ?? h('span.wb-sub-badge', {}, 'APP'));
+      if (!appStatus.parentElement) el.prepend(appStatus);
+      return;
+    }
+    const { selecting, selected, paintSelection, startSelecting, stopSelecting, deleteSelected, currentNeighbors } = getGrid();
     back.classList.toggle('hidden', !c);
     if (!c) {
       navSlot.classList.add('hidden');
@@ -101,19 +124,15 @@ export function createBoardChrome({ net, floor, inline, readOnly, queueOffline, 
       };
       t.addEventListener('keydown', (e) => {
         e.stopPropagation();
-        if (e.key === 'Enter') {
-          t.blur();
-          if (inline) el.focus({ preventScroll: true });
-        }
+        if (e.key === 'Enter') t.blur();
         if (e.key === 'Escape') {
           t.value = c.title;
           t.blur();
-          if (inline) el.focus({ preventScroll: true });
         }
       });
       t.addEventListener('blur', () => {
         commit();
-        if (!inline && document.activeElement === document.body) el.focus({ preventScroll: true });
+        if (document.activeElement === document.body) el.focus({ preventScroll: true });
       });
       titleEl.replaceChildren(t);
     }
@@ -121,16 +140,19 @@ export function createBoardChrome({ net, floor, inline, readOnly, queueOffline, 
     const link = c.link ? (c.link.status === 'ok' ? h('span.pill.done', { title: `Follows ${c.link.path}` }, 'Linked') : h('span.pill.needs_input', { title: c.link.reason ?? 'The linked file is gone' }, 'Link broken')) : null;
     const parts: HTMLElement[] = [h('span.wb-sub-badge', {}, cardFormatBadge(fmt)), h('span.wb-who', {}, colorDot(authorColor(c.author)), `by ${authorName(c.author)}`), h('span', {}, `updated ${timeAgo(c.updatedAt)}`)];
     if (link) parts.push(link);
+    const build = buildBadge(c);
+    if (build) parts.push(build);
     if (c.link?.status === 'broken' && c.link.reason) parts.push(h('span.wb-link-why', { title: c.link.reason }, c.link.reason));
     sub.replaceChildren(...parts);
 
+    // A linked card's file belongs to its worker: only the owner's own window edits it, never a share link's guest.
     const editMdBtn =
-      fmt === 'markdown' && !c.link
+      fmt === 'markdown' && (!c.link || (canEditLinkedMarkdown(c) && !guestTokenOn()))
         ? h(
             'button.btn.sm',
             {
               type: 'button',
-              title: 'Edit this Markdown card in place',
+              title: c.link ? `Edit ${c.link.path}, the file this card follows` : 'Edit this Markdown card in place',
               onclick: () => void editMarkdownCard(c),
             },
             'Edit Markdown',
@@ -262,18 +284,32 @@ export function createBoardChrome({ net, floor, inline, readOnly, queueOffline, 
     });
   }
 
-  async function editMarkdownCard(c: Card) {
+  async function readMarkdown(c: Card): Promise<{ markdown: string; hash: string } | undefined> {
     const mdRef = c.content?.files['document.md'];
-    let currentMd = `# ${c.title}\n`;
-    if (mdRef) {
-      try {
-        const res = await fetch(withToken(`/api/whiteboard/file?${new URLSearchParams({ floor, card: c.id, hash: mdRef.hash })}`));
-        if (res.ok) currentMd = await res.text();
-      } catch {
-        // fall back to default heading if offline
-      }
+    if (!mdRef) return undefined;
+    try {
+      const res = await fetch(withToken(`/api/whiteboard/file?${new URLSearchParams({ floor, card: c.id, hash: mdRef.hash })}`));
+      return res.ok ? { markdown: await res.text(), hash: mdRef.hash } : undefined;
+    } catch {
+      return undefined;
     }
-    openEditMarkdown(floor, c, currentMd, (ops) => apply(ops, 'Updating Markdown'));
+  }
+
+  async function editMarkdownCard(c: Card) {
+    const read = await readMarkdown(c);
+    if (c.link) {
+      // document.md holds the file's exact bytes, so its hash is the file's as the card last read it.
+      if (!read) return toast("The card's Markdown couldn't be read. Try again once the office is back.", 'warn');
+      // The card as it is now: after a relink, its new file, author and hash, read together.
+      const latest = async () => {
+        const now = board() && findCard(board()!, c.id);
+        if (!now?.link) return undefined;
+        const read = await readMarkdown(now);
+        return read && { ...read, link: now.link };
+      };
+      return openEditLinkedMarkdown(floor, c, read.markdown, read.hash, latest);
+    }
+    openEditMarkdown(floor, c, read?.markdown ?? `# ${c.title}\n`, (ops) => apply(ops, 'Updating Markdown'));
   }
   function shown(by: string, id: string) {
     if (cardId() === id) return;

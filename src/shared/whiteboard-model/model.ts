@@ -55,7 +55,7 @@ export const STICKY_SIZE = { w: 200, h: 160 } as const;
 export const PICTURE_MIMES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const;
 export const IMAGE_CARD_MIMES = [...PICTURE_MIMES, 'image/svg+xml'] as const;
 export const VIDEO_MIMES = ['video/mp4', 'video/webm', 'video/quicktime', 'video/ogg'] as const;
-export const ARTIFACT_FORMATS = ['html', 'markdown', 'video', 'image'] as const;
+export const ARTIFACT_FORMATS = ['html', 'markdown', 'video', 'image', 'app'] as const;
 export type ArtifactFormat = (typeof ARTIFACT_FORMATS)[number];
 
 /** Where `whiteboard.action(name, data)` records the last press of each action, by name. */
@@ -153,6 +153,34 @@ export interface CardLink {
   status: 'ok' | 'broken';
   reason?: string;
   author: Author;
+  /** How an image or video card renders its file, kept for every reload; `poster` is an absolute path. */
+  render?: LinkRender;
+  /** An app card made by `whiteboard_card { action: "init", template: "app" }`: the office builds the folder instead of loading it. */
+  app?: AppLink;
+}
+
+export interface LinkRender {
+  caption?: string;
+  poster?: string;
+  theme?: 'dark' | 'light';
+}
+
+export const BUILD_STATES = ['installing', 'building', 'ok', 'failed', 'off'] as const;
+export type BuildState = (typeof BUILD_STATES)[number];
+/** The longest build log a card keeps (its tail). */
+export const MAX_BUILD_LOG = 4 * KB;
+
+/** Where an app card's install and build are: `log` is the tail of a failed job's output. */
+export interface BuildStatus {
+  state: BuildState;
+  at: number;
+  log?: string;
+}
+
+export interface AppLink {
+  /** The source signature of the last build the card shows. */
+  builtSig?: string;
+  build?: BuildStatus;
 }
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };

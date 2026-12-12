@@ -35,7 +35,7 @@ export function bindDashboardKeys({ nativeCompanion, connection, workspace, floo
   const { showLayouts } = layoutMenu;
   function selectAuto() {
     const { ws } = workspace;
-    autoLayout(ws, ordered());
+    autoLayout(ws, ordered(), workspace.keepSlot);
     changed();
     panes[ws.focused]?.focusContent();
   }

@@ -90,9 +90,14 @@ export type HostMsg =
   /** Seeks the first video or audio element in the card to `seconds` (from a comment timestamp click). */
   | { type: 'seekMedia'; seconds: number };
 
+/** Document color-scheme reported by the SDK so hosts match the frame's color-scheme and backdrop. */
+export type FrameColorScheme = 'dark' | 'light' | 'normal';
+
 /** Frame to host. */
 export type FrameMsg =
   | { type: 'ready'; version: number }
+  /** The document's used color-scheme, reported after DOMContentLoaded and whenever it changes. */
+  | { type: 'colorScheme'; scheme: FrameColorScheme }
   /** The rendered Markdown document's theme, after state restoration and whenever it changes. */
   | { type: 'markdownTheme'; theme: 'dark' | 'light' }
   | { type: 'write'; write: StateWrite }
@@ -185,6 +190,8 @@ export function parseFrameMsg(data: unknown, nonce: string): FrameMsg | undefine
   switch (d.type) {
     case 'ready':
       return isNum(d.version) ? { type: 'ready', version: d.version } : undefined;
+    case 'colorScheme':
+      return { type: 'colorScheme', scheme: d.scheme === 'dark' || d.scheme === 'light' ? d.scheme : 'normal' };
     case 'markdownTheme':
       return d.theme === 'dark' || d.theme === 'light' ? { type: 'markdownTheme', theme: d.theme } : undefined;
     case 'write': {

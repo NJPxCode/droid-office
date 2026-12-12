@@ -442,6 +442,16 @@ export function subagentsRows(net: Net) {
     () => store.subagents.officeMcp ?? true,
     (officeMcp) => subSet({ officeMcp }),
   );
+  const appBuilds = toggle(
+    'Build app cards automatically',
+    () => store.subagents.appCardBuilds ?? true,
+    (appCardBuilds) => subSet({ appCardBuilds }),
+  );
+  const presentCards = toggle(
+    'Workers can open cards beside you',
+    () => store.subagents.presentCards ?? true,
+    (presentCards) => subSet({ presentCards }),
+  );
   const visitsOn = toggle(
     'Visits between workers',
     () => store.subagents.visits ?? true,
@@ -465,7 +475,7 @@ export function subagentsRows(net: Net) {
 
   const paintSubagents = () => {
     const s = store.subagents;
-    for (const r of [officeMcp, subOn, subSize, subTree, subWake, subTask, visitsOn]) r.paint();
+    for (const r of [officeMcp, appBuilds, presentCards, subOn, subSize, subTree, subWake, subTask, visitsOn]) r.paint();
     subOptions.classList.toggle('hidden', !s.on);
     subNote.textContent = s.on
       ? 'Any ordinary worker can hire with team_hire. Its subagents sit at nearby desks and report back, but cannot hire subagents of their own.'
@@ -493,7 +503,20 @@ export function subagentsRows(net: Net) {
 
   return {
     groups: [
-      group(null, card('Office MCP', { desc: desc('Local Droid workers get the office’s tools for subagents, the Whiteboard and visits. Off: workers get no office tools.'), control: officeMcp.el })),
+      group(
+        null,
+        card('Office MCP', { desc: desc('Local Droid workers get the office’s tools for subagents, the Whiteboard and visits. Off: workers get no office tools.'), control: officeMcp.el }),
+        card('Build app cards automatically', {
+          desc: desc(
+            'Workers can start a small React app as a Whiteboard card. The office installs it with npm and runs its build after every save, with the same access as the worker’s own terminal. Off: new app cards are refused and existing ones keep their last build.',
+          ),
+          control: appBuilds.el,
+        }),
+        card('Workers can open cards beside you', {
+          desc: desc('Workers can open a Whiteboard card in a pane beside you in the web companion without moving focus or replacing what you are looking at.'),
+          control: presentCards.el,
+        }),
+      ),
       group('Subagents', card('Subagents', { desc: subNote, control: subOn.el }), subOptions),
       group('Visits', card('Visits between workers', { desc: visitsNote, control: visitsOn.el })),
     ],

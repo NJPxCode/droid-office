@@ -137,6 +137,8 @@ body.themed { background: transparent; }
 .themed .modal.term.inline { background: transparent; backdrop-filter: none; }
 .themed .modal.wb.inline { background: transparent; backdrop-filter: none; }
 .themed .modal.wb.inline .wb-grid-wrap { background: transparent; }
+.companion-artwork .modal.wb:not(.inline) { background: var(--th-pane); backdrop-filter: blur(var(--th-blur)) saturate(var(--th-pane-saturate)); }
+.companion-artwork:is([data-glass=solid], [data-glass=crystal]) .modal.wb:not(.inline) { backdrop-filter: none; }
 .themed .modal.term .term-host { background: transparent; }
 .themed .changes-log { background: transparent; }
 .themed .dash-pane-drop { background: color-mix(in srgb, var(--bg) 82%, transparent); }

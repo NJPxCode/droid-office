@@ -49,10 +49,15 @@ html, body {
   margin: 0;
   padding: 0;
   width: 1280px;
-  background: var(--bg);
+  background: transparent;
+  color-scheme: dark;
   color: var(--text);
   font: 400 15px/1.6 var(--font-sans);
   -webkit-font-smoothing: antialiased;
+}
+[data-theme="light"], [data-theme="light"] body {
+  background: var(--bg);
+  color-scheme: light;
 }
 a { color: var(--accent-bright); text-decoration: none; border-bottom: 1px solid rgba(238, 96, 24, 0.35); transition: border-color var(--dur) var(--ease), color var(--dur) var(--ease); }
 a:hover { color: var(--accent); border-bottom-color: var(--accent); }

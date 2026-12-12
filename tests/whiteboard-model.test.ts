@@ -56,6 +56,18 @@ test('the bridge accepts only a dark or light Markdown theme from the current lo
   for (const theme of [undefined, null, '#fff', 0]) assert.equal(parseFrameMsg({ channel: BRIDGE_CHANNEL, nonce, type: 'markdownTheme', theme }, nonce), undefined);
 });
 
+test('the bridge validates colorScheme reports by nonce and treats unknown values as normal', () => {
+  const nonce = 'scheme-nonce-0000000';
+  for (const scheme of ['dark', 'light', 'normal'] as const) {
+    const msg = { type: 'colorScheme', scheme } as const;
+    assert.deepEqual(parseFrameMsg(wrap(msg, nonce), nonce), msg);
+    assert.equal(parseFrameMsg(wrap(msg, 'previous-load-000000'), nonce), undefined);
+  }
+  for (const scheme of [undefined, null, 'auto', 'only dark', 0]) {
+    assert.deepEqual(parseFrameMsg({ channel: BRIDGE_CHANNEL, nonce, type: 'colorScheme', scheme }, nonce), { type: 'colorScheme', scheme: 'normal' });
+  }
+});
+
 test('bridge navigation validates gestures, sequence numbers and load nonces', () => {
   const nonce = 'navigation-nonce-000000';
   const wheel = { type: 'wheel' as const, point: { x: 200.5, y: 100 }, dx: 12, dy: -3, deltaMode: 0, zoom: true, shift: false };

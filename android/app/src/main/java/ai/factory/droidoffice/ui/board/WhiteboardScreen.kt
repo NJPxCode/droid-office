@@ -242,7 +242,8 @@ private fun CardTile(floor: WbFloor, card: WbCard, changed: Boolean, now: Long, 
     val render = floor.renders[card.id]
     val thumb = rememberThumb(connection, floor.floor, card.id, render?.at)
     val badge = WhiteboardView.formatBadge(card)
-    val accentBadge = card.format == "markdown" || card.format == "video"
+    val accentBadge = card.format == "markdown" || card.format == "video" || card.format == "app"
+    val build = WhiteboardView.buildLabel(card)
     Column(
         Modifier.fillMaxWidth()
             .panel(RoundedCornerShape(12.dp), Palette.Surface, if (changed) Palette.Accent.copy(alpha = 0.55f) else Palette.Border)
@@ -271,6 +272,23 @@ private fun CardTile(floor: WbFloor, card: WbCard, changed: Boolean, now: Long, 
                         fontSize = 9.sp,
                     ),
                 )
+            }
+            if (build != null) {
+                val failed = card.link?.app?.build?.state == "failed"
+                val buildShape = RoundedCornerShape(4.dp)
+                Box(
+                    Modifier.align(Alignment.BottomStart).padding(8.dp)
+                        .clip(buildShape)
+                        .background(Palette.Bg.copy(alpha = 0.84f))
+                        .border(1.dp, if (failed) Palette.Danger.copy(alpha = 0.6f) else Palette.BorderStrong, buildShape)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .tagged(Tags.Board.CARD_BUILD),
+                ) {
+                    Text(
+                        build.uppercase(),
+                        style = LocalOfficeType.current.eyebrow.copy(color = if (failed) Palette.Danger else Palette.Warning, fontSize = 9.sp),
+                    )
+                }
             }
             if (changed) {
                 Box(

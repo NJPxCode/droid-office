@@ -13,7 +13,7 @@ import { LEGACY_MEDIA_SCRIPT } from './whiteboard-sdk/legacy-media.js';
 import { NAVIGATION_SCRIPT } from './whiteboard-sdk/navigation.js';
 
 /** Changes whenever the script does, so cached card pages are fetched again. */
-export const SDK_VERSION = '12';
+export const SDK_VERSION = '14';
 
 // The raw fragments run in the same closure, in their original listener registration order.
 export const SDK_SCRIPT = `(function () {
@@ -276,6 +276,62 @@ ${NAVIGATION_SCRIPT}
   });
 
 ${ANCHORS_SCRIPT}
+  var darkMql = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  var lastColorScheme;
+  var watchingColorScheme = false;
+  function resolveColorScheme(raw) {
+    var tokens = String(raw || '').toLowerCase().trim().split(/[\\s,]+/);
+    var hasDark = tokens.indexOf('dark') !== -1;
+    var hasLight = tokens.indexOf('light') !== -1;
+    if (hasDark && hasLight) return darkMql && darkMql.matches ? 'dark' : 'light';
+    if (hasDark) return 'dark';
+    if (hasLight) return 'light';
+    return 'normal';
+  }
+  function metaColorScheme() {
+    var metas = document.querySelectorAll('meta[name]');
+    for (var i = 0; i < metas.length; i++) {
+      var name = metas[i].getAttribute('name');
+      if (name && name.toLowerCase() === 'color-scheme') {
+        var content = metas[i].getAttribute('content');
+        if (content && content.trim()) return content;
+      }
+    }
+    return '';
+  }
+  function currentColorScheme() {
+    var root = document.documentElement;
+    var computed = '';
+    try {
+      if (root && typeof window.getComputedStyle === 'function') computed = window.getComputedStyle(root).colorScheme || '';
+    } catch (err) {}
+    var raw = computed && computed.trim().toLowerCase() !== 'normal' ? computed : metaColorScheme();
+    return resolveColorScheme(raw);
+  }
+  function reportColorScheme() {
+    var scheme = currentColorScheme();
+    if (scheme === lastColorScheme) return;
+    lastColorScheme = scheme;
+    post({ type: 'colorScheme', scheme: scheme });
+  }
+  function watchColorScheme() {
+    if (watchingColorScheme) {
+      reportColorScheme();
+      return;
+    }
+    watchingColorScheme = true;
+    reportColorScheme();
+    if (typeof MutationObserver === 'function') {
+      if (document.documentElement) new MutationObserver(reportColorScheme).observe(document.documentElement, { attributes: true });
+      if (document.head) new MutationObserver(reportColorScheme).observe(document.head, { childList: true, subtree: true, attributes: true, characterData: true });
+    }
+    if (darkMql) {
+      if (typeof darkMql.addEventListener === 'function') darkMql.addEventListener('change', reportColorScheme);
+      else if (typeof darkMql.addListener === 'function') darkMql.addListener(reportColorScheme);
+    }
+    window.addEventListener('load', reportColorScheme);
+  }
+
   function watchMarkdownTheme() {
     if (!document.querySelector('.wb-shell > .md-layout > article.md-doc[data-wb-id="document"]')) return;
     const root = document.documentElement;
@@ -294,13 +350,16 @@ ${ANCHORS_SCRIPT}
 
   var queued = false;
   var scrollSeq = 0;
+  function reportLayout() {
+    var size = pageSize();
+    post({ type: 'layout', width: size.w, height: size.h, scrollX: window.scrollX, scrollY: window.scrollY, seq: scrollSeq });
+  }
   function layout() {
     if (queued) return;
     queued = true;
     requestAnimationFrame(function () {
       queued = false;
-      var size = pageSize();
-      post({ type: 'layout', width: size.w, height: size.h, scrollX: window.scrollX, scrollY: window.scrollY, seq: scrollSeq });
+      reportLayout();
     });
   }
   window.addEventListener('scroll', layout, { passive: true });
@@ -365,7 +424,9 @@ ${LEGACY_MEDIA_SCRIPT}
         fire('ready', api);
         watchMarkdownTheme();
       }
-      layout();
+      reportColorScheme();
+      // The host waits for layout before revealing the frame. Chromium can suspend animation frames until then.
+      reportLayout();
       reportFocus();
     } else if (d.type === 'state') {
       if (!isObj(d.state)) return;
@@ -425,7 +486,10 @@ ${LEGACY_MEDIA_SCRIPT}
     }
   });
 
-  function hello() { post({ type: 'ready', version: VERSION }); }
+  function hello() {
+    post({ type: 'ready', version: VERSION });
+    watchColorScheme();
+  }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', hello);
   else hello();
 })();

@@ -47,7 +47,7 @@ export function createBoardCard({ floor, inline, readOnly, viewOnly, el, main, b
   let panel: Panel | null = null;
   let lastView: CardView | undefined;
   const toolbar = createCardToolbar(main, readOnly, () => surface);
-  function openCard(c: Card) {
+  function openCard(c: Card, opts?: { presented?: boolean; focus?: boolean; onInteract?: (kind: 'engage' | 'wheel' | 'pan') => void }) {
     const actedAt = new Map<string, number>();
     el.classList.add('wb-on-card');
     setCardDoing(c.title);
@@ -59,6 +59,8 @@ export function createBoardCard({ floor, inline, readOnly, viewOnly, el, main, b
         readOnly: viewOnly,
         // Open at Fit in the pane without overwriting the window's remembered view; pinch/⌘-scroll still zoom locally.
         ephemeralView: inline,
+        presented: opts?.presented,
+        onInteract: opts?.onInteract,
         apply,
         notify: (text) => toast(text, 'warn'),
         acted: (name, ping) => {
@@ -112,7 +114,7 @@ export function createBoardCard({ floor, inline, readOnly, viewOnly, el, main, b
       toolbar.paintToolbar();
       panel.render(c);
     }
-    surface.el.focus({ preventScroll: true });
+    if (opts?.focus !== false) surface.el.focus({ preventScroll: true });
   }
   return {
     open: openCard,

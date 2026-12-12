@@ -31,6 +31,7 @@ interface FloorNavigationDependencies {
   remoteOffice: RemoteOffice;
   missionChanged: () => void;
   joinChat: (c: Client, floor: Floor) => void;
+  onFloorRemoved?: (floorId: string) => void;
 }
 
 export function createFloorNavigation({
@@ -44,6 +45,7 @@ export function createFloorNavigation({
   remoteOffice,
   missionChanged,
   joinChat,
+  onFloorRemoved,
 }: FloorNavigationDependencies) {
   /**
    * Takes `c` to another floor: they get the new floor's everything. They arrive in the
@@ -120,6 +122,7 @@ export function createFloorNavigation({
     for (const w of floor.everyone()) threadWatches?.unwatchWorker(w.id);
     floors.delete(floor.id);
     floorActivity.forget(floor.id);
+    onFloorRemoved?.(floor.id);
     remoteOffice.syncWatches();
     floor.shutdown();
     floorsChanged();

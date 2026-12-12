@@ -76,8 +76,20 @@ export function choiceLabel(c: AgentChoice): string {
 
 /** The Subagents settings as the office keeps them, without who set them. */
 export function subagentSettings(): SubagentSettings {
-  const { officeMcp, on, worktree, maxPerLead, wakeLead, visits, denyTask, agent, models } = store.subagents;
-  return { officeMcp: officeMcp ?? true, on, worktree, maxPerLead, wakeLead, visits: visits ?? true, denyTask: denyTask ?? true, ...(agent ? { agent } : {}), ...(models?.length ? { models } : {}) };
+  const { officeMcp, on, worktree, maxPerLead, wakeLead, visits, denyTask, appCardBuilds, presentCards, agent, models } = store.subagents;
+  return {
+    officeMcp: officeMcp ?? true,
+    on,
+    worktree,
+    maxPerLead,
+    wakeLead,
+    visits: visits ?? true,
+    denyTask: denyTask ?? true,
+    appCardBuilds: appCardBuilds ?? true,
+    presentCards: presentCards ?? true,
+    ...(agent ? { agent } : {}),
+    ...(models?.length ? { models } : {}),
+  };
 }
 
 /** What only the 3D office's Settings has: you, your sound, how it draws, Jira, the sky and source hot reload. */

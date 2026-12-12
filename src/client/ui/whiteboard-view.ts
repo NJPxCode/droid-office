@@ -1,5 +1,5 @@
 // The Whiteboard window's view (docs/whiteboard.md, "The window"): the zoom and pan math for an
-// artifact laid out at CANONICAL_WIDTH and for a canvas, the CardView the wall shows, who made a
+// artifact and for a canvas, the CardView the wall shows, who made a
 // mark, and the Copy for agent line. Where a mark sits and what changed are
 // src/shared/whiteboard-marks.ts. Ping rows and folder uploads are whiteboard-picker.ts. No DOM
 // here: tests/whiteboard-window.test.ts runs it in Node.
@@ -54,22 +54,22 @@ export function wheelNavigation(dx: number, dy: number, deltaMode: number, shift
 }
 
 /**
- * An artifact's view: the frame is CANONICAL_WIDTH wide and as tall as the viewport at this zoom, and
- * scrolls itself vertically (its `scrollY`); `panX` is how far its left edge is scrolled out of view
- * (canonical px) when it's wider than the viewport.
+ * The frame scrolls vertically; panX is how far its left edge is out of view in page pixels.
+ * Keep the layout width fixed during a zoom gesture so the point under the cursor doesn't reflow.
  */
 export interface ArtifactView {
+  width: number;
   zoom: number;
   panX: number;
   scrollY: number;
 }
 
-/** Where the frame sits in the viewport: its height in canonical px, its left offset on screen, and the pan clamped to the page. */
-export function artifactLayout(viewport: Size, zoom: number, panX: number): { frameH: number; left: number; panX: number } {
-  const shown = CANONICAL_WIDTH * zoom;
+/** Where the frame sits in the viewport: its height in page px, its left offset on screen, and the pan clamped to the page. */
+export function artifactLayout(viewport: Size, { width, zoom, panX }: ArtifactView): { frameH: number; left: number; panX: number } {
+  const shown = width * zoom;
   const frameH = Math.max(1, Math.ceil(viewport.h / zoom));
   if (shown <= viewport.w) return { frameH, left: (viewport.w - shown) / 2, panX: 0 };
-  const max = CANONICAL_WIDTH - viewport.w / zoom;
+  const max = width - viewport.w / zoom;
   const x = Math.min(max, Math.max(0, panX));
   return { frameH, left: -x * zoom, panX: x };
 }
@@ -77,17 +77,18 @@ export function artifactLayout(viewport: Size, zoom: number, panX: number): { fr
 /** A new zoom for an artifact, keeping the page point under the screen x `atX` (viewport px) where it is. */
 export function zoomArtifact(v: ArtifactView, viewport: Size, zoom: number, at: Point = { x: viewport.w / 2, y: viewport.h / 2 }): ArtifactView {
   const next = clampZoom(zoom);
-  const before = artifactLayout(viewport, v.zoom, v.panX);
+  const before = artifactLayout(viewport, v);
   const pageX = (at.x - before.left) / v.zoom;
   const pageY = v.scrollY + at.y / v.zoom;
-  const panX = pageX - at.x / next;
-  return { zoom: next, panX: artifactLayout(viewport, next, panX).panX, scrollY: Math.max(0, pageY - at.y / next) };
+  const view = { width: v.width, zoom: next, panX: pageX - at.x / next, scrollY: Math.max(0, pageY - at.y / next) };
+  view.panX = artifactLayout(viewport, view).panX;
+  return view;
 }
 
 /** The region of the page an artifact's view shows (canonical px), for `card.view`. */
 export function artifactCardView(viewport: Size, v: ArtifactView, pageH?: number): CardView {
-  const lay = artifactLayout(viewport, v.zoom, v.panX);
-  const w = Math.min(CANONICAL_WIDTH, viewport.w / v.zoom);
+  const lay = artifactLayout(viewport, v);
+  const w = Math.min(v.width, viewport.w / v.zoom);
   const h = viewport.h / v.zoom;
   const y = pageH !== undefined ? Math.max(0, Math.min(v.scrollY, Math.max(0, pageH - h))) : Math.max(0, v.scrollY);
   return roundView({ x: lay.panX, y, w, h });
@@ -98,7 +99,9 @@ export function artifactFromCardView(viewport: Size, cv: CardView): { mode: Zoom
   const fit = fitZoom(viewport.w);
   const zoom = cv.w >= CANONICAL_WIDTH - 1 ? fit : clampZoom(viewport.w / cv.w);
   const mode: ZoomMode = Math.abs(zoom - fit) < 0.01 ? { fit: true } : { fit: false, zoom };
-  return { mode, view: { zoom, panX: artifactLayout(viewport, zoom, cv.x).panX, scrollY: Math.max(0, cv.y) } };
+  const view = { width: CANONICAL_WIDTH, zoom, panX: cv.x, scrollY: Math.max(0, cv.y) };
+  view.panX = artifactLayout(viewport, view).panX;
+  return { mode, view };
 }
 
 /** A canvas's view: the canonical point at the viewport's top-left, and the zoom. */
@@ -209,7 +212,30 @@ export function cardFormatBadge(format: CardFormat): string {
       return 'CANVAS';
     case 'html':
       return 'HTML';
+    case 'app':
+      return 'APP';
   }
+}
+
+export function buildLabel(card: Card): string {
+  switch (card.link?.app?.build?.state) {
+    case 'installing':
+      return 'Installing…';
+    case 'building':
+      return 'Building…';
+    case 'failed':
+      return 'Build failed';
+    case 'off':
+      return 'Builds off';
+    default:
+      return '';
+  }
+}
+
+/** The chip a card counts under: an app card is a built HTML page, with no chip of its own. */
+function chipFormat(card: Card): Exclude<CardFormat, 'app'> {
+  const fmt = cardFormat(card);
+  return fmt === 'app' ? 'html' : fmt;
 }
 
 function cardMatchesFilter(board: Board, card: Card, filter: GridFilter): boolean {
@@ -221,7 +247,7 @@ function cardMatchesFilter(board: Board, card: Card, filter: GridFilter): boolea
     case 'open_comments':
       return card.threads.some((t) => !t.resolved);
     default:
-      return cardFormat(card) === filter;
+      return chipFormat(card) === filter;
   }
 }
 
@@ -246,7 +272,7 @@ export function filterCounts(board: Board): Record<GridFilter, number> {
   for (const card of board.cards) {
     if (cardChanged(board, OWNER, card.id)) counts.changed++;
     if (card.threads.some((t) => !t.resolved)) counts.open_comments++;
-    counts[cardFormat(card)]++;
+    counts[chipFormat(card)]++;
   }
   return counts;
 }

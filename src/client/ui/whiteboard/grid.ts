@@ -4,7 +4,7 @@ import { withToken } from '../../token';
 import { h, timeAgo } from '../dom';
 import { colorDot, emptyState } from '../kit';
 import { confirmDelete } from '../whiteboard-dialogs';
-import { GRID_FILTERS, type GridFilter, authorColor, authorName, cardFormatBadge, cardNeighbors, deleteOps, filterCards, filterCounts, selectedOnBoard } from '../whiteboard-view';
+import { GRID_FILTERS, type GridFilter, authorColor, authorName, buildLabel, cardFormatBadge, cardNeighbors, deleteOps, filterCards, filterCounts, selectedOnBoard } from '../whiteboard-view';
 import type { ApplyBoardOps } from './types';
 
 interface GridOptions {
@@ -65,6 +65,8 @@ export function createBoardGrid({ floor, inline, viewOnly, el, main, board, go, 
         return '🖼';
       case 'html':
         return '📄';
+      case 'app':
+        return '🧩';
     }
   }
 
@@ -183,7 +185,8 @@ export function createBoardGrid({ floor, inline, viewOnly, el, main, board, go, 
     const changed = cardChanged(b, OWNER, c.id);
     const fmt = cardFormat(c);
     const url = sync.renderUrl(floor, c.id, { size: 'thumb' });
-    const badge = h('span.wb-format-badge', { class: fmt === 'video' || fmt === 'markdown' ? 'accent' : '' }, cardFormatBadge(fmt));
+    const badge = h('span.wb-format-badge', { class: fmt === 'video' || fmt === 'markdown' || fmt === 'app' ? 'accent' : '' }, cardFormatBadge(fmt));
+    const status = h('span', { class: c.link?.app?.build?.state === 'failed' ? 'wb-link-why' : '' }, buildLabel(c) || `updated ${timeAgo(c.updatedAt)}`);
     const thumb = h('div.wb-thumb', { class: c.kind });
     const placeholder = () => thumb.replaceChildren(h('div.wb-thumb-empty', {}, h('span.wb-thumb-icon', { 'aria-hidden': 'true' }, formatIcon(fmt)), h('span', {}, previewNote(c))), badge);
     if (url) {
@@ -215,7 +218,7 @@ export function createBoardGrid({ floor, inline, viewOnly, el, main, board, go, 
         'span.wb-tile-body',
         {},
         h('span.wb-tile-title', {}, changed ? h('span.wb-changed-dot', { title: 'Changed since you last looked', 'aria-label': 'Changed' }) : null, h('span.wb-tile-name', { title: c.title }, c.title)),
-        h('span.wb-tile-meta', {}, colorDot(authorColor(c.author)), h('span.wb-tile-who', {}, authorName(c.author)), h('span', {}, `updated ${timeAgo(c.updatedAt)}`), marks ? h('span.wb-tile-marks', {}, marks) : null),
+        h('span.wb-tile-meta', {}, colorDot(authorColor(c.author)), h('span.wb-tile-who', {}, authorName(c.author)), status, marks ? h('span.wb-tile-marks', {}, marks) : null),
       ),
     );
   }

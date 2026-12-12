@@ -141,3 +141,9 @@ test('publishing accepts unaffected skipped jobs but requires a successful app b
     for (const result of ['failure', 'cancelled'] as const) assert.equal(publishes({ changes: 'success', mac: 'success', android: 'success', [job]: result }), false, `${job}: ${result}`);
   }
 });
+
+test('the app-card template ships in the Mac app and is checked with the office build; the smoke script reruns everything', () => {
+  assert.deepEqual(checksFor(['templates/whiteboard-app/src/App.tsx']), { ...none, node: true, mac: true });
+  assert.deepEqual(checksFor(['.github/scripts/app-card-smoke.mjs']), all);
+  for (const path of ["'templates/**'", "'.github/scripts/app-card-smoke.mjs'"]) assert.equal(workflow.split(`- ${path}`).length - 1, 2, `${path} in push and pull_request paths`);
+});

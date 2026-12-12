@@ -86,6 +86,11 @@ function formatCard(card: CardOut, { now, full, pngs, images }: FormatOptions): 
   lines.push(`${card.id} ${quote(card.title)} (${kindLabel}, by ${who(card.author)}, updated ${ago(card.updatedAt, now)})${card.changed ? ' — CHANGED' : ''}`);
   if (card.changed) lines.push(`  Changed for you: ${[...changesText(changes), ...card.removed.map((t) => removedText(t, now))].join('; ')}`);
   if (card.link) lines.push(`  Linked to ${card.link.path}${card.link.dir ? ' (folder)' : ''}: ${card.link.status === 'ok' ? 'following it' : `BROKEN — ${card.link.reason ?? 'unreadable'}`}`);
+  const build = card.link?.app?.build;
+  if (build) {
+    lines.push(`  App build: ${build.state} ${ago(build.at, now)}${build.state === 'failed' ? '. The card keeps its last good build; fix the app folder and save to rebuild.' : ''}`);
+    if (build.log) lines.push('  Build log:', indent(build.log.replace(/\s+$/, ''), '    | '));
+  }
   if (card.content) {
     const page = card.content.files[card.content.entry];
     const others = Object.keys(card.content.files).filter((name) => name !== card.content!.entry);

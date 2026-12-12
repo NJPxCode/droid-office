@@ -75,6 +75,11 @@ export interface Loaded {
   root: string;
   /** Every file read (absolute), for a link's watcher. */
   files: string[];
+  /**
+   * Files the content would read if it could (absolute, inside its folder): references that are missing,
+   * not a file or over a limit, and a video's poster candidates, so a link's watcher notices a change.
+   */
+  watch?: string[];
 }
 
 const KB = 1024;
@@ -178,6 +183,8 @@ class Collector {
   readonly blobs = new Map<string, Buffer>();
   readonly read: string[] = [];
   readonly missing = new Map<string, string>();
+  /** Referenced files that weren't read (missing, a folder, too big): a link watches them for when they can be. */
+  readonly unread = new Set<string>();
   private total = 0;
   private readonly realRoot: string;
 
@@ -185,10 +192,16 @@ class Collector {
     this.realRoot = realpathSync(root);
   }
 
-  /** Adds a file by its path inside the root; why not, if it can't be. */
+  /** Adds a file by its path inside the root; why not, if it can't be (and then watches it, in case that changes). */
   add(rel: string, abs: string, limit: number, what: string): string | undefined {
     if (Object.hasOwn(this.files, rel)) return undefined;
     if (!isContentPath(rel)) return 'its path is not a plain relative path inside the folder';
+    const why = this.take(rel, abs, limit, what);
+    if (why && this.unread.size < 500) this.unread.add(abs);
+    return why;
+  }
+
+  private take(rel: string, abs: string, limit: number, what: string): string | undefined {
     let st: ReturnType<typeof statSync>;
     try {
       st = statSync(abs);
@@ -252,7 +265,7 @@ class Collector {
   done(entry: string, format?: CardContent['format']): Loaded {
     const content: CardContent = { entry, files: this.files, ...(format ? { format } : {}) };
     if (this.missing.size) content.missing = [...this.missing].map(([ref, reason]) => ({ ref, reason }));
-    return { content, blobs: this.blobs, root: this.root, files: this.read };
+    return { content, blobs: this.blobs, root: this.root, files: this.read, ...(this.unread.size ? { watch: [...this.unread] } : {}) };
   }
 }
 
@@ -536,12 +549,14 @@ export function loadVideoCard(file: string, title: string, opts: { poster?: stri
     posterAbs = pAbs;
   };
 
+  const candidates: string[] = [];
   if (opts.poster) resolvePoster(opts.poster, true);
   else {
     const stem = abs.slice(0, abs.length - path.extname(abs).length);
-    for (const suffix of ['.poster.jpg', '.poster.jpeg', '.poster.png', '.poster.webp']) {
-      if (existsSync(stem + suffix)) {
-        resolvePoster(stem + suffix, false);
+    for (const suffix of POSTER_SUFFIXES) candidates.push(stem + suffix);
+    for (const candidate of candidates) {
+      if (existsSync(candidate)) {
+        resolvePoster(candidate, false);
         if (posterRef) break;
       }
     }
@@ -574,8 +589,11 @@ export function loadVideoCard(file: string, title: string, opts: { poster?: stri
     blobs,
     root: path.dirname(abs),
     files: [abs, ...(posterAbs ? [posterAbs] : [])],
+    ...(candidates.length ? { watch: candidates.filter((c) => c !== posterAbs) } : {}),
   };
 }
+
+const POSTER_SUFFIXES = ['.poster.jpg', '.poster.jpeg', '.poster.png', '.poster.webp'];
 
 /** GitHub-Flavored Markdown text rendered into a Factory-styled artifact, preserving `document.md` alongside `index.html`. */
 export function loadMarkdownText(markdown: string, title: string, opts: { theme?: DesignTheme; actions?: readonly ArtifactAction[] } = {}): Loaded {
@@ -639,13 +657,39 @@ export function loadMarkdownFile(file: string, title?: string, opts: { theme?: D
   return c.done('index.html', 'markdown');
 }
 
-/** Loads a linked file according to its extension: Markdown, video, image, or HTML page. */
-export function loadLinkedFile(file: string, title: string): Loaded {
+/** The kind of card a single linked file makes, by its extension, or undefined for one no card takes. */
+export type LinkedFileKind = 'markdown' | 'video' | 'image' | 'html';
+
+export function linkedFileKind(file: string): LinkedFileKind | undefined {
   const ext = path.extname(file).toLowerCase();
-  if (ext === '.md' || ext === '.markdown') return loadMarkdownFile(file, title);
-  if (ext === '.mp4' || ext === '.m4v' || ext === '.webm' || ext === '.mov' || ext === '.ogg' || ext === '.ogv') return loadVideoCard(file, title);
-  if (ext === '.png' || ext === '.jpg' || ext === '.jpeg' || ext === '.webp' || ext === '.gif' || ext === '.svg') return loadImageCard(file, title);
-  return loadPage(file);
+  if (ext === '.md' || ext === '.markdown') return 'markdown';
+  if (ext === '.mp4' || ext === '.m4v' || ext === '.webm' || ext === '.mov' || ext === '.ogg' || ext === '.ogv') return 'video';
+  if (ext === '.png' || ext === '.jpg' || ext === '.jpeg' || ext === '.webp' || ext === '.gif' || ext === '.svg') return 'image';
+  if (ext === '.html' || ext === '.htm') return 'html';
+  return undefined;
+}
+
+/** How a linked image or video renders: kept on the link (`CardLink.render`) and passed on every reload. */
+export interface LinkedFileOptions {
+  caption?: string;
+  poster?: string;
+  theme?: DesignTheme;
+}
+
+/** Loads a linked file according to its extension: Markdown, video, image, or HTML page. */
+export function loadLinkedFile(file: string, title: string, opts: LinkedFileOptions = {}): Loaded {
+  switch (linkedFileKind(file)) {
+    case 'markdown':
+      return loadMarkdownFile(file, title);
+    case 'video':
+      return loadVideoCard(file, title, opts);
+    case 'image':
+      return loadImageCard(file, title, { caption: opts.caption, theme: opts.theme });
+    case 'html':
+      return loadPage(file);
+    default:
+      throw new LoadError(`${path.basename(file)} isn't a file a card can follow: use .md, .markdown, .html, .htm, an image (.png, .jpg, .jpeg, .webp, .gif, .svg), a video (.mp4, .m4v, .webm, .mov, .ogg, .ogv) or a folder`);
+  }
 }
 
 /** HTML given as text (stdin), with no assets. */

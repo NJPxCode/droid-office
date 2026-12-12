@@ -2,9 +2,11 @@
 
 package ai.factory.droidoffice.ui.board
 
+import ai.factory.droidoffice.core.WallpaperSource
 import ai.factory.droidoffice.core.WbPage
 import ai.factory.droidoffice.core.WbPageMsg
 import ai.factory.droidoffice.session.OfficeConnection
+import ai.factory.droidoffice.ui.theme.Palette
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -12,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.viewinterop.UIKitInteropInteractionMode
 import androidx.compose.ui.viewinterop.UIKitInteropProperties
 import androidx.compose.ui.viewinterop.UIKitView
@@ -27,6 +30,9 @@ import platform.Foundation.NSURLRequest
 import platform.Foundation.NSUUID
 import platform.UIKit.UIApplication
 import platform.UIKit.UIColor
+import platform.UIKit.UIView
+import platform.UIKit.UIViewAutoresizingFlexibleHeight
+import platform.UIKit.UIViewAutoresizingFlexibleWidth
 import platform.WebKit.WKFrameInfo
 import platform.WebKit.WKMediaCaptureType
 import platform.WebKit.WKNavigation
@@ -69,9 +75,27 @@ internal fun rememberCardPage(connection: OfficeConnection, floor: String, card:
 
 @Composable
 internal fun LiveCardSurface(page: CardPage, modifier: Modifier) {
-    UIKitView(factory = { page.view }, modifier = modifier, properties = UIKitInteropProperties(
-        interactionMode = UIKitInteropInteractionMode.NonCooperative, isNativeAccessibilityEnabled = true,
-    ))
+    val backdrop = if (Palette.artwork != null && Palette.look.wallpaper == WallpaperSource.Artwork) {
+        Palette.Pane
+    } else {
+        Color(0xFF020202)
+    }
+    UIKitView(
+        factory = { page.surface },
+        modifier = modifier,
+        update = {
+            // The cutout removes BoardCardScreen's pane tint or solid backdrop; restore it over the native artwork layer.
+            it.backgroundColor = UIColor.colorWithRed(
+                backdrop.red.toDouble(),
+                backdrop.green.toDouble(),
+                backdrop.blue.toDouble(),
+                backdrop.alpha.toDouble(),
+            )
+        },
+        properties = UIKitInteropProperties(
+            interactionMode = UIKitInteropInteractionMode.NonCooperative, isNativeAccessibilityEnabled = true,
+        ),
+    )
 }
 
 @Composable
@@ -95,6 +119,7 @@ internal class CardPage(
         private set
     private var closed = false
     val view: WKWebView
+    val surface: UIView
     private val wrapperLoad: WKNavigation?
 
     init {
@@ -114,7 +139,15 @@ internal class CardPage(
         view.navigationDelegate = this
         view.UIDelegate = this
         view.opaque = false
-        view.backgroundColor = UIColor.colorWithWhite(0.102, alpha = 1.0)
+        view.backgroundColor = UIColor.clearColor
+        view.scrollView.backgroundColor = UIColor.clearColor
+        surface = UIView(CGRectMake(0.0, 0.0, 1.0, 1.0)).apply {
+            opaque = false
+            backgroundColor = UIColor.clearColor
+            addSubview(view)
+            view.setFrame(bounds)
+            view.autoresizingMask = UIViewAutoresizingFlexibleWidth or UIViewAutoresizingFlexibleHeight
+        }
         wrapperLoad = view.loadRequest(NSURLRequest.requestWithURL(NSURL.URLWithString(PAGE)!!))
     }
 

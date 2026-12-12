@@ -264,7 +264,7 @@ test('links follow their file through edits, an atomic replace, a deletion and i
   writeFileSync(path.join(work, 'style.css'), 'body { background: url("img/a.png") }');
   writeFileSync(page, '<link rel="stylesheet" href="style.css"><img src="img/a.png"><img src="../outside.png"><p>v1</p>');
   const epoch = store.issueEpoch();
-  const r = store.apply({ epoch, seq: 1, ops: [{ op: 'card.create', card: 'c1', kind: 'html', title: 'Plan', content: { load: { link: page } } } as unknown as Op] }, PIXEL, 'agent');
+  const r = store.apply({ epoch, seq: 1, ops: [{ op: 'card.create', card: 'c1', kind: 'html', title: 'Plan', content: { load: { path: page } } } as unknown as Op] }, PIXEL, 'agent');
   assert.equal(r.kind, 'ack');
   const card = () => findCard(store.board, 'c1')!;
   const text = () => store.serve(store.cardCap('c1'), '')!.body.toString();

@@ -54,7 +54,9 @@ export const NAVIGATION_SCRIPT = `  // Something in the page (a video's own full
       if (x && ((dx > 0 && el.scrollLeft + el.clientWidth < el.scrollWidth - 1) || (dx < 0 && el.scrollLeft > 0))) return true;
       el = el.parentElement;
     }
-    return false;
+    // A wide app (for example a board with fixed columns) can overflow the frame itself.
+    var root = document.scrollingElement;
+    return root && ((dx > 0 && root.scrollLeft + root.clientWidth < root.scrollWidth - 1) || (dx < 0 && root.scrollLeft > 0));
   }
   window.addEventListener('wheel', function (e) {
     if (!started || rendering || e.defaultPrevented) return;

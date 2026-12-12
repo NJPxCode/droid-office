@@ -3,19 +3,24 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { extractMarkdownTitle } from '../../shared/whiteboard-markdown.js';
-import { findCard, readerOf, type Anchor, type Op } from '../../shared/whiteboard.js';
+import { ORCHESTRATOR_ID } from '../../shared/mission-control.js';
+import { findCard, readerOf, type Anchor, type Board, type Card, type Op } from '../../shared/whiteboard.js';
 import { formatImageLines, OfficeImageStore, type OfficeImageRef } from '../office-images.js';
 import { floorNamed } from '../remote-office.js';
 import type { WhiteboardStore } from '../whiteboard.js';
 import { readBoard, workerAuthor } from '../whiteboard-agent.js';
+import { cardFolder, ensureCardFolder } from '../whiteboard/card-files.js';
+import { checkFileSource, inlineRefusal, sourceFields, type CheckedSource } from '../whiteboard/file-source.js';
 import { cardDeepLink, enrichWhiteboardRead, floorDeepLink, mcpDeepLinkBase } from './deep-links.js';
+import { initCard } from './whiteboard-init.js';
 import { floorArg } from './team-events.js';
 import { formatRead, printable } from './whiteboard-format.js';
+import type { PresentResult } from '../server-runtime/whiteboard-present.js';
 import { officeAccess, officeError, officeResult, ownFloor, record, type OfficeMcpCaller, type OfficeMcpDeps, type OfficeMcpServer } from './index.js';
 
-export const instructions = `The Whiteboard holds reviewable screenshots, recordings, mockups, diagrams, plans, decisions, and forms (keep short answers in your terminal). Prefer dedicated sources in whiteboard_card (markdown, markdownFile, video, image, or link) before hand-writing HTML; load the whiteboard-guide skill first when building custom HTML or using Factory brand marks. Pass show: true on create/update/link to display on the 3D wall, and after creating a card, name its title and id in your terminal. Read feedback with whiteboard_read (onlyChanged: true for unread only, peek: true without advancing reads) before editing a card (CHANGED marks updates since your last read). Use stable data-wb-id anchors and a 1280px-wide layout. Never put secrets in cards (opaque-origin sandbox has network access; persist data in card JSON state).
-window.whiteboard API: state.get(path?), state.set([path,]val), state.merge([path,]obj), state.del(path), on('state'|'ready'|'mode'|'seek',fn), action(name,data?), card {id,title,author}, rendering (skip side effects when true). Plain inputs save to state.fields; data-wb-action buttons record state.actions[name]. Decision buttons that notify you need data-wb-ping="message" (e.g. <button data-wb-action="accept" data-wb-ping="Approved">Approve</button>): pressing types into the last HTML editor's terminal, sets state.pinged[name], and disables the button (data-wb-ping-state="ready"|"sent"|"unavailable") until re-armed via whiteboard_state del pinged.<name>.
-Disk paths resolve against your working folder. Linked cards follow their local file (.html, .md, image, video) or folder until unlinked. Board state lives in .droid-office/whiteboard/board.json with read-only blob paths; mutate only via whiteboard_* tools.`;
+export const instructions = `The Whiteboard holds reviewable screenshots, recordings, mockups, diagrams, plans, decisions, and forms (keep short answers in your terminal). Write a card's content to a file in your card folder (office_whoami prints it; git ignores it) and create the card with whiteboard_card source: {path}: Markdown (.md), HTML, an image, a video, or a folder with entry. The card follows its file: to change it, edit the file with your normal tools (a few lines is a small edit) and the card, its marks and the owner's open views update in place, with no Whiteboard call. Markdown sets its theme in frontmatter (theme: light) and buttons in \`\`\`wb-actions fences. Prefer Markdown before hand-writing HTML. For an interactive tool a document can't hold (a planner, a board, drag and drop, a configurator), start an app card with whiteboard_card action: "init", template: "app" instead of writing an HTML page: the office puts a React app in your card folder and rebuilds the card after every save. Load the whiteboard-guide skill first when building custom HTML or using Factory brand marks. Use action "checkout" for an editable file of a card that has none. Pass show: true on create/update to display on the 3D wall, and after creating a card, name its title and id in your terminal. Pass present: true on create or init (or use action: "present" later) when the owner should look now. Don't present routine updates; editing the file updates the card the owner sees. Read feedback with whiteboard_read (onlyChanged: true for unread only, peek: true without advancing reads) before editing a card (CHANGED marks updates since your last read). Use stable data-wb-id anchors and a 1280px-wide layout. Never put secrets in cards (opaque-origin sandbox has network access; persist data in card JSON state).
+window.whiteboard API: state.get(path?), state.set([path,]val), state.merge([path,]obj), state.del(path), on('state'|'ready'|'mode'|'seek',fn), action(name,data?), card {id,title,author}, rendering (skip side effects when true). Plain inputs save to state.fields; data-wb-action buttons record state.actions[name]. Decision buttons that notify you need data-wb-ping="message" (e.g. <button data-wb-action="accept" data-wb-ping="Approved">Approve</button>): pressing types into the terminal of the worker whose file the card follows, sets state.pinged[name], and disables the button (data-wb-ping-state="ready"|"sent"|"unavailable") until re-armed via whiteboard_state del pinged.<name>.
+Disk paths resolve against your working folder. You may also link another file you can read, such as a tracked docs/design.md. Board state lives in .droid-office/whiteboard/ (board.json, read-only blobs); change it only via whiteboard_* tools. SSH workers send inline html or markdown instead, since the office can't read their files.`;
 
 // Each argument is one flat, closed object checked by the handler, never a union of closed objects: Droid validates
 // Script tool calls with Ajv removeAdditional, which strips keys while trying each anyOf branch and empties the value.
@@ -37,27 +42,23 @@ const actionButton = z
     primary: z.boolean().optional().describe('Style as the primary inverted Factory CTA.'),
   })
   .strict();
-const SOURCES = ['html', 'markdown', 'markdownFile', 'file', 'dir', 'video', 'image', 'link', 'canvas'] as const;
 const source = z
   .object({
-    html: z.string().optional().describe('Inline HTML (1280px wide; load the whiteboard-guide skill for Factory CSS).'),
-    markdown: z.string().optional().describe('Inline GitHub-Flavored Markdown rendered in Factory design.'),
-    markdownFile: z.string().optional().describe('A local .md file; relative images inside its folder are collected.'),
-    file: z.string().optional().describe('An HTML file; its referenced assets are collected.'),
-    dir: z.string().optional().describe('A folder package, shown from entry.'),
-    video: z.string().optional().describe('A local MP4, WebM, MOV or Ogg video file.'),
-    poster: z.string().optional().describe('With video: optional local poster image (PNG/JPEG/WebP/GIF/SVG).'),
-    image: z.string().optional().describe('A PNG, JPEG, GIF, WebP or SVG file.'),
-    caption: z.string().optional().describe('With video or image: optional caption shown on the card.'),
-    theme: z.enum(['dark', 'light']).optional().describe('With markdown, markdownFile, video or image: dark (default) or light Factory mood.'),
-    actions: z.array(actionButton).optional().describe('With markdown or markdownFile: decision/ping buttons rendered at the bottom of the document.'),
-    link: z.string().optional().describe('A file (.html, .md, image, video) or folder the card follows live.'),
-    entry: z.string().optional().describe('With dir or link: the page inside the folder, default index.html.'),
+    path: z.string().optional().describe('The file or folder the card follows live, normally in your card folder: .md/.markdown, .html/.htm, an image, a video, or a folder.'),
+    entry: z.string().optional().describe('With a folder: the page inside it, default index.html.'),
+    caption: z.string().optional().describe('With an image or video: caption shown on the card.'),
+    poster: z.string().optional().describe('With a video: poster image file.'),
+    theme: z.enum(['dark', 'light']).optional().describe('With an image or video: dark (default) or light. Markdown sets theme: in its frontmatter.'),
     canvas: z.literal(true).optional().describe('Create only: a blank canvas.'),
+    html: z.string().optional().describe('SSH workers only: inline HTML.'),
+    markdown: z.string().optional().describe('SSH workers only: inline Markdown.'),
+    actions: z.array(actionButton).optional().describe('SSH workers only, with markdown: buttons at the bottom of the document.'),
   })
   .strict();
 type Source = z.infer<typeof source>;
-type SourceKind = (typeof SOURCES)[number];
+/** What SSH workers send: inline content, since the office can't read their files. */
+const INLINE = ['html', 'markdown', 'canvas'] as const;
+type InlineKind = (typeof INLINE)[number];
 const box = z.object({ x: z.number().optional(), y: z.number().optional(), w: z.number().optional(), h: z.number().optional() });
 const newId = (prefix: string) => `${prefix}-${randomBytes(5).toString('hex')}`;
 const dotted = (value?: string) => (!value || value === '.' ? [] : value.split('.'));
@@ -69,13 +70,16 @@ function resolvePaths(ops: Record<string, unknown>[], cwd: string): Op[] {
     const op = { ...original };
     if (record(op.content) && record(op.content.load)) {
       const load = { ...op.content.load };
-      for (const key of ['file', 'markdownFile', 'dir', 'video', 'poster', 'image', 'link']) {
+      for (const key of ['path', 'poster']) {
         if (key in load && load[key] !== undefined) load[key] = absolute(load[key]);
       }
       op.content = { ...op.content, load };
     }
     if (record(op.file) && typeof op.file.load === 'string') op.file = { ...op.file, load: absolute(op.file.load) };
-    if (op.op === 'card.linkTo') op.path = absolute(op.path);
+    if (op.op === 'card.linkTo') {
+      op.path = absolute(op.path);
+      if (op.poster !== undefined) op.poster = absolute(op.poster);
+    }
     return op as unknown as Op;
   });
 }
@@ -86,12 +90,69 @@ function usesDisk(op: Record<string, unknown>): boolean {
   const content = op.content;
   if (!record(content) || !record(content.load)) return false;
   const load = content.load;
-  return ['file', 'markdownFile', 'dir', 'video', 'poster', 'image', 'link'].some((key) => load[key] !== undefined);
+  return Object.keys(load).some((key) => !['html', 'markdown', 'theme', 'actions', 'caption', 'title'].includes(key));
 }
 
-function applyOnFloor(floor: { id: string; dir: string; whiteboard: WhiteboardStore }, caller: OfficeMcpCaller, ops: Record<string, unknown>[], extra: Record<string, unknown> = {}, linkBase?: string) {
+/**
+ * Whether a floor worker or the Orchestrator may take over a card's healthy link: refused while the
+ * worker who linked it is still around, unless the call says `takeover`.
+ */
+function takeoverProblem(card: Card | undefined, caller: OfficeMcpCaller, active: (id: string) => boolean, takeover: unknown): string | undefined {
+  const link = card?.link;
+  if (!card || link?.status !== 'ok' || link.author.kind !== 'worker' || link.author.id === caller.worker.id || takeover === true) return undefined;
+  if (!active(link.author.id)) return undefined;
+  return `Card "${card.id}" follows ${link.path}, which ${link.author.name} linked and still edits. Pass takeover: true to take it over (its buttons then tell you).`;
+}
+
+/**
+ * The batch allowlist for every agent but SSH workers: content comes only from files, as live links.
+ * `card.create` is a canvas or `content: { load: { path, … } }`; `card.linkTo` takes the same options;
+ * `card.content` and `card.unlink` are refused. Everything else passes through.
+ */
+function fileOnlyProblem(ops: Record<string, unknown>[], board: Board, caller: OfficeMcpCaller, cwd: string, active: (id: string) => boolean): string | undefined {
+  const folder = cardFolder(cwd, caller.worker.id);
+  for (const [i, op] of ops.entries()) {
+    const at = `Operation ${i} (${String(op.op)})`;
+    if (op.op === 'card.create') {
+      if (op.kind === 'canvas') {
+        if (op.content !== undefined) return `${at}: a canvas has no content.`;
+        continue;
+      }
+      const load = record(op.content) && record(op.content.load) ? op.content.load : undefined;
+      if (!load || Object.keys(op.content as object).some((k) => k !== 'load')) return `${at}: ${inlineRefusal(folder)} In a batch that is content: {load: {path}}.`;
+      const checked = checkFileSource(load, cwd, ['dir']);
+      if (typeof checked === 'string') return `${at}: ${checked}`;
+    } else if (op.op === 'card.content') {
+      return `${at}: a card's content comes from its file. Edit the file it follows, relink it with card.linkTo, or use whiteboard_card action "checkout" to get an editable copy.`;
+    } else if (op.op === 'card.unlink') {
+      return `${at}: agent cards always follow a file. Relink it with card.linkTo instead.`;
+    } else if (op.op === 'card.linkTo') {
+      const { op: _op, card: _card, takeover, ...rest } = op;
+      const checked = checkFileSource(rest, cwd, ['dir']);
+      if (typeof checked === 'string') return `${at}: ${checked}`;
+      const problem = takeoverProblem(typeof op.card === 'string' ? findCard(board, op.card) : undefined, caller, active, takeover);
+      if (problem) return `${at}: ${problem}`;
+    }
+  }
+  return undefined;
+}
+
+interface BoardFloor {
+  id: string;
+  name: string;
+  dir: string;
+  whiteboard: WhiteboardStore;
+  /** Whether a worker is still around to own its links: on this floor, or the Orchestrator. */
+  active(id: string): boolean;
+}
+
+function applyOnFloor(floor: BoardFloor, caller: OfficeMcpCaller, ops: Record<string, unknown>[], extra: Record<string, unknown> = {}, linkBase?: string) {
   if (caller.worker.ssh && ops.some(usesDisk)) return officeError('SSH workers can use inline Whiteboard content, but the office cannot read files from the remote checkout.');
   const store = floor.whiteboard;
+  if (!caller.worker.ssh) {
+    const problem = fileOnlyProblem(ops, store.board, caller, caller.cwd ?? floor.dir, floor.active);
+    if (problem) return officeError(printable(problem));
+  }
   const out = store.apply({ epoch: store.issueEpoch(), seq: 1, ops: resolvePaths(ops, caller.cwd ?? floor.dir) }, workerAuthor(caller.worker), 'agent');
   if (out.kind !== 'ack') return officeError(out.reason === 'invalid' ? printable(out.error.message) : 'The batch expired. Read the board before retrying.');
   const removed = ops.some((op) => op.op === 'card.rm');
@@ -99,7 +160,8 @@ function applyOnFloor(floor: { id: string; dir: string; whiteboard: WhiteboardSt
   return officeResult(`Done at revision ${out.rev}.${extra.card ? ` Card: ${extra.card}.` : ''}${extra.id ? ` Mark: ${extra.id}.` : ''}`, { ok: true, rev: out.rev, ...(deepLink ? { deepLink } : {}), ...extra });
 }
 
-function resolveBoardFloor(caller: OfficeMcpCaller, deps: OfficeMcpDeps, floorRef?: string): { id: string; name: string; dir: string; whiteboard: WhiteboardStore } | string {
+function resolveBoardFloor(caller: OfficeMcpCaller, deps: OfficeMcpDeps, floorRef?: string): BoardFloor | string {
+  const activeOn = (workers: { get(id: string): unknown }) => (id: string) => id === ORCHESTRATOR_ID || !!workers.get(id);
   if (!caller.building) {
     const own = ownFloor(caller);
     if (floorRef !== undefined) {
@@ -107,62 +169,46 @@ function resolveBoardFloor(caller: OfficeMcpCaller, deps: OfficeMcpDeps, floorRe
       const matchesOwn = want === own.id || want.toLowerCase() === own.name.toLowerCase() || (path.isAbsolute(want) && path.resolve(want) === path.resolve(own.dir));
       if (!matchesOwn) return 'Floor workers can access only their own floor’s Whiteboard';
     }
-    return own;
+    return { id: own.id, name: own.name, dir: own.dir, whiteboard: own.whiteboard, active: activeOn(own.workers) };
   }
   const all = deps.remote?.floors() ?? [];
   if (!all.length) return 'No floor is open.';
+  const of = (f: (typeof all)[number]): BoardFloor => ({ id: f.id, name: f.def.name, dir: f.dir, whiteboard: f.whiteboard, active: activeOn(f.workers) });
   if (floorRef === undefined) {
-    if (all.length === 1) return { id: all[0].id, name: all[0].def.name, dir: all[0].dir, whiteboard: all[0].whiteboard };
+    if (all.length === 1) return of(all[0]);
     return 'Name the floor whose Whiteboard to read or write: pass floor with an open floor’s id, name or path from office_floors.';
   }
   const named = floorNamed(all, floorRef);
   if (typeof named === 'string') return named;
-  return { id: named.id, name: named.def.name, dir: named.dir, whiteboard: named.whiteboard };
+  return of(named);
 }
 
-/** The one kind of content a source names, and the load it becomes, or what is wrong with it. */
-function sourceOf(value: Source): { kind: SourceKind; load: Record<string, unknown> } | string {
-  const given = SOURCES.filter((key) => value[key] !== undefined);
-  const list = 'html, markdown, markdownFile, file, dir, video, image, link or canvas';
-  if (given.length !== 1) {
-    const example = 'for example {"markdown": "# Plan\\n..."}, {"video": "demo.mp4"}, {"dir": "artifacts/report", "entry": "index.html"} or {"file": "report.html"}';
-    return given.length ? `source takes exactly one of ${list}, not ${given.join(' and ')}.` : `source needs one of ${list}, ${example}.`;
-  }
+/** An SSH worker's inline source: html, markdown (with theme and actions) or canvas, as today. */
+function inlineSourceOf(value: Source): { kind: InlineKind; load: Record<string, unknown> } | string {
+  const fileKeys = (['path', 'entry', 'caption', 'poster'] as const).filter((key) => value[key] !== undefined);
+  if (fileKeys.length) return 'SSH workers can use inline HTML, Markdown or canvas Whiteboard content; the office cannot read remote files.';
+  const given = INLINE.filter((key) => value[key] !== undefined);
+  if (given.length !== 1) return given.length ? `source takes exactly one of html, markdown or canvas, not ${given.join(' and ')}.` : 'source needs one of html, markdown or canvas, for example {"markdown": "# Plan\\n..."}.';
   const kind = given[0];
-  if (value.entry !== undefined && kind !== 'dir' && kind !== 'link') return `entry goes with dir or link, not ${kind}. Use {"dir": "folder", "entry": "page.html"} for a page inside a folder.`;
-  if (value.poster !== undefined && kind !== 'video') return `poster goes with video, not ${kind}.`;
-  if (value.caption !== undefined && kind !== 'video' && kind !== 'image') return `caption goes with video or image, not ${kind}.`;
-  if (value.theme !== undefined && !['markdown', 'markdownFile', 'video', 'image'].includes(kind)) return `theme goes with markdown, markdownFile, video or image, not ${kind}.`;
-  if (value.actions !== undefined && kind !== 'markdown' && kind !== 'markdownFile') return `actions goes with markdown or markdownFile, not ${kind}.`;
+  if (value.theme !== undefined && kind !== 'markdown') return `theme goes with markdown, not ${kind}.`;
+  if (value.actions !== undefined && kind !== 'markdown') return `actions goes with markdown, not ${kind}.`;
   const load: Record<string, unknown> = { [kind]: value[kind] };
-  if (value.entry !== undefined) load.entry = value.entry;
-  if (value.poster !== undefined) load.poster = value.poster;
-  if (value.caption !== undefined) load.caption = value.caption;
   if (value.theme !== undefined) load.theme = value.theme;
   if (value.actions !== undefined) load.actions = value.actions;
   return { kind, load };
 }
 
-function inferTitle(explicit: string | undefined, picked: { kind: SourceKind; load: Record<string, unknown> } | undefined, cwd: string): string {
-  if (explicit !== undefined) return explicit.trim();
-  if (!picked) return '';
-  if (picked.kind === 'markdown' && typeof picked.load.markdown === 'string') return extractMarkdownTitle(picked.load.markdown) ?? '';
-  if (picked.kind === 'markdownFile' && typeof picked.load.markdownFile === 'string') {
-    const abs = path.resolve(cwd, picked.load.markdownFile);
+/** A file source's title when none is given: a Markdown file's H1, else the file or folder name. */
+function fileTitle(s: CheckedSource): string {
+  if (s.kind === 'markdown') {
     try {
-      const text = readFileSync(abs, 'utf8');
-      const h1 = extractMarkdownTitle(text);
+      const h1 = extractMarkdownTitle(readFileSync(s.path, 'utf8'));
       if (h1) return h1;
     } catch {
-      // let loadMarkdownFile report missing/unreadable files
+      // loading reports a missing or unreadable file
     }
-    return path.basename(abs, path.extname(abs));
   }
-  if ((picked.kind === 'video' || picked.kind === 'image') && typeof picked.load[picked.kind] === 'string') {
-    const raw = String(picked.load[picked.kind]);
-    return path.basename(raw, path.extname(raw));
-  }
-  return '';
+  return s.kind === 'package' ? path.basename(s.path) : path.basename(s.path, path.extname(s.path));
 }
 
 function anchorProblem(value: z.infer<typeof anchor>): string | undefined {
@@ -173,6 +219,30 @@ function anchorProblem(value: z.infer<typeof anchor>): string | undefined {
   }
   if (value.quote !== undefined && value.selector === undefined) return 'quote goes with selector.';
   return undefined;
+}
+
+export function formatPresentLine(result: PresentResult | { status: 'pending' }, floorName: string): string {
+  switch (result.status) {
+    case 'sent':
+      return "Present: sent — sent to the owner's open companion (not confirmation they looked).";
+    case 'off':
+      return result.reason === 'companion' ? 'Present: off — the web companion is turned off in Settings → Phone & web.' : 'Present: off — presenting is turned off in Settings → Subagents & visits (Workers can open cards beside you).';
+    case 'no_companion':
+      return `Present: no_companion — no owner web companion is open on floor "${floorName}".`;
+    case 'suppressed':
+      return result.scope === 'card' ? 'Present: suppressed — cooldown applied (this card was presented within the last 30 s).' : `Present: suppressed — cooldown applied (a card on "${floorName}" was presented within the last 10 s).`;
+    case 'pending':
+      return 'Present: pending — will present after the first good build completes.';
+  }
+}
+
+function appendPresentResult(result: ReturnType<typeof officeResult>, present: PresentResult | { status: 'pending' }, floorName: string) {
+  const line = formatPresentLine(present, floorName);
+  const first = result.content[0];
+  if (first?.type === 'text') first.text = `${first.text}\n${line}`;
+  else result.content.push({ type: 'text', text: line });
+  result.structuredContent = { ...(result.structuredContent as Record<string, unknown>), present: present.status };
+  return result;
 }
 
 function anchorOf(value?: z.infer<typeof anchor>): Anchor {
@@ -271,15 +341,19 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
     {
       name: 'whiteboard_card',
       description:
-        'Create, update, link/unlink, remove, or show a Markdown, video, image, HTML, or canvas card. Create needs source (title inferred from # Heading or filename for markdown/video/image when omitted); update needs title and/or non-canvas source and preserves marks/state. Unlink linked content before replacing it. Pass show: true on create/update/link to select on the 3D wall; action: "show" with grid: true selects the grid.',
+        'Create, retitle, remove, show, check out or init a card. Create from a file you wrote (source: {path}, normally in your card folder: Markdown, HTML, an image, a video, or a folder with entry) or a blank canvas (source: {canvas: true}); the card follows the file live, so edit the file to change it. The title comes from the Markdown H1 or the file name when omitted. Update changes the title only. Checkout gives you an editable file for a card that has none (unlinked, a broken link, or another worker’s; pass takeover: true for an active worker’s). Init starts a card from a template in your card folder: template "app" (a React app the office builds after every save; for interactive tools a document can’t hold) or "markdown". Present opens an existing card beside the owner in the web companion; pass present: true on create or init to do it at once (init waits for the first good build). Pass show: true on create/update to select it on the 3D wall; action: "show" with grid: true selects the grid.',
       inputSchema: z.object({
         floor: floorArg,
-        action: z.enum(['create', 'update', 'link', 'unlink', 'remove', 'show']),
+        action: z.enum(['create', 'update', 'remove', 'show', 'checkout', 'init', 'present']),
         card: z.string().optional().describe('Card id (optional on create).'),
         title: z.string().optional(),
-        source: source.optional().describe('Object with one of html, markdown, markdownFile, file, dir, video, image, link, or canvas (create only), plus optional entry, poster, caption, theme, or actions.'),
-        show: z.boolean().optional().describe('With create/update/link: select this card on the 3D wall in the same batch.'),
+        source: source.optional().describe('Create only: {path, entry?, caption?, poster?, theme?} for a file or folder, or {canvas: true}.'),
+        show: z.boolean().optional().describe('With create/update: select this card on the 3D wall in the same batch.'),
         grid: z.boolean().optional().describe('Show only: true selects the card grid (omit card).'),
+        takeover: z.boolean().optional().describe('Checkout only: take over a card another active worker’s file still drives.'),
+        template: z.enum(['app', 'markdown']).optional().describe('Init only: "app" copies a Vite, React and TypeScript app into your card folder and rebuilds the card after every save; "markdown" writes a Markdown file and links it.'),
+        name: z.string().optional().describe('Init only: the folder or file name (default: a slug of the title).'),
+        present: z.boolean().optional().describe('With create or init: open the card beside the owner in the web companion (init: after its first good build).'),
       }),
       annotations: { openWorldHint: false },
     },
@@ -289,51 +363,103 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
       if (typeof floor === 'string') return officeError(floor);
       const linkBase = mcpDeepLinkBase(deps);
       const apply = (ops: Record<string, unknown>[], extra: Record<string, unknown> = {}, base = linkBase) => applyOnFloor(floor, caller, ops, extra, base);
-      const card = args.card ?? (args.action === 'create' ? newId('c') : undefined);
+      if (args.present !== undefined && args.action !== 'create' && args.action !== 'init') {
+        return officeError('present is only valid on create or init. Use action: "present" to present an existing card.');
+      }
+      const presentCard = (cardId: string): PresentResult => {
+        if (deps.present) return deps.present({ id: floor.id, name: floor.name }, cardId, { id: caller.worker.id, name: caller.worker.name, color: caller.worker.color });
+        return caller.settings.presentCards === false ? { status: 'off', reason: 'setting' } : { status: 'no_companion' };
+      };
+      const card = args.card ?? (args.action === 'create' || args.action === 'init' ? newId('c') : undefined);
+      const cwd = caller.cwd ?? floor.dir;
+      const ssh = !!caller.worker.ssh;
       if (args.action === 'show') {
         if (args.grid && card) return officeError('Choose a card or grid:true, not both.');
         return apply([{ op: 'show', selection: card ? { kind: 'card', id: card } : { kind: 'grid' } }], card ? { card, shown: true } : { deepLink: floorDeepLink(floor.id, linkBase) });
       }
       if (!card) return officeError('Give the card id. whiteboard_read lists cards.');
-      const picked = args.source ? sourceOf(args.source) : undefined;
-      if (typeof picked === 'string') return officeError(picked);
-      if (caller.worker.ssh && picked && !['html', 'markdown', 'canvas'].includes(picked.kind)) {
-        return officeError('SSH workers can use inline HTML, Markdown or canvas Whiteboard content; the office cannot read remote files.');
+      if (args.action === 'remove') return apply([{ op: 'card.rm', card }], { card });
+      if (args.action === 'present') {
+        if (!findCard(floor.whiteboard.board, card)) return officeError(`Card ${card} does not exist on this floor.`);
+        const rev = floor.whiteboard.board.rev;
+        const deepLink = cardDeepLink(card, floor.id, linkBase);
+        const res = officeResult(`Done at revision ${rev}. Card: ${card}.`, { ok: true, rev, card, ...(deepLink ? { deepLink } : {}) });
+        return appendPresentResult(res, presentCard(card), floor.name);
       }
-      const content = picked && picked.kind !== 'canvas' ? { load: picked.load } : undefined;
-      const cwd = caller.cwd ?? floor.dir;
-      if (args.action === 'create') {
-        const title = inferTitle(args.title, picked, cwd);
-        if (!title || !picked) return officeError('Create needs a nonempty title and a source: html, markdown, markdownFile, file, dir, video, image, link or canvas.');
-        const ops: Record<string, unknown>[] = [{ op: 'card.create', card, title, kind: picked.kind === 'canvas' ? 'canvas' : 'html', ...(content ? { content } : {}) }];
-        if (args.show) ops.push({ op: 'show', selection: { kind: 'card', id: card } });
-        const result = apply(ops, { card, ...(args.show ? { shown: true } : {}) });
-        if (!result.isError) {
-          const created = await readBoard(floor.whiteboard, caller.worker.id, floor, { cards: [card] });
-          const details = created.cards[0];
-          const warnings = [...(details?.content?.missing ?? []).map((missing) => `Not collected: ${missing.ref} (${missing.reason})`), ...(details?.link?.status === 'broken' ? [`The link is broken: ${details.link.reason}`] : [])];
-          if (warnings.length) result.content.push({ type: 'text', text: printable(warnings.join('\n')) });
-        }
-        return attachCardImages(result, floor, card, caller);
+      const presented = (result: ReturnType<typeof officeResult>) => (args.present && !result.isError ? appendPresentResult(result, presentCard(card), floor.name) : result);
+      if (args.action === 'init') {
+        return initCard({ ...args, card }, { floor, caller, cwd, apply, deepLink: (id) => cardDeepLink(id, floor.id, linkBase), presented, queuePresent: deps.queuePresent });
       }
-      if (args.action === 'update') {
-        if (picked?.kind === 'canvas' || picked?.kind === 'link') {
-          return officeError('Update takes html, markdown, markdownFile, file, dir, video or image. Use the link action to link a source; canvas is only for create.');
+      const showOp = args.show ? [{ op: 'show', selection: { kind: 'card', id: card } }] : [];
+      const shown = args.show ? { shown: true } : {};
+      if (args.action === 'checkout') {
+        if (ssh) return officeError('Checkout writes files on this machine; SSH workers edit cards with inline content.');
+        const target = findCard(floor.whiteboard.board, card);
+        const problem = takeoverProblem(target, caller, floor.active, args.takeover);
+        if (problem) return officeError(printable(problem));
+        const out = floor.whiteboard.checkout(card, { folder: ensureCardFolder(cwd, caller.worker.id), actor: workerAuthor(caller.worker) });
+        if (!out.ok) return officeError(printable(out.error));
+        const lines = [out.noop ? `Card ${card} already follows ${out.path}.` : `Done at revision ${out.rev}. Card ${card} now follows ${out.path}.`, 'Edit that file to update the card.', ...out.notes];
+        return officeResult(printable(lines.join('\n')), {
+          ok: true,
+          card,
+          path: out.path,
+          ...(out.rev ? { rev: out.rev } : {}),
+          ...(out.noop ? { noop: true } : {}),
+          ...(out.notes.length ? { notes: out.notes } : {}),
+          deepLink: cardDeepLink(card, floor.id, linkBase),
+        });
+      }
+      if (ssh) {
+        const picked = args.source ? inlineSourceOf(args.source) : undefined;
+        if (typeof picked === 'string') return officeError(picked);
+        const content = picked && picked.kind !== 'canvas' ? { load: picked.load } : undefined;
+        if (args.action === 'create') {
+          const title = args.title !== undefined ? args.title.trim() : picked?.kind === 'markdown' ? (extractMarkdownTitle(String(picked.load.markdown)) ?? '') : '';
+          if (!title || !picked) return officeError('Create needs a nonempty title and a source: html, markdown or canvas.');
+          return attachCardImages(presented(apply([{ op: 'card.create', card, title, kind: picked.kind === 'canvas' ? 'canvas' : 'html', ...(content ? { content } : {}) }, ...showOp], { card, ...shown })), floor, card, caller);
         }
+        if (picked?.kind === 'canvas') return officeError('Update takes html or markdown; canvas is only for create.');
         const ops: Record<string, unknown>[] = [];
         if (args.title !== undefined) ops.push({ op: 'card.title', card, title: args.title.trim() });
         if (content) ops.push({ op: 'card.content', card, content });
         if (!ops.length) return officeError('Update needs a title or source.');
-        if (args.show) ops.push({ op: 'show', selection: { kind: 'card', id: card } });
-        return attachCardImages(apply(ops, { card, ...(args.show ? { shown: true } : {}) }), floor, card, caller);
+        return attachCardImages(apply([...ops, ...showOp], { card, ...shown }), floor, card, caller);
       }
-      if (args.action === 'link') {
-        if (picked?.kind !== 'link') return officeError('Link needs source: {link: "file-or-folder", entry?: "index.html"}.');
-        const ops: Record<string, unknown>[] = [{ op: 'card.linkTo', card, path: picked.load.link, ...(picked.load.entry === undefined ? {} : { entry: picked.load.entry }) }];
-        if (args.show) ops.push({ op: 'show', selection: { kind: 'card', id: card } });
-        return attachCardImages(apply(ops, { card, ...(args.show ? { shown: true } : {}) }), floor, card, caller);
+      const folder = ensureCardFolder(cwd, caller.worker.id);
+      if (args.action === 'update') {
+        if (args.source) {
+          const now = findCard(floor.whiteboard.board, card)?.link;
+          return officeError(printable(now ? `Update changes the title only. Edit ${now.path} to change the card's content.` : `Update changes the title only. Use action "checkout" to get an editable file for this card.`));
+        }
+        if (args.title === undefined) return officeError('Update needs a title. To change the content, edit the file the card follows.');
+        return attachCardImages(apply([{ op: 'card.title', card, title: args.title.trim() }, ...showOp], { card, ...shown }), floor, card, caller);
       }
-      return apply([{ op: args.action === 'remove' ? 'card.rm' : 'card.unlink', card }], { card });
+      if (!args.source) return officeError(printable(`Create needs source: {path} for a file you wrote, or {canvas: true}. ${inlineRefusal(folder)}`));
+      const { canvas, html, markdown, actions, ...fields } = args.source;
+      if (html !== undefined || markdown !== undefined || actions !== undefined) return officeError(printable(inlineRefusal(folder)));
+      if (canvas) {
+        if (Object.values(fields).some((v) => v !== undefined)) return officeError('A canvas takes no path or render options.');
+        const title = args.title?.trim();
+        if (!title) return officeError('A canvas needs a nonempty title.');
+        return presented(apply([{ op: 'card.create', card, title, kind: 'canvas' }, ...showOp], { card, ...shown }));
+      }
+      const checked = checkFileSource(fields, cwd);
+      if (typeof checked === 'string') return officeError(printable(checked));
+      const title = args.title?.trim() || fileTitle(checked);
+      if (!title) return officeError('Create needs a nonempty title.');
+      const result = apply([{ op: 'card.create', card, title, kind: 'html', content: { load: sourceFields(checked) } }, ...showOp], { card, path: checked.path, ...shown });
+      if (!result.isError) {
+        const created = await readBoard(floor.whiteboard, caller.worker.id, floor, { cards: [card] });
+        const details = created.cards[0];
+        const lines = [
+          `File: ${checked.path}. Edit it to update the card; the owner's views update in place.`,
+          ...(details?.content?.missing ?? []).map((missing) => `Not collected: ${missing.ref} (${missing.reason})`),
+          ...(details?.link?.status === 'broken' ? [`The link is broken: ${details.link.reason}`] : []),
+        ];
+        result.content.push({ type: 'text', text: printable(lines.join('\n')) });
+      }
+      return attachCardImages(presented(result), floor, card, caller);
     },
   );
   server.tool(

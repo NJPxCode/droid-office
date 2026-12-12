@@ -1,24 +1,24 @@
 // The Whiteboard window's card surface (docs/whiteboard.md, "The window" and "Isolation"): an html
-// card in its sandboxed frame, laid out at CANONICAL_WIDTH and shown at Fit, 100% or a zoom, or a
+// card in its sandboxed frame, shown at Fit, 100% or a zoom, or a
 // canvas card's blank pannable surface, with the card's comment pins, stickies and pictures on top.
 //
-// The frame is CANONICAL_WIDTH wide and as tall as the surface at the zoom, and scrolls itself; the
+// The frame is as tall as the surface at the zoom and scrolls itself; the
 // marks layer sits over it in page coordinates, moved by the frame's scroll from its `layout`
 // messages. Each load gets a fresh nonce in the frame URL (#wb=), and a message counts only when it
 // comes from that frame's contentWindow with that nonce: its writes and actions apply to this card.
 // Full screen promotes this element to the top layer, fits the card to that size, and puts the zoom
 // and scroll back on the way out. The wall keeps the view from before, not the temporary fit.
 
-import { CANONICAL_WIDTH, MAX_ASSET_BYTES, PICTURE_MIMES, type Anchor, type Card, type FileRef, type Point, type Sticky } from '../../shared/whiteboard';
+import { CANONICAL_WIDTH, MAX_ASSET_BYTES, PICTURE_MIMES, cardFormat, type Anchor, type Card, type FileRef, type Point, type Sticky } from '../../shared/whiteboard';
 import { canvasBounds, pictureSize } from '../../shared/whiteboard-marks';
 import { h } from './dom';
-import { CANVAS_MARGIN, type ArtifactView, type CanvasView, type Size, type ZoomMode, artifactCardView, artifactLayout, canvasCardView, canvasFit, clampZoom, fitZoom, newId, stepZoom, zoomArtifact, zoomCanvas } from './whiteboard-view';
+import { CANVAS_MARGIN, type ArtifactView, type CanvasView, type Size, type ZoomMode, artifactCardView, artifactLayout, canvasCardView, canvasFit, clampZoom, newId, stepZoom, zoomArtifact, zoomCanvas } from './whiteboard-view';
 import { MarkRenderer } from './whiteboard-surface/drawing';
 import { FullscreenController } from './whiteboard-surface/fullscreen';
 import { FrameController } from './whiteboard-surface/iframe-frame';
 import { MarksLocator, pagePointFor, positionMarksLayer, viewCenterFor } from './whiteboard-surface/marks-locator';
 import { MarkupInteraction } from './whiteboard-surface/markup-interaction';
-import { VIEW_DEBOUNCE_MS, findCardMark, imageSize, resolveInitialView, save, uploadBlob, type MarkKind, type Mode, type Slot, type SurfaceHost } from './whiteboard-surface/storage';
+import { VIEW_DEBOUNCE_MS, findCardMark, fitArtifact, imageSize, resolveInitialView, save, uploadBlob, type MarkKind, type Mode, type Slot, type SurfaceHost } from './whiteboard-surface/storage';
 
 export { uploadBlob, type MarkKind, type Mode, type SurfaceHost };
 
@@ -36,7 +36,7 @@ export class Surface {
   private banner = h('div.wb-banner.hidden');
   private placeholder = h('div.wb-placeholder.hidden');
   private viewport: Size = { w: 800, h: 600 };
-  private art: ArtifactView = { zoom: 1, panX: 0, scrollY: 0 };
+  private art: ArtifactView = { width: CANONICAL_WIDTH, zoom: 1, panX: 0, scrollY: 0 };
   private canvas: CanvasView = { zoom: 1, x: 0, y: 0 };
   private viewTimer = 0;
   private disposed = false;
@@ -241,7 +241,7 @@ export class Surface {
     this.interaction.flushNavigation();
     this.zoomMode = { fit: true };
     if (this.card.kind === 'canvas') this.canvas = canvasFit(canvasBounds(this.card, CANVAS_MARGIN), this.viewport);
-    else this.art = { ...this.art, zoom: fitZoom(this.viewport.w), panX: 0 };
+    else this.art = fitArtifact(this.host, this.card, this.viewport, this.art.scrollY);
     this.applyView(true);
   }
 
@@ -294,7 +294,7 @@ export class Surface {
       const inView = cy > this.art.scrollY && cy < this.art.scrollY + this.viewport.h / z;
       if (!inView) this.scrollFrame(top);
       const shownW = this.viewport.w / z;
-      if (CANONICAL_WIDTH > shownW && (cx < this.art.panX || cx > this.art.panX + shownW)) {
+      if (this.art.width > shownW && (cx < this.art.panX || cx > this.art.panX + shownW)) {
         this.art = { ...this.art, panX: cx - shownW / 2 };
         this.applyView(true);
       }
@@ -348,6 +348,7 @@ export class Surface {
   update(card: Card) {
     const before = this.card;
     this.card = card;
+    if (this.host.ephemeralView && cardFormat(before) !== cardFormat(card)) this.fit();
     this.frame.updateCard(before, card);
     this.refreshButtons();
     const marksChanged = before.threads !== card.threads || before.stickies !== card.stickies || before.pictures !== card.pictures || before.revs.marks !== card.revs.marks;
@@ -397,7 +398,8 @@ export class Surface {
 
   private measure(initial = false) {
     const r = this.el.getBoundingClientRect();
-    const next = { w: Math.max(200, Math.round(r.width)), h: Math.max(160, Math.round(r.height)) };
+    // Use a fallback only before mounting. A resized Board pane can really be narrower than 200px.
+    const next = { w: Math.round(r.width) || 200, h: Math.round(r.height) || 160 };
     const same = next.w === this.viewport.w && next.h === this.viewport.h;
     this.viewport = next;
     if (initial || this.firstMeasure) {
@@ -431,10 +433,10 @@ export class Surface {
       this.el.style.backgroundSize = `${grid}px ${grid}px`;
       this.el.style.backgroundPosition = `${-x * zoom}px ${-y * zoom}px`;
     } else {
-      const lay = artifactLayout(this.viewport, this.art.zoom, this.art.panX);
+      const lay = artifactLayout(this.viewport, this.art);
       this.art = { ...this.art, panX: lay.panX };
       this.stage.style.transform = `translate(${lay.left}px, 0) scale(${this.art.zoom})`;
-      this.page.style.width = `${CANONICAL_WIDTH}px`;
+      this.page.style.width = `${this.art.width}px`;
       this.page.style.height = `${lay.frameH}px`;
       this.frame.resizeFrames();
       this.positionMarks();

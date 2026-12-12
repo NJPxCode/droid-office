@@ -3,7 +3,7 @@
 // picker computes it from the live worker list, so both always agree.
 
 import type { WorkerInfo } from './protocol.js';
-import type { Card } from './whiteboard.js';
+import type { Author, Card } from './whiteboard.js';
 import { wantsCsiEnter } from './csi-enter.js';
 
 /** How the line goes in: typed now, typed into a sleeping worker as it's resumed, or queued behind its turn. */
@@ -42,8 +42,16 @@ export function pingEligibility(w: WorkerInfo): PingEligibility {
  */
 export type ButtonTarget = { ok: true; id: string; name: string } | { ok: false; reason: string };
 
-export function buttonTarget(card: Pick<Card, 'stamps'>, workers: Iterable<WorkerInfo>): ButtonTarget {
-  const by = card.stamps.content?.author;
+/**
+ * Whose a card's buttons are: a linked card's link author (so the owner's edits and identical-bytes
+ * takeovers don't move them), else whoever last changed its page.
+ */
+export function buttonAuthor(card: Pick<Card, 'stamps' | 'link'>): Author | undefined {
+  return card.link ? card.link.author : card.stamps.content?.author;
+}
+
+export function buttonTarget(card: Pick<Card, 'stamps' | 'link'>, workers: Iterable<WorkerInfo>): ButtonTarget {
+  const by = buttonAuthor(card);
   if (by?.kind !== 'worker') return { ok: false, reason: 'You made this page, so its buttons have no worker to tell.' };
   let w: WorkerInfo | undefined;
   for (const x of workers) if (x.id === by.id) w = x;

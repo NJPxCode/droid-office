@@ -95,6 +95,7 @@ object Tags {
         const val SEARCH = "board.search"
         const val NO_MATCH = "board.no_match"
         const val CARD_FORMAT = "board.card.format"
+        const val CARD_BUILD = "board.card.build"
         const val PREV = "board.prev"
         const val NEXT = "board.next"
 

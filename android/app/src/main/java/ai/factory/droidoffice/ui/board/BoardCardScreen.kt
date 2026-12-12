@@ -93,6 +93,7 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ai.factory.droidoffice.core.ButtonTarget
 import ai.factory.droidoffice.core.Tags
+import ai.factory.droidoffice.core.WallpaperSource
 import ai.factory.droidoffice.core.WB_OWNER
 import ai.factory.droidoffice.core.WbBoard
 import ai.factory.droidoffice.core.WbCard
@@ -304,7 +305,8 @@ fun BoardCardScreen(floorId: String, cardId: String, onBack: () -> Unit, onNavig
         }
     }
 
-    Box(Modifier.fillMaxSize().tagged(Tags.Screen.BOARD_CARD).background(Palette.Screen)) {
+    val artworkBackdrop = Palette.artwork != null && Palette.look.wallpaper == WallpaperSource.Artwork
+    Box(Modifier.fillMaxSize().tagged(Tags.Screen.BOARD_CARD).background(if (artworkBackdrop) Palette.Pane else Palette.Screen)) {
         Column(Modifier.fillMaxSize().imePadding()) {
             if (floorMissing) {
                 Gone(onBack, floorGone = true)
@@ -340,6 +342,7 @@ fun BoardCardScreen(floorId: String, cardId: String, onBack: () -> Unit, onNavig
                     LiveCardSurface(
                         page = page,
                         modifier = Modifier.weight(1f).fillMaxWidth()
+                            .background(if (artworkBackdrop) Color.Transparent else Color(0xFF020202))
                             .onSizeChanged { widthDp = it.width / density.density }
                             .tagged(Tags.Board.LIVE)
                             .semantics { contentDescription = "${card.title.ifBlank { "The card" }}, live" },

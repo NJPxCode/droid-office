@@ -1,0 +1,58 @@
+.app {
+  max-width: 520px;
+  margin: auto;
+  padding: clamp(24px, 10vh, 88px) clamp(16px, 5vw, 40px);
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  overflow-wrap: anywhere;
+}
+.app-head .wb-eyebrow::before {
+  content: '';
+  width: 16px;
+  height: 12px;
+  transform: skew(-18deg);
+  background: repeating-linear-gradient(90deg, var(--accent) 0 3px, transparent 3px 6px);
+}
+.app-head h1 {
+  margin: 8px 0 0;
+  font: 550 clamp(24px, 7vw, 32px)/1.2 var(--font-sans);
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+.counter {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  padding: 32px 0;
+  border-block: 1px solid var(--border-strong);
+}
+.counter output {
+  text-align: center;
+  font: 500 clamp(36px, 16vw, 80px)/1 var(--font-mono);
+  letter-spacing: -0.06em;
+}
+.counter .wb-btn {
+  width: 44px;
+  height: 44px;
+  font: 400 24px/1 var(--font-sans);
+  letter-spacing: 0;
+}
+.app-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.app-row .wb-btn {
+  height: 40px;
+  flex: 1 0 auto;
+}
+.app-row .primary {
+  flex-grow: 2;
+}
+.app-row .primary:disabled {
+  color: var(--success);
+  border-color: currentColor;
+  background: transparent;
+  opacity: 1;
+}

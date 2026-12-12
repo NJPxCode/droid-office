@@ -19,7 +19,11 @@ export {
   ACTIONS_KEY,
   type ActionPing,
   type Anchor,
+  type AppLink,
   type ArtifactFormat,
+  BUILD_STATES,
+  type BuildState,
+  type BuildStatus,
   type Author,
   type Board,
   type Box,
@@ -31,6 +35,7 @@ export {
   type CardLink,
   type CardView,
   cardFormat,
+  type LinkRender,
   cardsNewestFirst,
   type ElementAnchor,
   emptyBoard,
@@ -39,6 +44,7 @@ export {
   IMAGE_CARD_MIMES,
   type Json,
   MAX_ASSET_BYTES,
+  MAX_BUILD_LOG,
   MAX_CARD_BYTES,
   MAX_CARDS,
   MAX_COMMENT_LENGTH,
@@ -119,6 +125,17 @@ export function applyOps(board: Board, ops: readonly Op[], actor: Author, rev: n
 /** Applies a patch the server sent: the same batch, actor, revision and time the server applied. */
 export function applyPatch(board: Board, patch: BoardPatch): ApplyResult {
   return applyOps(board, patch.ops, patch.actor, patch.rev, patch.at);
+}
+
+/** A card file path's shape: `…/.droid-office/cards/<worker>/…` (the server checks the folder it's in). */
+const CARD_FILE = /(?:^|[\\/])\.droid-office[\\/]cards[\\/][^\\/.][^\\/]*[\\/][^\\/]/;
+
+/**
+ * Whether the owner's window offers Edit Markdown on a linked card: a Markdown card following a file in
+ * a card folder, with a healthy link. The write-back route makes the real decision.
+ */
+export function canEditLinkedMarkdown(card: Pick<Card, 'link' | 'content'>): boolean {
+  return card.content?.format === 'markdown' && card.link?.status === 'ok' && !card.link.dir && /\.(?:md|markdown)$/i.test(card.link.path) && CARD_FILE.test(card.link.path);
 }
 
 // ---- Reading: changed marks ----

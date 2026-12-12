@@ -339,6 +339,7 @@ export class WorkerManager {
       clearRepos: (...args) => this.workspace.clearRepos(...args),
       closing: () => this.closing,
       current: (...args) => this.workspace.current(...args),
+      cwd: (...args) => this.cwd(...args),
       dataDir,
       delivery: this.delivery,
       dir: this.dir,

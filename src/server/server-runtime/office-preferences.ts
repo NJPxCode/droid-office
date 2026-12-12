@@ -20,9 +20,10 @@ interface OfficePreferencesDependencies {
   floors: Map<string, Floor>;
   hookUrl: string;
   missionChanged: () => void;
+  onPresentCardsOff?: () => void;
 }
 
-export function createOfficePreferences({ transport: { broadcast }, cfg, droidCommands, floors, hookUrl, missionChanged }: OfficePreferencesDependencies) {
+export function createOfficePreferences({ transport: { broadcast }, cfg, droidCommands, floors, hookUrl, missionChanged, onPresentCardsOff }: OfficePreferencesDependencies) {
   // Day, night and the weather outside the windows, the same for everyone.
   const sky = new Sky({ city: cfg.city, weather: cfg.weather }, (state) => broadcast({ t: 'sky', state }));
   sky.start();
@@ -56,11 +57,16 @@ export function createOfficePreferences({ transport: { broadcast }, cfg, droidCo
       if (problem) console.warn(problem);
     });
   };
+  let wasPresentCardsOn = true;
   const subagents = new Subagents(cfg.dataDir, (state) => {
+    if (wasPresentCardsOn && !state.presentCards) onPresentCardsOff?.();
+    wasPresentCardsOn = state.presentCards;
     syncOfficeMcp(state.officeMcp);
     broadcast({ t: 'subagents', state });
     missionChanged();
+    for (const floor of floors.values()) floor.whiteboard.apps.settingsChanged();
   });
+  wasPresentCardsOn = subagents.settings.presentCards;
   syncOfficeMcp(subagents.settings.officeMcp);
   // Another office that held the shared profile entry may stop: take it over then, and re-verify Droid's trust/autonomy defaults.
   setInterval(() => {

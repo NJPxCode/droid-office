@@ -1,4 +1,4 @@
-import { CANONICAL_WIDTH, type Anchor, type Card, type Picture, type Point, type Sticky, type Thread } from '../../../shared/whiteboard';
+import type { Anchor, Card, Picture, Point, Sticky, Thread } from '../../../shared/whiteboard';
 import type { FrameMsg } from '../../../shared/whiteboard-bridge';
 import { artifactLayout, type ArtifactView, type CanvasView, type Size } from '../whiteboard-view';
 import { LOCATE_DEBOUNCE_MS, RESOLVE_SETTLE_MS, allCardMarks, anchorKey, findCardMark, type Located, type MarkKind, type Slot, type SurfaceHost } from './storage';
@@ -48,6 +48,8 @@ export class MarksLocator {
   }
 
   scheduleLocate() {
+    // The Board pane hides artifact marks and may lay out the document at a different width.
+    if (this.ctx.surfaceHost.ephemeralView) return;
     clearTimeout(this.locateTimer);
     this.locateTimer = window.setTimeout(() => void this.locate(), LOCATE_DEBOUNCE_MS);
   }
@@ -94,8 +96,8 @@ export class MarksLocator {
 
 export function viewCenterFor(card: Card, viewport: Size, art: ArtifactView, canvas: CanvasView): Point {
   if (card.kind === 'canvas') return { x: canvas.x + viewport.w / canvas.zoom / 2, y: canvas.y + viewport.h / canvas.zoom / 2 };
-  const lay = artifactLayout(viewport, art.zoom, art.panX);
-  return { x: Math.min(CANONICAL_WIDTH / 2, art.panX + viewport.w / art.zoom / 2), y: art.scrollY + lay.frameH / 2 };
+  const lay = artifactLayout(viewport, art);
+  return { x: Math.min(art.width / 2, art.panX + viewport.w / art.zoom / 2), y: art.scrollY + lay.frameH / 2 };
 }
 
 /** A pointer event's page point (canonical px). */
@@ -104,7 +106,7 @@ export function pagePointFor(el: HTMLElement, card: Card, viewport: Size, art: A
   const sx = e.clientX - r.left;
   const sy = e.clientY - r.top;
   if (card.kind === 'canvas') return { x: canvas.x + sx / canvas.zoom, y: canvas.y + sy / canvas.zoom };
-  const lay = artifactLayout(viewport, art.zoom, art.panX);
+  const lay = artifactLayout(viewport, art);
   return { x: (sx - lay.left) / art.zoom + scrollX, y: sy / art.zoom + art.scrollY };
 }
 

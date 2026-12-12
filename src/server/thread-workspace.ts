@@ -6,6 +6,7 @@ import path from 'node:path';
 import { isBinaryBuffer } from '../shared/docs.js';
 import { insideCheckout } from './changes.js';
 import { pictureType } from './drops.js';
+import { cardFolderAt, isCardRelPath, officePlace } from './whiteboard/card-files.js';
 
 const CACHE_TTL_MS = 5000;
 const GIT_TIMEOUT_MS = 10_000;
@@ -208,7 +209,14 @@ async function resolveWorkspaceFile(cwd: string, rawPath: string, knownRealRoot?
   if (!trimmed) return { status: 400, error: 'Missing file path.' };
 
   const cleanRelPath = trimmed.replace(/\\/g, '/').replace(/^\.\//, '');
-  if (cleanRelPath.startsWith('/') || cleanRelPath.includes('\0') || /^[a-zA-Z]:/.test(cleanRelPath) || /(^|\/)\.\.(\/|$)/.test(cleanRelPath) || /(^|\/)\.(git|droid-office)(\/|$)/.test(cleanRelPath)) {
+  if (
+    cleanRelPath.startsWith('/') ||
+    cleanRelPath.includes('\0') ||
+    /^[a-zA-Z]:/.test(cleanRelPath) ||
+    /(^|\/)\.\.(\/|$)/.test(cleanRelPath) ||
+    /(^|\/)\.git(\/|$)/.test(cleanRelPath) ||
+    (/(^|\/)\.droid-office(\/|$)/.test(cleanRelPath) && !isCardRelPath(cleanRelPath))
+  ) {
     return { status: 403, error: 'Path is outside the worker workspace.' };
   }
 
@@ -254,7 +262,7 @@ async function resolveWorkspaceFile(cwd: string, rawPath: string, knownRealRoot?
   }
 
   const resolvedRel = path.relative(root, abs).split(path.sep).join('/');
-  if (isEnvSecretPath(resolvedRel) || /(^|\/)\.(git|droid-office)(\/|$)/.test(resolvedRel)) {
+  if (isEnvSecretPath(resolvedRel) || /(^|\/)\.git(\/|$)/.test(resolvedRel) || (/(^|\/)\.droid-office(\/|$)/.test(resolvedRel) && !isCardRelPath(resolvedRel))) {
     return { status: 403, error: 'Environment secret files cannot be previewed.' };
   }
   return { abs, rel: cleanRelPath };
@@ -282,8 +290,10 @@ export function isPrivateMachinePath(filePath: string): boolean {
   // Lowercased: macOS folders match names case-insensitively, so `.SSH` is `.ssh`.
   const parts = filePath.toLowerCase().split(/[\\/]/);
   const leaf = parts[parts.length - 1] ?? '';
-  const office = parts.lastIndexOf('.droid-office');
-  return isEnvSecretPath(filePath) || parts.some((seg) => PRIVATE_DIRS.has(seg)) || PRIVATE_FILES.has(leaf) || (office >= 0 && parts[office + 1] !== 'worktrees');
+  // A worker's card folder holds the files its Whiteboard cards follow: `.droid-office/cards/<id>/…`.
+  const place = officePlace(parts);
+  const officeState = place.in === 'unknown' || (place.in === 'state' && !cardFolderAt(place));
+  return isEnvSecretPath(filePath) || parts.some((seg) => PRIVATE_DIRS.has(seg)) || PRIVATE_FILES.has(leaf) || officeState;
 }
 
 async function readTextPreviewFile(abs: string, displayPath: string, notFoundMessage: string): Promise<ThreadFilePreview | ThreadWorkspaceFailure> {

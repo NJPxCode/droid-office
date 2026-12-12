@@ -4,6 +4,7 @@ import { connectWhiteboard, store } from '../state';
 import { closeAllModals, toast } from '../ui/dom';
 import type { DashboardConnection } from './connection';
 import type { createDashboardDialogs } from './dialogs';
+import type { createDashboardPresenter } from './present';
 import { remember } from './storage';
 import type { DashboardWorkspace } from './workspace';
 
@@ -11,13 +12,14 @@ interface MessageOptions {
   connection: DashboardConnection;
   workspace: DashboardWorkspace;
   chat: ReturnType<typeof dashboardChat>;
+  presenter: ReturnType<typeof createDashboardPresenter>;
   routeDialogs: ReturnType<typeof createDashboardDialogs>['route'];
   paint(): void;
   schedulePaint(): void;
   followWorkerLink(): void;
 }
 
-export function bindDashboardMessages({ connection, workspace, chat, routeDialogs, paint, schedulePaint, followWorkerLink }: MessageOptions) {
+export function bindDashboardMessages({ connection, workspace, chat, presenter, routeDialogs, paint, schedulePaint, followWorkerLink }: MessageOptions) {
   const { net, status, workerLink } = connection;
   connectWhiteboard((msg) => net.send(msg));
   net.onStatus((up) => {
@@ -38,7 +40,10 @@ export function bindDashboardMessages({ connection, workspace, chat, routeDialog
       status.fresh = true;
       status.switching = false;
       workerLink.arrive();
-      if (status.floor && status.floor !== msg.floor) closeAllModals();
+      if (status.floor && status.floor !== msg.floor) {
+        closeAllModals();
+        presenter.onFloorChange(msg.floor ?? '');
+      }
       status.floor = msg.floor ?? '';
       remember(DASHBOARD_FLOOR_KEY, status.floor);
       if (msg.arrival?.removed) status.notice = 'The floor you were on was removed. This is the office’s current floor.';
@@ -49,6 +54,7 @@ export function bindDashboardMessages({ connection, workspace, chat, routeDialog
       return;
     }
     if (msg.t === 'worker.remove' && msg.workerId === connection.abilities.worker) chat.reset();
+    if (msg.t === 'whiteboard.present') presenter.receive(msg);
     routeDialogs(msg);
     if (entering) {
       if (workspace.floor !== status.floor) workspace.loadWorkspace(status.floor);
@@ -67,6 +73,8 @@ export function bindDashboardMessages({ connection, workspace, chat, routeDialog
     if (entering || msg.t === 'floors' || msg.t === 'worker.update') followWorkerLink();
   });
   for (const topic of ['floors', 'workers', 'building', 'pulls', 'whiteboard', 'project', 'missionControl', 'workerLabels'] as const) store.on(topic, schedulePaint);
+  store.on('whiteboard', () => presenter.onBoardUpdate());
+  store.on('subagents', () => presenter.onSubagentsChange());
   store.on('screens', (changedId) => {
     if (document.hidden) return;
     for (const p of workspace.panes) if (!changedId || p?.workerId() === changedId) p?.paintQuestion();

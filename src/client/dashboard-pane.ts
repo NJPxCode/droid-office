@@ -231,6 +231,10 @@ export function createPane(host: PaneHost, index: number): Pane {
     reattach: content.reattach,
     focusContent: content.focusContent,
     showBoardGrid: content.showBoardGrid,
+    boardCard: content.boardCard,
+    boardPresented: content.boardPresented,
+    presentBoardCard: content.presentBoardCard,
+    restoreBoardCard: content.restoreBoardCard,
     dispose() {
       if (disposed) return;
       content.teardown();

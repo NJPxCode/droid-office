@@ -16,13 +16,13 @@
 html, body {
   margin: 0;
   padding: 0;
-  background: #1a1a1a;
+  background: transparent;
   -webkit-tap-highlight-color: transparent;
   -webkit-touch-callout: none;
   font-family: var(--font-sans);
 }
 html.canvas, html.canvas body { background: #141414; }
-html.html[data-markdown-theme="dark"], html.html[data-markdown-theme="dark"] body { background: #000; }
+html.html[data-markdown-theme="dark"], html.html[data-markdown-theme="dark"] body { background: transparent; }
 html.html[data-markdown-theme="light"], html.html[data-markdown-theme="light"] body { background: #fff; }
 
 /* An artifact: the frame scrolls itself, so the host page never does. */
@@ -31,7 +31,9 @@ html.html, html.html body { overflow: hidden; }
 #board { position: relative; }
 
 .page { position: relative; width: 1280px; overflow: hidden; background: #fff; }
-.frame { position: absolute; left: 0; top: 0; display: block; width: 1280px; border: 0; background: #fff; }
+.page[data-color-scheme="dark"] { background: transparent; }
+.frame { position: absolute; left: 0; top: 0; display: block; width: 1280px; border: 0; background: #fff; color-scheme: light; }
+.frame[data-color-scheme="dark"] { background: transparent; color-scheme: dark; }
 .frame.incoming { visibility: hidden; }
 
 /* Mark up: one finger is the board's (tap to comment, hold for a sticky, drag to scroll); two pinch and pan. */
@@ -156,7 +158,7 @@ html.html, html.html body { overflow: hidden; }
   color: #d4d4d4;
   font: 400 calc(14px * var(--unzoom))/1.4 var(--font-sans);
 }
-.placeholder { top: 0; bottom: 0; flex-direction: column; background: #1a1a1a; }
+.placeholder { top: 0; bottom: 0; flex-direction: column; background: transparent; }
 .placeholder small { color: #8c8c8c; font-size: calc(12px * var(--unzoom)); }
 .banner { top: 0; padding: calc(8px * var(--unzoom)); background: rgba(20, 20, 20, .92); border-bottom: 1px solid #333; }
 .banner button, .placeholder button { font: inherit; color: #fff; background: #333; border: 1px solid #555; border-radius: calc(6px * var(--unzoom)); padding: calc(4px * var(--unzoom)) calc(10px * var(--unzoom)); }

@@ -1,4 +1,22 @@
-import { ARTIFACT_FORMATS, type ArtifactFormat, type Card, type CardContent, type CardLink, type FileRef, MAX_ASSET_BYTES, MAX_CARD_BYTES, MAX_FILES_PER_CARD, MAX_FLOOR_BYTES, MAX_HTML_BYTES, PICTURE_MIMES } from './model.js';
+import {
+  ARTIFACT_FORMATS,
+  type AppLink,
+  type ArtifactFormat,
+  BUILD_STATES,
+  type BuildState,
+  type Card,
+  type CardContent,
+  type CardLink,
+  type FileRef,
+  type LinkRender,
+  MAX_ASSET_BYTES,
+  MAX_CARD_BYTES,
+  MAX_FILES_PER_CARD,
+  MAX_BUILD_LOG,
+  MAX_FLOOR_BYTES,
+  MAX_HTML_BYTES,
+  PICTURE_MIMES,
+} from './model.js';
 import { bytes, copyAuthor, fail, isAuthor, isObject, text } from './validation.js';
 
 const HASH = /^[0-9a-f]{64}$/;
@@ -67,7 +85,39 @@ export function linkOf(v: unknown): CardLink {
   const link: CardLink = { path: text(v.path, 'link.path', 4096), status: v.status, author: copyAuthor(v.author) };
   if (v.dir) link.dir = true;
   if (v.reason !== undefined) link.reason = text(v.reason, 'link.reason', 500);
+  if (v.render !== undefined) {
+    const render = renderOf(v.render);
+    if (Object.keys(render).length) link.render = render;
+  }
+  if (v.app !== undefined) link.app = appOf(v.app);
   return link;
+}
+
+function appOf(v: unknown): AppLink {
+  if (!isObject(v)) fail('link.app must be an object { builtSig?, build? }');
+  const app: AppLink = {};
+  if (v.builtSig !== undefined) app.builtSig = text(v.builtSig, 'link.app.builtSig', 200);
+  if (v.build !== undefined) {
+    const b = v.build;
+    if (!isObject(b)) fail('link.app.build must be { state, at, log? }');
+    if (typeof b.state !== 'string' || !(BUILD_STATES as readonly string[]).includes(b.state)) fail(`link.app.build.state must be ${BUILD_STATES.join(', ')}`);
+    if (typeof b.at !== 'number' || !Number.isFinite(b.at)) fail('link.app.build.at must be a time in ms');
+    app.build = { state: b.state as BuildState, at: b.at };
+    if (b.log !== undefined) app.build.log = text(b.log, 'link.app.build.log', MAX_BUILD_LOG);
+  }
+  return app;
+}
+
+function renderOf(v: unknown): LinkRender {
+  if (!isObject(v)) fail('link.render must be an object { caption?, poster?, theme? }');
+  const render: LinkRender = {};
+  if (v.caption !== undefined) render.caption = text(v.caption, 'link.render.caption', 2000);
+  if (v.poster !== undefined) render.poster = text(v.poster, 'link.render.poster', 4096);
+  if (v.theme !== undefined) {
+    if (v.theme !== 'dark' && v.theme !== 'light') fail('link.render.theme must be "dark" or "light"');
+    render.theme = v.theme;
+  }
+  return render;
 }
 
 /** Distinct files by hash, and their total size. */

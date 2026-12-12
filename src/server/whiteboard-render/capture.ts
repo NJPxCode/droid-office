@@ -185,7 +185,7 @@ async function settle(page: Page, net: NetWatch, o: CaptureOptions): Promise<{ s
   }
   // The SDK says ready once the page has parsed, which can be just after the frame's load event.
   const wait = Date.now() + Math.min(500, left());
-  while (Date.now() < wait && s !== TIMEOUT && !s.ready) {
+  while (Date.now() < wait && s !== TIMEOUT && !(s.ready && s.scheme !== null)) {
     await sleep(50);
     s = await state();
   }
@@ -202,6 +202,10 @@ async function settle(page: Page, net: NetWatch, o: CaptureOptions): Promise<{ s
     if (loaded && typeof dom === 'number' && dom >= DOM_QUIET_MS && net.quietFor() >= NET_QUIET_MS) break;
     await sleep(100);
   }
+  await within(
+    page.evaluate(() => (globalThis as unknown as HarnessWindow).__wb.reveal()),
+    2000,
+  );
   const fin = await state();
   return { sdk: fin !== TIMEOUT && fin.ready, height: fin !== TIMEOUT ? fin.height : 0 };
 }

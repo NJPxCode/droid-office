@@ -34,6 +34,7 @@ on:
       - '.firebaserc'
       - 'bin/**'
       - 'skills/**'
+      - 'templates/**'
       - 'tests/**'
       - 'README.md'
       - 'docs/guide/**'
@@ -56,6 +57,7 @@ on:
       - '.github/scripts/release-*.mjs'
       - '.github/scripts/runner-toolchain.sh'
       - '.github/scripts/free-port.mjs'
+      - '.github/scripts/app-card-smoke.mjs'
       - 'tools/scene-hash.mjs'
       - 'tools/android-terminal.mjs'
       - 'tools/android-model-icons.mjs'
@@ -76,6 +78,7 @@ on:
       - '.firebaserc'
       - 'bin/**'
       - 'skills/**'
+      - 'templates/**'
       - 'tests/**'
       - 'README.md'
       - 'docs/guide/**'
@@ -98,6 +101,7 @@ on:
       - '.github/scripts/release-*.mjs'
       - '.github/scripts/runner-toolchain.sh'
       - '.github/scripts/free-port.mjs'
+      - '.github/scripts/app-card-smoke.mjs'
       - 'tools/scene-hash.mjs'
       - 'tools/android-terminal.mjs'
       - 'tools/android-model-icons.mjs'
@@ -453,6 +457,14 @@ jobs:
           [ "$dash" = 200 ] || { echo "the app's desktop companion didn't answer (last status: $dash)"; exit 1; }
           kill -INT "$office"
           grep -qx "version: ${{ steps.version.outputs.version }}" release/latest-mac.yml
+
+      # An app card from the shipped template: the packaged template, and the node and npm lookup from the app.
+      - name: Build an app card from the app
+        if: env.PUBLISHING == 'true'
+        run: |
+          app="release/mac-arm64/Droid Office.app"
+          ELECTRON_RUN_AS_NODE=1 "$app/Contents/Frameworks/Droid Office Helper.app/Contents/MacOS/Droid Office Helper" \
+            "$GITHUB_WORKSPACE/.github/scripts/app-card-smoke.mjs" "$app/Contents/Resources/app"
 
       - name: Check the signature and notarize the disk image
         if: env.PUBLISHING == 'true'

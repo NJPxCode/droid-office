@@ -32,7 +32,7 @@ import { read, remember } from './storage';
 /** Workers in the order the sidebar lists them, for the arrow keys. */
 export const ordered = () => workersByTeam(store.workers.values());
 
-export function createWorkspace(connection: DashboardConnection, paint: () => void, usable: (id: string, floor: string) => boolean, showWorkspace: () => void) {
+export function createWorkspace(connection: DashboardConnection, paint: () => void, usable: (id: string, floor: string) => boolean, showWorkspace: () => void, onLeavePresented?: (card: string) => void) {
   const { live, status } = connection;
   const WS_KEY = 'droid-office.companion-workspace';
   let ws: Workspace = emptyWorkspace();
@@ -71,9 +71,18 @@ export function createWorkspace(connection: DashboardConnection, paint: () => vo
     if (!(id in ws.views) && w?.kind === 'agent' && isAsleep(w.status)) return 'thread';
     return workerView(ws, id);
   }
+  function checkPresentedHidden(fn: () => void) {
+    const before = paneOf(ws, WHITEBOARD_PANE_ID);
+    const pane = before >= 0 ? panes[before] : undefined;
+    const card = pane?.boardPresented() ? pane.boardCard() : null;
+    fn();
+    if (card && paneOf(ws, WHITEBOARD_PANE_ID) < 0) onLeavePresented?.(card);
+  }
   function changeLayout(mode: LayoutMode) {
-    setLayout(ws, mode);
-    fillPanes(ws, staff());
+    checkPresentedHidden(() => {
+      setLayout(ws, mode);
+      fillPanes(ws, staff());
+    });
     changed();
   }
   function toggleMaxPane(i: number) {
@@ -167,6 +176,11 @@ export function createWorkspace(connection: DashboardConnection, paint: () => vo
     },
     close(i) {
       if (connection.abilities.worker) return;
+      const pane = panes[i];
+      if (pane?.workerId() === WHITEBOARD_PANE_ID && pane.boardPresented()) {
+        const card = pane.boardCard();
+        if (card) onLeavePresented?.(card);
+      }
       closeSlot(ws, i);
       changed();
       panes[ws.focused]?.focusContent();
@@ -174,6 +188,11 @@ export function createWorkspace(connection: DashboardConnection, paint: () => vo
     toggleMax: (i) => toggleMaxPane(i),
     assign(i, id) {
       if (!usable(id, status.floor)) return;
+      const pane = panes[i];
+      if (pane?.workerId() === WHITEBOARD_PANE_ID && id !== WHITEBOARD_PANE_ID && pane.boardPresented()) {
+        const card = pane.boardCard();
+        if (card) onLeavePresented?.(card);
+      }
       assign(ws, i, id);
       changed();
       if (ws.maximized === null || ws.maximized === i) panes[i]?.focusContent();
@@ -212,6 +231,16 @@ export function createWorkspace(connection: DashboardConnection, paint: () => vo
     workerAbsent,
     floorClosed,
     inMission,
+    keepSlot,
+    applyPresentLayout(next: Workspace) {
+      ws.layout = next.layout;
+      ws.slots = next.slots;
+      ws.col = next.col;
+      ws.row = next.row;
+      takeFocus = false;
+      changed();
+      takeFocus = true;
+    },
     openBesideHere,
     openBoardPane,
     schedulePreviews,

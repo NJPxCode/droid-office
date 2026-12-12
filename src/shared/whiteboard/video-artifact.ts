@@ -74,7 +74,7 @@ h1 { margin: 0; font-size: 22px; font-weight: 500; letter-spacing: -0.015em; }
 .vid-stage {
   position: relative;
   width: 100%;
-  background: #020202;
+  background: transparent;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
   overflow: hidden;

@@ -30,6 +30,7 @@ import {
   dragMarkOps,
   dragPreview,
   findMark,
+  frameAppearance,
   isAnchor,
   indexViewport,
   isMarkdown,
@@ -373,28 +374,45 @@ function load() {
     showPlaceholder('Waiting for the office to send this card…');
     return;
   }
-  const iframe = h('iframe', 'frame');
+  // Keep the frame hidden until its colorScheme report arrives (first load and swaps alike).
+  const iframe = h('iframe', 'frame incoming');
   iframe.setAttribute('sandbox', CARD_SANDBOX);
   iframe.setAttribute('allow', CARD_ALLOW);
   iframe.setAttribute('referrerpolicy', 'no-referrer');
   iframe.title = card.title || 'Card';
   iframe.style.width = `${CANONICAL_WIDTH}px`;
   iframe.style.height = `${viewH}px`;
-  const s = { iframe, nonce, contentRev: contentRev(card), ready: false, loadedAt: performance.now(), typedAt: 0, layout: null, scrollSeq: 0, focus: null, sendFocus: null, restore: null };
+  const s = { iframe, nonce, contentRev: contentRev(card), ready: false, scheme: null, swapReady: false, loadedAt: performance.now(), typedAt: 0, layout: null, scrollSeq: 0, focus: null, sendFocus: null, restore: null };
   if (!slot) {
     slot = s;
     showPlaceholder('Loading…');
     s.restore = { x: 0, y: scrollY };
     iframe.addEventListener('load', () => setTimeout(() => slot === s && !s.ready && notLoaded(s), SILENT_MS), { once: true });
+    setTimeout(() => slot === s && s.ready && s.iframe.classList.contains('incoming') && revealInitial(s), 5000);
   } else {
     incoming = s;
-    iframe.classList.add('incoming');
     s.restore = { x: slot.layout?.scrollX ?? 0, y: slot.layout?.scrollY ?? scrollY };
     // A page that never says it's ready still comes in.
     setTimeout(() => incoming === s && swapIn(s), 5000);
   }
   iframe.src = url;
   page.insertBefore(iframe, catcher);
+}
+
+function applyColorScheme(s, raw) {
+  const appearance = frameAppearance(raw);
+  s.scheme = appearance.scheme;
+  s.iframe.dataset.colorScheme = appearance.scheme;
+  s.iframe.style.colorScheme = appearance.frameColorScheme;
+  if (s === slot && page) page.dataset.colorScheme = appearance.transparent ? 'dark' : appearance.scheme;
+}
+
+function revealInitial(s) {
+  if (slot !== s) return;
+  if (s.scheme === null) applyColorScheme(s, 'normal');
+  else if (page) page.dataset.colorScheme = s.scheme === 'dark' ? 'dark' : s.scheme;
+  s.iframe.classList.remove('incoming');
+  hidePlaceholder();
 }
 
 function notLoaded(s) {
@@ -449,6 +467,7 @@ function swapIn(s) {
   incoming = null;
   slot = s;
   applyTheme(s);
+  applyColorScheme(s, s.scheme ?? 'normal');
   s.iframe.classList.remove('incoming');
   old?.iframe.remove();
   if (hadFocus) {
@@ -500,6 +519,11 @@ function onFrame(s, d) {
         s.sendFocus = null;
       }
       break;
+    case 'colorScheme':
+      applyColorScheme(s, d.scheme);
+      if (s === slot && s.layout) revealInitial(s);
+      else if (s === incoming && s.swapReady) swapIn(s);
+      break;
     case 'markdownTheme':
       if (d.theme !== 'dark' && d.theme !== 'light') return;
       s.theme = d.theme;
@@ -518,13 +542,17 @@ function onFrame(s, d) {
       if (first && s.restore && (s.restore.y > 0 || s.restore.x > 0)) post(s, { type: 'scrollTo', x: s.restore.x, y: s.restore.y });
       if (s === incoming) {
         if (first) {
-          // The old content stays up until the new one has its scroll back.
+          // The old content stays up until the new one has its scroll and color-scheme back.
           frameState = card.state;
-          setTimeout(() => swapIn(s), 120);
+          setTimeout(() => {
+            if (incoming !== s) return;
+            s.swapReady = true;
+            if (s.scheme !== null) swapIn(s);
+          }, 120);
         }
         break;
       }
-      if (first) hidePlaceholder();
+      if (first && s.scheme !== null) revealInitial(s);
       onLayout(s, s.layout, first);
       break;
     }

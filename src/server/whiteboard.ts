@@ -42,11 +42,31 @@
 //
 //   The Office MCP's whiteboard_* tools on the hook server (see office-mcp/whiteboard.ts): read, apply.
 
-import { randomBytes } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { OWNER, OWNER_AUTHOR, applyOps, findCard, isServerOnly, jsonEqual, pruneTombstones, type Author, type Board, type BoardPatch, type Card, type FileRef, type Op, type OpEnvelope, type ReaderId } from '../shared/whiteboard.js';
-import { fileRef } from './whiteboard-assets.js';
+import {
+  MAX_HTML_BYTES,
+  OWNER,
+  OWNER_AUTHOR,
+  applyOps,
+  findCard,
+  isServerOnly,
+  jsonEqual,
+  pruneTombstones,
+  type Author,
+  type Board,
+  type BoardPatch,
+  type Card,
+  type FileRef,
+  type Op,
+  type OpEnvelope,
+  type ReaderId,
+} from '../shared/whiteboard.js';
+import { AppBuilds, type AppBuildOptions } from './whiteboard-apps.js';
+import { LoadError, fileRef, loadMarkdownFile, loadPackage } from './whiteboard-assets.js';
+import { cardRootOf } from './whiteboard/card-files.js';
+import { exportName, exportPlan, isInside } from './whiteboard/checkout.js';
 import { ExpandError, expandAgentOps, invalidOutcome, type LoadSpec } from './whiteboard/expand.js';
 import { CARD_HEADERS, CARD_ROUTE, CARD_SANDBOX, byteRange, cardResponse, encodePath, injectSdk, type CardRequest, type CardResponse } from './whiteboard/http.js';
 import { LinkWatcher, type InitialLinkState } from './whiteboard/links.js';
@@ -129,6 +149,8 @@ export interface WhiteboardOptions {
   epochMax?: number;
   linkPollMs?: number;
   linkDebounceMs?: number;
+  /** App cards' installs and builds (whiteboard-apps.ts). */
+  apps?: AppBuildOptions;
   /** Tests: called at each commit point, where throwing simulates the office dying there. */
   crash?: (point: CrashPoint) => void;
 }
@@ -145,6 +167,8 @@ export class WhiteboardStore {
   private readonly snapshots = new Map<string, PinnedCard>();
   private caps = new Map<string, string>();
   private readonly linkWatcher: LinkWatcher;
+  /** The floor's app cards, built after every settled save. */
+  readonly apps: AppBuilds;
   private stopped = false;
   readonly renderer: WhiteboardRenderer;
   private readonly now: () => number;
@@ -167,11 +191,13 @@ export class WhiteboardStore {
     this.indexCaps();
     cleanupTempFiles(this.file, this.blobDir);
     collectUnusedBlobs(this.blobDir, this.current, this.leases, this.now());
+    this.apps = new AppBuilds({ getBoard: () => this.current, applyOffice: (ops, actor, blobs) => this.applyOffice(ops, actor, blobs) }, { now: this.now, ...opts.apps });
     this.linkWatcher = new LinkWatcher({
       getBoard: () => this.current,
       applyOffice: (ops, actor, blobs) => this.applyOffice(ops, actor, blobs),
       linkPollMs: opts.linkPollMs,
       linkDebounceMs: opts.linkDebounceMs,
+      appChanged: (card, force) => this.apps.changed(card, force),
     });
   }
 
@@ -196,6 +222,7 @@ export class WhiteboardStore {
   stop() {
     this.stopped = true;
     this.linkWatcher.stop();
+    this.apps.stop();
     this.renderer.stop();
   }
 
@@ -379,6 +406,14 @@ export class WhiteboardStore {
   /** After a commit: links follow the board, renders hear about changed cards, and what nobody needs goes. */
   private afterCommit(before: Board, ops: Op[], linked?: ReadonlyMap<string, InitialLinkState>) {
     if (ops.some((o) => o.op === 'card.link' || o.op === 'card.rm' || o.op === 'card.create')) this.linkWatcher.sync(false, linked);
+    // A generated page (Markdown, image, video) bakes its title in: a rename reads its file again.
+    for (const o of ops) {
+      if (o.op !== 'card.title') continue;
+      const card = findCard(this.current, o.card);
+      const format = card?.content?.format;
+      if (card?.link && (format === 'markdown' || format === 'image' || format === 'video') && findCard(before, o.card)?.title !== card.title) this.linkWatcher.recheck(card.id);
+    }
+    if (ops.some((o) => o.op === 'card.link' || o.op === 'card.rm')) this.apps.sync();
     for (const card of this.current.cards) {
       const was = findCard(before, card.id);
       if (was && was.revs.content === card.revs.content && was.revs.state === card.revs.state && was.revs.marks === card.revs.marks) continue;
@@ -406,4 +441,138 @@ export class WhiteboardStore {
   blobFile(hash: string): string {
     return blobPath(this.blobDir, hash);
   }
+
+  // ---- Card files ----
+
+  /**
+   * Gives `actor` an editable file for a card (docs/whiteboard.md, "Checkout"): its stored content
+   * exported into a fresh folder in `folder` (the caller's card folder) and the card linked to it.
+   * A healthy link already in `folder`, or the actor's own, is left as it is. Who may take over another
+   * worker's link is the caller's check.
+   */
+  checkout(cardId: string, opts: { folder: string; actor: Author }): CheckoutOutcome {
+    const card = findCard(this.current, cardId);
+    if (!card) return { ok: false, error: `No card "${cardId}" on this board. whiteboard_read lists cards.` };
+    const link = card.link;
+    const mine = link?.author.kind === 'worker' && opts.actor.kind === 'worker' && link.author.id === opts.actor.id;
+    if (link?.status === 'ok' && (isInside(link.path, opts.folder) || mine)) return { ok: true, path: link.path, noop: true, notes: [] };
+    const pinned = this.pin(cardId);
+    if (!pinned) return { ok: false, error: `No card "${cardId}" on this board.` };
+    try {
+      const plan = exportPlan(pinned.card, (h) => pinned.blob(h)?.toString('utf8'));
+      if (typeof plan === 'string') return { ok: false, error: plan };
+      mkdirSync(opts.folder, { recursive: true });
+      const name = exportName((n) => existsSync(path.join(opts.folder, n)), cardId);
+      const dest = path.join(opts.folder, name);
+      const staging = path.join(opts.folder, `.${name}.${randomBytes(4).toString('hex')}.tmp`);
+      try {
+        for (const f of plan.files) {
+          const body = pinned.blob(f.hash);
+          if (!body) throw new Error(`the stored file ${f.rel} is missing`);
+          const abs = path.join(staging, ...f.rel.split('/'));
+          mkdirSync(path.dirname(abs), { recursive: true });
+          writeFileSync(abs, body);
+        }
+        if (plan.dir) {
+          // The folder loader skips hidden files and node_modules: an export it would read short is refused.
+          const kept = new Set(Object.keys(loadPackage(staging, plan.entry).content.files));
+          const dropped = plan.files.map((f) => f.rel).filter((rel) => !kept.has(rel));
+          if (dropped.length) throw new CheckoutRefusal(`Checkout would drop files a folder card can't follow (${dropped.slice(0, 20).join(', ')}${dropped.length > 20 ? ', …' : ''}). The card is unchanged.`);
+        }
+        renameSync(staging, dest);
+      } catch (e) {
+        rmSync(staging, { recursive: true, force: true });
+        return { ok: false, error: e instanceof CheckoutRefusal || e instanceof LoadError ? e.message : `Checkout couldn't write the export: ${(e as Error).message}` };
+      }
+      const target = plan.target ? path.join(dest, ...plan.target.split('/')) : dest;
+      const now = findCard(this.current, cardId);
+      if (!now || now.revs.content !== pinned.card.revs.content || !jsonEqual(now.link ?? null, pinned.card.link ?? null)) {
+        rmSync(dest, { recursive: true, force: true });
+        return { ok: false, error: `Card "${cardId}" changed while it was being exported. Read it and check it out again.` };
+      }
+      const render = plan.render && { ...plan.render, ...(plan.render.poster ? { poster: path.join(dest, plan.render.poster) } : {}) };
+      const op = { op: 'card.linkTo', card: cardId, path: target, ...(plan.dir ? { dir: true, entry: plan.entry } : {}), ...render } as unknown as Op;
+      // A commit that throws may have landed: the export stays, so the link it may hold never dangles.
+      const out = this.apply({ epoch: this.issueEpoch(), seq: 1, ops: [op] }, opts.actor, 'agent');
+      if (out.kind !== 'ack') {
+        rmSync(dest, { recursive: true, force: true });
+        return { ok: false, error: out.reason === 'invalid' ? out.error.message : 'The batch expired. Try again.' };
+      }
+      return { ok: true, path: target, rev: out.rev, notes: plan.notes };
+    } finally {
+      pinned.release();
+    }
+  }
+
+  /**
+   * The owner's Edit Markdown on a card that follows a Markdown file in a card folder (docs/whiteboard.md,
+   * "Editing an agent's Markdown"): the file is replaced only when the card would take the new text and
+   * nobody changed the file or the link since the dialog opened, and the card's content is committed as
+   * the owner's. `bases` are the working folders whose card folders count.
+   */
+  writeLinkedMarkdown(req: { card: string; baseLink: { path: string; author: Author }; baseHash: string; markdown: string }, bases: readonly string[]): LinkedMarkdownOutcome {
+    const card = findCard(this.current, req.card);
+    const link = card?.link;
+    if (!card || !link) return { status: 404, error: 'That card no longer follows a file.' };
+    if (link.path !== req.baseLink.path || !jsonEqual(link.author, req.baseLink.author)) return { status: 409, error: 'The card was linked to another file since you opened it.', stale: true };
+    if (link.status !== 'ok') return { status: 409, error: `The card's link is broken: ${link.reason ?? 'its file is gone'}.` };
+    if (link.dir || card.content?.format !== 'markdown') return { status: 400, error: 'Only a card that follows a Markdown file can be edited here.' };
+    const file = cardRootOf(link.path, bases)?.real;
+    if (!file) return { status: 403, error: "This card follows a file outside a card folder; edit it in the worker's checkout." };
+    let st: ReturnType<typeof lstatSync>;
+    try {
+      st = lstatSync(file);
+    } catch {
+      return { status: 409, error: 'The file is gone.' };
+    }
+    if (!st.isFile()) return { status: 400, error: 'The card follows something that is not a regular file.' };
+    const bytes = Buffer.from(req.markdown, 'utf8');
+    if (!req.markdown.trim()) return { status: 400, error: 'The Markdown is empty.' };
+    if (bytes.length > MAX_HTML_BYTES) return { status: 413, error: `The Markdown is over the ${MAX_HTML_BYTES / 1024 / 1024} MB a card takes.` };
+    const onDisk = () => createHash('sha256').update(readFileSync(file)).digest('hex');
+    if (onDisk() !== req.baseHash) return { status: 409, error: 'The file changed since you opened it.', stale: true };
+    const staged = path.join(path.dirname(file), `.${path.basename(file)}.${randomBytes(4).toString('hex')}.tmp`);
+    let ops: Op[];
+    let blobs: Map<string, Buffer>;
+    try {
+      writeFileSync(staged, bytes);
+      // Loaded beside the original, as the watcher will load it after the rename, so assets resolve the same.
+      const loaded = loadMarkdownFile(staged, card.title);
+      ops = [{ op: 'card.content', card: card.id, content: loaded.content, viaLink: true }];
+      blobs = loaded.blobs;
+      const bad =
+        checkBatchFiles(ops, blobs, (h) => blobs.get(h)?.length ?? blobSize(this.blobDir, h)) ??
+        (() => {
+          const tried = applyOps(this.current, ops, OWNER_AUTHOR, this.current.rev + 1, this.now());
+          return tried.ok ? undefined : tried.error;
+        })();
+      if (bad) throw new CheckoutRefusal(`The card can't take this text: ${bad.reason}`);
+      if (onDisk() !== req.baseHash) throw new CheckoutRefusal('The file changed since you opened it.');
+      renameSync(staged, file);
+    } catch (e) {
+      rmSync(staged, { force: true });
+      if (e instanceof CheckoutRefusal) return { status: 409, error: e.message, ...(e.message.startsWith('The file changed') ? { stale: true } : {}) };
+      return { status: 400, error: e instanceof LoadError ? e.message : `The file couldn't be saved: ${(e as Error).message}` };
+    }
+    try {
+      const out = this.applyOffice(ops, OWNER_AUTHOR, blobs);
+      return out.kind === 'ack' ? { status: 200, rev: out.rev } : { status: 500, error: 'The file was saved, but the board refused the change; the card picks the file up by itself.', saved: true };
+    } catch (e) {
+      return { status: 500, error: `The file was saved, but the board save isn't confirmed (${(e as Error).message}); the card picks the file up by itself.`, saved: true };
+    }
+  }
 }
+
+export type CheckoutOutcome = { ok: true; path: string; rev?: number; noop?: boolean; notes: string[] } | { ok: false; error: string };
+
+export interface LinkedMarkdownOutcome {
+  status: number;
+  rev?: number;
+  error?: string;
+  /** The file or link changed since the dialog opened: keep the draft and offer to reload. */
+  stale?: boolean;
+  /** The file was replaced, but the board's commit isn't confirmed. */
+  saved?: boolean;
+}
+
+class CheckoutRefusal extends Error {}

@@ -19,6 +19,7 @@ import { RemoteOffice, type RemoteFloor } from '../src/server/remote-office.js';
 import { RemoteWorkers } from '../src/server/remote-workers.js';
 import { Team, type TeamWorkers } from '../src/server/team.js';
 import { Visits } from '../src/server/visits.js';
+import { ensureCardFolder } from '../src/server/whiteboard/card-files.js';
 import { WhiteboardStore, type CardRenders, type PinnedCard, type RenderImage, type RenderOutcome, type WhiteboardRenderer } from '../src/server/whiteboard.js';
 import { WorkerThreadReader } from '../src/server/worker-thread.js';
 import { readMenu } from '../src/shared/asks.js';
@@ -264,6 +265,17 @@ test('ingestWorkerReportImages enforces containment, blocks dot-dirs and interna
     assert.equal(res.ok, false, `expected ${badInput} to be rejected`);
     if (!res.ok) assert.match(res.error, pattern);
   }
+
+  // A worker's own card folder holds its card files; another worker's is internal state to it.
+  const ownCardShot = path.join(ensureCardFolder(worktreeDir, 'sub-1'), 'shot.png');
+  writeFileSync(ownCardShot, SAMPLE_PNG);
+  const otherCardShot = path.join(ensureCardFolder(worktreeDir, 'sub-2'), 'shot.png');
+  writeFileSync(otherCardShot, SAMPLE_PNG);
+  const ingest = (file: string) => store.ingestWorkerReportImages({ explicit: [file], cwd: worktreeDir, floorDir, workerId: 'sub-1', drops, whiteboard });
+  assert.equal(ingest(ownCardShot).ok, true);
+  assert.equal(ingest('.droid-office/cards/sub-1/shot.png').ok, true);
+  const otherCard = ingest(otherCardShot);
+  assert.ok(!otherCard.ok && /internal \.droid-office state files/.test(otherCard.error));
 
   // Create one image Whiteboard card and one text-only Markdown Whiteboard card.
   const imgFile = path.join(worktreeDir, 'mockup.webp');
@@ -829,7 +841,7 @@ test('End-to-end Tailnet image exchange: upload -> team_hire / team_message / of
 
   const cardCreated = await sub1Client.callTool({
     name: 'whiteboard_card',
-    arguments: { action: 'create', title: 'Landing Preview', source: { image: 'board-card.webp', caption: 'Hero layout' } },
+    arguments: { action: 'create', title: 'Landing Preview', source: { path: 'board-card.webp', caption: 'Hero layout' } },
   });
   assert.equal(cardCreated.isError, undefined);
   const createdStruct = cardCreated.structuredContent as { card: string; images?: OfficeImageRef[] };

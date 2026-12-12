@@ -2,9 +2,9 @@ import { existsSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { DesignTheme } from '../../shared/whiteboard-design.js';
 import type { ArtifactAction } from '../../shared/whiteboard-markdown.js';
-import { findCard, type Author, type Board, type CardContent, type CardLink, type Op } from '../../shared/whiteboard.js';
+import { findCard, type Author, type Board, type CardContent, type CardLink, type LinkRender, type Op } from '../../shared/whiteboard.js';
 import { LoadError, loadImageCard, loadLinkedFile, loadMarkdownFile, loadMarkdownText, loadPackage, loadPage, loadPicture, loadVideoCard, pageFromText, type Loaded } from '../whiteboard-assets.js';
-import { signatureFor, type InitialLinkState } from './links.js';
+import { settledSignature, signatureFor, watchedFiles, type InitialLinkState } from './links.js';
 import type { ApplyOutcome } from './storage.js';
 
 /** A source for a card's content in an agent's batch (`content: { load }`), read by the office from this machine. */
@@ -62,9 +62,10 @@ function expandOne(board: Board, value: unknown, i: number, actor: Author, ops: 
   const o = { ...(value as Record<string, any>) };
   const name = typeof o.op === 'string' ? o.op : undefined;
   try {
-    // A new card linked from the start: `content: { load: { link, entry? } }`.
-    if (o.op === 'card.create' && o.content?.load && typeof o.content.load === 'object' && 'link' in o.content.load) {
-      const { content, link, files, sig } = loadLinkedTarget(o.content.load.link, o.content.load.entry, actor, take, o.content.load.dir === true, typeof o.title === 'string' ? o.title : undefined);
+    // A new card linked from the start: `content: { load: { path, entry?, caption?, poster?, theme? } }`.
+    if (o.op === 'card.create' && o.content?.load && typeof o.content.load === 'object' && 'path' in o.content.load) {
+      const load = o.content.load as Record<string, unknown>;
+      const { content, link, files, sig } = loadLinkedTarget(load.path, load.entry, actor, take, load.dir === true, typeof o.title === 'string' ? o.title : undefined, renderOf(load));
       if (typeof o.card === 'string') linked.set(o.card, { files, sig });
       ops.push({ ...(o as Op & { op: 'card.create' }), content }, { op: 'card.link', card: o.card, link });
       return;
@@ -82,7 +83,7 @@ function expandOne(board: Board, value: unknown, i: number, actor: Author, ops: 
     }
     if (o.op === 'card.linkTo') {
       const existingTitle = typeof o.card === 'string' ? findCard(board, o.card)?.title : undefined;
-      const { content, link, files, sig } = loadLinkedTarget(o.path, o.entry, actor, take, o.dir === true, existingTitle);
+      const { content, link, files, sig } = loadLinkedTarget(o.path, o.entry, actor, take, o.dir === true, existingTitle, renderOf(o));
       if (typeof o.card === 'string') linked.set(o.card, { files, sig });
       ops.push({ op: 'card.content', card: o.card, content, viaLink: true }, { op: 'card.link', card: o.card, link });
       return;
@@ -98,16 +99,27 @@ function expandOne(board: Board, value: unknown, i: number, actor: Author, ops: 
   ops.push(o as Op);
 }
 
+/** A link's render options from an op or a load (`caption`, `poster`, `theme`), with the poster's path absolute. */
+function renderOf(o: Record<string, unknown>): LinkRender | undefined {
+  const render: LinkRender = {};
+  if (typeof o.caption === 'string') render.caption = o.caption;
+  if (typeof o.poster === 'string' && o.poster) render.poster = path.resolve(o.poster);
+  if (o.theme === 'dark' || o.theme === 'light') render.theme = o.theme;
+  return Object.keys(render).length ? render : undefined;
+}
+
 /** A link's first content and the link itself: a file (HTML, Markdown, video or image) and its assets, or a whole folder. */
-function loadLinkedTarget(target: unknown, entry: unknown, actor: Author, take: (l: Loaded) => CardContent, dir = false, title?: string): { content: CardContent; link: CardLink; files: string[]; sig: string } {
+function loadLinkedTarget(target: unknown, entry: unknown, actor: Author, take: (l: Loaded) => CardContent, dir = false, title?: string, render?: LinkRender): { content: CardContent; link: CardLink; files: string[]; sig: string } {
   if (typeof target !== 'string' || !target) throw new LoadError('A link needs the path of the file or folder to link');
   const abs = path.resolve(target);
   const isDir = dir || (existsSync(abs) && statSync(abs).isDirectory());
   const fallbackTitle = title?.trim() || path.basename(abs, path.extname(abs)) || 'Linked artifact';
+  const link: CardLink = { path: abs, status: 'ok', author: actor, ...(isDir ? { dir: true } : {}), ...(render && !isDir ? { render } : {}) };
+  const before = signatureFor(link, [abs]);
   // A folder's page is the content's entry from then on, which the watcher reads it by.
-  const loaded = isDir ? loadPackage(abs, typeof entry === 'string' ? entry : undefined) : loadLinkedFile(abs, fallbackTitle);
-  const link: CardLink = { path: abs, status: 'ok', author: actor, ...(isDir ? { dir: true } : {}) };
-  return { content: take(loaded), link, files: loaded.files, sig: signatureFor(link, loaded.files) };
+  const loaded = isDir ? loadPackage(abs, typeof entry === 'string' ? entry : undefined) : loadLinkedFile(abs, fallbackTitle, render);
+  const files = watchedFiles(loaded);
+  return { content: take(loaded), link, files, sig: settledSignature(link, [abs], before, files) };
 }
 
 function loadSpec(spec: unknown, title: string): Loaded {

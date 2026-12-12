@@ -548,6 +548,7 @@ export const GUEST_OUTBOUND: { readonly [K in ServerMsg['t']]: GuestOutbound<Out
   'whiteboard.rendered': ON_FLOOR,
   'whiteboard.renderer': FLOOR_CONTENT,
   'whiteboard.pinged': { pass: 'worker', worker: (m) => m.worker },
+  'whiteboard.present': DROP,
   prompts: DROP,
   worktreeSetup: DROP,
   changes: { pass: 'worker', worker: (m) => m.state.workerId, write: true },

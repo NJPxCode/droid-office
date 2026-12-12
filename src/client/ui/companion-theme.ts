@@ -203,7 +203,9 @@ function paint(p: AppearancePrefs) {
     body.dataset.motion = liveMotion ? 'live' : 'still';
     body.dataset.backdrop = backdropCovered ? 'covered' : 'exposed';
   }
+  const picture = og ? null : backdropPicture(p, theme, wallSrc);
   body.classList.toggle('themed', !og);
+  body.classList.toggle('companion-artwork', !og && Boolean(picture));
   paintTreatments(theme);
   if (sideCardHost) renderSideCardFx(sideCardHost, theme);
   for (const key of applied) body.style.removeProperty(key);
@@ -226,7 +228,6 @@ function paint(p: AppearancePrefs) {
   const b = (backdrop ??= makeBackdrop());
   b.root.hidden = false;
   b.base.style.background = theme.backdrop.gradient;
-  const picture = backdropPicture(p, theme, wallSrc);
   const position = theme.backdrop.position ?? '50% 50%';
   showPicture(b, picture, position);
   const { filter, blurred } = staticBackdropFilter(p, backdropCovered);

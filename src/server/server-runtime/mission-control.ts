@@ -18,6 +18,7 @@ import type { RemoteOffice } from '../remote-office.js';
 import type { Subagents } from '../subagents.js';
 import type { OfficePrompts } from '../prompts.js';
 import type { Answers } from '../answers.js';
+import type { WhiteboardPresenter } from './whiteboard-present.js';
 
 interface MissionControlDependencies {
   threadWatches: () => ThreadWatchHub | undefined;
@@ -38,6 +39,7 @@ interface MissionControlDependencies {
   ownerOffice: () => OwnerOffice;
   setOfficeMcp: (server: OfficeMcpServer) => void;
   deepLinkBase: () => string | undefined;
+  whiteboardPresent: Pick<WhiteboardPresenter, 'present' | 'queuePending'>;
 }
 
 export function createMissionControl({
@@ -59,6 +61,7 @@ export function createMissionControl({
   setOfficeMcp,
   deepLinkBase,
   threadWatches,
+  whiteboardPresent,
 }: MissionControlDependencies) {
   // --- Mission Control: the building's agents, with no desk on any floor (docs/mission-control.md) ---
   const orchestrator = new Orchestrator({
@@ -165,6 +168,8 @@ export function createMissionControl({
       images: remoteOffice.images,
       owner: ownerBridge,
       orchestrator: { authenticate: (id, token) => orchestrator.authenticate(id, token), cwd: orchestrator.cwd },
+      present: whiteboardPresent.present,
+      queuePresent: whiteboardPresent.queuePending,
     }),
   );
   let gemini: GeminiConnection | undefined;

@@ -83,7 +83,7 @@ class CardPage(
             javaScriptCanOpenWindowsAutomatically = false
             cacheMode = WebSettings.LOAD_NO_CACHE
         }
-        view.setBackgroundColor(Color.rgb(0x1a, 0x1a, 0x1a))
+        view.setBackgroundColor(Color.TRANSPARENT)
         view.webViewClient = Client(loader)
         view.webChromeClient = Chrome()
         // Messages from the page itself only: never from the card's frame, which has an opaque origin.
