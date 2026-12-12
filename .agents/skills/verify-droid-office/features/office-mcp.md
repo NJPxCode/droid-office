@@ -8,6 +8,7 @@ Every local Droid worker gets the `droid-office` MCP server, which has tools for
 - `mcp-refuse-shell` refuses a Shell worker's credentials (only local agents may call).
 - `mcp-whoami` answers `office_whoami` for a Droid worker.
 - `mcp-filtered-list` lists only the tools the caller may use (`tools/list`).
+- `mcp-preview` tests a built app through the worker's own private preview and reads diagnostics without touching live state.
 
 ## How to get to it (user POV)
 
@@ -24,10 +25,12 @@ Preconditions:
 - **Anonymous refusal.** `doctor.sh` posts `tools/list` with no credentials to `http://127.0.0.1:<hook port>/office/mcp`. The answer is `401`.
 - **Shell refusal.** Run `.agents/skills/verify-droid-office/scripts/drive.sh "$RUN" .agents/skills/verify-droid-office/scripts/steps/mcp-shell-refusal.mjs mcp-shell`. It hires a Shell and runs, through its P window, a `curl` that posts `tools/list` to `$DROID_OFFICE_HOOK_URL/office/mcp` with the Shell's own `$DROID_OFFICE_HOOK_TOKEN` and `$DROID_OFFICE_WORKER_ID`. Exit code `0`. `mcp-shell-status.txt` holds `401`, and `01-shell-mcp-call.png` shows the command with the variables unexpanded. The Shell is then sent home.
 - **Tool call.** In a signed-in Droid worker, ask it to call `office_whoami`. Its terminal shows the tool call, and the answer names the worker and its floor.
+- **App preview (`mcp-preview`).** Ask a local Droid for `whiteboard_card { action: "init", template: "app", title }`. Wait for `whiteboard_read { cards: [id], peek: true }` to show a good build. Request `whiteboard_card { action: "preview", card: id }`. [Exercise the browser preview](whiteboard.md#driving-it-with-drivesh-and-windowoffice), then repeat the read. Expect `preview.connected`, the same `contentRev` as the preview, and unchanged card state. Rebuild after an edit: expect `preview.stale`. A fresh preview should invalidate the first URL (HTTP 404). Remove the test card and send the worker home.
 
 ## Gotchas
 
 - `mcp-whoami` and `mcp-filtered-list` are not yet driven: they need a live Droid worker.
 - The MCP is on the hook port, not the office port. The office port answers `/office/mcp` with `404`, which proves nothing about the MCP.
 - Keep the token in `$DROID_OFFICE_HOOK_TOKEN`. Never echo it, write it to evidence, or paste it into a PR.
+- Keep `previewUrl` out of transcripts, screenshots and PRs. Use a private handoff inside `$RUN` and capture only the page contents.
 - A request whose `Host` is not a loopback name is refused. Use `127.0.0.1` or `localhost`.

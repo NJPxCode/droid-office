@@ -871,6 +871,10 @@ export interface SearchResults {
 /** Why the gong rang. */
 export type GongWhy = 'hit' | 'merged';
 
+/** Strongest first. Placement says nothing about iframe readiness or owner attention. */
+export const PRESENT_PLACEMENTS = ['opened', 'already_visible', 'notice', 'deferred', 'unknown'] as const;
+export type PresentPlacement = (typeof PRESENT_PLACEMENTS)[number];
+
 export type ClientMsg = ClientMessage & {
   /** Optional business-action receipt. Never replay non-idempotent actions after an uncertain result. */
   requestId?: string;
@@ -1104,6 +1108,7 @@ type ClientMessage =
   | { t: 'whiteboard.sync'; floor: string }
   /** Type the Whiteboard line into a worker's terminal (see shared/whiteboard-ping.ts); answered with `whiteboard.pinged`. */
   | { t: 'whiteboard.ping'; worker: string; card?: { floor: string; id: string } }
+  | { t: 'whiteboard.receipt'; receipt: string; placement: PresentPlacement }
   /** The answer to an `automation.run`: what the command resolved with, or why it rejected. */
   | { t: 'automation.result'; id: string; ok: boolean; value?: unknown; error?: string }
   /**
@@ -1349,7 +1354,7 @@ export type ServerMsg =
   /** To whoever pinged: the line went in (`how`), or why it didn't. */
   | { t: 'whiteboard.pinged'; worker: string; ok: boolean; how?: PingHow; error?: string }
   /** Transient signal to owner web companions on `floor`: a worker presented a card beside the owner. Never stored. */
-  | { t: 'whiteboard.present'; floor: string; card: string; by: { id: string; name: string; color: string } }
+  | { t: 'whiteboard.present'; floor: string; card: string; by: { id: string; name: string; color: string }; receipt?: string }
   | { t: 'prompts'; state: PromptsState }
   /** To whoever asked, and to everyone on the floor when it's changed. */
   | { t: 'worktreeSetup'; state: WorktreeSetupState }

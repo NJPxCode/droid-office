@@ -14,14 +14,14 @@ import { Answers } from '../src/server/answers.js';
 import { createOfficeMcp, OFFICE_MCP_PATH, OFFICE_MCP_WORKER_HEADER, type OfficeMcpFloor } from '../src/server/office-mcp/index.js';
 import { formatPresentLine } from '../src/server/office-mcp/whiteboard.js';
 import type { Client as WsClient } from '../src/server/server-runtime/client.js';
-import { createWhiteboardPresenter, PRESENT_CARD_COOLDOWN_MS, PRESENT_FLOOR_COOLDOWN_MS, type PresentResult } from '../src/server/server-runtime/whiteboard-present.js';
+import { createWhiteboardPresenter, PRESENT_CARD_COOLDOWN_MS, PRESENT_FLOOR_COOLDOWN_MS, PRESENT_RECEIPT_MS, type PresentResult } from '../src/server/server-runtime/whiteboard-present.js';
 import { cleanSettings, Subagents } from '../src/server/subagents.js';
 import { Team, type TeamWorkers } from '../src/server/team.js';
 import { Visits } from '../src/server/visits.js';
 import { WhiteboardStore } from '../src/server/whiteboard.js';
-import { GUEST_OUTBOUND, guestOutbound } from '../src/shared/guest-policy.js';
+import { GUEST_INBOUND, GUEST_OUTBOUND, guestOutbound } from '../src/shared/guest-policy.js';
 import { ORCHESTRATOR_ID } from '../src/shared/mission-control.js';
-import { SUBAGENT_DEFAULTS, type ServerMsg, type WorkerInfo } from '../src/shared/protocol.js';
+import { SUBAGENT_DEFAULTS, type PresentPlacement, type ServerMsg, type WorkerInfo } from '../src/shared/protocol.js';
 
 function fakeClient(overrides: Partial<WsClient> & { id: string }): WsClient {
   return {
@@ -56,7 +56,7 @@ function worker(id: string, extra: Partial<WorkerInfo> = {}): WorkerInfo {
   };
 }
 
-test('createWhiteboardPresenter enforces status order, recipients, and cooldowns across callers', () => {
+test('createWhiteboardPresenter enforces status order, recipients, and cooldowns across callers', async () => {
   let clock = 1_000_000;
   const subagents = { settings: { ...SUBAGENT_DEFAULTS, presentCards: true } };
   const companion = { on: true };
@@ -73,7 +73,11 @@ test('createWhiteboardPresenter enforces status order, recipients, and cooldowns
     subagents,
     companion,
     clients,
-    sendTo: (c, msg) => sent.push({ client: c.id, msg }),
+    sendTo: (c, msg) => {
+      sent.push({ client: c.id, msg });
+      assert.ok(msg.t === 'whiteboard.present' && msg.receipt);
+      presenter.receive(c, { t: 'whiteboard.receipt', receipt: msg.receipt, placement: c.id === 'owner-a' ? 'deferred' : 'opened' });
+    },
     now: () => clock,
   });
   const floor = { id: 'f1', name: 'Main' };
@@ -83,46 +87,109 @@ test('createWhiteboardPresenter enforces status order, recipients, and cooldowns
   // 1. Setting off wins over everything (including companion off and no companion).
   subagents.settings.presentCards = false;
   companion.on = false;
-  assert.deepEqual(presenter.present(floor, 'c1', alice), { status: 'off', reason: 'setting' });
+  assert.deepEqual(await presenter.present(floor, 'c1', alice), { status: 'off', reason: 'setting' });
 
   // 2. Companion off wins when setting is on.
   subagents.settings.presentCards = true;
-  assert.deepEqual(presenter.present(floor, 'c1', alice), { status: 'off', reason: 'companion' });
+  assert.deepEqual(await presenter.present(floor, 'c1', alice), { status: 'off', reason: 'companion' });
 
   // 3. Sent only to owner web companion sockets on the card's floor.
   companion.on = true;
-  assert.deepEqual(presenter.present(floor, 'c1', alice), { status: 'sent' });
+  assert.deepEqual(await presenter.present(floor, 'c1', alice), { status: 'sent', placement: 'opened' });
   assert.deepEqual(
     sent.map((e) => e.client),
     ['owner-a', 'owner-b'],
   );
-  assert.deepEqual(sent[0].msg, { t: 'whiteboard.present', floor: 'f1', card: 'c1', by: alice });
+  assert.ok(sent[0].msg.t === 'whiteboard.present');
+  assert.deepEqual(sent[0].msg, { t: 'whiteboard.present', floor: 'f1', card: 'c1', by: alice, receipt: sent[0].msg.receipt });
 
   // 4. Cooldown applies across callers: same card within 30 s -> suppressed(card), different card within 10 s -> suppressed(floor).
   clock += 5_000;
-  assert.deepEqual(presenter.present(floor, 'c1', bob), { status: 'suppressed', scope: 'card' });
-  assert.deepEqual(presenter.present(floor, 'c2', bob), { status: 'suppressed', scope: 'floor' });
+  assert.deepEqual(await presenter.present(floor, 'c1', bob), { status: 'suppressed', scope: 'card' });
+  assert.deepEqual(await presenter.present(floor, 'c2', bob), { status: 'suppressed', scope: 'floor' });
 
   // 5. Status order: suppressed beats no_companion.
   clients.delete('owner-a');
   clients.delete('owner-b');
-  assert.deepEqual(presenter.present(floor, 'c2', bob), { status: 'suppressed', scope: 'floor' });
+  assert.deepEqual(await presenter.present(floor, 'c2', bob), { status: 'suppressed', scope: 'floor' });
 
   // 6. After floor cooldown (10 s), c2 reaches no_companion (and does not trigger cooldown), while c1 is still under 30 s card cooldown.
   clock += PRESENT_FLOOR_COOLDOWN_MS - 5_000;
-  assert.deepEqual(presenter.present(floor, 'c1', bob), { status: 'suppressed', scope: 'card' });
-  assert.deepEqual(presenter.present(floor, 'c2', bob), { status: 'no_companion' });
+  assert.deepEqual(await presenter.present(floor, 'c1', bob), { status: 'suppressed', scope: 'card' });
+  assert.deepEqual(await presenter.present(floor, 'c2', bob), { status: 'no_companion' });
 
   // 7. Reconnect owner companion -> c2 sends immediately because no_companion did not start cooldown.
   clients.set('owner-c', fakeClient({ id: 'owner-c', dashboard: true, floor: 'f1' }));
-  assert.deepEqual(presenter.present(floor, 'c2', bob), { status: 'sent' });
+  assert.deepEqual(await presenter.present(floor, 'c2', bob), { status: 'sent', placement: 'opened' });
   assert.equal(sent.length, 3);
   assert.equal(sent[2].client, 'owner-c');
 
   // 8. After full 30 s card cooldown (and 10 s floor cooldown since c2), c1 can present again.
   clock += PRESENT_CARD_COOLDOWN_MS;
-  assert.deepEqual(presenter.present(floor, 'c1', alice), { status: 'sent' });
+  assert.deepEqual(await presenter.present(floor, 'c1', alice), { status: 'sent', placement: 'opened' });
   assert.equal(sent.length, 4);
+});
+
+test('receipts count only the original eligible tab once and select the strongest confirmed placement', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 100_000 });
+  const a = fakeClient({ id: 'a', dashboard: true });
+  const b = fakeClient({ id: 'b', dashboard: true });
+  const clients = new Map([a, b].map((c) => [c.id, c]));
+  const floor = { id: 'f1', name: 'Main' };
+  const caller = { id: 'worker', name: 'W', color: '#aaa' };
+  let receipt = '';
+  const presenter = createWhiteboardPresenter({
+    subagents: { settings: SUBAGENT_DEFAULTS },
+    companion: { on: true },
+    clients,
+    sendTo: (_, msg) => {
+      assert.ok(msg.t === 'whiteboard.present' && msg.receipt);
+      receipt = msg.receipt;
+    },
+  });
+  const answer = (client: WsClient, placement: PresentPlacement, id = receipt) => presenter.receive(client, { t: 'whiteboard.receipt', receipt: id, placement });
+  const first = presenter.present(floor, 'c1', caller);
+  assert.deepEqual(await presenter.present(floor, 'c1', caller), { status: 'suppressed', scope: 'card' });
+  const late = fakeClient({ id: 'late', dashboard: true });
+  clients.set(late.id, late);
+  answer(late, 'opened');
+  clients.delete(late.id);
+  answer({ ...b }, 'opened');
+  answer(b, 'opened', 'wrong-id');
+  answer(b, 'bogus' as PresentPlacement);
+  b.floor = 'f2';
+  answer(b, 'opened');
+  b.floor = floor.id;
+  b.guest = { linkId: 'g' } as WsClient['guest'];
+  answer(b, 'opened');
+  delete b.guest;
+  answer(a, 'notice');
+  answer(a, 'opened');
+  answer(b, 'already_visible');
+  assert.deepEqual(await first, { status: 'sent', placement: 'already_visible' });
+
+  t.mock.timers.tick(PRESENT_CARD_COOLDOWN_MS);
+  const old = receipt;
+  const second = presenter.present(floor, 'c1', caller);
+  assert.notEqual(receipt, old);
+  answer(b, 'opened', old);
+  answer(a, 'deferred');
+  answer(b, 'notice');
+  assert.deepEqual(await second, { status: 'sent', placement: 'notice' });
+
+  t.mock.timers.tick(PRESENT_CARD_COOLDOWN_MS);
+  const partial = presenter.present(floor, 'c1', caller);
+  clients.delete(a.id);
+  answer(a, 'opened');
+  answer(b, 'deferred');
+  t.mock.timers.tick(PRESENT_RECEIPT_MS);
+  assert.deepEqual(await partial, { status: 'sent', placement: 'deferred' });
+
+  t.mock.timers.tick(PRESENT_CARD_COOLDOWN_MS);
+  const silent = presenter.present(floor, 'c1', caller);
+  t.mock.timers.tick(PRESENT_RECEIPT_MS);
+  answer(b, 'opened');
+  assert.deepEqual(await silent, { status: 'sent', placement: 'unknown' });
 });
 
 test('createWhiteboardPresenter pending presents flush, drop, clear, and respect floor removal and deleted cards', () => {
@@ -202,13 +269,13 @@ test('Office MCP whiteboard_card supports present on create, action: "present", 
   const visits = new Visits({ ...workers, cancelTurn: () => false, turnScreen: () => undefined }, { on: () => settings.visits, emit() {} });
   const floor: OfficeMcpFloor = { id: 'f1', name: 'droid-office', dir, workers, team, visits, whiteboard: store };
 
-  let nextResult: PresentResult = { status: 'sent' };
+  let nextResult: PresentResult = { status: 'sent', placement: 'opened' };
   const calls: { floor: { id: string; name: string }; card: string; callerId: string }[] = [];
   const mcp = createOfficeMcp({
     answers: new Answers(),
     settings: () => settings,
     floor: (id) => (workers.get(id) ? floor : undefined),
-    present: (f, card, caller) => {
+    present: async (f, card, caller) => {
       calls.push({ floor: f, card, callerId: caller.id });
       return nextResult;
     },
@@ -246,16 +313,19 @@ test('Office MCP whiteboard_card supports present on create, action: "present", 
   assert.deepEqual(calls[0], { floor: { id: 'f1', name: 'droid-office' }, card: 'c-plan', callerId: 'sub' });
   const createdText = (created.content as { type: string; text?: string }[])[0]?.text ?? '';
   assert.match(createdText, /Done at revision \d+\. Card: c-plan\./);
-  assert.match(createdText, /Present: sent/);
+  assert.match(createdText, /Present: sent.*placement: opened/);
   assert.equal((created.structuredContent as Record<string, unknown>).present, 'sent');
+  assert.equal(created.structuredContent?.placement, 'opened');
 
   // A Markdown init with present: true presents at once, like create; an app init waits for its build.
+  nextResult = { status: 'sent', placement: 'notice' };
   const notes = await client.callTool({ name: 'whiteboard_card', arguments: { action: 'init', template: 'markdown', card: 'c-notes', title: 'Notes', present: true } });
   assert.equal(notes.isError, undefined);
   assert.equal(calls.length, 2);
   assert.deepEqual(calls[1], { floor: { id: 'f1', name: 'droid-office' }, card: 'c-notes', callerId: 'sub' });
-  assert.match((notes.content as { type: string; text?: string }[]).map((c) => c.text ?? '').join('\n'), /Present: sent/);
+  assert.match((notes.content as { type: string; text?: string }[]).map((c) => c.text ?? '').join('\n'), /Present: sent.*placement: notice/);
   assert.equal((notes.structuredContent as Record<string, unknown>).present, 'sent');
+  assert.equal(notes.structuredContent?.placement, 'notice');
 
   // 2. present on update / show / remove / checkout / present is rejected with an error pointing to action: "present".
   for (const action of ['update', 'show', 'remove', 'checkout', 'present'] as const) {
@@ -276,6 +346,13 @@ test('Office MCP whiteboard_card supports present on create, action: "present", 
   assert.equal(missing.isError, true);
 
   // 4. action: "present" on existing card formats each status accurately.
+  for (const placement of ['opened', 'already_visible', 'notice', 'deferred', 'unknown'] as const) {
+    nextResult = { status: 'sent', placement };
+    const sent = await client.callTool({ name: 'whiteboard_card', arguments: { action: 'present', card: 'c-plan' } });
+    assert.equal(sent.structuredContent?.present, 'sent');
+    assert.equal(sent.structuredContent?.placement, placement);
+    assert.match((sent.content as { text: string }[])[0].text, new RegExp(`Present: sent.*placement: ${placement}.*does not confirm app readiness`));
+  }
   nextResult = { status: 'no_companion' };
   const noComp = await client.callTool({
     name: 'whiteboard_card',
@@ -286,6 +363,7 @@ test('Office MCP whiteboard_card supports present on create, action: "present", 
   assert.match(noCompText, /no_companion/);
   assert.match(noCompText, /droid-office/);
   assert.equal((noComp.structuredContent as Record<string, unknown>).present, 'no_companion');
+  assert.equal(noComp.structuredContent?.placement, undefined);
 
   nextResult = { status: 'off', reason: 'setting' };
   const offSet = await client.callTool({ name: 'whiteboard_card', arguments: { action: 'present', card: 'c-plan' } });
@@ -321,6 +399,7 @@ test('SubagentSettings.presentCards defaults true, persists, and guest-policy dr
 
   // Guest outbound policy drops whiteboard.present completely.
   assert.equal(GUEST_OUTBOUND['whiteboard.present'].pass, 'drop');
+  assert.equal(GUEST_INBOUND['whiteboard.receipt'].access, 'never');
   assert.equal(
     guestOutbound(
       { preset: 'office_edit' },
@@ -568,7 +647,7 @@ test('Orchestrator can present on a resolved floor; external bots remain read-on
     floor: () => undefined,
     orchestrator: { authenticate: (id, tok) => (id === ORCHESTRATOR_ID && tok === 'orc-tok' ? orc : undefined), cwd: dir },
     remote: { floors: () => [fakeFloor], store: { isGrokBot: () => false } } as unknown as Parameters<typeof createOfficeMcp>[0]['remote'],
-    present: () => ({ status: 'no_companion' }),
+    present: async () => ({ status: 'no_companion' }),
   });
   const srv = createServer((req, res) => void mcp.handle(req, res));
   srv.listen(0, '127.0.0.1');

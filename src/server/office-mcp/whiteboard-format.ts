@@ -91,6 +91,11 @@ function formatCard(card: CardOut, { now, full, pngs, images }: FormatOptions): 
     lines.push(`  App build: ${build.state} ${ago(build.at, now)}${build.state === 'failed' ? '. The card keeps its last good build; fix the app folder and save to rebuild.' : ''}`);
     if (build.log) lines.push('  Build log:', indent(build.log.replace(/\s+$/, ''), '    | '));
   }
+  if (card.preview) {
+    const { contentRev, connected, stale, errors } = card.preview;
+    lines.push(`  Your preview: build r${contentRev}${stale ? ' (stale, request a new preview)' : ''}, bridge ${connected ? 'connected' : 'not confirmed'}. Runtime errors reported: ${errors.length}.`);
+    for (const message of errors) lines.push(indent(message, '    | '));
+  }
   if (card.content) {
     const page = card.content.files[card.content.entry];
     const others = Object.keys(card.content.files).filter((name) => name !== card.content!.entry);

@@ -205,6 +205,9 @@ test('a real init: the template is copied, installed with npm and built with Vit
   assert.ok(Date.now() - started < 3000, 'init returns before the install');
   assert.equal(out.dir, path.join(cards, 'little-planner'));
   assert.ok(out.files.includes(path.join(out.dir, 'src', 'App.tsx')));
+  const instructions = path.join(out.dir, 'AGENTS.md');
+  assert.ok(out.files.includes(instructions));
+  assert.deepEqual(readFileSync(instructions), readFileSync(path.join(REPO, 'templates', 'whiteboard-app', 'AGENTS.md')));
   assert.match(readFileSync(path.join(out.dir, 'index.html'), 'utf8'), /<title>Little planner<\/title>/);
   assert.ok(existsSync(path.join(out.dir, 'src', 'fonts', 'Geist-Variable.woff2')));
   assert.ok(existsSync(path.join(out.dir, 'package-lock.json')) && !existsSync(path.join(out.dir, TEMPLATE_LOCK)), 'the card folder gets a normal lockfile');
@@ -214,6 +217,7 @@ test('a real init: the template is copied, installed with npm and built with Vit
   assert.deepEqual(card(store).link, { ...card(store).link, path: out.dir, dir: true, status: 'ok', author: PIXEL });
 
   await waitFor(() => state(store) === 'ok', 60_000, 'the first build');
+  execFileSync(found.tools.npm, ['run', 'check'], { cwd: out.dir, env: found.tools.env });
   assert.equal(card(store).content?.format, 'app');
   assert.ok(existsSync(path.join(out.dir, APP_MARKER)), 'a finished install leaves its marker');
   assert.ok(!existsSync(path.join(out.dir, '.office-build')) || readdirSync(path.join(out.dir, '.office-build')).length === 0, 'the published output is deleted');

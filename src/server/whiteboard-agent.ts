@@ -3,6 +3,7 @@
 // whiteboard_read (office-mcp/whiteboard.ts) returns it.
 
 import type { WorkerInfo } from '../shared/protocol.js';
+import type { PreviewReport } from './whiteboard/preview.js';
 import { OWNER, cardFormat, changesFor, findCard, pickState, readPoint, type ArtifactFormat, type Author, type Board, type Card, type CardFormat, type FileRef, type PieceRef, type Tombstone } from '../shared/whiteboard.js';
 import { type PinnedCard, type RenderImage, type RenderStatus, type WhiteboardStore, renderKey, renderStatus, sameKey } from './whiteboard.js';
 
@@ -47,6 +48,7 @@ export interface CardOut {
   stickies: Card['stickies'];
   pictures: (Omit<Card['pictures'][number], 'file'> & { file: FileOut })[];
   render: RenderStatus;
+  preview?: PreviewReport;
   png?: PngOut;
 }
 

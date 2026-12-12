@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { BUNDLED_SKILL_MARK, BundledSkills, defaultCompatSkillDirs, syncBundledSkills } from '../src/server/bundled-skills.js';
+import { loadPage } from '../src/server/whiteboard-assets.js';
 import type { BundledSkillsState } from '../src/shared/protocol.js';
+import { FACTORY_ARTIFACT_CSS } from '../src/shared/whiteboard/artifact-css.js';
 
 const EXPECTED_SKILLS = ['babysit-pr', 'council', 'file-pr', 'full-send', 'full-stop', 'leaving-pr-comments', 'modernize', 'review-loop', 'takeover', 'whiteboard-droid-office', 'whiteboard-guide'] as const;
 
@@ -42,6 +44,23 @@ test('syncBundledSkills installs all skills, preserves +x on pr-wait, and is ide
   const second = syncBundledSkills({ skillsDir: rig.skillsDir, on: true, disabled: [] });
   assert.deepEqual(second.problems, []);
   assert.equal(statSync(installedPrWait).mtimeMs, mtimeBefore, 'unchanged files are not rewritten');
+});
+
+test('the installed Whiteboard guide includes its references, brand marks and a loadable starter card', (t) => {
+  const { skillsDir } = tempRig(t);
+  assert.deepEqual(syncBundledSkills({ skillsDir, on: true, disabled: [] }).problems, []);
+  const guide = path.join(skillsDir, 'whiteboard-guide');
+  for (const file of ['design.md', 'files.md', 'ops.md', 'state.md']) {
+    assert.ok(statSync(path.join(guide, 'references', file)).size > 0);
+  }
+  const tokens = JSON.parse(readFileSync(path.join(guide, 'references', 'tokens.json'), 'utf8'));
+  assert.equal(tokens.canonicalWidthPx, 1280);
+  for (const mark of ['rotor-white', 'rotor-black', 'factory-lockup-white', 'factory-lockup-black', 'dot-logo-dark', 'dot-logo-light']) {
+    assert.ok(statSync(path.join(guide, 'assets', `${mark}.svg`)).size > 0);
+  }
+  const { content, blobs } = loadPage(path.join(guide, 'starter', 'index.html'));
+  assert.equal(content.missing, undefined);
+  assert.equal(blobs.get(content.files['factory.css'].hash)?.toString().trim(), FACTORY_ARTIFACT_CSS);
 });
 
 test('the installed reviewer follows the office choice through toggles, restart and reset', (t) => {

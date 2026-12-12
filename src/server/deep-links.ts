@@ -14,13 +14,11 @@ function escapeHtml(text: string): string {
 }
 
 function companionHref(target: DeepLinkTarget): string {
-  if (target.kind === 'worker' || target.kind === 'question') {
-    const params = [`worker=${encodeURIComponent(target.workerId)}`];
-    if (target.floorId) params.push(`floor=${encodeURIComponent(target.floorId)}`);
-    if (target.kind === 'question' || target.view === 'thread') params.push('view=thread');
-    return `${COMPANION_PATH}#${params.join('&')}`;
-  }
-  return COMPANION_PATH;
+  if (target.kind === 'floor') return COMPANION_PATH;
+  const params = [target.kind === 'card' ? `card=${encodeURIComponent(target.cardId)}` : `worker=${encodeURIComponent(target.workerId)}`];
+  if (target.floorId) params.push(`floor=${encodeURIComponent(target.floorId)}`);
+  if (target.kind === 'question' || (target.kind === 'worker' && target.view === 'thread')) params.push('view=thread');
+  return `${COMPANION_PATH}#${params.join('&')}`;
 }
 
 function targetSummary(target: DeepLinkTarget): { eyebrow: string; title: string; detail: string } {
@@ -89,7 +87,9 @@ export function serveDeepLinkBounce(req: http.IncomingMessage, res: http.ServerR
   }
 
   const parsed = parseDeepLink(parsedUrl.toString());
-  if (!parsed) {
+  // A malformed floor must not become a lookup on whichever board the browser last visited.
+  const floors = parsedUrl.searchParams.getAll('floor');
+  if (!parsed || (parsed.target.kind === 'card' && (floors.length > 1 || floors[0] !== parsed.target.floorId))) {
     res.writeHead(404, { ...headers, 'content-type': 'text/plain; charset=utf-8' });
     res.end('Invalid Droid Office link.');
     return;

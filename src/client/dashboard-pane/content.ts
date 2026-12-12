@@ -47,7 +47,7 @@ export function createPaneContent({ host, works, owns, pinned, tty, slot, worker
   let opening = false;
   let wb: InlineWhiteboardHandle | undefined;
   let wbOpening = false;
-  let pendingPresentCard: string | null = null;
+  let pendingPresent: { card: string; ready: (open?: () => boolean) => void } | undefined;
   let thread: WorkerThread | undefined;
   let emptyKey = '';
   let info: { name: HTMLElement; meta: HTMLElement; activity: HTMLElement; who: HTMLElement; preview?: HTMLElement; team?: HTMLElement; key?: string } | undefined;
@@ -94,7 +94,8 @@ export function createPaneContent({ host, works, owns, pinned, tty, slot, worker
     wb?.close();
     wb = undefined;
     wbOpening = false;
-    pendingPresentCard = null;
+    pendingPresent?.ready();
+    pendingPresent = undefined;
     wbBackBtn.hidden = true;
     pendingFind = false;
     setFindOpen(false);
@@ -234,7 +235,7 @@ export function createPaneContent({ host, works, owns, pinned, tty, slot, worker
     const ui = await host.whiteboard();
     wbOpening = false;
     if (disposed() || mode !== 'whiteboard' || workerId() !== WHITEBOARD_PANE_ID || wb || !stage.isConnected || host.floor() !== intended) return;
-    const hasPending = pendingPresentCard !== null;
+    const hasPending = !!pendingPresent;
     wb = ui.openWhiteboard(host.net, {
       mount: stage,
       floor: intended,
@@ -248,10 +249,10 @@ export function createPaneContent({ host, works, owns, pinned, tty, slot, worker
         host.onBoardLeavePresented?.(cardId);
       },
     });
-    if (wb && pendingPresentCard) {
-      const target = pendingPresentCard;
-      pendingPresentCard = null;
-      if (!host.onBoardLazyPresent || host.onBoardLazyPresent(target)) wb.present(target);
+    if (pendingPresent) {
+      const { card, ready } = pendingPresent;
+      pendingPresent = undefined;
+      ready(() => wb?.present(card) ?? false);
     }
   }
 
@@ -485,21 +486,18 @@ export function createPaneContent({ host, works, owns, pinned, tty, slot, worker
     showBoardGrid() {
       return !disposed() && !!wb?.showGrid();
     },
-    boardCard: () => (disposed() ? null : (wb?.cardId() ?? pendingPresentCard)),
-    boardPresented: () => !disposed() && (wb?.isPresented() ?? pendingPresentCard !== null),
-    presentBoardCard(cardId: string): boolean {
-      if (disposed()) return false;
-      if (wb && wb.floor === host.floor()) {
-        pendingPresentCard = null;
-        wb.present(cardId);
-        return false;
-      }
-      pendingPresentCard = cardId;
-      return true;
+    boardCard: (includePending = true) => (disposed() ? null : (wb?.cardId() ?? (includePending ? pendingPresent?.card : null) ?? null)),
+    boardPresented: () => !disposed() && (wb?.isPresented() ?? !!pendingPresent),
+    presentBoardCard(card: string, ready: (open?: () => boolean) => void) {
+      if (disposed()) return ready();
+      if (wb && wb.floor === host.floor()) return ready(() => wb?.present(card) ?? false);
+      pendingPresent?.ready();
+      pendingPresent = { card, ready };
     },
     restoreBoardCard(cardId: string | null) {
       if (disposed()) return;
-      pendingPresentCard = null;
+      pendingPresent?.ready();
+      pendingPresent = undefined;
       wb?.showCard(cardId);
     },
   };

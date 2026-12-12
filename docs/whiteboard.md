@@ -160,7 +160,7 @@ The Office MCP instructions cover:
 - When to use the board: anything visual, a plan to review, a choice to make, or a form for the owner to fill in.
 - Read before you change anything, and `changed` marks the owner's new input.
 - The JavaScript API, and `data-wb-ping` on any button that asks the worker to act, with re-arming through `pinged.<name>`.
-- Good artifact habits: a `data-wb-id` on elements people will comment on, a layout that works at 1280 pixels wide, and no secrets in artifacts, since they have network access.
+- Good artifact habits: a `data-wb-id` on elements people will comment on, a layout that works at 1280 pixels and reflows in narrower app and Markdown panes, and no secrets in artifacts, since they have network access.
 
 The **Office MCP** switch in Settings controls access to all Office tools.
 
@@ -216,6 +216,15 @@ When a document isn't enough, a worker starts an app card with one call: `whiteb
 - **Lifetimes:** a deleted app folder breaks the link and keeps the last build. `checkout` exports the stored build as a plain folder card and says the source wasn't kept. Removing a card cancels its job and leaves its folder.
 - **Pilot** on the owner's Mac (Node 26.8, npm 12.2): a cold `init` (empty npm cache) installs in 2.7 s and builds in 0.6 s, a warm one installs in 0.4 to 1.3 s, a rebuild takes 0.2 s, and a card's `node_modules` is 73 MB. That is under the 30 s and 150 MB bars, so there is no shared `node_modules`.
 
+### Interactive app previews
+
+Before presenting, run `npm run check` in the app folder and request `whiteboard_card { action: "preview", card }`. Open `previewUrl` in a local browser. Exercise the main flow, including keyboard focus after a click, at **Fit**, **1280**, **640** and **360**. The footer reports horizontal overflow. A PNG tests the canonical render, not this interaction path.
+
+- Local floor workers and the Orchestrator can preview an app with a successful build matching the saved source. A pending save, broken link or failed build does not silently preview old code. Each URL pins one snapshot. A new build marks the preview stale rather than changing a test in progress. Request a new preview after editing.
+- The loopback hook listener serves the preview, never the companion, guest or remote MCP listener. The host and the frame files have separate random keys, not the live card capability. A preview expires after 10 minutes or when replaced by the same worker for that card. The office retains at most 16 previews, evicting the oldest first. They live in memory only.
+- The preview frames the app with `CARD_FRAME` and the normal SDK in Use mode (`rendering: false`). Only the frame's window with the load nonce receives the card identity and a copy of its state. The SDK updates its local copy; reload resets it. No writes, actions, pings, wall selection, presentation or read marks reach the board. The app's own network calls still run.
+- The preview reports up to 12 console errors, uncaught exceptions, unhandled rejections and resource errors (480 characters each). `whiteboard_read { cards: [id], peek: true }` includes the requesting worker's `preview` report with `contentRev`, `stale`, `connected` and `errors`. A connected SDK doesn't prove the app works. Nothing records the owner's browser console.
+
 ## Isolation
 
 - **The frame:** `<iframe sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads">`, never `allow-same-origin`, and an `allow` list that grants clipboard writes and full screen (`clipboard-write *; fullscreen *`). Clipboard writes make an artifact's own **Copy** button work. Full screen is what Chromium's own video controls need: without it a click on the picture neither plays nor pauses, and their full-screen button is greyed out. Nothing else is granted: no camera, microphone, display capture, geolocation or clipboard read. `CARD_FRAME` in `src/shared/whiteboard-bridge.ts` holds the sandbox flags, the `allow` list and the referrer policy, and the window frames every card with it; the card routes' CSP repeats the same flags, and `tests/whiteboard-media.test.ts` plays a card's video through it in a real browser. In the Mac app the frame shares the office page's renderer process (Chromium's `IsolateSandboxedIframes` is off there), because input sent to its offscreen page never reaches a frame in another process; the sandbox and the opaque origin are unchanged. The renderer's frame grants nothing at all. Its document comes from the office's card route, so its origin is opaque. The Android app frames a card with the same flags and `allow` list in a page bundled in the app (`android/app/src/main/assets/whiteboard/`); the app fetches the card route itself, so the frame stays on an opaque origin and the WebView never holds the office's address or token, and the app listens to that page only, never to the frame.
@@ -263,15 +272,16 @@ When a document isn't enough, a worker starts an app card with one call: `whiteb
 
 Workers can open a card beside the owner in the web companion without changing the 3D wall selection or stealing keyboard focus.
 
-- **Tool surface:** `whiteboard_card` accepts `present: true` on `create` (and `init`, returning `pending` until the first good build completes) and `action: "present"` for an existing card. Passing `present` with any other action is refused. Presenting never implies `show: true`, and routine file edits update the card in place without re-presenting.
-- **Delivery and status order:** `createWhiteboardPresenter` (`src/server/server-runtime/whiteboard-present.ts`) sends transient `{ t: 'whiteboard.present', floor, card, by }` messages only to open owner web companion sockets on the card's floor (never guests, never 3D office sockets, never persisted or replayed). Status order is `off` (`SubagentSettings.presentCards` or web companion switch) → `suppressed` (30 s per card, 10 s per floor across all callers, in memory) → `no_companion` (naming the floor) → `sent`.
+- **Tool surface:** `whiteboard_card` accepts `present: true` on `create` and `init`, or `action: "present"` for an existing card. Markdown init requests placement immediately. App init returns `present: "pending"` without waiting for placement and requests it after the first good build. Passing `present` with any other action is refused. Presenting never implies `show: true`, and routine file edits update the card in place without re-presenting.
+- **Delivery and status order:** `createWhiteboardPresenter` (`src/server/server-runtime/whiteboard-present.ts`) sends transient `whiteboard.present` messages only to open owner web companion sockets on the card's floor (never guests, never 3D office sockets, never persisted or replayed). Status order is `off` (`SubagentSettings.presentCards` or web companion switch) → `suppressed` (30 s per card, 10 s per floor across all callers, in memory) → `no_companion` (naming the floor) → `sent`.
+- **Placement receipt:** `present: "sent"` means dispatched. Only this result includes `placement` in text and structured output. The server waits up to 1.5 s for one `whiteboard.receipt` per original owner connection still on the floor, matched by a transient request ID. It returns the strongest outcome, without tab or request IDs: `opened` (the Board pane opened the card), `already_visible` (no change), `notice` (offered an Open button instead), `deferred` (hidden tab or still mounting after 1 s), then `unknown` (no confirmed placement). A later mount or return to a hidden tab does not revise the receipt. Placement does not verify app readiness or that the owner looked.
 - **Setting:** `SubagentSettings.presentCards` (default `true`) is exposed in Settings → Subagents & visits under Office MCP as **Workers can open cards beside you**. Turning it off clears any pending presents.
 - **Companion placement:** `presentSlot(ws, slotId, ctx)` (`src/client/dashboard-workspace.ts`) decides placement without mutating `focused`, `maximized` or `auto`:
   1. Board pane already shows this card → `noop`.
   2. Blocked (All workers view, a modal, or full screen) → `notice`.
   3. Another pane is maximized → `notice`.
-  4. Board pane is visible and busy (focused or maximized on another card) → `notice`.
-  5. Board pane is visible on the grid or unfocused → `switch` (with a **Back** notice that restores the previous view).
+  4. Board pane contains keyboard focus (including a grid tile), or is focused or maximized on another card → `notice`.
+  5. Otherwise, a visible Board pane → `switch` (with a **Back** notice that restores the previous view).
   6. A visible pane is empty and unfocused → `place`.
   7. Fewer than 8 panes and the last of the 8 slots is free → `grow` (hidden parked slots shift right).
   8. Anything else → `notice`.

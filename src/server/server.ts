@@ -498,7 +498,7 @@ export async function startServer(cfg: Config) {
       }),
       settings: createSettingsHandler({ toastAll, floors, hiddenModels, droidModels, toastFloor, machine, transport, preferences, labels }),
       integrations: createIntegrationsHandler({ factory, gemini, flushWakeHolds: mission.flushWakeHolds, benchmarks, setup, subscriptions, upgrader, toastAll, transport }),
-      world: createWorldHandler({ jukebox, floorOf, floors, warn, toastFloor, toastAll, automation, transport, whiteboard }),
+      world: createWorldHandler({ jukebox, floorOf, floors, warn, toastFloor, toastAll, automation, transport, whiteboard, whiteboardPresent }),
       mission: createMissionHandler({ floorOf, orchestrator, warn, answers, workerThreads, threadWatches: watches, toastAll, threadActions, transport }),
     },
   });

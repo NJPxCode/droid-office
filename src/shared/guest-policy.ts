@@ -244,6 +244,7 @@ export const GUEST_INBOUND: { readonly [K in ClientMsg['t']]: GuestInbound<Msg<K
   'whiteboard.apply': write(FLOOR, 'whiteboard'),
   'whiteboard.sync': read(FLOOR),
   'whiteboard.ping': write({ kind: 'worker', id: (m) => m.worker }, 'whiteboard'),
+  'whiteboard.receipt': NEVER,
   'automation.result': NEVER,
   'orchestrator.prompt': write(MISSION, 'prompt'),
   'orchestrator.interrupt': write(MISSION, 'interrupt'),

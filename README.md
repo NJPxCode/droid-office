@@ -40,7 +40,7 @@ See who is working, who needs input and what is happening at each desk. Walk up 
 - **Live desks and terminals.** Workers act out their status while their terminal screens show work in progress. Open a session to read, type and steer.
 - **Teams you can see.** Workers hire subagents at nearby desks, connected by team markings and floor links. They can visit other workers to ask questions and coordinate.
 - **A floor for each project.** Ride between your existing repositories, each with its own workers, issues, pull requests and pipelines.
-- **An interactive Whiteboard.** Review live pages, images and other artifacts; add comments and sticky notes for workers to read.
+- **An interactive Whiteboard.** Workers can [test apps in a private preview](docs/whiteboard.md#interactive-app-previews) before opening them beside you. Review live pages, images and other artifacts, and leave comments or sticky notes.
 
 [Explore the 3D office →](docs/guide/features.md)
 

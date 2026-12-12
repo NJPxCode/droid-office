@@ -142,6 +142,18 @@ test('/open/* bounce route redirects Android browsers via intent:// and serves a
   assert.match(html, /\/dashboard#worker=w-ask&amp;floor=alpha&amp;view=thread/);
   assert.doesNotMatch(html, /Bearer|token=/i);
 
+  const card = await fetch(`${origin}/open/card/card-9f2a?floor=droid-office&u=https%3A%2F%2Fexample.org&office=off-9`);
+  assert.equal(card.status, 200);
+  assert.match(await card.text(), /href="\/dashboard#card=card-9f2a&amp;floor=droid-office"/);
+  const local = await fetch(`${origin}/open/card/card-9f2a`);
+  assert.match(await local.text(), /href="\/dashboard#card=card-9f2a"/);
+  const androidCard = await fetch(`${origin}/open/card/card-9f2a?floor=droid-office`, { redirect: 'manual', headers: { 'user-agent': 'Android' } });
+  assert.equal(androidCard.status, 302);
+  assert.match(androidCard.headers.get('location') ?? '', /^intent:\/\/open\/card\/card-9f2a\?floor=droid-office&u=.*#Intent;/);
+  for (const path of ['/open/card/', '/open/card/x?floor=', '/open/card/x?floor=bad%2Ffloor', '/open/card/x?floor=a&floor=b', '/open/card/x?t=secret']) {
+    assert.equal((await fetch(origin + path)).status, 404, path);
+  }
+
   // Desktop UA serves 200 HTML launch card directly, HEAD omits body, POST answers 405, invalid path answers 404.
   const desktopHead = await fetch(`${origin}/open/floor/alpha`, { method: 'HEAD' });
   assert.equal(desktopHead.status, 200);

@@ -33,8 +33,8 @@ import { createWorkspace, ordered } from './dashboard/workspace';
 
 store.decodeBitmaps = false;
 const nativeCompanion = /Macintosh/.test(navigator.userAgent) && /Electron\//.test(navigator.userAgent);
-const connection = createDashboardConnection(paint, () => workspace.scopeChanged(), followWorkerLink);
-const { net, live, status, workerLink, guestToken } = connection;
+const connection = createDashboardConnection(paint, () => workspace.scopeChanged(), followLink);
+const { net, live, status, navigation, guestToken } = connection;
 let showingWorkers = false;
 let markPresentedLeft: ((card: string) => void) | undefined;
 const workspace = createWorkspace(
@@ -181,8 +181,8 @@ function openHere(id: string, focusIt = false, targetPane?: number) {
 function openAcross(id: string, to: string) {
   if (!live()) return;
   if (to === status.floor) return openHere(id, true);
-  workerLink.set({ worker: id, floor: to });
-  followWorkerLink();
+  navigation.set({ worker: id, floor: to });
+  void followLink();
 }
 const paneHost: PaneHost = {
   get net() {
@@ -202,7 +202,6 @@ const paneHost: PaneHost = {
     void openBoard(card);
   },
   onBoardLeavePresented: (card) => presenter.markTurnedAway(card),
-  onBoardLazyPresent: (card) => presenter.confirmLazyPresent(card),
   ...workspace.paneControls,
   openBeside: (id) => openBesideHere(id),
   sendHome: (w) => sendHome(w),
@@ -225,6 +224,7 @@ function goFloor(id: string) {
   showLayouts(false);
   if (showingWorkers) showWorkers(false);
   if (id === store.floor) return;
+  navigation.clear();
   closeAllModals();
   status.switching = true;
   if (!net.send({ t: 'floor.go', floor: id })) {
@@ -233,9 +233,18 @@ function goFloor(id: string) {
   }
   paint();
 }
-function followWorkerLink() {
-  if (!live()) return;
-  const result = workerLink.follow({ floor: store.floor, hasWorker: (id) => !!workerOf(id), hasFloor: (id) => store.floors.some((f) => f.id === id) }, (floor) => net.send({ t: 'floor.go', floor }));
+async function followLink() {
+  const target = navigation.pending;
+  if (!live() || !target) return;
+  if ('card' in target) {
+    if (!connection.abilities.owner || !connection.abilities.whiteboard) return navigation.clear();
+    // Resolve against the live board after the lazy import: another link or a deletion can race it.
+    if (store.floor && (!target.floor || target.floor === store.floor) && store.whiteboard.state(store.floor) === 'live') {
+      await loadWhiteboard();
+      if (!live() || target !== navigation.pending) return;
+    }
+  }
+  const result = navigation.follow({ floor: store.floor, whiteboard: store.whiteboard, hasWorker: (id) => !!workerOf(id), hasFloor: (id) => store.floors.some((f) => f.id === id) }, (floor) => net.send({ t: 'floor.go', floor }));
   if (result.step === 'go') {
     status.switching = true;
     paint();
@@ -244,16 +253,17 @@ function followWorkerLink() {
   if (result.step === 'wait') return;
   if (result.step === 'failed') {
     status.switching = false;
-    status.notice = 'Disconnected. The worker link was not opened. Open it again after reconnecting.';
+    status.notice = `Disconnected. The ${'card' in result.link ? 'card' : 'worker'} link was not opened. Open it again after reconnecting.`;
     toast(status.notice, 'warn');
     paint();
     return;
   }
-  if (result.step === 'gone') return toast('That worker or floor is no longer available.', 'warn');
+  if (result.step === 'gone') return toast('card' in result.link ? 'That Whiteboard card or floor is no longer available.' : 'That worker or floor is no longer available.', 'warn');
   closeAllModals();
   showQuiet(false);
   showLayouts(false);
   workerMenu.close();
+  if ('card' in result.link) return openBoard(result.link.card);
   if (result.link.view === 'thread') workspace.ws.views[result.link.worker] = 'thread';
   openHere(result.link.worker, true);
 }
@@ -469,7 +479,7 @@ function hire(deskId = 'auto', targetPane?: number) {
     });
   });
 }
-bindDashboardMessages({ connection, workspace, chat, presenter, routeDialogs: dialogs.route, paint, schedulePaint: () => paints.schedule(), followWorkerLink });
+bindDashboardMessages({ connection, workspace, chat, presenter, routeDialogs: dialogs.route, paint, schedulePaint: () => paints.schedule(), followLink });
 bindDashboardKeys({ nativeCompanion, connection, workspace, floorNav, layoutMenu, sidebar, dialogs, busy, showingWorkers: () => showingWorkers, showWorkers, goFloor, openHere, hire });
 document.addEventListener('visibilitychange', () => {
   document.body.classList.toggle('companion-background', document.hidden);

@@ -16,11 +16,11 @@ interface MessageOptions {
   routeDialogs: ReturnType<typeof createDashboardDialogs>['route'];
   paint(): void;
   schedulePaint(): void;
-  followWorkerLink(): void;
+  followLink(): void;
 }
 
-export function bindDashboardMessages({ connection, workspace, chat, presenter, routeDialogs, paint, schedulePaint, followWorkerLink }: MessageOptions) {
-  const { net, status, workerLink } = connection;
+export function bindDashboardMessages({ connection, workspace, chat, presenter, routeDialogs, paint, schedulePaint, followLink }: MessageOptions) {
+  const { net, status, navigation } = connection;
   connectWhiteboard((msg) => net.send(msg));
   net.onStatus((up) => {
     store.whiteboard.status(up);
@@ -28,7 +28,7 @@ export function bindDashboardMessages({ connection, workspace, chat, presenter, 
       chat.reset();
       status.fresh = false;
       status.switching = false;
-      workerLink.arrive();
+      navigation.arrive();
     }
     paint();
   });
@@ -39,7 +39,7 @@ export function bindDashboardMessages({ connection, workspace, chat, presenter, 
       chat.reset();
       status.fresh = true;
       status.switching = false;
-      workerLink.arrive();
+      navigation.arrive();
       if (status.floor && status.floor !== msg.floor) {
         closeAllModals();
         presenter.onFloorChange(msg.floor ?? '');
@@ -64,13 +64,13 @@ export function bindDashboardMessages({ connection, workspace, chat, presenter, 
     if (msg.t === 'toast') {
       toast(msg.text, msg.level);
       if (status.switching && msg.level !== 'info') {
-        workerLink.clear();
+        navigation.clear();
         status.switching = false;
         status.notice = msg.text;
         paint();
       }
     }
-    if (entering || msg.t === 'floors' || msg.t === 'worker.update') followWorkerLink();
+    if (entering || msg.t === 'floors' || msg.t === 'worker.update' || (msg.t === 'whiteboard' && msg.update.kind === 'snapshot')) followLink();
   });
   for (const topic of ['floors', 'workers', 'building', 'pulls', 'whiteboard', 'project', 'missionControl', 'workerLabels'] as const) store.on(topic, schedulePaint);
   store.on('whiteboard', () => presenter.onBoardUpdate());

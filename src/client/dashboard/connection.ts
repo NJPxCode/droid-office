@@ -18,8 +18,7 @@ import {
   type CompanionAbilities,
 } from '../dashboard-guest';
 import { guestFloorIds, guestTokenFromHash, guestWsProtocols, type GuestSession, type GuestUnavailableReason } from '../../shared/guest-links';
-import { DashboardWorkerLink } from '../dashboard-worker-link';
-import { parseWorkerLink } from '../worker-link';
+import { DashboardLink, parseDashboardLink } from '../dashboard-link';
 import { Net } from '../net';
 import { bindFactory } from '../factory';
 import { loadProfile, store } from '../state';
@@ -38,7 +37,7 @@ const guestTab = () => {
 /** Why the office isn't showing: still connecting, unreachable, no access, unpaired, or turned off. */
 export type Gate = 'connecting' | 'unreachable' | 'access' | 'revoked' | 'off' | 'ended';
 
-export function createDashboardConnection(paint: () => void, scopeChanged: () => void, followWorkerLink: () => void) {
+export function createDashboardConnection(paint: () => void, scopeChanged: () => void, followLink: () => void) {
   /** A share link's token (`#g=`, kept for this tab only). With one, this page is a guest's and never the owner's. */
   const guestToken = guestTokenAtBoot(location.hash, guestTab());
   if (guestToken) {
@@ -73,10 +72,10 @@ export function createDashboardConnection(paint: () => void, scopeChanged: () =>
     }
   })();
   let bootstrap = guestToken ? '' : (new URLSearchParams(location.search).get('t') ?? '');
-  const workerLink = new DashboardWorkerLink(guestToken ? undefined : parseWorkerLink(location.hash));
+  const navigation = new DashboardLink(guestToken ? undefined : parseDashboardLink(location.hash));
   const arrivedWithLink = !!bootstrap;
   // Remove credentials before loading a card or navigating anywhere else.
-  if (location.search || workerLink.pending) history.replaceState(null, '', location.pathname);
+  if (location.search || navigation.pending) history.replaceState(null, '', location.pathname);
   const auth = () => (guestToken ? setGuestAuth(guestToken) : setBrowserAuth(credential?.token ?? '', credential ? '' : bootstrap));
   auth();
   let gate: Gate = 'connecting';
@@ -283,11 +282,11 @@ export function createDashboardConnection(paint: () => void, scopeChanged: () =>
       return;
     }
     if (guestToken) return;
-    const next = parseWorkerLink(location.hash);
+    const next = parseDashboardLink(location.hash);
     if (!next) return;
-    workerLink.set(next);
+    navigation.set(next);
     history.replaceState(null, '', location.pathname);
-    followWorkerLink();
+    followLink();
   });
   window.addEventListener('storage', (event) => {
     if (event.key !== BROWSER_KEY || guestToken) return;
@@ -322,7 +321,7 @@ export function createDashboardConnection(paint: () => void, scopeChanged: () =>
   return {
     net,
     status,
-    workerLink,
+    navigation,
     arrivedWithLink,
     guestToken,
     live,

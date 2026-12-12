@@ -1,9 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
-import { createServer } from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
@@ -12,6 +9,9 @@ import { Answers } from '../src/server/answers.js';
 import type { Floor } from '../src/server/floor.js';
 import { OfficePrompts } from '../src/server/prompts.js';
 import { createWhiteboardRuntime } from '../src/server/server-runtime/whiteboard.js';
+import { startAgentEvents } from '../src/server/server-runtime/agent-events.js';
+import { browserStatus, closeBrowser, launchBrowser, newIsolatedContext } from '../src/server/whiteboard-browser.js';
+import { AppPreviews } from '../src/server/whiteboard/preview.js';
 import { closedUnionAt, createOfficeMcp, OFFICE_MCP_PATH, OFFICE_MCP_WORKER_HEADER, type OfficeMcpDeps, type OfficeMcpFloor } from '../src/server/office-mcp/index.js';
 import { Team, type TeamWorkers } from '../src/server/team.js';
 import { Visits } from '../src/server/visits.js';
@@ -108,7 +108,10 @@ async function rig(t: { after(fn: () => void | Promise<void>): void }, building 
   ];
   const orchestrator = worker('orchestrator', { name: 'Orchestrator', deskId: '' });
   const remote = building ? ({ floors: () => floors, store: { isGrokBot: () => false } } as unknown as RemoteOffice) : undefined;
+  const { hookServer: http, hookPort, setOfficeMcp } = await startAgentEvents({ dataDir: dir, workersOf: () => undefined, notifyWorker() {} });
+  const hookUrl = `http://127.0.0.1:${hookPort}`;
   const mcp = createOfficeMcp({
+    hookUrl,
     answers: new Answers(),
     settings: () => settings,
     floor: (id) => (workers.get(id) ? floor : undefined),
@@ -116,19 +119,7 @@ async function rig(t: { after(fn: () => void | Promise<void>): void }, building 
     orchestrator: building ? { cwd, authenticate: (id, token) => (id === 'orchestrator' && token === 'token-orchestrator' ? orchestrator : undefined) } : undefined,
     queuePresent: opts.queuePresent,
   });
-  let disconnected: (() => void) | undefined;
-  const http = createServer((req, res) => {
-    void mcp.handle(req, res);
-    res.once('close', () => {
-      if (!res.writableFinished) disconnected?.();
-    });
-  });
-  const disconnect = () =>
-    new Promise<void>((resolve) => {
-      disconnected = resolve;
-    });
-  http.listen(0, '127.0.0.1');
-  await once(http, 'listening');
+  setOfficeMcp(mcp);
   const clients: Client[] = [];
   t.after(async () => {
     await Promise.all(clients.map((client) => client.close()));
@@ -143,9 +134,7 @@ async function rig(t: { after(fn: () => void | Promise<void>): void }, building 
   const connect = async (id: string) => {
     const client = new Client({ name: 'whiteboard-test', version: '1.0.0' });
     clients.push(client);
-    await client.connect(
-      new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${(http.address() as AddressInfo).port}${OFFICE_MCP_PATH}`), { requestInit: { headers: { [OFFICE_MCP_WORKER_HEADER]: id, Authorization: `Bearer token-${id}` } } }),
-    );
+    await client.connect(new StreamableHTTPClientTransport(new URL(OFFICE_MCP_PATH, hookUrl), { requestInit: { headers: { [OFFICE_MCP_WORKER_HEADER]: id, Authorization: `Bearer token-${id}` } } }));
     return client;
   };
   const client = await connect('sub');
@@ -171,8 +160,8 @@ async function rig(t: { after(fn: () => void | Promise<void>): void }, building 
     const result = store.apply({ epoch: store.issueEpoch(), seq: 1, ops }, OWNER_AUTHOR, 'window');
     assert.equal(result.kind, 'ack', JSON.stringify(result));
   };
-  const url = new URL(`http://127.0.0.1:${(http.address() as AddressInfo).port}${OFFICE_MCP_PATH}`);
-  return { dir, cwd, url, disconnect, client, connect, call, ok, card, owner, store, otherStore, floors, renderer, people };
+  const url = new URL(OFFICE_MCP_PATH, hookUrl);
+  return { dir, cwd, url, client, connect, call, ok, card, owner, store, otherStore, floors, renderer, people };
 }
 
 const textOf = (result: { content: unknown }) =>
@@ -759,6 +748,7 @@ test('init app: copies the template into the card folder, returns at once with t
   const read = textOf(await r.call('whiteboard_read', { cards: [card], peek: true }));
   assert.match(read, /App build: failed .*keeps its last good build/);
   assert.match(read, /\| .*error TS1005: oops/);
+  assert.match(textOf(await r.call('whiteboard_card', { action: 'preview', card })), /successful build/);
   const again = await r.ok('whiteboard_card', { action: 'init', template: 'app', title: 'Little planner' });
   assert.equal(again.dir, `${dir}-2`, 'never overwrites');
   assert.equal(again.present, undefined);
@@ -802,9 +792,129 @@ test('init refuses SSH workers and app cards while builds are off or npm is miss
 
   r.people.push({ ...r.people[1], id: 'remote', name: 'Remote', ssh: { computerId: 'computer-1', computerName: 'orb', cwd: '/remote/checkout' } });
   const remote = await r.connect('remote');
+  assert.match(textOf(await remote.callTool({ name: 'whiteboard_card', arguments: { action: 'preview', card: plain.card } })), /local worker/);
   for (const template of ['app', 'markdown']) {
     const out = await remote.callTool({ name: 'whiteboard_card', arguments: { action: 'init', template, title: 'Remote' } });
     assert.equal(out.isError, true);
     assert.match(textOf(out), /SSH workers can’t start template cards/);
   }
+});
+
+async function previewRig(t: test.TestContext, html?: string) {
+  const root = mkdtempSync(path.join(tmpdir(), 'office-mcp-preview-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const stub = stubTemplate(root);
+  if (html) writeFileSync(path.join(stub.dir, 'index.html'), html);
+  const r = await rig(t, false, { apps: { templateDir: () => stub.dir, toolchain: stub.toolchain, debounceMs: 20 } });
+  const { card, dir } = (await r.ok('whiteboard_card', { action: 'init', template: 'app', title: 'Planner' })) as { card: string; dir: string };
+  await r.store.apps.idle();
+  const preview = () => r.ok('whiteboard_card', { action: 'preview', card });
+  const read = async () => readOf(await r.ok('whiteboard_read', { cards: [card], peek: true })).cards[0];
+  return { ...r, card, dir, preview, read };
+}
+
+test('app previews pin one successful build per worker, reject stale sources and expire without board writes', async (t) => {
+  const r = await previewRig(t);
+  const card = r.card;
+  const before = r.store.board.rev;
+  const opened = await r.preview();
+  const url = new URL(String(opened.previewUrl));
+  assert.equal(url.origin, r.url.origin);
+  assert.equal(opened.contentRev, findCard(r.store.board, card)?.revs.content);
+  const res = await fetch(url);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+  const host = await res.text();
+  assert.ok(!host.includes(r.store.cardCap(card)) && !host.includes('token-sub'));
+  assert.equal((await fetch(`${url}/index.html`)).status, 404);
+  assert.equal((await fetch(url, { method: 'POST', body: '{}' })).status, 403);
+  assert.equal((await r.read()).preview?.connected, false);
+  assert.equal(r.store.board.rev, before);
+
+  let now = Date.now();
+  const previews = new AppPreviews(() => now);
+  const lease = previews.open(r.store, 'sub', card, r.url.origin, () => true);
+  assert.ok(typeof lease !== 'string');
+  now = lease.expiresAt;
+  assert.equal(previews.report(r.store, 'sub', card), undefined);
+
+  writeFileSync(path.join(r.dir, 'index.html'), '<p>v2</p>');
+  assert.equal((await r.call('whiteboard_card', { action: 'preview', card })).isError, true);
+  r.store.apps.changed(card, true, 0);
+  await r.store.apps.idle();
+  assert.equal((await r.read()).preview?.stale, true);
+  const next = await r.preview();
+  assert.notEqual(next.contentRev, opened.contentRev);
+  assert.equal((await fetch(url)).status, 404);
+  await r.ok('whiteboard_card', { action: 'remove', card });
+  assert.equal((await fetch(String(next.previewUrl))).status, 404);
+});
+
+test('preview runs the sandboxed SDK at pane widths and reports only its worker’s runtime errors', { skip: !browserStatus().installed }, async (t) => {
+  const r = await previewRig(
+    t,
+    `<!doctype html><meta name="color-scheme" content="dark">
+    <input name="draft"><button data-wb-action="notify" data-wb-ping="hello">Tell</button>
+    <button id="test" onclick="whiteboard.action('test'); console.error('logged'); Promise.reject('rejected'); throw Error('thrown')">Test</button>
+    <img src="missing.png"><div style="width:450px">Wide content</div>`,
+  );
+  r.owner({ op: 'state.set', card: r.card, path: ['fields', 'draft'], value: '</script>owner' });
+  const before = r.store.board.rev;
+  t.after(closeBrowser);
+  const ctx = await newIsolatedContext(await launchBrowser());
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(5000);
+  const url = new URL(String((await r.preview()).previewUrl));
+  await page.goto(url.href);
+  await page.getByText('Bridge connected').waitFor();
+  const frame = page.frameLocator('iframe');
+  const input = frame.getByRole('textbox');
+  assert.equal(await input.inputValue(), '</script>owner');
+  assert.equal(await input.evaluate(() => window.origin), 'null');
+  const asset = new URL(await input.evaluate(() => location.href));
+  assert.ok(!asset.href.includes(url.pathname));
+  assert.equal((await fetch(asset, { method: 'POST' })).status, 405);
+  assert.equal((await fetch(new URL('missing.js', asset))).status, 404);
+  assert.equal(await frame.getByText('Tell').isDisabled(), true);
+  await input.fill('private');
+  for (const width of [1280, 640, 360]) {
+    await page.getByRole('button', { name: String(width) }).click();
+    await page.getByText(new RegExp(`^${width} px`)).waitFor();
+    assert.equal(await input.evaluate(() => innerWidth), width);
+  }
+  await page.getByText(/horizontal overflow/).waitFor();
+  await frame.getByText('Test', { exact: true }).click();
+  await page.getByText('Runtime errors (4)').waitFor();
+  const errors = await page.locator('li').allTextContents();
+  for (const message of ['logged', 'rejected', 'thrown', 'missing.png'])
+    assert.ok(
+      errors.some((line) => line.includes(message)),
+      errors.join(', '),
+    );
+  await page.waitForFunction(() => performance.getEntriesByType('resource').filter((e) => e.name === location.href).length >= 5);
+  const read = await r.read();
+  assert.equal(read.preview?.connected, true);
+  assert.deepEqual(read.preview?.errors.sort(), errors.sort());
+  assert.deepEqual(read.state, { fields: { draft: '</script>owner' } });
+  const other = await r.connect('lead');
+  const result = await other.callTool({ name: 'whiteboard_read', arguments: { cards: [r.card], peek: true } });
+  assert.equal(readOf(result.structuredContent).cards[0].preview, undefined);
+  await page.reload();
+  await page.getByText('Bridge connected').waitFor();
+  assert.equal(await input.inputValue(), '</script>owner');
+  assert.equal(r.store.board.rev, before);
+
+  writeFileSync(path.join(r.dir, 'index.html'), '<p>replacement</p>');
+  r.store.apps.changed(r.card, true, 0);
+  await r.store.apps.idle();
+  await page.clock.install();
+  await page.reload();
+  await page.getByText(/Stale build/).waitFor();
+  await input.waitFor();
+  await ctx.setOffline(true);
+  await page.clock.fastForward(601_000);
+  assert.equal(await page.locator('iframe').count(), 0);
+  await page.getByText(/Expired/).waitFor();
+  await r.preview();
+  assert.equal((await fetch(asset)).status, 404);
 });

@@ -2,6 +2,7 @@ import http from 'node:http';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { OFFICE_MCP_PATH, type OfficeMcpServer } from '../office-mcp/index.js';
+import { PREVIEW_PATH } from '../whiteboard/preview.js';
 import { readBody, send } from './http-utils.js';
 import type { WorkersOf } from './runtime-types.js';
 
@@ -21,8 +22,9 @@ export async function startAgentEvents({ dataDir, workersOf, notifyWorker }: Age
     } catch {
       return send(res, 400, {});
     }
-    if (url.pathname === OFFICE_MCP_PATH) {
+    if (url.pathname === OFFICE_MCP_PATH || url.pathname.startsWith(PREVIEW_PATH)) {
       if (!officeMcp) return send(res, 503, { error: 'Office MCP is starting' });
+      if (url.pathname !== OFFICE_MCP_PATH) return officeMcp.previews.serve(req, res, url);
       return officeMcp.handle(req, res);
     }
     if (req.method !== 'POST' || url.pathname !== '/hooks/droid') return send(res, 404, { ok: false });
@@ -50,6 +52,7 @@ export async function startAgentEvents({ dataDir, workersOf, notifyWorker }: Age
   // Workers' terminals outlive a restart of the office (see ptys.ts) with this address in their
   // environment, so listen where the last office did when that port is free.
   const hookPortPath = path.join(dataDir, 'hook-port');
+  hookServer.once('close', () => officeMcp?.previews.close());
   const listenHooks = (port: number) =>
     new Promise<void>((resolve, reject) => {
       hookServer.once('error', reject);

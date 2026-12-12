@@ -236,6 +236,7 @@ export function createMessageRouter({ guestGate, workerInfo, sendTo, warn, worke
       case 'whiteboard.apply':
       case 'whiteboard.sync':
       case 'whiteboard.ping':
+      case 'whiteboard.receipt':
       case 'decor.add':
       case 'decor.update':
       case 'decor.remove':

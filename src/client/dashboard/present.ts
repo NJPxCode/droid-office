@@ -1,4 +1,4 @@
-import type { ServerMsg } from '../../shared/protocol';
+import type { PresentPlacement, ServerMsg } from '../../shared/protocol';
 import { findCard } from '../../shared/whiteboard';
 import { boardPaneAllowed, paneOf, presentSlot, TurnedAwayCards, WHITEBOARD_PANE_ID } from '../dashboard-workspace';
 import { store } from '../state';
@@ -74,72 +74,72 @@ export function createDashboardPresenter({ connection, workspace, showingWorkers
     });
   }
 
-  function decide(msg: PresentMsg) {
-    if (!canReceive(msg.floor)) return;
+  function decide(msg: PresentMsg, reply: (placement: PresentPlacement) => void) {
+    if (!canReceive(msg.floor)) return reply('unknown');
     const title = cardTitle(msg.floor, msg.card);
-    if (title === undefined) return;
+    if (title === undefined) return reply('unknown');
     const { ws, panes } = workspace;
     const boardAt = paneOf(ws, WHITEBOARD_PANE_ID);
     const boardPane = boardAt >= 0 ? panes[boardAt] : undefined;
-    const currentCard = boardPane?.boardCard() ?? null;
-    const boardCovered = boardAt >= 0 && ws.maximized !== null && ws.maximized !== boardAt;
-    const alreadyShowing = boardAt >= 0 && !boardCovered && currentCard === msg.card;
-
-    if (alreadyShowing) return;
-    if (turnedAway.has(msg.card)) {
-      showNotice(msg, title);
-      return;
-    }
+    const currentCard = boardPane?.boardCard(false) ?? null;
+    const blocked = isBlocked();
+    const boardCovered = ws.maximized !== null && ws.maximized !== boardAt;
 
     const boardBusy = boardAt >= 0 && (ws.focused === boardAt || ws.maximized === boardAt) && currentCard !== null && currentCard !== msg.card;
     const outcome = presentSlot(ws, WHITEBOARD_PANE_ID, {
-      blocked: isBlocked(),
+      blocked: blocked || turnedAway.has(msg.card),
       boardBusy,
-      alreadyShowing,
+      alreadyShowing: !blocked && !boardCovered && currentCard === msg.card,
     });
 
-    if (outcome.kind === 'noop') return;
+    if (outcome.kind === 'noop') return reply('already_visible');
     if (outcome.kind === 'notice') {
       showNotice(msg, title);
-      return;
+      return reply('notice');
     }
-    if (outcome.kind === 'switch') {
-      const previousCard = currentCard;
-      const queued = boardPane?.presentBoardCard(msg.card) ?? false;
-      pendingMount = queued ? msg : null;
-      showNotice(msg, title, { previousCard });
-      return;
-    }
-    // place or grow: update workspace without changing focus/maximized/auto, then present in the Board pane.
-    workspace.applyPresentLayout(outcome.ws);
-    const queued = workspace.panes[outcome.slot]?.presentBoardCard(msg.card) ?? false;
-    pendingMount = queued ? msg : null;
+    if (outcome.kind !== 'switch') workspace.applyPresentLayout(outcome.ws);
+    const pane = panes[outcome.slot];
+    if (!pane) return reply('unknown');
+    pendingMount = msg;
+    pane.presentBoardCard(msg.card, (open) => {
+      if (pendingMount !== msg) return reply('unknown');
+      pendingMount = null;
+      if (!open || !canReceive(msg.floor)) return reply('unknown');
+      const latest = cardTitle(msg.floor, msg.card);
+      if (latest === undefined) return reply('unknown');
+      if (document.hidden) {
+        pendingHidden ??= msg;
+        return reply('deferred');
+      }
+      const at = paneOf(workspace.ws, WHITEBOARD_PANE_ID);
+      if (at < 0 || panes[at] !== pane) return reply('unknown');
+      if (pane.el.contains(document.activeElement) || isBlocked() || (ws.maximized !== null && ws.maximized !== at) || turnedAway.has(msg.card)) {
+        showNotice(msg, latest);
+        return reply('notice');
+      }
+      if (!open()) return reply('unknown');
+      if (outcome.kind === 'switch') showNotice(msg, latest, { previousCard: currentCard });
+      reply('opened');
+    });
   }
 
   function receive(msg: PresentMsg) {
     if (!canReceive(msg.floor)) return;
+    let receipt = msg.receipt;
+    let timer: number | undefined;
+    const reply = (placement: PresentPlacement) => {
+      if (!receipt) return;
+      clearTimeout(timer);
+      connection.net.send({ t: 'whiteboard.receipt', receipt, placement });
+      receipt = undefined;
+    };
     if (document.hidden) {
       pendingHidden = msg;
-      return;
+      return reply('deferred');
     }
-    decide(msg);
-  }
-
-  /** Called right after the Board pane finishes lazily mounting `openWhiteboard` to recheck blockers. */
-  function confirmLazyPresent(cardId: string): boolean {
-    const msg = pendingMount?.card === cardId ? pendingMount : null;
-    pendingMount = null;
-    const floor = connection.status.floor;
-    if (!canReceive(floor)) return false;
-    const title = cardTitle(floor, cardId);
-    if (title === undefined) return false;
-    const boardAt = paneOf(workspace.ws, WHITEBOARD_PANE_ID);
-    const otherMaximized = workspace.ws.maximized !== null && workspace.ws.maximized !== boardAt;
-    if (isBlocked() || otherMaximized || turnedAway.has(cardId)) {
-      if (msg) showNotice(msg, title);
-      return false;
-    }
-    return true;
+    decide(msg, reply);
+    // A slow lazy import can finish after the server's receipt window. Never claim it opened early.
+    if (receipt) timer = window.setTimeout(() => reply('deferred'), 1_000);
   }
 
   function onVisible() {
@@ -147,7 +147,7 @@ export function createDashboardPresenter({ connection, workspace, showingWorkers
     if (document.hidden || !pendingHidden) return;
     const next = pendingHidden;
     pendingHidden = null;
-    decide(next);
+    decide(next, () => {});
   }
 
   function onHidden() {
@@ -188,7 +188,6 @@ export function createDashboardPresenter({ connection, workspace, showingWorkers
   return {
     noticeEl: notice.el,
     receive,
-    confirmLazyPresent,
     onVisible,
     onHidden,
     onFloorChange,

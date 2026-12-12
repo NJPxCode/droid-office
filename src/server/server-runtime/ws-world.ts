@@ -2,6 +2,7 @@ import type { Floor } from '../floor.js';
 import { STREAM } from '../../shared/jukebox.js';
 import { str } from './validation.js';
 import type { WsDomain } from './ws-types.js';
+import type { WhiteboardPresenter } from './whiteboard-present.js';
 import { COLOR_RE } from './ws-validation.js';
 
 import type { ClientTransport, ToastAll, ToastFloor, Warn, FloorOf, WhiteboardRuntime, Automation } from './runtime-types.js';
@@ -10,6 +11,7 @@ import type { Jukebox } from '../jukebox.js';
 interface WorldDependencies {
   transport: Pick<ClientTransport, 'toFloor' | 'broadcast'>;
   whiteboard: Pick<WhiteboardRuntime, 'sendBoard' | 'applyBoard' | 'pingWorker'>;
+  whiteboardPresent: Pick<WhiteboardPresenter, 'receive'>;
   jukebox: Jukebox;
   floorOf: FloorOf;
   floors: Map<string, Floor>;
@@ -19,7 +21,7 @@ interface WorldDependencies {
   automation: Automation;
 }
 
-export function createWorldHandler({ transport: { toFloor, broadcast }, whiteboard: { sendBoard, applyBoard, pingWorker }, jukebox, floorOf, floors, warn, toastFloor, toastAll, automation }: WorldDependencies) {
+export function createWorldHandler({ transport: { toFloor, broadcast }, whiteboard: { sendBoard, applyBoard, pingWorker }, whiteboardPresent, jukebox, floorOf, floors, warn, toastFloor, toastAll, automation }: WorldDependencies) {
   const decorChanged = (floor: Floor) => toFloor(floor, { t: 'decor', items: floor.decor.list() });
   const jukeboxChanged = () => broadcast({ t: 'jukebox', state: jukebox.state() });
 
@@ -60,6 +62,9 @@ export function createWorldHandler({ transport: { toFloor, broadcast }, whiteboa
       }
       case 'whiteboard.ping':
         pingWorker(c, msg, auditOutcome());
+        break;
+      case 'whiteboard.receipt':
+        whiteboardPresent.receive(c, msg);
         break;
       case 'decor.add': {
         const floor = here();
