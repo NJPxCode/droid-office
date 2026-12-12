@@ -181,6 +181,10 @@ class ThreadFeed(val workerId: String, private val prefix: String = Uuid.random(
     var needsFullRefresh = false
         private set
 
+    /** Loading copy while the missing session file is held back for startup. */
+    val booting: Boolean
+        get() = state.phase == ThreadPhase.Loading && (starting || heldNotReady != null)
+
     private data class Pending(val request: String, val at: Long, val before: Long? = null)
 
     private var count = 0
@@ -189,6 +193,13 @@ class ThreadFeed(val workerId: String, private val prefix: String = Uuid.random(
     private var askedSince: Long? = null
     private var answered = false
     private var lastPage: ServerMsg.ThreadSnapshot? = null
+    /** The worker is still in `starting`. A missing session file is not a failure yet. */
+    private var starting = false
+    /** 0 = no grace, [Long.MAX_VALUE] = armed but not clocked, otherwise the deadline. */
+    private var startupUntil = 0L
+    /** The missing-file error held back while the Droid is starting or inside the grace window. */
+    private var heldNotReady: String? = null
+    private var loaded = false
 
     private fun nextId() = "$prefix-${++count}"
 
@@ -217,7 +228,20 @@ class ThreadFeed(val workerId: String, private val prefix: String = Uuid.random(
         val id = nextId()
         latest = Pending(id, now)
         if (askedSince == null) askedSince = now
+        armStartup(now)
         return id
+    }
+
+    /**
+     * The local worker's boot, matching the web companion: while it is `starting`, and for
+     * [STARTUP_GRACE_MS] after the first read, "the conversation file is not available yet" stays
+     * loading. True when that held error is released into the error state.
+     */
+    fun startup(isStarting: Boolean, now: Long): Boolean {
+        if (isStarting && startupUntil == 0L) startupUntil = Long.MAX_VALUE
+        starting = isStarting
+        if (!isStarting && startupUntil == Long.MAX_VALUE) startupUntil = now + STARTUP_GRACE_MS
+        return releaseStartup(now)
     }
 
     /** The request and `before` for the page before the first entry here, or null when there is none to ask for. */
@@ -242,6 +266,7 @@ class ThreadFeed(val workerId: String, private val prefix: String = Uuid.random(
     /** Times requests out. True when [state] changed. */
     fun tick(now: Long): Boolean {
         val before = state
+        releaseStartup(now)
         val since = askedSince
         if (!answered && since != null && now - since >= UNAVAILABLE_MS && state.phase == ThreadPhase.Loading) {
             state = state.copy(phase = ThreadPhase.Unavailable)
@@ -287,7 +312,7 @@ class ThreadFeed(val workerId: String, private val prefix: String = Uuid.random(
     }
 
     /** Applies an answer when it is to a request still out from this feed, or a pushed latest snapshot/delta. True when it was. */
-    fun receive(msg: ServerMsg.ThreadMsg): Boolean {
+    fun receive(msg: ServerMsg.ThreadMsg, now: Long = 0): Boolean {
         if (msg.workerId != workerId) return false
         val isLatest = msg.before == null && latest?.request == msg.request
         val isPush = msg.push && msg.before == null && state.phase != ThreadPhase.Unavailable
@@ -295,10 +320,7 @@ class ThreadFeed(val workerId: String, private val prefix: String = Uuid.random(
             if (!isLatest && !isPush) return false
             answered = true
             latest = null
-            if (msg.error != null) {
-                state = state.copy(phase = if (state.entries.isEmpty()) ThreadPhase.Error else ThreadPhase.Ready, error = msg.error)
-                return true
-            }
+            if (msg.error != null) return applyReadError(msg.error, now)
             val base = lastPage
             val rebuilt = if (base != null && base.rev == msg.baseRev) ThreadDeltaCodec.applyPageDelta(base, msg) else null
             if (rebuilt == null) {
@@ -325,10 +347,7 @@ class ThreadFeed(val workerId: String, private val prefix: String = Uuid.random(
             return true
         }
         latest = null
-        if (snap.error != null) {
-            state = state.copy(phase = if (state.entries.isEmpty()) ThreadPhase.Error else ThreadPhase.Ready, error = snap.error)
-            return true
-        }
+        if (snap.error != null) return applyReadError(snap.error, now)
         if (snap.unchanged) {
             val base = lastPage
             if (snap.sessionId != state.sessionId || base == null) {
@@ -344,8 +363,41 @@ class ThreadFeed(val workerId: String, private val prefix: String = Uuid.random(
         return applySnapshot(snap)
     }
 
+    private fun armStartup(now: Long) {
+        if (startupUntil == Long.MAX_VALUE) startupUntil = now + STARTUP_GRACE_MS
+    }
+
+    /** The web companion hides this one reply while a local Droid is booting (`threadSnapshotError`). */
+    private fun holdNotReady(error: String, now: Long): Boolean {
+        if (loaded || error != SESSION_NOT_READY) return false
+        if (starting) return true
+        return startupUntil != 0L && now < startupUntil
+    }
+
+    private fun releaseStartup(now: Long): Boolean {
+        val held = heldNotReady ?: return false
+        if (holdNotReady(held, now)) return false
+        heldNotReady = null
+        state = state.copy(phase = if (state.entries.isEmpty()) ThreadPhase.Error else ThreadPhase.Ready, error = held)
+        return true
+    }
+
+    private fun applyReadError(error: String, now: Long): Boolean {
+        if (holdNotReady(error, now)) {
+            armStartup(now)
+            heldNotReady = error
+            state = state.copy(phase = if (state.entries.isEmpty()) ThreadPhase.Loading else ThreadPhase.Ready, error = null)
+            return true
+        }
+        heldNotReady = null
+        state = state.copy(phase = if (state.entries.isEmpty()) ThreadPhase.Error else ThreadPhase.Ready, error = error)
+        return true
+    }
+
     private fun applySnapshot(msg: ServerMsg.ThreadSnapshot): Boolean {
         needsFullRefresh = false
+        loaded = true
+        heldNotReady = null
         val page = msg.entries.sortedBy { it.seq }.distinctBy { it.id }
         val support = ThreadSupport.of(msg.presentation)
         val incoming = incoming(msg, support)
@@ -479,5 +531,11 @@ class ThreadFeed(val workerId: String, private val prefix: String = Uuid.random(
         const val RESEND_MS = 5_000L
         /** No answer at all for this long means the office can't show threads. */
         const val UNAVAILABLE_MS = 6_000L
+
+        /** How long a missing session file stays loading after the first read, once the Droid is no longer starting. Matches the web companion. */
+        const val STARTUP_GRACE_MS = 8_000L
+
+        /** What the office says before a local session file exists (`worker-thread.ts`). */
+        const val SESSION_NOT_READY = "The local conversation file is not available yet."
     }
 }

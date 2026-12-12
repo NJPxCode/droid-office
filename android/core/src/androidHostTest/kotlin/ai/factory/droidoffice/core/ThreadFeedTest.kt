@@ -207,6 +207,48 @@ class ThreadFeedTest {
     }
 
     @Test
+    fun aStartingDroidKeepsTheMissingSessionFileAsLoading() {
+        val feed = ThreadFeed("w1")
+        feed.startup(true, 0)
+        val req = feed.latest(0)!!
+        assertTrue(feed.receive(page(feed, req, emptyList(), error = ThreadFeed.SESSION_NOT_READY), now = 0))
+        assertEquals(ThreadPhase.Loading, feed.state.phase)
+        assertNull(feed.state.error)
+        assertTrue(feed.booting)
+    }
+
+    @Test
+    fun theStartupGraceExpiresIntoTheMissingSessionError() {
+        val feed = ThreadFeed("w1")
+        feed.startup(true, 0)
+        val req = feed.latest(0)!!
+        assertTrue(feed.receive(page(feed, req, emptyList(), error = ThreadFeed.SESSION_NOT_READY), now = 0))
+        assertEquals(ThreadPhase.Loading, feed.state.phase)
+        assertFalse(feed.startup(false, 1_000))
+        assertEquals(ThreadPhase.Loading, feed.state.phase)
+        assertNull(feed.state.error)
+        assertTrue(feed.tick(ThreadFeed.STARTUP_GRACE_MS))
+        assertEquals(ThreadPhase.Error, feed.state.phase)
+        assertEquals(ThreadFeed.SESSION_NOT_READY, feed.state.error)
+        assertFalse(feed.booting)
+    }
+
+    @Test
+    fun aFailureAfterStartupIsShown() {
+        val idle = ThreadFeed("w1")
+        assertTrue(idle.receive(page(idle, idle.latest(0)!!, emptyList(), error = ThreadFeed.SESSION_NOT_READY), now = 0))
+        assertEquals(ThreadPhase.Error, idle.state.phase)
+        assertEquals(ThreadFeed.SESSION_NOT_READY, idle.state.error)
+
+        val feed = ThreadFeed("w2")
+        feed.startup(true, 0)
+        assertTrue(feed.receive(page(feed, feed.latest(0)!!, emptyList(), error = "No session yet"), now = 0))
+        assertEquals(ThreadPhase.Error, feed.state.phase)
+        assertEquals("No session yet", feed.state.error)
+        assertFalse(feed.booting)
+    }
+
+    @Test
     fun anErrorWithNothingLoadedIsShownAndRecoversOnTheNextPage() {
         val feed = ThreadFeed("w1")
         feed.receive(page(feed, feed.latest(0)!!, emptyList(), error = "No session yet"))

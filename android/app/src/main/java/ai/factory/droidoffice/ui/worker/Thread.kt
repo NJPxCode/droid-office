@@ -44,6 +44,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
@@ -220,12 +221,15 @@ internal fun Thread(
     val life by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val visible = life.isAtLeast(Lifecycle.State.STARTED)
 
+    val bootingLocally by rememberUpdatedState(w.kind == "agent" && !w.isCloud && w.lost == null && w.state == WorkerStatus.Starting)
     var arriving by remember(feed, visible, connected, w.sessionId) { mutableStateOf<String?>(null) }
     LaunchedEffect(feed, visible, connected, w.sessionId) {
         var sawLatest = false
         connection.threads.collect { msg ->
             val previous = feed.state
-            if (!feed.receive(msg)) return@collect
+            val now = workerNowMillis()
+            feed.startup(bootingLocally, now)
+            if (!feed.receive(msg, now)) return@collect
             state = feed.state
             if (feed.needsFullRefresh) {
                 polls++
@@ -260,6 +264,7 @@ internal fun Thread(
         if (!visible) return@LaunchedEffect
         while (isActive) {
             val now = workerNowMillis()
+            feed.startup(bootingLocally, now)
             feed.latest(now, w.sessionId)?.let { req ->
                 if (!connection.send(ClientMsg.threadRead(w.id, req, have = feed.latestHave(w.sessionId)))) feed.unsent(req)
             }
@@ -606,7 +611,7 @@ internal fun Thread(
                 modifier = Modifier.fillMaxSize().tagged(Tags.Worker.THREAD_LIST),
                 contentPadding = PaddingValues(start = side, end = side, top = 4.dp, bottom = 16.dp),
             ) {
-                item(key = HEAD) { Head(w, state, connected, rawTty, onEarlier = ::earlier, onRetry = ::retry, onTty = onTty) }
+                item(key = HEAD) { Head(w, state, connected, rawTty, feed.booting, onEarlier = ::earlier, onRetry = ::retry, onTty = onTty) }
                 itemsIndexed(rows, key = { _, r -> r.id }, contentType = { _, r -> r::class }) { i, r ->
                     Box(
                         Modifier.padding(top = gap(if (i > 0) rows[i - 1] else null, r))
@@ -830,10 +835,10 @@ private fun QuietButton(text: String, icon: androidx.compose.ui.graphics.vector.
 
 /** The top of the list: load earlier, the start of the session, or why there's nothing to show. */
 @Composable
-private fun Head(w: WorkerInfo, state: ThreadState, connected: Boolean, rawTty: Boolean, onEarlier: () -> Unit, onRetry: () -> Unit, onTty: () -> Unit) {
+private fun Head(w: WorkerInfo, state: ThreadState, connected: Boolean, rawTty: Boolean, booting: Boolean, onEarlier: () -> Unit, onRetry: () -> Unit, onTty: () -> Unit) {
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         if (state.entries.isEmpty() || state.support != ThreadSupport.Supported) {
-            Empty(w, state, connected, rawTty, onRetry, onTty)
+            Empty(w, state, connected, rawTty, booting, onRetry, onTty)
             return@Column
         }
         when {
@@ -874,12 +879,13 @@ private fun Head(w: WorkerInfo, state: ThreadState, connected: Boolean, rawTty: 
 
 /** Loading, empty, unavailable, unreadable, failed or disconnected: what it means, and what can be done about it. */
 @Composable
-private fun Empty(w: WorkerInfo, state: ThreadState, connected: Boolean, rawTty: Boolean, onRetry: () -> Unit, onTty: () -> Unit) {
+private fun Empty(w: WorkerInfo, state: ThreadState, connected: Boolean, rawTty: Boolean, booting: Boolean, onRetry: () -> Unit, onTty: () -> Unit) {
     data class Look(val title: String, val body: String, val color: Color, val retry: Boolean, val tty: Boolean)
     val look = when {
         !connected -> Look("Not connected", "Not connected. The thread loads once the phone reaches the office.", ThreadPalette.TextSecondary, retry = false, tty = true)
         state.phase == ThreadPhase.Ready && state.support != ThreadSupport.Supported ->
             Look(state.support.title.orEmpty(), state.support.message.orEmpty(), ThreadPalette.Warning, retry = false, tty = true)
+        state.phase == ThreadPhase.Loading && booting -> Look("Starting the Droid", "Starting the Droid…", ThreadPalette.TextSecondary, retry = false, tty = false)
         state.phase == ThreadPhase.Loading -> Look("Loading the conversation", "Loading the thread…", ThreadPalette.TextSecondary, retry = false, tty = false)
         // Its first prompt starts the session, and only then is there a conversation to read.
         w.id == ORCHESTRATOR_ID && w.sessionId == null && state.entries.isEmpty() ->
