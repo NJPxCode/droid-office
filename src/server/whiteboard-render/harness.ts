@@ -35,7 +35,7 @@ export async function answer(route: Route, pin: PinnedCard, harness: string) {
       const h = req.headers();
       const ref = rel === '' ? (pin.card.content ? pin.files[pin.card.content.entry] : undefined) : Object.hasOwn(pin.files, rel) ? pin.files[rel] : undefined;
       const range = capRenderMediaRange(h.range, ref?.mime);
-      const out = pin.serve(rel, { method: req.method(), range, ifRange: h['if-range'] });
+      const out = await pin.serve(rel, { method: req.method(), range, ifRange: h['if-range'] });
       return await route.fulfill({ status: out.status, headers: out.headers, body: out.body });
     }
     const pic = /^\/pic\/([0-9a-f]{64})$/.exec(url.pathname);

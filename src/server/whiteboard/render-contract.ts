@@ -26,8 +26,8 @@ export interface PinnedCard {
   readonly files: Readonly<Record<string, FileRef>>;
   /** The page's URL path on the office's own address, serving this snapshot's files; undefined for a canvas. */
   readonly entryUrl?: string;
-  /** What the card route answers for `rel` in this snapshot, byte for byte. */
-  serve(rel: string, opts?: CardRequest): CardResponse;
+  /** What the card route answers for `rel` in this snapshot, byte for byte. A range of an unchanged file is read at that offset. */
+  serve(rel: string, opts?: CardRequest): Promise<CardResponse>;
   /** A blob this snapshot holds (a picture's file, say), by hash. */
   blob(hash: string): Buffer | undefined;
   release(): void;

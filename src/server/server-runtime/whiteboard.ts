@@ -24,7 +24,7 @@ interface WhiteboardContext {
 /** HTTP capability/file/render routes and the window's committed Whiteboard batches. */
 export function createWhiteboardRuntime({ floors, cardBases, prompts, sendTo, warn, sees }: WhiteboardContext) {
   /** `/whiteboard/c/<cap>/<path>`: whichever floor's store the capability belongs to answers, or nobody does. */
-  const serveCard = (req: http.IncomingMessage, res: http.ServerResponse, rest: string) => {
+  const serveCard = async (req: http.IncomingMessage, res: http.ServerResponse, rest: string) => {
     const slash = rest.indexOf('/');
     const cap = slash < 0 ? rest : rest.slice(0, slash);
     let rel: string;
@@ -43,7 +43,7 @@ export function createWhiteboardRuntime({ floors, cardBases, prompts, sendTo, wa
     const ifRange = req.headers['if-range'];
     const opts = { method: req.method, ifNoneMatch: req.headers['if-none-match'], range: req.headers.range, ifRange: Array.isArray(ifRange) ? ifRange[0] : ifRange };
     let out: CardResponse | undefined;
-    if (/^[ks][A-Za-z0-9_-]{20,80}$/.test(cap)) for (const f of floors.values()) if ((out = f.whiteboard.serve(cap, rel, opts))) break;
+    if (/^[ks][A-Za-z0-9_-]{20,80}$/.test(cap)) for (const f of floors.values()) if ((out = await f.whiteboard.readCard(cap, rel, opts))) break;
     out ??= cardResponse(undefined, rel, () => undefined, opts);
     res.writeHead(out.status, out.headers);
     res.end(out.body);

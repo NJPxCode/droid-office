@@ -76,7 +76,7 @@ function fakeFloors() {
     everyone: () =>
       workers.map((w) => (typeof w === 'string' ? { id: w, name: `Worker ${w}`, kind: 'agent' } : { id: w.id, name: `Worker ${w.id}`, kind: w.kind ?? 'agent', ...(w.repos ? { repos: w.repos.map((r) => ({ floor: r })) } : {}) })),
     whiteboard: {
-      serve: (c: string, rel: string) => (c === cap ? { status: 200, headers: { 'content-type': 'text/html' }, body: Buffer.from(`${id}:${rel || 'index'}`) } : undefined),
+      readCard: (c: string, rel: string) => Promise.resolve(c === cap ? { status: 200, headers: { 'content-type': 'text/html' }, body: Buffer.from(`${id}:${rel || 'index'}`) } : undefined),
     },
   });
   return new Map([

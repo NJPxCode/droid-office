@@ -1,5 +1,5 @@
 import { CARD_SANDBOX } from '../../shared/whiteboard-bridge.js';
-import { cardFormat, type CardContent } from '../../shared/whiteboard.js';
+import { cardFormat, type CardContent, type FileRef } from '../../shared/whiteboard.js';
 import { SDK_SCRIPT, SDK_VERSION } from '../whiteboard-sdk.js';
 import { MARKDOWN_READER } from '../whiteboard-sdk/markdown-reader.js';
 
@@ -72,27 +72,46 @@ export function byteRange(header: string | undefined, size: number): [number, nu
   return last < start ? undefined : [start, Math.min(last, size - 1)];
 }
 
+function fail(status: number, text: string): CardResponse {
+  return { status, headers: { ...CARD_HEADERS, 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }, body: Buffer.from(text) };
+}
+
+function assetHeaders(ref: FileRef, page: boolean, markdown: boolean): Record<string, string> {
+  const etag = `"${ref.hash.slice(0, 32)}${page ? `-${SDK_VERSION}` : ''}${markdown ? '-md' : ''}"`;
+  return { ...CARD_HEADERS, 'content-type': ref.mime, etag, 'accept-ranges': 'bytes' };
+}
+
+/** The file `rel` names, and the headers every answer for it shares. */
+function described(content: CardContent, rel: string): { ref: FileRef; page: boolean; markdown: boolean; headers: Record<string, string> } | undefined {
+  const name = rel === '' ? content.entry : rel;
+  const ref = Object.hasOwn(content.files, name) ? content.files[name] : undefined;
+  if (!ref) return undefined;
+  const page = name === content.entry;
+  const markdown = page && cardFormat({ kind: 'html', content }) === 'markdown';
+  return { ref, page, markdown, headers: assetHeaders(ref, page, markdown) };
+}
+
+/** An entry page whose bytes are not the blob: the SDK (and, for Markdown, its reader) is inserted. */
+function composed(file: { ref: FileRef; page: boolean }): boolean {
+  return file.page && /^text\/html\b/i.test(file.ref.mime);
+}
+
 /**
  * The answer for `rel` (a path inside the card's folder, '' for its page) from a card's files, served
  * the same way by the card route and the renderer.
  */
 export function cardResponse(content: CardContent | undefined, rel: string, blob: (hash: string) => Buffer | undefined, opts: CardRequest = {}): CardResponse {
-  const fail = (status: number, text: string): CardResponse => ({ status, headers: { ...CARD_HEADERS, 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }, body: Buffer.from(text) });
   if (opts.method && opts.method !== 'GET' && opts.method !== 'HEAD') return { ...fail(405, 'GET or HEAD'), headers: { ...fail(405, '').headers, allow: 'GET, HEAD' } };
   if (!content) return fail(404, 'This card has no files');
-  const name = rel === '' ? content.entry : rel;
-  const ref = Object.hasOwn(content.files, name) ? content.files[name] : undefined;
-  if (!ref) return fail(404, 'Not found');
-  const page = name === content.entry;
-  const markdown = page && cardFormat({ kind: 'html', content }) === 'markdown';
-  const etag = `"${ref.hash.slice(0, 32)}${page ? `-${SDK_VERSION}` : ''}${markdown ? '-md' : ''}"`;
-  const headers = { ...CARD_HEADERS, 'content-type': ref.mime, etag, 'accept-ranges': 'bytes' };
-  if (opts.ifNoneMatch === etag) return { status: 304, headers, body: Buffer.alloc(0) };
-  const bytes = blob(ref.hash);
+  const file = described(content, rel);
+  if (!file) return fail(404, 'Not found');
+  const { headers } = file;
+  if (opts.ifNoneMatch === headers.etag) return { status: 304, headers, body: Buffer.alloc(0) };
+  const bytes = blob(file.ref.hash);
   if (!bytes) return fail(404, 'Not found');
-  const body = page && /^text\/html\b/i.test(ref.mime) ? Buffer.from(injectSdk(bytes.toString('utf8'), markdown ? MARKDOWN_SDK : SDK_SCRIPT)) : bytes;
+  const body = composed(file) ? Buffer.from(injectSdk(bytes.toString('utf8'), file.markdown ? MARKDOWN_SDK : SDK_SCRIPT)) : bytes;
   const head = opts.method === 'HEAD';
-  const range = opts.ifRange === undefined || opts.ifRange === etag ? byteRange(opts.range, body.length) : undefined;
+  const range = opts.ifRange === undefined || opts.ifRange === headers.etag ? byteRange(opts.range, body.length) : undefined;
   if (range === 'unsatisfiable') return { status: 416, headers: { ...headers, 'content-range': `bytes */${body.length}`, 'content-length': '0' }, body: Buffer.alloc(0) };
   if (range) {
     const [start, end] = range;
@@ -100,6 +119,40 @@ export function cardResponse(content: CardContent | undefined, rel: string, blob
     return { status: 206, headers: { ...headers, 'content-range': `bytes ${start}-${end}/${body.length}`, 'content-length': String(part.length) }, body: head ? Buffer.alloc(0) : part };
   }
   return { status: 200, headers: { ...headers, 'content-length': String(body.length) }, body: head ? Buffer.alloc(0) : body };
+}
+
+/**
+ * The card route's answer. A byte range of a file that is sent unchanged is read from that offset
+ * (`readRange`); the entry page is still composed from the whole blob, and a request with no range is
+ * still the whole file. Without `readRange` this is `cardResponse`.
+ */
+export async function respondCard(
+  content: CardContent | undefined,
+  rel: string,
+  blob: (hash: string) => Buffer | undefined,
+  opts: CardRequest = {},
+  readRange?: (hash: string, start: number, length: number) => Promise<Buffer | undefined>,
+  fileSize?: (hash: string) => Promise<number | undefined>,
+): Promise<CardResponse> {
+  if (!readRange || !fileSize || !content) return cardResponse(content, rel, blob, opts);
+  if (opts.method && opts.method !== 'GET' && opts.method !== 'HEAD') return cardResponse(content, rel, blob, opts);
+  const file = described(content, rel);
+  if (!file || composed(file)) return cardResponse(content, rel, blob, opts);
+  const { headers } = file;
+  if (opts.ifNoneMatch === headers.etag) return { status: 304, headers, body: Buffer.alloc(0) };
+  const header = opts.ifRange === undefined || opts.ifRange === headers.etag ? opts.range : undefined;
+  if (!header) return cardResponse(content, rel, blob, opts);
+  const size = await fileSize(file.ref.hash);
+  if (size === undefined) return fail(404, 'Not found');
+  const range = byteRange(header, size);
+  if (range === undefined) return cardResponse(content, rel, blob, opts);
+  if (range === 'unsatisfiable') return { status: 416, headers: { ...headers, 'content-range': `bytes */${size}`, 'content-length': '0' }, body: Buffer.alloc(0) };
+  const [start, end] = range;
+  const length = end - start + 1;
+  if (opts.method === 'HEAD') return { status: 206, headers: { ...headers, 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': String(length) }, body: Buffer.alloc(0) };
+  const part = await readRange(file.ref.hash, start, length);
+  if (!part || part.length !== length) return fail(404, 'Not found');
+  return { status: 206, headers: { ...headers, 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': String(part.length) }, body: part };
 }
 
 export function encodePath(p: string): string {

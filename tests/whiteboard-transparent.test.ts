@@ -102,7 +102,7 @@ function makePin(html: string, opts?: { inject?: boolean; extraFiles?: Record<st
     files,
     key: 'k1',
     blob: () => undefined,
-    serve(rel) {
+    async serve(rel) {
       const target = rel || 'index.html';
       if (target === 'index.html') return { status: 200, headers: { ...CARD_HEADERS, 'content-type': 'text/html; charset=utf-8' }, body };
       const extra = opts?.extraFiles?.[target];

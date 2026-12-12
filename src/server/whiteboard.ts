@@ -68,7 +68,7 @@ import { LoadError, fileRef, loadMarkdownFile, loadPackage } from './whiteboard-
 import { cardRootOf } from './whiteboard/card-files.js';
 import { exportName, exportPlan, isInside } from './whiteboard/checkout.js';
 import { ExpandError, expandAgentOps, invalidOutcome, type LoadSpec } from './whiteboard/expand.js';
-import { CARD_HEADERS, CARD_ROUTE, CARD_SANDBOX, byteRange, cardResponse, encodePath, injectSdk, type CardRequest, type CardResponse } from './whiteboard/http.js';
+import { CARD_HEADERS, CARD_ROUTE, CARD_SANDBOX, byteRange, cardResponse, encodePath, injectSdk, respondCard, type CardRequest, type CardResponse } from './whiteboard/http.js';
 import { LinkWatcher, type InitialLinkState } from './whiteboard/links.js';
 import {
   NoRenderer,
@@ -98,6 +98,8 @@ import {
   macText,
   nextOpRecord,
   readBlobFile,
+  readBlobRange,
+  statBlob,
   verifyEpochIssued,
   writeBlobs,
   type ApplyOutcome,
@@ -114,6 +116,7 @@ export {
   NoRenderer,
   byteRange,
   cardResponse,
+  respondCard,
   injectSdk,
   renderInfo,
   renderKey,
@@ -265,13 +268,48 @@ export class WhiteboardStore {
 
   /** What a card route answers for a capability of this store, or undefined when it isn't one of its. */
   serve(cap: string, rel: string, opts: CardRequest = {}): CardResponse | undefined {
+    const held = this.held(cap);
+    if (!held) return undefined;
+    return cardResponse(held.content, rel, (h) => this.readBlob(h), opts);
+  }
+
+  /**
+   * What a card route answers. A range of a file sent unchanged is read at that offset; everything
+   * else matches `serve`, including a request with no range, which is the whole file.
+   */
+  readCard(cap: string, rel: string, opts: CardRequest = {}): Promise<CardResponse | undefined> {
+    const held = this.held(cap);
+    if (!held) return Promise.resolve(undefined);
+    return this.answer(held.content, rel, opts);
+  }
+
+  /** A capability this store serves, or undefined when it isn't one of its. A canvas card's content is absent on purpose. */
+  private held(cap: string): { content: Card['content'] } | undefined {
     const pinned = this.snapshots.get(cap);
-    if (pinned) return pinned.serve(rel, opts);
+    if (pinned) return { content: pinned.card.content };
     const id = this.caps.get(cap);
     if (!id) return undefined;
     const card = findCard(this.current, id);
     if (!card) return undefined;
-    return cardResponse(card.content, rel, (h) => this.readBlob(h), opts);
+    return { content: card.content };
+  }
+
+  private answer(content: Card['content'], rel: string, opts: CardRequest): Promise<CardResponse> {
+    let leaseId: number | undefined;
+    return respondCard(
+      content,
+      rel,
+      (h) => this.readBlob(h),
+      opts,
+      (h, start, length) => readBlobRange(this.blobDir, h, start, length),
+      (h) => {
+        // A linked save can collect the old blob between the size check and the range read.
+        leaseId = this.lease([h]).id;
+        return statBlob(this.blobDir, h);
+      },
+    ).finally(() => {
+      if (leaseId !== undefined) this.leases.delete(leaseId);
+    });
   }
 
   /** A file a card holds (content or picture), by hash, for the window. */
@@ -304,7 +342,7 @@ export class WhiteboardStore {
       key: renderKey(frozen),
       files,
       ...(frozen.content ? { entryUrl: `${CARD_ROUTE}${cap}/${encodePath(frozen.content.entry)}` } : {}),
-      serve: (rel, o) => cardResponse(frozen.content, rel, (h) => this.readBlob(h), o),
+      serve: (rel, o) => this.answer(frozen.content, rel, o ?? {}),
       blob: (hash) => (lease.hashes.includes(hash) ? this.readBlob(hash) : undefined),
       release: () => {
         if (released) return;

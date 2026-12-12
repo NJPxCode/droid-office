@@ -1,5 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { closeSync, existsSync, fsyncSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
+import { open, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { emptyBoard, type Board, type Op, type OpError } from '../../shared/whiteboard.js';
 
@@ -181,12 +182,50 @@ export function blobSize(blobDir: string, hash: string): number | undefined {
   }
 }
 
+const BLOB_HASH = /^[0-9a-f]{64}$/;
+
 export function readBlobFile(blobDir: string, hash: string): Buffer | undefined {
-  if (!/^[0-9a-f]{64}$/.test(hash)) return undefined;
+  if (!BLOB_HASH.test(hash)) return undefined;
   try {
     return readFileSync(blobPath(blobDir, hash));
   } catch {
     return undefined;
+  }
+}
+
+/** The blob's size, without reading it. Undefined when the hash is not one this store could have written, or the file is gone. */
+export async function statBlob(blobDir: string, hash: string): Promise<number | undefined> {
+  if (!BLOB_HASH.test(hash)) return undefined;
+  try {
+    return (await stat(blobPath(blobDir, hash))).size;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * `length` bytes of a blob starting at `start`. The read goes to the threadpool, so a small range of a
+ * large file does not hold the event loop for the whole blob. Undefined when the file is missing or
+ * shorter than the span.
+ */
+export async function readBlobRange(blobDir: string, hash: string, start: number, length: number): Promise<Buffer | undefined> {
+  if (!BLOB_HASH.test(hash) || !Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(length) || length < 0) return undefined;
+  if (length === 0) return Buffer.alloc(0);
+  let fh: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    fh = await open(blobPath(blobDir, hash), 'r');
+    const buf = Buffer.alloc(length);
+    let got = 0;
+    while (got < length) {
+      const { bytesRead } = await fh.read(buf, got, length - got, start + got);
+      if (bytesRead === 0) return undefined;
+      got += bytesRead;
+    }
+    return buf;
+  } catch {
+    return undefined;
+  } finally {
+    await fh?.close().catch(() => {});
   }
 }
 

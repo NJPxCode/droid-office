@@ -117,7 +117,7 @@ export function createGuestHttp(ctx: GuestHttpContext) {
   };
 
   /** A Whiteboard card's files, only from floors in the grant's scope. Its capability path authenticates it, as everywhere. */
-  const serveGuestCard = (req: http.IncomingMessage, res: http.ServerResponse, grant: GuestGrant | undefined, rest: string) => {
+  const serveGuestCard = async (req: http.IncomingMessage, res: http.ServerResponse, grant: GuestGrant | undefined, rest: string) => {
     const slash = rest.indexOf('/');
     const cap = slash < 0 ? rest : rest.slice(0, slash);
     let rel: string;
@@ -139,7 +139,7 @@ export function createGuestHttp(ctx: GuestHttpContext) {
     if (/^[ks][A-Za-z0-9_-]{20,80}$/.test(cap)) {
       for (const f of floors.values()) {
         if (!guestCardFloor(grant, f.id)) continue;
-        if ((out = f.whiteboard.serve(cap, rel, opts))) break;
+        if ((out = await f.whiteboard.readCard(cap, rel, opts))) break;
       }
     }
     out ??= cardResponse(undefined, rel, () => undefined, opts);
@@ -180,7 +180,7 @@ export function createGuestHttp(ctx: GuestHttpContext) {
           if (!gate.ok) return refuseGuest(res, gate.reason, gate.retryAfterMs);
           grant = gate.grant;
         }
-        return serveGuestCard(req, res, grant, url.pathname.slice(CARD_ROUTE.length));
+        return await serveGuestCard(req, res, grant, url.pathname.slice(CARD_ROUTE.length));
       }
       res.setHeader('x-frame-options', 'DENY');
       if (publicGuestPath(p)) {

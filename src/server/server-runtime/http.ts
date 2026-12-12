@@ -143,7 +143,7 @@ export function createHttpHandler(ctx: HttpContext) {
       }
       // A Whiteboard card's files (see whiteboard.ts): the capability in the path is the only credential,
       // so the sandboxed frame and its relative assets load without the LAN token.
-      if (url.pathname.startsWith(CARD_ROUTE)) return serveCard(req, res, url.pathname.slice(CARD_ROUTE.length));
+      if (url.pathname.startsWith(CARD_ROUTE)) return await serveCard(req, res, url.pathname.slice(CARD_ROUTE.length));
       // Android deep links shared in chat (`/open/worker/...`, `/open/floor/...`, `/open/card/...`,
       // `/open/question/...`): zero office state or credentials, redirecting Android browsers into
       // `droidoffice://open/...` with a fallback launch card when uninstalled or on desktop.
