@@ -67,7 +67,7 @@ export function createSettingsHandler({
       }
       case 'bundledSkills.set': {
         const wasOn = bundledSkills.on;
-        const problems = bundledSkills.set({ on: msg.on, disabled: msg.disabled }, who);
+        const problems = bundledSkills.set(msg, who);
         for (const problem of problems) console.warn(problem);
         if (problems.length) return stop(problems[0]);
         if (typeof msg.on === 'boolean' && msg.on !== wasOn) {

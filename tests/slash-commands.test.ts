@@ -92,7 +92,7 @@ test('findSlashQuery, applySlash, and mid-prompt slashSuggestions offer skills i
     { name: 'full-send', description: 'Drive a change end-to-end', source: 'skill' },
     { name: 'full-stop', description: 'Drive a change and stop', source: 'skill' },
     { name: 'full', description: 'Short exact skill', source: 'skill' },
-    { name: 'sol-loop', description: 'Run a Sol review loop', source: 'skill' },
+    { name: 'review-loop', description: 'Run a review loop', source: 'skill' },
   ]);
 
   assert.deepEqual(findSlashQuery('/full', 5), { start: 0, end: 5, query: 'full', atStart: true });
@@ -112,7 +112,7 @@ test('findSlashQuery, applySlash, and mid-prompt slashSuggestions offer skills i
   // Mid-prompt offers skills only (never built-ins or custom commands), with exact match first.
   assert.deepEqual(
     slashSuggestions('fix bug\n\n/', all).map((c) => c.name),
-    ['full-send', 'full-stop', 'full', 'sol-loop'],
+    ['full-send', 'full-stop', 'full', 'review-loop'],
   );
   assert.deepEqual(
     slashSuggestions('fix bug /full', all).map((c) => c.name),
@@ -129,12 +129,12 @@ test('findSlashQuery, applySlash, and mid-prompt slashSuggestions offer skills i
     ['full', 'full-send', 'full-stop'],
   );
   assert.deepEqual(
-    slashSuggestions('/full-send then /sol', all).map((c) => c.name),
-    ['sol-loop'],
+    slashSuggestions('/full-send then /rev', all).map((c) => c.name),
+    ['review-loop'],
   );
   assert.deepEqual(
-    slashSuggestions('/etc/hosts is wrong, /sol', all).map((c) => c.name),
-    ['sol-loop'],
+    slashSuggestions('/etc/hosts is wrong, /rev', all).map((c) => c.name),
+    ['review-loop'],
   );
 
   // inlineOnly (e.g. Ask modal with prepended context) treats the whole draft as inline skills.

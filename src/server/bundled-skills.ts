@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmdirSync,
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { BundledSkillEntry, BundledSkillsState } from '../shared/protocol.js';
+import { isValidDroidModel } from './agents.js';
 
 /** Ownership marker placed right after SKILL.md YAML frontmatter so Droid Office never overwrites user-authored skills. */
 export const BUNDLED_SKILL_MARK =
@@ -252,6 +253,7 @@ export interface SyncBundledSkillsOptions {
   sourceDir?: string;
   on: boolean;
   disabled: readonly string[];
+  reviewModel?: string;
   compatDirs?: readonly string[];
 }
 
@@ -287,6 +289,8 @@ export function syncBundledSkills(options: SyncBundledSkillsOptions): SyncBundle
   }
 
   const compatDirs = options.compatDirs ?? defaultCompatSkillDirs(options.skillsDir);
+  const retired = removeManagedSkill(path.join(options.skillsDir, 'sol-loop'));
+  if (retired) problems.push(retired);
 
   for (const spec of specs) {
     const targetDir = path.join(options.skillsDir, spec.name);
@@ -324,8 +328,9 @@ export function syncBundledSkills(options: SyncBundledSkillsOptions): SyncBundle
       const nextFiles: Record<string, string> = {};
       for (const file of spec.files) {
         const full = path.join(targetDir, ...file.relPath.split('/'));
-        writeFileIfChanged(full, file.content, file.executable);
-        nextFiles[file.relPath] = sha256(file.content);
+        const content = spec.name === 'review-loop' && file.relPath === 'reviewer.json' && options.reviewModel ? Buffer.from(`${JSON.stringify({ model: options.reviewModel })}\n`) : file.content;
+        writeFileIfChanged(full, content, file.executable);
+        nextFiles[file.relPath] = sha256(content);
       }
       if (previous) {
         for (const oldRel of Object.keys(previous.files)) {
@@ -351,6 +356,7 @@ export function syncBundledSkills(options: SyncBundledSkillsOptions): SyncBundle
 interface SavedBundledSkills {
   on: boolean;
   disabled: string[];
+  reviewModel?: string;
   by?: string;
   at?: number;
 }
@@ -388,6 +394,7 @@ export class BundledSkills {
     return {
       on: this.saved.on,
       disabled: [...this.saved.disabled],
+      reviewModel: this.saved.reviewModel,
       skills: this.entries.map((e) => ({ ...e })),
       ...(this.saved.by ? { by: this.saved.by, at: this.saved.at } : {}),
     };
@@ -400,17 +407,20 @@ export class BundledSkills {
       sourceDir: this.opts.sourceDir,
       on: this.saved.on,
       disabled: this.saved.disabled,
+      reviewModel: this.saved.reviewModel,
       compatDirs: this.opts.compatDirs,
     });
     this.entries = result.entries;
     return result.problems;
   }
 
-  set(raw: { on?: unknown; disabled?: unknown }, by: string): string[] {
+  set(raw: { on?: unknown; disabled?: unknown; reviewModel?: unknown }, by: string): string[] {
+    const reviewModel = raw.reviewModel === null ? undefined : (raw.reviewModel ?? this.saved.reviewModel);
+    if (reviewModel !== undefined && !isValidDroidModel(reviewModel)) return ['Invalid review model ID.'];
     const known = new Set(this.entries.map((e) => e.name));
     const on = typeof raw.on === 'boolean' ? raw.on : this.saved.on;
     const disabled = Array.isArray(raw.disabled) ? [...new Set(raw.disabled.filter((v): v is string => typeof v === 'string' && known.has(v)))].sort((a, b) => a.localeCompare(b)) : this.saved.disabled;
-    this.saved = { on, disabled, by, at: Date.now() };
+    this.saved = { on, disabled, reviewModel, by, at: Date.now() };
     this.persist();
     const problems = this.sync();
     this.onState(this.state());
@@ -421,8 +431,10 @@ export class BundledSkills {
     try {
       const raw = JSON.parse(readFileSync(this.path, 'utf8')) as Partial<SavedBundledSkills>;
       const on = typeof raw.on === 'boolean' ? raw.on : true;
-      const disabled = Array.isArray(raw.disabled) ? [...new Set(raw.disabled.filter((v): v is string => typeof v === 'string' && !!v.trim()))].sort((a, b) => a.localeCompare(b)) : [];
+      const names = Array.isArray(raw.disabled) ? raw.disabled.filter((v): v is string => typeof v === 'string' && !!v.trim()) : [];
+      const disabled = [...new Set(names.map((name) => (name === 'sol-loop' ? 'review-loop' : name)))].sort((a, b) => a.localeCompare(b));
       const state: SavedBundledSkills = { on, disabled };
+      if (isValidDroidModel(raw.reviewModel)) state.reviewModel = raw.reviewModel;
       if (typeof raw.by === 'string') {
         state.by = raw.by;
         state.at = typeof raw.at === 'number' ? raw.at : 0;

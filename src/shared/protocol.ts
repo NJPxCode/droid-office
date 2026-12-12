@@ -825,6 +825,7 @@ export interface BundledSkillEntry {
 export interface BundledSkillsState {
   on: boolean;
   disabled: string[];
+  reviewModel?: string;
   skills: BundledSkillEntry[];
   by?: string;
   at?: number;
@@ -1077,7 +1078,7 @@ type ClientMessage =
   /** How workers hire subagents (⚙️ Settings → Subagents & visits), for every floor. */
   | { t: 'subagents.set'; settings: SubagentSettings }
   /** Turn Droid Office's bundled workflow skills on/off, globally or per skill (⚙️ Settings → Workers). */
-  | { t: 'bundledSkills.set'; on?: boolean; disabled?: string[] }
+  | { t: 'bundledSkills.set'; on?: boolean; disabled?: string[]; reviewModel?: string | null }
   /** Hide one model from every device's picker, or show all with a null id and hidden=false. */
   | { t: 'models.hide'; id: string | null; hidden: boolean }
   /** Automatically hide all native Factory models so menus and pickers only show custom/DroidProxy models. */

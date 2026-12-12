@@ -7,7 +7,8 @@ import { store } from '../../state';
 import { h } from '../dom';
 import { hiddenModelSettings } from '../hidden-models';
 import { disclosure, field, toggle as kitToggle } from '../kit';
-import { agentFields, modelBadge, officeChoice } from '../models';
+import { modelPicker } from '../model-picker';
+import { agentFields, droidCatalogue, modelBadge, officeChoice, pickerModel } from '../models';
 import { newOrchestratorConversation } from '../orchestrator';
 import { openPromptEditor } from '../prompts';
 import { subagentModelPicker } from '../subagent-models';
@@ -180,8 +181,36 @@ export function workersRows(net: Net, onHireForSetup?: () => void) {
   const bundledSkillsNote = desc();
   const bundledSkillsList = h('div.list.boxed', { 'aria-label': 'Bundled skills' });
   const bundledSkillsDisclosure = disclosure('Choose skills', bundledSkillsList);
+  const autoReview = { label: 'Automatic', note: 'Latest GPT Sol', detail: 'Prefer DroidProxy when available, then Factory.' };
+  const reviewModel = modelPicker({
+    label: 'Review model',
+    models: [],
+    none: autoReview,
+    onChange: (id) => net.send({ t: 'bundledSkills.set', reviewModel: id || null }),
+  });
+  const reviewNote = desc();
+  const reviewRow = nest(card('Review model', { desc: reviewNote, below: [reviewModel.element] }));
+  const paintReview = () => {
+    const { skills, reviewModel: id } = store.bundledSkills;
+    const active = skills.some((sk) => sk.name === 'review-loop' && sk.status === 'installed');
+    reviewRow.classList.toggle('hidden', !active);
+    reviewModel.setDisabled(!active);
+    reviewModel.set(id ?? '');
+    const allowed = store.subagents.models;
+    reviewNote.textContent =
+      id && allowed?.length && !allowed.some((m) => m.id === id)
+        ? 'To use this reviewer in the office, add it under Subagents & visits → Models leads can pick.'
+        : 'Reviewer for /review-loop, /full-send and /full-stop. Automatic prefers DroidProxy when available.';
+  };
+  void droidCatalogue().then(
+    ({ models }) => reviewModel.setModels(models.map(pickerModel), autoReview),
+    () => {
+      reviewNote.textContent = 'Could not load Droid models. Reopen Settings to try again.';
+    },
+  );
   const paintBundledSkills = () => {
     const s = store.bundledSkills;
+    paintReview();
     bundledSkillsOn.paint();
     const total = s.skills.length;
     const installed = s.skills.filter((sk) => sk.status === 'installed').length;
@@ -247,6 +276,7 @@ export function workersRows(net: Net, onHireForSetup?: () => void) {
     store.on('machine', paintLimit),
     store.on('prompts', paintPrompts),
     store.on('bundledSkills', paintBundledSkills),
+    store.on('subagents', paintReview),
     store.on('workerLabels', paintLabels),
     store.on('worktreeSetup', paintSetup),
     store.on('floor', () => {
@@ -269,12 +299,14 @@ export function workersRows(net: Net, onHireForSetup?: () => void) {
         'Guidance',
         card('Prompts', { desc: promptsNote, control: promptsOpen }),
         card('Bundled skills', { desc: bundledSkillsNote, control: bundledSkillsOn.el, below: [bundledSkillsDisclosure] }),
+        reviewRow,
         card('Worker labels', { desc: desc('A task subject and a one-line summary over each local worker, written by a small model as it works.'), below: [labels] }),
       ),
     ],
     dispose: () => {
       for (const off of offs) off();
       workerLabels.dispose();
+      reviewModel.close();
     },
   };
 }

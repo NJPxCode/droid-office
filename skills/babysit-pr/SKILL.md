@@ -37,7 +37,7 @@ Every watcher on a GitHub account shares one API rate limit, so avoid custom
      turn quietly without status narration ("still waiting"). Droid wakes your
      session automatically with `pr-wait`'s output when it exits.
 4. **Ownership rule**: only the session that owns the PR runs `pr-wait`. Review
-   delegates (`sol-loop`, `council`) never watch PRs, and Droid Office leads
+   delegates (`review-loop`, `council`) never watch PRs, and Droid Office leads
    already receive subagent PR open/merge/close events through `team_status`
    and `team_watch`.
 5. **Clean up before stopping early**: before handing off to the user, calling

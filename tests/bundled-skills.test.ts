@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { BUNDLED_SKILL_MARK, BundledSkills, defaultCompatSkillDirs, syncBundledSkills } from '../src/server/bundled-skills.js';
 import type { BundledSkillsState } from '../src/shared/protocol.js';
 
-const EXPECTED_SKILLS = ['babysit-pr', 'council', 'file-pr', 'full-send', 'full-stop', 'leaving-pr-comments', 'modernize', 'sol-loop', 'takeover', 'whiteboard-droid-office', 'whiteboard-guide'] as const;
+const EXPECTED_SKILLS = ['babysit-pr', 'council', 'file-pr', 'full-send', 'full-stop', 'leaving-pr-comments', 'modernize', 'review-loop', 'takeover', 'whiteboard-droid-office', 'whiteboard-guide'] as const;
 
 function tempRig(t: { after(fn: () => void): void }) {
   const root = mkdtempSync(path.join(tmpdir(), 'droid-office-bundled-skills-'));
@@ -24,7 +24,10 @@ test('syncBundledSkills installs all skills, preserves +x on pr-wait, and is ide
   const rig = tempRig(t);
   const first = syncBundledSkills({ skillsDir: rig.skillsDir, on: true, disabled: [] });
   assert.deepEqual(first.problems, []);
-  assert.equal(first.entries.length, EXPECTED_SKILLS.length);
+  assert.deepEqual(
+    first.entries.map((e) => e.name),
+    EXPECTED_SKILLS,
+  );
   for (const entry of first.entries) {
     assert.equal(entry.status, 'installed', entry.name);
     assert.equal(existsSync(path.join(rig.skillsDir, entry.name, 'SKILL.md')), true);
@@ -39,6 +42,50 @@ test('syncBundledSkills installs all skills, preserves +x on pr-wait, and is ide
   const second = syncBundledSkills({ skillsDir: rig.skillsDir, on: true, disabled: [] });
   assert.deepEqual(second.problems, []);
   assert.equal(statSync(installedPrWait).mtimeMs, mtimeBefore, 'unchanged files are not rewritten');
+});
+
+test('the installed reviewer follows the office choice through toggles, restart and reset', (t) => {
+  const { dataDir, skillsDir } = tempRig(t);
+  const file = path.join(skillsDir, 'review-loop', 'reviewer.json');
+  const installed = () => JSON.parse(readFileSync(file, 'utf8')).model;
+  const states: BundledSkillsState[] = [];
+  const controller = new BundledSkills(dataDir, skillsDir, (s) => states.push(s));
+  assert.deepEqual(controller.sync(), []);
+  assert.equal(installed(), null);
+  const model = 'custom:meta:muse-ember-1.1';
+  assert.deepEqual(controller.set({ reviewModel: model }, 'Owner'), []);
+  assert.equal(states.at(-1)?.reviewModel, model);
+  assert.equal(installed(), model);
+  assert.ok(controller.set({ reviewModel: 'bad\nid' }, 'Owner').length);
+  assert.equal(installed(), model);
+  assert.deepEqual(controller.set({ on: false }, 'Owner'), []);
+  assert.equal(existsSync(file), false);
+  const reloaded = new BundledSkills(dataDir, skillsDir, () => {});
+  assert.equal(reloaded.state().reviewModel, model);
+  assert.deepEqual(reloaded.set({ on: true }, 'Owner'), []);
+  assert.equal(installed(), model);
+  assert.deepEqual(reloaded.set({ reviewModel: null }, 'Owner'), []);
+  assert.equal(installed(), null);
+});
+
+test('renaming the reviewer preserves opt-outs and removes only the retired managed skill', (t) => {
+  const { dataDir, skillsDir } = tempRig(t);
+  const old = path.join(skillsDir, 'sol-loop');
+  mkdirSync(old, { recursive: true });
+  const skill = path.join(old, 'SKILL.md');
+  writeFileSync(skill, BUNDLED_SKILL_MARK);
+  writeFileSync(path.join(old, 'note'), 'keep');
+  writeFileSync(path.join(dataDir, 'bundled-skills.json'), JSON.stringify({ disabled: ['sol-loop'] }));
+  const controller = new BundledSkills(dataDir, skillsDir, () => {});
+  assert.deepEqual(controller.sync(), []);
+  assert.deepEqual(controller.state().disabled, ['review-loop']);
+  assert.equal(existsSync(skill), false);
+  assert.equal(existsSync(path.join(skillsDir, 'review-loop')), false);
+  assert.equal(readFileSync(path.join(old, 'note'), 'utf8'), 'keep');
+  writeFileSync(skill, 'personal');
+  assert.deepEqual(controller.set({ disabled: [] }, 'Owner'), []);
+  assert.equal(readFileSync(skill, 'utf8'), 'personal');
+  assert.equal(existsSync(path.join(skillsDir, 'review-loop', 'SKILL.md')), true);
 });
 
 test('syncBundledSkills never overwrites unmarked user skills and respects ~/.agents/skills overrides without shadowing', (t) => {

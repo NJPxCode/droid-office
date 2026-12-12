@@ -1,6 +1,6 @@
 ---
 name: full-send
-description: Drive a change autonomously end-to-end through proof, Sol review, PR filing, CI/bot babysitting, and merge. Trigger only when the user explicitly says "full send".
+description: Drive a change autonomously end-to-end through proof, review-loop, PR filing, CI/bot babysitting, and merge. Trigger only when the user explicitly says "full send".
 ---
 
 # Full Send
@@ -51,11 +51,11 @@ Droid permission prompt at the desk.
      freshly fetched `origin/<default-branch>` first.
 2. **Prove it.** Collect direct proof covering every change in the diff (see
    "Proof").
-3. **Review with Sol.** Run [sol-loop](../sol-loop/SKILL.md) and resolve real
+3. **Review.** Run [review-loop](../review-loop/SKILL.md) and resolve real
    findings. If you are a Droid Office subagent (`May hire: no`) and cannot hire
-   a Sol reviewer yourself, run a thorough local self-audit and full covering
+   a reviewer yourself, run a thorough local self-audit and full covering
    checks, and note that in your `team_report` (or ask your lead via
-   `team_report(question: true)` if Sol review is required before shipping).
+   `team_report(question: true)` if independent review is required before shipping).
 4. **File the PR** with [file-pr](../file-pr/SKILL.md) (`--body-file`, passing
    `--repo <owner>/<repo>` on forks). Rebase onto the latest base
    branch first and include a Verification section with the proof in the PR

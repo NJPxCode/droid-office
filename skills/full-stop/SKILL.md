@@ -1,12 +1,12 @@
 ---
 name: full-stop
-description: Drive a change autonomously through proof, Sol review, PR filing, and CI/bot babysitting, then stop ready for the user to merge. Trigger when the user says "full stop", including a closing "Full stop.".
+description: Drive a change autonomously through proof, review-loop, PR filing, and CI/bot babysitting, then stop ready for the user to merge. Trigger when the user says "full stop", including a closing "Full stop.".
 ---
 
 # Full Stop
 
 Run the complete [full-send](../full-send/SKILL.md) workflow — implementation,
-direct proof, [sol-loop](../sol-loop/SKILL.md), [file-pr](../file-pr/SKILL.md),
+direct proof, [review-loop](../review-loop/SKILL.md), [file-pr](../file-pr/SKILL.md),
 and [babysit-pr](../babysit-pr/SKILL.md) — then stop at the merge gate with the
 pull request open and ready for the user to merge.
 
@@ -54,5 +54,5 @@ In Droid Office, subagents send the handoff via `team_report` with `prUrl` and
 `pushedSha` (and independent floor workers return any switched shared checkout
 only after the user lands or moves off the branch, keeping dedicated worktrees
 on their task branch). Report the PR link, final head SHA, readiness verdict,
-proof, `sol-loop` summary, remaining risks, and explicit confirmation that the
+proof, `review-loop` summary, remaining risks, and explicit confirmation that the
 PR remains open and unmerged.

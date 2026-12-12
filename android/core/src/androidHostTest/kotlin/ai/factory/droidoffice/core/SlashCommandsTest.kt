@@ -83,7 +83,7 @@ class SlashCommandsTest {
                 DroidCommand("full-send", "Drive a change end-to-end", "skill"),
                 DroidCommand("full-stop", "Drive a change and stop", "skill"),
                 DroidCommand("full", "Short exact skill", "skill"),
-                DroidCommand("sol-loop", "Run a Sol review loop", "skill"),
+                DroidCommand("review-loop", "Run a review loop", "skill"),
             ),
         )
         assertEquals(SlashCommands.Query(0, 5, "full", true), SlashCommands.find("/full", 5))
@@ -100,7 +100,7 @@ class SlashCommandsTest {
         assertNull(SlashCommands.find("/full", 0))
 
         // Mid-prompt offers skills only (never built-ins or custom commands), with exact match first.
-        assertEquals(listOf("full-send", "full-stop", "full", "sol-loop"), SlashCommands.suggestions("fix bug\n\n/", all).map { it.name })
+        assertEquals(listOf("full-send", "full-stop", "full", "review-loop"), SlashCommands.suggestions("fix bug\n\n/", all).map { it.name })
         assertEquals(listOf("full", "full-send", "full-stop"), SlashCommands.suggestions("fix bug /full", all).map { it.name })
         assertEquals(emptyList<String>(), SlashCommands.suggestions("fix bug /dep", all).map { it.name })
         assertEquals(emptyList<String>(), SlashCommands.suggestions("fix bug /mod", all).map { it.name })
@@ -109,9 +109,9 @@ class SlashCommandsTest {
         assertEquals(emptyList<String>(), SlashCommands.suggestions("/model /full", all).map { it.name })
         assertEquals(emptyList<String>(), SlashCommands.suggestions("/deploy /full", all).map { it.name })
         assertEquals(listOf("full", "full-send", "full-stop"), SlashCommands.suggestions("/tmp is where logs are; /full", all).map { it.name })
-        assertEquals(listOf("sol-loop"), SlashCommands.suggestions("/full-send then /sol", all).map { it.name })
-        assertEquals(listOf("sol-loop"), SlashCommands.suggestions("/etc/hosts is wrong, /sol", all).map { it.name })
-        assertEquals(listOf("full-send", "full-stop", "full", "sol-loop"), SlashCommands.suggestions("/", all, inlineOnly = true).map { it.name })
+        assertEquals(listOf("review-loop"), SlashCommands.suggestions("/full-send then /rev", all).map { it.name })
+        assertEquals(listOf("review-loop"), SlashCommands.suggestions("/etc/hosts is wrong, /rev", all).map { it.name })
+        assertEquals(listOf("full-send", "full-stop", "full", "review-loop"), SlashCommands.suggestions("/", all, inlineOnly = true).map { it.name })
         assertEquals(emptyList<String>(), SlashCommands.suggestions("/mod", all, inlineOnly = true).map { it.name })
 
         // apply replaces only the active slash token without duplicating an existing trailing space.
