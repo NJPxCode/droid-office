@@ -2,11 +2,14 @@ package ai.factory.droidoffice.ui.theme.artwork
 
 import ai.factory.droidoffice.R
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.lerp
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
@@ -22,7 +25,7 @@ internal val AstralCathedral = Artwork(
     bg = Color(0xFF0D0A16), tint = Color(0xFF120E1F), text = Color(0xFFF5F0FF), muted = Color(0xFFB6AACB),
     accent = lavender, accent2 = gold, line = Color(0xFFE6DBFF), glass = .74f,
     terminal = TerminalInk("#f5f0ff", "#c39bff", "#0a0712", "#3a2c5a"),
-    speed = .5f, stage = nebula(.5f),
+    speed = .5f, stage = nebula(),
     luminous = LuminousComposerPalette(
         surface = Color(0xFF080510), core = Color(0xFFF0CB91), mid = Color(0xFFF7B6A2), hi = Color(0xFFFFC0DC),
         mix = Color(0xFFE5A6FF), accent2 = Color(0xFFCC9FFF), incandescent = Color(0xFFFFF5E1),
@@ -32,37 +35,52 @@ internal val AstralCathedral = Artwork(
     ),
 )
 
-/** Overlapping soft wisps stand in for the shader's drifting noise; the distant stars stay in place. */
-private fun nebula(opacity: Float): DrawScope.(Float) -> Unit {
+/** An octahedral prism floats inside a gold armillary. Cull its far faces as it turns. */
+private fun nebula(): DrawScope.(ArtEdge, Float) -> Unit {
     val random = Random(32)
-    val wisps = List(18) { FloatArray(4) { random.nextFloat() } }
-    val stars = List(120) { FloatArray(4) { random.nextFloat() } }
-    fun gas(color: Color) = Brush.radialGradient(
-        0f to color, .45f to color.copy(alpha = .48f), 1f to color.copy(alpha = 0f),
-        center = Offset.Zero, radius = 1f,
-    )
-    val violetGas = gas(lavender)
-    val amberGas = gas(gold)
-    return { seconds ->
-        val t = seconds * .035f
-        for ((x, y, breadth, phase) in wisps) {
-            val angle = phase * 6.28f
-            val radius = size.minDimension * (.26f + breadth * .38f)
-            val cx = size.width * (x + .12f * sin(t + angle))
-            val cy = size.height * (.22f + .5f * x + .42f * (y - .5f) + .08f * cos(t + angle))
-            withTransform({
-                translate(cx, cy)
-                rotate(28f + 18f * (phase - .5f), Offset.Zero)
-                scale(radius, radius * (.28f + .24f * y), Offset.Zero)
-            }) {
-                drawCircle(if (phase < .33f) amberGas else violetGas, 1f, Offset.Zero,
-                    alpha = opacity * .20f, blendMode = BlendMode.Screen)
+    val stars = List(48) { FloatArray(4) { random.nextFloat() } }
+    val violetGas = bloom(lavender)
+    val amberGas = bloom(gold)
+    val hairline = Stroke(.72f)
+    val face by lazy { Path() }
+    return { edge, t ->
+        val phase = t + if (edge.right) 0f else 4.8f
+        val y = edge.height * (if (edge.right) .49f else .67f) + 12f * sin(phase * .7f)
+        glow(violetGas, Offset(38f, y), 79f, .37f, 134f)
+        if (edge.picture) withTransform({
+            translate(39f, y)
+            rotate(8f * cos(phase * .35f), Offset.Zero)
+            if (!edge.right) scale(.54f, .54f, Offset.Zero)
+        }) {
+            val spin = phase * .47f + .28f
+            drawArc(gold, 180f, 180f, false, Offset(-36f, -11f), Size(72f, 22f), .65f, hairline)
+            val bead = Offset(36f * cos(phase), 11f * sin(phase))
+            if (bead.y < 0f) glow(amberGas, bead, 7f, 1f)
+            repeat(4) { i ->
+                val a = spin + i * 1.5707964f
+                val x = 19f * cos(a)
+                val next = -19f * sin(a)
+                if (next < x) {
+                    for (pole in -1..1 step 2) {
+                        face.rewind()
+                        face.moveTo(0f, 49f * pole)
+                        face.lineTo(x, 5f * sin(a))
+                        face.lineTo(next, 5f * cos(a))
+                        face.close()
+                        val light = .5f + .5f * cos(a + pole * .82f)
+                        drawPath(face, lerp(Color(0xFF321C64), if (pole == 1) gold else Color.White, light), .86f)
+                        drawPath(face, lavender, .8f, hairline)
+                    }
+                }
             }
+            drawArc(gold, 0f, 180f, false, Offset(-36f, -11f), Size(72f, 22f), .95f, hairline)
+            if (bead.y >= 0f) glow(amberGas, bead, 7f, 1f)
+            glow(amberGas, Offset(0f, 49f), 14f, .95f, 34f)
         }
-        for ((x, y, brightness, phase) in stars) {
-            val twinkle = .7f + .3f * sin(seconds * (.7f + brightness) + phase * 6.28f)
-            drawCircle(Color.White, .55f + brightness, Offset(size.width * x, size.height * y),
-                alpha = opacity * brightness * twinkle, blendMode = BlendMode.Screen)
+        for ((x, altitude, brightness, seed) in stars) {
+            val twinkle = .7f + .3f * sin(phase * (.7f + brightness) + seed * 6.28f)
+            val at = Offset(90f * x, edge.height + 2f - (edge.height * altitude + phase * (3f + 8f * brightness)) % (edge.height + 4f))
+            drawCircle(gold, .47f + brightness, at, brightness * twinkle, blendMode = BlendMode.Screen)
         }
     }
 }

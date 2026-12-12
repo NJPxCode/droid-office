@@ -1,16 +1,15 @@
 import { frag } from './common';
 
-/** Sunlight through a moving surface: a caustic net brightest near the top, slanting shafts and drifting motes. */
+/** A pair of glass bells at different depths, refracting the reef through their skin. */
 export const CAUSTICS = frag(`
-vec4 medusa(vec2 uv, vec2 center, float size, float phase, float visibility) {
-  float eddy = uTime*0.16 + phase, beat = uTime*(1.48+0.09*phase) + phase;
+vec4 medusa(vec2 delta, float size, float phase, bool right) {
+  float eddy = phase*0.29, beat = phase*1.48;
   // A short contraction draws the margin in and jets the bell up, followed by a long refill.
   float stroke = 0.5 + 0.5*cos(beat - 0.56*(1.0-cos(beat)));
   float width = 1.0 - 0.22*stroke*stroke, height = 0.61 + 0.23*stroke*stroke;
-  center += vec2(0.045*sin(eddy),0.039*cos(eddy*0.81) - size*(0.18*sin(beat)+0.051*sin(2.0*beat)));
-  mat2 tilt = turn(-0.08-0.30*cos(eddy));
-  vec2 q = tilt*artDelta(uv,center)/size;
-  float px = devicePx()*uArt.y/size;
+  mat2 tilt = turn(-0.19*cos(eddy));
+  vec2 q = tilt*delta/size;
+  float px = pixel()/size;
   if (q.y < -height-px || q.y > 3.24 || abs(q.x)>1.03+px+0.76*max(q.y,0.0)) return vec4(0);
   vec3 light = vec3(0);
   vec4 lens = vec4(0);
@@ -26,8 +25,8 @@ vec4 medusa(vec2 uv, vec2 center, float size, float phase, float visibility) {
     float skin = (1.0-smoothstep(1.0-px,1.0+px,radius))*(1.0-smoothstep(lip-px,lip+px,q.y));
     vec3 normal = vec3(cap,z);
     // Bend the actual ribbon or rock seen through the bell, retaining the clear path around its edge.
-    vec2 bend = transpose(tilt)*cap*size*z*0.55 / vec2(5504.0/3072.0,1.0);
-    lens = vec4(texture(uLightMap,uv-bend).rgb,1.0)*(0.46*z*skin*visibility);
+    vec2 bend = transpose(tilt)*cap*size*z*0.55*vec2(right ? -1.0 : 1.0,1.0);
+    lens = vec4(texture(uLightMap,artUV()-bend*uArt.xy/(pixel()*uRes)).rgb,1.0)*(0.46*z*skin);
     float facing = max(0.0,dot(normal,vec3(0.35,-0.78,0.52)));
     float canal = 0.5+0.5*cos(12.0*atan(cap.x,max(z,0.002))+1.3*cap.y+phase);
     float rim = exp(-abs(q.y-lip)/(0.022+0.4*px)) + 0.28*exp(-abs(q.y+0.14*span+fringe)*26.0);
@@ -40,7 +39,7 @@ vec4 medusa(vec2 uv, vec2 center, float size, float phase, float visibility) {
   if (q.y > -0.13 && q.y < 3.24) {
     float down = max(0.0,q.y);
     // The distal ends are still in the water the animal has just swum through.
-    float lag = (sin(eddy-down*0.25)-sin(eddy))*0.064/size;
+    float lag = (sin(eddy-down*0.25)-sin(eddy))*8.0/size;
     float wake = lag + 0.10*down*sin(2.3*down-beat*0.57+phase);
     for (int i=0; i<8; ++i) {
       float k = float(i), a = k*2.39996 + 0.34;
@@ -60,27 +59,7 @@ vec4 medusa(vec2 uv, vec2 center, float size, float phase, float visibility) {
       light += mix(tone(1),tone(0),0.30+0.26*sin(a))*strand*(0.23+0.48*edge);
     }
   }
-  vec4 emission = lightColor(light*visibility);
-  return emission + lens*(1.0-emission.a);
-}
-float caustic(vec2 uv, float t) {
-  vec2 p = mod(uv * 6.2831853, 6.2831853) - 250.0;
-  vec2 i = p;
-  float c = 1.0;
-  vec2 base = p * 0.005;
-  for (int n = 0; n < 4; n++) {
-    float tt = t * (1.0 - 3.5 / float(n + 1));
-    i = p + vec2(cos(tt - i.x) + sin(tt + i.y), sin(tt - i.y) + cos(tt + i.x));
-    vec2 wave = vec2(sin(i.x + tt), cos(i.y + tt));
-    // Multiply through the reciprocal length by |wave.x * wave.y| to avoid per-axis divides.
-    vec2 weighted = base * wave.yx;
-    c += abs(wave.x * wave.y) * inversesqrt(max(dot(weighted, weighted), 1e-20));
-  }
-  c /= 4.0;
-  c = 1.17 - pow(c, 1.4);
-  c *= c;
-  c *= c;
-  return c * c;
+  return over(lightColor(light*1.65),lens);
 }
 vec3 motes(vec2 g, float radius) {
   vec3 h = hash32(floor(g));
@@ -91,48 +70,17 @@ vec3 motes(vec2 g, float radius) {
   if (r2 > 20.0*mr*mr) return vec3(0);
   return mix(tone(2), tone(1), h.y) * exp(-r2/(mr*mr)) * (0.5+0.5*sin(uTime*(0.6+h.y)+h.x*30.0));
 }
-// Unregistered ambient water for a custom picture or the gradient alone.
-vec3 openWater(vec2 p, float t) {
-  vec2 uv = p * vec2(1.0, 1.35) * 0.9 + vec2(0.0, t * 0.02);
-  float net = caustic(uv, t);
-  float depth = smoothstep(-0.55, 0.5, p.y);
-  float mixT = smoothstep(0.3, 0.7, noise(p * 1.3 + t * 0.05));
-  vec3 hue = mix(tone(0), tone(1), mixT);
-  vec3 c = mix(hue, tone(2), clamp(net * 0.6, 0.0, 1.0)) * net * (0.15 + 0.85 * depth) * 1.2;
-  float sx = p.x + p.y * 0.35;
-  float shafts = noise(vec2(sx * 7.0 + t * 0.2, t * 0.15)) * noise(vec2(sx * 3.0 - t * 0.1, 4.0));
-  c += mix(tone(2), tone(0), 0.4) * pow(shafts, 1.5) * smoothstep(-0.4, 0.5, p.y) * 0.22;
-  return c + motes((p+vec2(t*0.01,t*0.025))*34.0,34.0*devicePx())*0.5;
-}
-void main() {
-  float t = uTime*0.35;
-  if (uArt.x <= 0.0) { outColor = lightColor(openWater(centered(),t)); return; }
-  vec2 uv = artUV();
-  vec3 rock = texture(uLightMap,uv).rgb;
-  // Diverging shafts originate at the painted surface break. Only scattered light reaches open water.
-  float ray = (uv.x-0.67+uv.y*0.17)/(0.20+0.46*uv.y);
-  float aperture = exp(-ray*ray*2.0 - uv.y*2.8);
-  float shaft = noise(vec2(ray*9.0+t*0.43,t*0.18));
-  shaft *= 0.28+0.72*noise(vec2(ray*24.0-t*0.34,t*0.18+3.7));
-  float light = shaft*aperture*smoothstep(0.06,0.26,rock.b);
-  vec3 c = mix(tone(0),tone(2),0.60)*light*0.46;
 
-  // Project sharp, compressed light onto ledges and surface ripples, never across the water column.
-  float slope = max(0.08+0.41*uv.y-uv.x, uv.x-(0.94-0.36*uv.y));
-  float surface = (1.0-smoothstep(0.015,0.14,uv.y))*smoothstep(0.08,0.52,rock.g);
-  float wall = smoothstep(-0.05,0.08,slope)*smoothstep(0.06,0.48,rock.g);
-  if (wall+surface > 0.004) {
-    vec2 relief = vec2(uv.x*2.8+uv.y*0.64, uv.y*4.0+0.16*rock.g);
-    float net = caustic(relief,t);
-    c += mix(tone(0),tone(2),0.34)*net*(1.4*wall+0.9*surface);
-  }
-  vec2 water = artDelta(uv,vec2(0.5));
-  vec2 drift = vec2(0.008*sin(6.0*uv.y+t*0.53)-t*0.008,-t*0.012);
-  c += motes((water+drift)*38.0,0.032)*(0.16+light);
-  c += motes((water+drift*2.6)*11.0+3.7,0.022)*(0.18+0.5*light);
-  vec4 nearBell = medusa(uv,vec2(0.647,0.313),0.066,0.0,1.48);
-  vec4 farBell = medusa(uv,vec2(0.417,0.576),0.029,3.7,0.69);
-  vec4 animals = nearBell + farBell*(1.0-nearBell.a);
-  outColor = animals + lightColor(c)*(1.0-animals.a);
+vec4 scene(vec2 p, float h, bool right) {
+  float phase = uTime+(right ? 0.0 : 4.9);
+  float beat = 1.48*phase;
+  vec2 center = vec2(43.0+8.0*sin(phase*0.29),h*(right ? 0.42 : 0.67)+15.0*cos(phase*0.17)-5.0*sin(beat));
+  vec2 delta = p-center;
+  vec3 mist = tone(0)*0.19*exp(-0.0006*delta.x*delta.x-0.00022*delta.y*delta.y);
+  vec2 drift = vec2(7.0*sin(phase*0.33+9.0*p.y/h),phase*3.0);
+  mist += motes((p+drift)*0.064,0.034)*0.53 + motes((p+drift*1.6)*0.037,0.033)*0.46;
+  if (uArt.x==0.0) return lightColor(mist);
+  vec4 bell = medusa(delta,right ? 29.0 : 16.8,phase,right);
+  return over(bell,lightColor(mist));
 }
 `);

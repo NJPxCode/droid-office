@@ -26,7 +26,10 @@ data class LuminousComposerPalette(
     val bloomStops: List<Color> = listOf(core.copy(alpha = 0.52f), core, mid, hi, mix, accent2, core.copy(alpha = 0.34f)),
 )
 
-/** The stage gets theme-scaled seconds. Draw over the image, beneath the dim and elliptical veil. */
+/** The two wings are each 100 units wide. Both start at the physical edge and face inward. */
+data class ArtEdge(val height: Float, val right: Boolean, val picture: Boolean)
+
+/** Draw each edge over the image, beneath the dim and elliptical veil, in theme-scaled seconds. */
 data class Artwork(
     val id: String,
     val name: String,
@@ -38,7 +41,7 @@ data class Artwork(
     val accent: Color, val accent2: Color, val line: Color, val glass: Float,
     val terminal: TerminalInk,
     val speed: Float = 1f,
-    val stage: (DrawScope.(Float) -> Unit)? = null,
+    val stage: DrawScope.(ArtEdge, Float) -> Unit,
     val luminous: LuminousComposerPalette,
     val shade: Float = 0f,
     val veilStart: Float = .55f,

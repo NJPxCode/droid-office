@@ -25,8 +25,8 @@ export function colorUniforms(colors: readonly string[]): Float32Array {
   return out;
 }
 
-/** `uColorCount` for `colors`, 1–4. */
-export const colorCount = (colors: readonly string[]): number => Math.min(4, Math.max(1, colors.length));
+/** Leave even partially covered pixels in the middle 75% clear. Bound the scale on ultrawides too. */
+export const edgeWidth = (width: number, height: number) => Math.floor(Math.min(width / 8, height * 0.26));
 
 /** The drawing buffer for a canvas of `cssW` × `cssH` CSS pixels at `dpr`: every device pixel, never fewer. */
 export function stageSize(cssW: number, cssH: number, dpr: number): { width: number; height: number } {
@@ -44,17 +44,6 @@ export function observedSize(device: { inlineSize: number; blockSize: number } |
   if (device && Math.abs(device.inlineSize - scaled.width) <= 1 && Math.abs(device.blockSize - scaled.height) <= 1) return { width: Math.max(1, device.inlineSize), height: Math.max(1, device.blockSize) };
   return scaled;
 }
-
-/** The moment (shader seconds) a still stage holds, and where a moving one starts: each shader's best-composed frame. */
-export const STILL_TIMES: Record<ThemeShader, number> = {
-  nebula: 20,
-  starfield: 11,
-  fireflies: 18,
-  embers: 16,
-  foundry: 16,
-  caustics: 7,
-  petals: 13,
-};
 
 /** The longest gap one frame advances the clock by, so a stalled tab never jumps the picture. */
 const MAX_STEP = 0.1;
@@ -77,7 +66,7 @@ interface Program {
   uArt: WebGLUniformLocation | null;
   uTime: WebGLUniformLocation | null;
   uColors: WebGLUniformLocation | null;
-  uColorCount: WebGLUniformLocation | null;
+  uEdge: WebGLUniformLocation | null;
   uAlphaScale: WebGLUniformLocation | null;
 }
 
@@ -108,7 +97,6 @@ export function createThemeStage(canvas: HTMLCanvasElement): ThemeStage | null {
   let lightMap: WebGLTexture | null = null;
   let mappedSrc = '';
   let colors: Float32Array = new Float32Array(12);
-  let count = 1;
   let alphaScale = 1;
   let animate = false;
   let time = 0;
@@ -161,7 +149,7 @@ export function createThemeStage(canvas: HTMLCanvasElement): ThemeStage | null {
           uArt: gl.getUniformLocation(program, 'uArt'),
           uTime: gl.getUniformLocation(program, 'uTime'),
           uColors: gl.getUniformLocation(program, 'uColors'),
-          uColorCount: gl.getUniformLocation(program, 'uColorCount'),
+          uEdge: gl.getUniformLocation(program, 'uEdge'),
           uAlphaScale: gl.getUniformLocation(program, 'uAlphaScale'),
         };
       } else {
@@ -189,10 +177,16 @@ export function createThemeStage(canvas: HTMLCanvasElement): ThemeStage | null {
     if (!bound) {
       const w = gl.drawingBufferWidth;
       const h = gl.drawingBufferHeight;
+      const edge = edgeWidth(w, h);
+      if (!edge) {
+        clear();
+        return;
+      }
       gl.viewport(0, 0, w, h);
       gl.useProgram(p.program);
       gl.uniform2f(p.uRes, w, h);
-      // Invert object-fit: cover so actors stay on their painted tracks through any window crop.
+      gl.uniform1f(p.uEdge, edge);
+      // Invert object-fit: cover so reflections sample the painting behind each edge.
       if (artwork?.complete && artwork.naturalWidth) {
         if (mappedSrc !== artwork.src) {
           const small = document.createElement('canvas');
@@ -209,13 +203,13 @@ export function createThemeStage(canvas: HTMLCanvasElement): ThemeStage | null {
         gl.uniform4f(p.uArt, sx, sy, (1 - sx) * x * 0.01, (1 - sy) * y * 0.01);
       } else gl.uniform4f(p.uArt, 0, 0, 0, 0);
       gl.uniform3fv(p.uColors, colors);
-      gl.uniform1i(p.uColorCount, count);
       if (p.uAlphaScale) gl.uniform1f(p.uAlphaScale, alphaScale);
       gl.bindVertexArray(vao);
       bound = p;
     }
     gl.uniform1f(p.uTime, time);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    clear();
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, 2);
   }
 
   const running = () => animate && !!spec && !lost && !destroyed && !document.hidden;
@@ -302,16 +296,14 @@ export function createThemeStage(canvas: HTMLCanvasElement): ThemeStage | null {
         if (!running() && !raf) draw();
         return;
       }
-      if (!next || !spec || next.shader !== spec.shader) time = next ? STILL_TIMES[next.shader] : 0;
+      // Each scene opens on its Still composition, just like the Compose backdrop.
+      if (!nextAnimate || next?.shader !== spec?.shader) time = 0;
       if (next && key !== specKey) {
         artwork = image;
         colors = colorUniforms(next.colors);
-        count = colorCount(next.colors);
         alphaScale = stageAlphaScale(next.blend);
       }
       if (key !== specKey) bound = null;
-      // A still stage holds its composed moment rather than wherever the clock last stopped.
-      if (next && !nextAnimate) time = STILL_TIMES[next.shader];
       spec = next;
       specKey = key;
       animate = nextAnimate;

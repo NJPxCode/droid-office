@@ -1,6 +1,6 @@
 import { frag } from './common';
 
-/** A rotating crescent sets behind the painted planet, seen through folded sheets of auroral light. */
+/** A cratered violet moon, with three inclined rings and a sunlit satellite. */
 export const STARFIELD = frag(`
 // Use fewer tiles at high latitudes to keep the scattered impact bowls round.
 vec3 basins(vec2 angles, float bands) {
@@ -17,15 +17,9 @@ vec3 basins(vec2 angles, float bands) {
   return vec3(d/max(r,0.01)*(0.48*rim-0.74*wall), 0.20*rim-0.14*(1.0-smoothstep(0.62,1.0,r)));
 }
 
-vec4 crescent(vec2 uv, float altitude, float px, float t) {
-  float a = t*0.045 + 0.22;
-  float depth = sin(a);
-  vec2 pos = vec2(0.49 + 0.23*depth + 0.032*cos(a), 0.516 - 0.33*cos(a) + 0.044*depth);
-  float radius = 0.068 + 0.010*depth;
-  vec2 q = artDelta(uv,pos)/radius;
-  float aa = px/radius;
+vec4 globe(vec2 q, float aa, float t) {
   float r2 = dot(q,q);
-  if (altitude < -px || r2 > 1.0+2.0*aa) return vec4(0.0);
+  if (r2 > 1.0+2.0*aa) return vec4(0.0);
 
   vec3 n = vec3(q, sqrt(max(0.0,1.0-r2)));
   vec2 az = n.xz / max(length(n.xz),0.0001);
@@ -42,68 +36,43 @@ vec4 crescent(vec2 uv, float altitude, float px, float t) {
   vec3 relief = (0.6*basins(angles,5.0) + 0.39*basins(angles+vec2(0.53,0.0),14.0))
     * (0.25+0.75*highland)*smoothstep(0.11,0.44,n.z);
   vec3 normal = normalize(n + relief.x*east + relief.y*north);
-  vec3 sun = normalize(vec3(0.76,0.53,-0.39));
-  // The sunrise on the lower right lights the crater walls; cool planetshine separates the night side from space.
+  vec3 sun = normalize(vec3(-0.76,0.53,0.06));
   float day = max(0.0,dot(normal,sun))*smoothstep(-0.06,0.12,dot(n,sun));
   float albedo = 0.38 + 0.52*highland + relief.z + 0.14*strata.y + 0.12*noise(ground*58.0);
-  vec3 stone = albedo*(vec3(0.13,0.10,0.18)*(0.64+0.39*n.z) + mix(tone(2),tone(0),0.26)*day*1.22);
-  // The moon loses contrast through thicker atmosphere, then sets behind the solid limb.
-  float transmission = smoothstep(-px,px,altitude)*(0.16+0.84*smoothstep(0.0,0.11,altitude));
-  float mask = (1.0-smoothstep(1.0-aa,1.0+aa,r2))*transmission;
+  vec3 stone = albedo*(vec3(0.18,0.09,0.34)+mix(tone(1),tone(2),day*day)*day*1.2);
+  stone += tone(1)*pow(1.0-n.z,2.0)*0.82;
+  float mask = 1.0-smoothstep(1.0-aa,1.0+aa,r2);
   return vec4(stone*mask,mask);
 }
 
-// Ribbon footpoints follow the limb. Rising rays shear sideways with height, revealing folds at two depths.
-float curtain(float x, float h, float t, float seed) {
-  float s = x + h*(0.19+0.08*sin(9.0*x+seed)) + seed;
-  float fold = sin(17.0*s+t*0.19 + 2.1*sin(8.0*s-t*0.16));
-  float foot = 0.012+0.013*fold + 0.006*sin(42.0*s+t*0.24);
-  float rise = h-foot;
-  float gather = 0.28+0.72*noise(vec2(s*36.0-t*0.27,seed));
-  float rays = noise(vec2(180.0*s+1.2*fold-t*0.42,seed));
-  float base = exp(-abs(rise)*235.0);
-  float veil = smoothstep(-0.004,0.007,rise)*exp(-max(rise,0.0)/(0.018+0.035*gather));
-  return gather*(0.34*base+veil*(0.14+0.81*rays*rays));
-}
-
-void main() {
-  vec2 p = centered();
-  float t = uTime;
-  vec3 c = starCell(p + vec2(t * 0.002, 0.0), 26.0, 0.2, t, 1.0);
-  c += starCell(p + vec2(t * 0.0012, 0.0) + 5.3, 60.0, 0.1, t, 0.0) * 0.8;
-  c += starCell(p + vec2(t * 0.0006, 0.0) - 2.9, 140.0, 0.06, t, 0.0) * 0.55;
-  c *= smoothstep(-0.28, 0.02, p.y);
-  float period = 9.0;
-  float k = floor(t / period);
-  float phase = fract(t / period) / 0.11;
-  if (phase < 1.0) {
-    vec2 h = hash22(vec2(k, 7.0));
-    vec2 start = vec2(mix(-0.4, 0.9, h.x), mix(0.2, 0.48, h.y));
-    vec2 dir = normalize(vec2(-1.0, -0.42 - 0.3 * h.y));
-    vec2 head = start + dir * phase * 0.55;
-    vec2 rel = p - head;
-    float along = -dot(rel, dir);
-    float across = abs(rel.x * dir.y - rel.y * dir.x);
-    float len = 0.16;
-    float tail = step(0.0, along) * (1.0 - smoothstep(0.0, len, along)) * smoothstep(-0.004, 0.0, along + 0.002);
-    float width = devicePx() * (1.0 + 1.5 * (1.0 - along / len));
-    float fade = sin(3.14159265 * phase);
-    c += mix(vec3(1.0), tone(2), 0.3) * tail * exp(-across * across / (width * width)) * fade * 1.4;
+vec4 scene(vec2 p, float h, bool right) {
+  float t = uTime+(right ? 0.0 : 16.0);
+  vec3 stars = starCell(p-vec2(1.2*t,0),0.05,0.22,t,1.0);
+  stars += 0.8*starCell(p-vec2(0.6*t,5.3),0.105,0.12,t,0.0);
+  stars += 0.55*starCell(p-vec2(0.3*t,2.9),0.19,0.07,t,0.0);
+  vec2 d = p-vec2(41.0+5.0*sin(t*0.13),h*(right ? 0.36 : 0.6)+15.0*sin(t*0.16));
+  vec3 haze = vec3(0.46,0.23,1)*0.31*exp(-dot(d,d)*0.00053);
+  vec4 sky = lightColor(stars*(1.0-smoothstep(0.48,0.78,p.y/h))+haze);
+  if (uArt.x==0.0 || dot(d,d)>3600.0) return sky;
+  float scale = right ? 1.0 : 0.49;
+  float aa = pixel()/scale;
+  vec2 q = turn(-0.419-0.087*sin(t*0.22))*d/scale;
+  vec4 moon = globe(q/24.0,aa/24.0,t);
+  float incline = 0.29+0.08*sin(0.26*t);
+  vec2 orbit = q/vec2(1,incline);
+  float r = length(orbit);
+  float slope = max(0.01,length(orbit/vec2(1,incline)));
+  vec3 rings = vec3(0.0);
+  for (int i=0;i<3;i++) {
+    float dist = abs(r-33.0-5.0*float(i))*r/slope;
+    float width = i==1 ? 1.35 : (i==0 ? 0.66 : 0.34);
+    rings += tone(i==1 ? 1 : 2)*(1.0-smoothstep(width-aa,width+aa,dist))*0.77;
   }
-  vec4 moon = vec4(0.0);
-  if (uArt.x > 0.0) {
-    vec2 uv = artUV();
-    float limb = 0.663 + 0.47*(uv.x-0.448)*(uv.x-0.448) - uv.y;
-    moon = crescent(uv,limb,devicePx()*uArt.y,t);
-    c *= 0.62*smoothstep(0.006,0.045,limb)*(1.0-moon.a);
-    if (limb > 0.0 && limb < 0.23) {
-      float far = curtain(uv.x,limb+0.008,t*0.73,3.4);
-      float near = curtain(uv.x,limb-0.011,t,0.7);
-      float night = 1.0-smoothstep(0.56,0.93,uv.x);
-      vec3 glow = vec3(0.39,0.19,0.82)*near + tone(1)*far*0.58;
-      c += glow*(0.18+0.82*night)*smoothstep(0.0,0.009,limb)*(1.0-smoothstep(0.13,0.23,limb));
-    }
-  }
-  outColor = moon + lightColor(c);
+  vec4 belt = lightColor(rings*(0.84+0.16*cos(2.5*r-t)));
+  vec4 planet = q.y<0.0 ? over(moon,belt) : over(belt,moon);
+  float a = 0.44*t+2.4;
+  float s = length(q-47.0*vec2(cos(a),incline*sin(a)));
+  vec4 satellite = lightColor(tone(2)*(1.0-smoothstep(2.6-aa,2.6+aa,s)+0.42*exp(-s*s*0.043)));
+  return over(sin(a)>0.0 ? over(satellite,planet) : over(planet,satellite),sky);
 }
 `);

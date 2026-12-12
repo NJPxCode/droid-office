@@ -2,13 +2,17 @@ package ai.factory.droidoffice.ui.theme.artwork
 
 import ai.factory.droidoffice.R
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.lerp
+import kotlin.math.cos
 import kotlin.math.pow
 import kotlin.math.sin
-import kotlin.math.sqrt
 import kotlin.random.Random
 
 internal val NightlyOrbit = Artwork(
@@ -34,8 +38,8 @@ private data class Star(
     val speed: Float, val frequency: Float, val phase: Float, val spikes: Boolean,
 )
 
-/** Three depths of slowly drifting stars fade out at the horizon. A meteor crosses the sky occasionally. */
-private fun starfield(): DrawScope.(Float) -> Unit {
+/** The back half of the rings goes behind the planet; the near half cuts across the terminator. */
+private fun starfield(): DrawScope.(ArtEdge, Float) -> Unit {
     val random = Random(26)
     val tones = arrayOf(Color.White, Color(0xFFCBB8FF), Color(0xFFFFB08A))
     val stars = buildList {
@@ -50,43 +54,49 @@ private fun starfield(): DrawScope.(Float) -> Unit {
                     speed, .8f + 2.4f * random.nextFloat(), random.nextFloat() * 40f, near && magnitude > .86f))
             }
         }
-        layer(52, .002f, 1f, near = true)
-        layer(96, .0012f, .8f)
-        layer(180, .0006f, .55f)
+        layer(16, 1.2f, 1f, near = true)
+        layer(34, .6f, .8f)
+        layer(60, .3f, .55f)
     }
-    val meteors = List(16) { Offset(random.nextFloat(), random.nextFloat()) }
-    val meteorTint = lerp(Color.White, tones[2], .3f)
-    return { t ->
-        val w = size.width
-        val h = size.height
-        if (w > 0 && h > 0) {
-            for (star in stars) {
-                val center = Offset(((star.x * w - t * star.speed * h) % w + w) % w, star.y * h)
-                val alpha = (star.alpha * (.62f + .38f * sin(t * star.frequency + star.phase)) *
-                    (.3f + .85f * star.magnitude)).coerceAtMost(1f)
-                val radius = .8f + 1.3f * star.magnitude
-                drawCircle(star.color, radius, center, alpha, blendMode = BlendMode.Screen)
-                if (star.spikes) {
-                    val dx = Offset(6f, 0f)
-                    val dy = Offset(0f, 6f)
-                    drawCircle(star.color, radius * 3, center, alpha * .05f, blendMode = BlendMode.Screen)
-                    drawLine(star.color, center - dx, center + dx, alpha = alpha * .24f, blendMode = BlendMode.Screen)
-                    drawLine(star.color, center - dy, center + dy, alpha = alpha * .24f, blendMode = BlendMode.Screen)
-                }
+    val halo = bloom(Color(0xFFAD77FF))
+    val globe = Brush.radialGradient(
+        0f to Color(0xFF211337), .60f to Color(0xFF3E2564), .84f to Color(0xFFA378DD), 1f to Color(0xFFFFBD91),
+        center = Offset(7f, -8f), radius = 34f,
+    )
+    val rings = listOf(Stroke(1.4f), Stroke(3.4f), Stroke(.68f))
+    return { edge, t ->
+        val phase = if (edge.right) t else t + 16f
+        for (star in stars) {
+            val center = Offset((star.x * 112f + phase * star.speed) % 112f - 6f, star.y * edge.height)
+            val alpha = star.alpha * (.75f + .25f * sin(phase * star.frequency * .5f + star.phase)) * (.3f + .7f * star.magnitude)
+            val radius = .38f + .71f * star.magnitude
+            drawCircle(star.color, radius, center, alpha, blendMode = BlendMode.Screen)
+            if (star.spikes) {
+                glow(halo, center, 8f, alpha * .35f)
+                drawLine(star.color, center - Offset(4f, 0f), center + Offset(4f, 0f), .55f, alpha = alpha * .57f)
+                drawLine(star.color, center - Offset(0f, 5f), center + Offset(0f, 5f), .55f, alpha = alpha * .57f)
             }
-            val phase = (t % 9f) / .99f
-            if (phase < 1f) {
-                val seed = meteors[(t / 9f).toInt() % meteors.size]
-                val slope = .42f + .3f * seed.y
-                val direction = Offset(-1f, slope) / sqrt(1f + slope * slope)
-                val start = Offset(w / 2f + (-.4f + 1.3f * seed.x) * h, (.3f - .28f * seed.y) * h)
-                val head = start + direction * (phase * .55f * h)
-                val step = direction * (.16f * h / 16f)
-                val fade = .9f * sin(kotlin.math.PI.toFloat() * phase)
-                for (i in 0 until 16) {
-                    val tail = 1f - i / 16f
-                    drawLine(meteorTint, head - step * i.toFloat(), head - step * (i + 1f),
-                        1f + 1.5f * tail, alpha = fade * tail * tail * (3f - 2f * tail), blendMode = BlendMode.Screen)
+        }
+        val y = edge.height * (if (edge.right) .36f else .6f) + 15f * sin(phase * .16f)
+        glow(halo, Offset(24f, y), 88f, .42f)
+        if (edge.picture) withTransform({
+            translate(41f + 5f * sin(phase * .13f), y)
+            rotate(24f + 5f * sin(phase * .22f), Offset.Zero)
+            if (!edge.right) scale(.49f, .49f, Offset.Zero)
+        }) {
+            val incline = .29f + .08f * sin(.26f * phase)
+            val angle = phase * .44f + 2.4f
+            repeat(2) { pass ->
+                if (pass == 1) drawCircle(globe, 24f, Offset.Zero)
+                for ((i, ring) in rings.withIndex()) {
+                    val r = 33f + i * 5f
+                    drawArc(tones[if (i == 1) 1 else 2], if (pass == 0) 180f else 0f, 180f, false,
+                        Offset(-r, -r * incline), Size(2 * r, 2 * r * incline), .72f, ring)
+                }
+                if ((sin(angle) > 0f) == (pass == 1)) {
+                    val moon = Offset(47f * cos(angle), 47f * incline * sin(angle))
+                    glow(halo, moon, 9f, .85f)
+                    drawCircle(tones[2], 2.6f, moon)
                 }
             }
         }

@@ -16,7 +16,7 @@ import type { ThemeLuminous } from './luminous-themes/types.js';
 export type { ThemeLuminous };
 
 /** The WebGL overlays a backdrop can run (theme-stage.ts in the client draws them). */
-export const THEME_SHADERS = ['nebula', 'starfield', 'fireflies', 'embers', 'foundry', 'caustics', 'petals'] as const;
+export const THEME_SHADERS = ['nebula', 'starfield', 'canal', 'fireflies', 'embers', 'foundry', 'caustics', 'petals'] as const;
 export type ThemeShader = (typeof THEME_SHADERS)[number];
 
 /** The layer of moving light over the artwork, mixed in with `blend`. */
@@ -127,7 +127,7 @@ export const COMPANION_THEMES = [
       gradient: 'radial-gradient(70% 90% at 0% 100%, rgba(255, 106, 31, .28), transparent 60%), radial-gradient(60% 80% at 100% 0%, rgba(116, 132, 255, .22), transparent 60%), linear-gradient(160deg, #0b0b10, #050506)',
       image: '/themes/carbons-copy.jpg',
       position: '30% 50%',
-      stage: overlay('embers', ['#ff7a2b', '#ffb067', '#7484ff'], { opacity: 0.7, speed: 0.8 }),
+      stage: overlay('embers', ['#ff7a2b', '#ffb067', '#7484ff'], { speed: 0.8 }),
       veil: VIGNETTE,
     },
     terminal: { foreground: '#f2f0ed', cursor: '#ff6a1f', background: '#050507', selection: '#3a2418' },
@@ -176,7 +176,7 @@ export const COMPANION_THEMES = [
   {
     id: 'neo-tokyo',
     name: 'Neo Tokyo',
-    blurb: 'Rain on the glass, neon on the river.',
+    blurb: 'Neon from the skyline ripples across the river.',
     family: 'artwork',
     bg: '#06060d',
     tint: '#090914',
@@ -190,6 +190,7 @@ export const COMPANION_THEMES = [
       gradient: 'radial-gradient(60% 70% at 85% 30%, rgba(255, 63, 142, .25), transparent 65%), radial-gradient(50% 60% at 15% 70%, rgba(47, 224, 255, .2), transparent 65%), linear-gradient(180deg, #07071a, #05050a)',
       image: '/themes/neo-tokyo.jpg',
       position: '60% 50%',
+      stage: overlay('canal', ['#ff459b', '#38deff', '#ffa66c'], { speed: 0.7 }),
       veil: VIGNETTE,
     },
     terminal: { foreground: '#f4f1ff', cursor: '#ff3f8e', background: '#05050c', selection: '#4a1a33' },
@@ -282,7 +283,7 @@ export const COMPANION_THEMES = [
       gradient: 'radial-gradient(60% 60% at 30% 40%, rgba(46, 230, 214, .22), transparent 65%), radial-gradient(60% 60% at 80% 70%, rgba(122, 107, 255, .22), transparent 65%), linear-gradient(180deg, #03182a, #01060c)',
       image: '/themes/abyssal-biolume.jpg',
       position: '50% 40%',
-      stage: overlay('caustics', ['#2ee6d6', '#7a6bff', '#bafcff'], { opacity: 0.55, speed: 0.7 }),
+      stage: overlay('caustics', ['#2ee6d6', '#7a6bff', '#bafcff'], { speed: 0.7 }),
       veil: VIGNETTE,
     },
     terminal: { foreground: '#eaf8fb', cursor: '#2ee6d6', background: '#010910', selection: '#0f3a44' },
@@ -313,7 +314,7 @@ export const COMPANION_THEMES = [
       gradient: 'radial-gradient(60% 80% at 50% 30%, rgba(195, 155, 255, .35), transparent 70%), radial-gradient(30% 40% at 50% 60%, rgba(243, 196, 107, .14), transparent 70%), linear-gradient(180deg, #1a1230, #07050d)',
       image: '/themes/astral-cathedral.jpg',
       position: '50% 40%',
-      stage: overlay('nebula', ['#c39bff', '#f3c46b', '#ffffff'], { opacity: 0.5, speed: 0.5, blend: 'screen' }),
+      stage: overlay('nebula', ['#c39bff', '#f3c46b', '#ffffff'], { speed: 0.5 }),
       veil: VIGNETTE,
     },
     terminal: { foreground: '#f5f0ff', cursor: '#f0cb91', background: '#0a0712', selection: '#49355f' },

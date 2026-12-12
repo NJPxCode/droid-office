@@ -10,7 +10,7 @@ preferences, even in the same browser.
 
 ## Signature themes
 
-The eight `family: 'artwork'` entries in [`companion-themes.ts`](../src/shared/companion-themes.ts) are the wallpaper signatures. Each owns its full-size JPEG and crop, gradient fallback, veil, optional animated overlay, two accents, text, lines, glass tint and opacity, and terminal foreground, cursor, background and selection. The stage also owns its colors, blend, speed and opacity.
+The eight `family: 'artwork'` entries in [`companion-themes.ts`](../src/shared/companion-themes.ts) are the wallpaper signatures. Each owns its full-size JPEG and crop, gradient fallback, veil, animated overlay, two accents, text, lines, glass tint and opacity, and terminal foreground, cursor, background and selection. The stage also owns its colors, blend, speed and opacity.
 
 [![The same empty workspace card in each of the eight integrated themes, with Frosted glass and reduced motion.](assets/companion-themes/signature-cards.webp)](assets/companion-themes/signature-cards.webp)
 
@@ -31,16 +31,22 @@ Floor chat uses the same glass tint and blur as the floor sidebar, including whe
 
 ### Motion in the artwork
 
-The stage maps the window back into the bundled painting's crop. A 512 × 286 lighting texture lets glass bend the city's neon and metal pick up the color of the forge without keeping another full-size wallpaper on the GPU. Scene-specific actors disappear on a custom wallpaper or no wallpaper; ambient weather and particles remain. OG has no stage.
+The middle **75% of the window** stays free of animated scenery. Each scene fits in the outer eighth on either side, capped at 26% of the height on wide screens. Light fades toward the text, and the left side is quieter behind the worker list. Still and system reduced motion hold the opening composition. A custom picture or no wallpaper keeps only ambient light and particles. OG has no stage.
 
-- **Orbital Foundry:** sparks drift across the painting and the corona flickers behind the ring’s dark framework.
-- **Neo Tokyo:** the wallpaper stays still. Neon reflections and canal ripples animate on the sidebar nameplate.
-- **Nightly Orbit:** a rotating, cratered moon sets behind the planet. Two auroral curtains fold at different depths above the horizon.
-- **Kyoto Firefly:** koi flex and turn beneath the pond surface; wakes disturb the lantern reflections while fireflies hover above the water.
-- **Abyssal:** two jellyfish pulse at different depths. The bells refract the light behind them, tentacles trail each stroke, and caustics move across rock ledges.
-- **Astral Cathedral:** faceted fragments orbit the suspended monoliths. The nearest surfaces catch amber light, mist drifts between arches, and the moving light reflects off the flagstones.
-- **Sakura Mist:** curved petals fall from the painted bough and turn edge-on to the sunrise. The foreground blossoms screen smaller petals; haze stays between the distant ridges.
-- **Carbon’s Copy:** a highlight travels along the metal fold and throws off curling copper flakes. Reflected light follows the raised weave on the adjacent face.
+![Right edges of the eight themes in gallery order, seen through Crystal glass in the web companion.](assets/companion-themes/motion-edges.webp)
+
+Compare [Abyssal before and after in a Frosted terminal](assets/companion-themes/motion-abyssal.webp). The Android Compose host renders show [all eight themes on the welcome screen](assets/companion-themes/motion-android.webp) and [their right edges in motion](assets/companion-themes/motion-preview.webp).
+
+- **Carbon’s Copy:** copper and blue steel twist over and under each other as sparks rise.
+- **Nightly Orbit:** inclined rings and a tiny satellite pass behind a violet moon and emerge in front.
+- **Neo Tokyo:** distant neon lights break into pink, cyan and amber reflections on the canal.
+- **Kyoto Firefly:** a ribbed paper lantern sways above blinking fireflies. Its tassel follows the swing.
+- **Orbital Foundry:** two rows of heat shields turn in opposite directions around a glowing furnace rim.
+- **Abyssal:** jellyfish contract and drift at different depths. Their tentacles trail each pulse.
+- **Astral Cathedral:** a suspended crystal turns inside a gold ring as dust floats past its facets.
+- **Sakura Mist:** sprays of five-petal blossoms sway while loose petals tumble past at different speeds.
+
+WebGL draws both edges in one instanced draw. Compose clips and masks each edge independently. Both measure 100 units inward from the screen edge, with the same scale vertically, so a moon stays round in portrait and landscape. A 512 × 286 copy of the painting lets the web jellyfish refract the background without a second full-size texture.
 
 Live keeps the full device-pixel buffer and follows the display's refresh rate without a frame cap. The stage updates only the clock on steady frames, folds `plus-lighter` and `screen` overlays into premultiplied normal compositing, skips drawing when opaque `Solid` panels cover the full viewport, and stops on macOS whenever the companion window is occluded or on an inactive Space (`OcclusionWatcher` + `CompanionOcclusion`). When workspace panels cover the viewport (or on `Crystal`), glass blur and saturation are applied once to the static backdrop layer rather than via per-frame `backdrop-filter` passes, and the fragment shaders skip particle work outside exact silhouettes or where the light is far below one 8-bit color step. Compare matched frames at the same shader times and measure the running companion at the same resolution, glass level and actual drawn frame rate.
 

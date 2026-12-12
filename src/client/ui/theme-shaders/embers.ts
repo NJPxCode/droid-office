@@ -1,84 +1,32 @@
 import { frag, SPARKS } from './common';
 
+/** Two twisting carbon tows. Light skims the outer strands as each passes the other. */
 export const EMBERS = frag(`${SPARKS}
-// The polished fold across the foreground laminate, in the uncropped painting.
-float foldY(float x) { return 0.941 - 0.395*x + 0.025*exp(-7.0*x) + 0.0015*(1.0-smoothstep(0.29,0.40,x)); }
-float hotSpot(float t) { return 0.37 + 0.24*sin(t*0.31+1.1); }
-
-// Hot copper flakes peel off at the point of contact; each keeps its launch position
-// as the highlight moves on. The near face hides flakes that fall back behind it.
-vec3 copperFlakes(vec2 uv, float t, float edge) {
-  if (abs(uv.x-hotSpot(t)) > 0.31 || edge < -0.31 || edge > 0.070) return vec3(0.0);
-  vec3 c = vec3(0.0);
-  float aa = devicePx()*uArt.y;
-  // Below the lip only a short, softened reflection reaches the resin face.
-  uv.y -= 2.9*max(edge,0.0);
-  float reflection = exp(-max(0.0,edge)*95.0);
-  for (int i = 0; i < 12; ++i) {
-    float cycle = t*0.56 + float(i)/12.0;
-    float age = fract(cycle);
-    vec3 h = hash32(vec2(float(i),floor(cycle)));
-    float start = hotSpot(t-age/0.56) + (h.x-0.5)*0.008;
-    vec2 launch = vec2((h.y-0.36)*0.42,-0.26-0.35*h.z);
-    vec2 travel = age*(launch+vec2(0.0,0.48*age));
-    vec2 d = artDelta(uv,vec2(start,foldY(start))) - travel;
-    float r2 = dot(d,d);
-    if (r2 > 0.0016) continue;
-    float spin = age*(3.4+5.5*h.z) + h.y*16.0;
-    vec2 flake = turn(spin)*d;
-    // The swarf curls: its width foreshortens, and the two sides catch the light at different angles.
-    float reach = (0.003+0.014*h.x*h.x)*(1.0-0.34*age);
-    float u = clamp(flake.x/reach,-1.0,1.0);
-    float tilt = spin*1.7+u*0.87;
-    flake.y -= reach*(0.18*u*u-0.09)*sin(tilt);
-    float width = reach*(0.04+0.27*abs(cos(tilt)))*(1.0-0.70*abs(u));
-    float body = 1.0-smoothstep(-aa,aa,max(abs(flake.y)-width,abs(flake.x)-reach));
-    float flash = pow(max(0.0,cos(tilt+sign(flake.y)*0.58)),6.0);
-    // An incandescent wake only at launch, along the tangent of the ballistic arc.
-    vec2 stepBack = min(age,0.052)*(launch+vec2(0.0,0.96*age));
-    float tail = clamp(-dot(stepBack,d)/max(dot(stepBack,stepBack),0.000001),0.0,1.0);
-    float wake = (1.0-smoothstep(0.0002,0.0014,length(d+tail*stepBack)))*(1.0-tail)*(1.0-smoothstep(0.04,0.47,age));
-    float heat = (1.0-smoothstep(0.38,1.0,age))*reflection;
-    c += heat*((tone(0)*(1.2-0.61*age)+vec3(0.64,0.88,0.73)*flash)*body + tone(0)*(wake*0.82+0.22*exp(-r2*21000.0)));
-  }
-  return c;
-}
-
-void main() {
-  vec2 p = centered();
+vec4 scene(vec2 p, float h, bool right) {
   float t = uTime;
-  vec2 drift = vec2(noise(p * 2.2 + vec2(0.0, -t * 0.25)) - 0.5, 0.0) * 0.14;
-  vec2 q = p + drift;
-  vec3 near = sparks(q, 5.0, 0.5, t, 2.6, 0.2) * 0.9;
-  vec3 far = sparks(q + vec2(1.3, 0.0), 11.0, 0.8, t, 1.2, 0.26);
-  far += sparks(q - vec2(2.1, 0.0), 22.0, 1.2, t, 1.0, 0.24) * 0.65;
-  float floorHeat = 1.0-smoothstep(-0.55,0.6,p.y);
-  float air = 0.15 + 0.85*floorHeat*floorHeat;
-  if (uArt.x <= 0.0) {
-    outColor = lightColor((near+far)*air + tone(0)*0.06*exp(-(p.y+0.5)*5.0));
-    return;
+  float y = p.y - h*(right ? 0.59 : 0.31) - 12.0*sin(0.36*t);
+  vec2 air = vec2(p.x,-p.y) + (right ? 0.0 : 113.0);
+  vec3 dust = sparks(air,0.05,0.66,t,1.1,0.20) + sparks(air,0.088,0.62,t,0.64,0.14)*0.54;
+  if (uArt.x == 0.0 || abs(y)>170.0) return lightColor(dust);
+  float a = 0.03*y - 0.33*t;
+  float fade = 1.0-smoothstep(72.0,170.0,abs(y));
+  vec3 heat = tone(right ? 0 : 2)*0.23*exp(-0.00048*p.x*p.x-0.0001*y*y);
+  vec4 weave = lightColor(heat);
+  for (int i=0; i<2; i++) {
+    float side = (cos(a)>0.0)==(i==1) ? 1.0 : -1.0;
+    float depth = side*cos(a);
+    float width = 4.5+3.5*depth;
+    float x = p.x-32.0+0.10*y-25.0*side*sin(a);
+    float d = abs(x)-width;
+    vec3 metal = tone((side>0.0)==right ? 0 : 2);
+    float filaments = 0.5+0.5*cos(x*17.0/width);
+    float glint = pow(max(0.0,cos(0.79*a+0.047*x+t*0.83)),6.0);
+    float rim = exp(-abs(d)*1.8);
+    vec3 fiber = metal*(0.37+0.35*filaments+0.37*glint) + rim*mix(metal,vec3(1),0.58);
+    float cover = 1.0-smoothstep(-pixel(),pixel(),d);
+    weave = over(vec4(fiber,1.0)*cover*(0.53+0.41*depth),weave);
+    weave.rgb += metal*exp(-abs(d)*0.19)*(0.1+0.08*depth);
   }
-
-  vec2 uv = artUV();
-  float edge = uv.y-foldY(uv.x);
-  vec3 finish = texture(uLightMap,uv).rgb;
-  vec3 c = air*(near*0.26 + far*0.39*(1.0-smoothstep(-0.05,0.0,edge)));
-
-  // Light stretches along the polished lip but breaks into individual yarns on the matte face.
-  float along = uv.x-hotSpot(t);
-  float lip = exp(-along*along*520.0-abs(edge)*350.0);
-  float graze = exp(-along*along*90.0-abs(edge)*32.0);
-  float yarn = max(0.0, finish.r - textureOffset(uLightMap,uv,ivec2(2,-1)).r);
-  c += tone(0)*graze*(0.30+finish.r*1.26+yarn*2.5) + vec3(2.25,1.55,0.83)*lip;
-  // The same light reflected up the sloping back plate picks out only the raised twill.
-  float bounce = along - 0.31*edge;
-  c += vec3(1.0,0.68,0.48)*yarn*exp(-bounce*bounce*68.0)*1.85;
-  c += copperFlakes(uv,t,edge);
-
-  // The opposing reflection tracks the lacquered facets. Only existing blue steel catches it.
-  float sweep = uv.x + 0.39*uv.y - 0.98 - 0.22*sin(t*0.23);
-  float steel = max(0.0,finish.b-finish.r*0.85);
-  c += vec3(0.58,0.78,1.0)*steel*exp(-sweep*sweep*98.0)*1.16;
-  outColor = lightColor(c);
+  return over(lightColor(dust),weave*fade);
 }
 `);
