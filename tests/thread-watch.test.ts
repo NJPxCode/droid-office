@@ -361,3 +361,42 @@ test('flush re-runs cleanly when busy flips from true to false mid-read instead 
   assert.equal(finalRow.live, false);
   assert.equal(finalRow.state, 'incomplete');
 });
+
+test('a stale have still catches up after an idle digest, and a current have does not push again', async (t) => {
+  const { root, sessionsDir, targets, sent, hub } = await setupHub(t, 16);
+  const cwd = path.join(root, 'project-stale');
+  await mkdir(cwd, { recursive: true });
+  const source = { sessionId: 'sess-stale-1', cwd };
+  const slugDir = path.join(sessionsDir, cwd.replace(/[^a-zA-Z0-9-]/g, '-'));
+  await mkdir(slugDir, { recursive: true });
+  const file = path.join(slugDir, `${source.sessionId}.jsonl`);
+  await writeFile(file, jsonl({ type: 'session_start', id: source.sessionId, cwd }, message('m1', 'user', 'First')));
+  targets.set('w1', { kind: 'local', floorId: 'f1', busy: false, local: source });
+
+  assert.equal(hub.watch('c1', 'w1', true), true);
+  await waitUntil(() => sent.some((s) => s.msg.t === 'thread.snapshot' && s.msg.rev));
+  const first = sent.find((s) => s.msg.t === 'thread.snapshot' && s.msg.rev)!;
+  assert.equal(first.msg.t, 'thread.snapshot');
+  const staleHave = first.msg.rev!;
+
+  await appendFile(file, jsonl(message('m2', 'assistant', 'Second')));
+  await waitUntil(() => reconstruct(sent.map((s) => s.msg)).entries.some((e) => e.text === 'Second'));
+  const current = [...sent].reverse().find((s) => s.msg.t === 'thread.snapshot' || s.msg.t === 'thread.delta');
+  assert.ok(current);
+  const currentHave = current.msg.t === 'thread.snapshot' || current.msg.t === 'thread.delta' ? current.msg.rev : undefined;
+  assert.ok(currentHave && currentHave !== staleHave);
+
+  const beforeCatchUp = sent.length;
+  assert.equal(hub.watch('c1', 'w1', true, undefined, { have: staleHave }), true);
+  await waitUntil(() => sent.length > beforeCatchUp, 800);
+  const caught = reconstruct([first.msg, ...sent.slice(beforeCatchUp).map((s) => s.msg)]);
+  assert.ok(
+    caught.entries.some((e) => e.text === 'Second'),
+    'the stale have must not be treated as the idle page',
+  );
+
+  const beforeRepeat = sent.length;
+  assert.equal(hub.watch('c1', 'w1', true, undefined, { have: currentHave }), true);
+  await new Promise((r) => setTimeout(r, 200));
+  assert.equal(sent.length, beforeRepeat, 'a have of the current page must not push it again');
+});

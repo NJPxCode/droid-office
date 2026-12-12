@@ -591,7 +591,6 @@ export class ThreadWatchHub {
     const key = watchKey(entry.workerId, entry.child);
     if (!page.error) this.rememberPage(key, rev, state);
 
-    const digestChanged = digest !== entry.lastDigest;
     entry.lastDigest = digest;
 
     let fullMsg: ThreadPushMsg | undefined;
@@ -612,8 +611,9 @@ export class ThreadWatchHub {
     for (const clientId of entry.clients) {
       const sub = entry.subs.get(clientId);
       const prev = sub?.page;
+      // A client that already holds this page is skipped. An older `have` is still behind, even when this
+      // read's digest matches the last push: that push may have gone to someone else, or this `have` replaced it.
       if (!page.error && prev && prev.rev === rev && sameSnapshotState(prev, state)) continue;
-      if (!digestChanged && prev) continue;
 
       let outgoing: ThreadPushMsg | ThreadDeltaMsg;
       if (!page.error && prev) {
