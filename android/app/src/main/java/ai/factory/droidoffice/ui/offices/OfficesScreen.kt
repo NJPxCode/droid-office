@@ -9,7 +9,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -33,7 +35,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -277,43 +282,85 @@ fun OfficesScreen(onBack: () -> Unit, onPairNew: () -> Unit, onSwitched: () -> U
 
 @Composable
 private fun OfficeRow(o: PairedOffice, active: Boolean, connected: Boolean?, kind: ai.factory.droidoffice.core.RouteKind?, now: Long, onPick: () -> Unit, onRename: () -> Unit, onForget: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Switch to ${o.displayName}", onClick = onPick).tagged(Tags.Offices.office(o.id)).padding(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier.size(38.dp).clip(RoundedCornerShape(9.dp)).background(if (active) Palette.AccentMuted else Palette.SurfaceRaised)
-                .border(1.dp, if (active) Palette.Accent.copy(alpha = 0.5f) else Palette.Border, RoundedCornerShape(9.dp)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(OfficeIcons.Building, null, Modifier.size(19.dp), tint = if (active) Palette.Accent else Palette.TextSecondary)
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(o.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).tagged(Tags.Offices.name(o.id)))
-                if (active) {
-                    Spacer(Modifier.width(6.dp))
-                    Icon(Icons.Default.Check, "Active", Modifier.size(16.dp), tint = Palette.Accent)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val overflow = OfficeRowLayout.overflow(maxWidth.value)
+        Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Switch to ${o.displayName}", onClick = onPick).tagged(Tags.Offices.office(o.id)).padding(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(38.dp).clip(RoundedCornerShape(9.dp)).background(if (active) Palette.AccentMuted else Palette.SurfaceRaised)
+                    .border(1.dp, if (active) Palette.Accent.copy(alpha = 0.5f) else Palette.Border, RoundedCornerShape(9.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(OfficeIcons.Building, null, Modifier.size(19.dp), tint = if (active) Palette.Accent else Palette.TextSecondary)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(o.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).tagged(Tags.Offices.name(o.id)))
+                    if (active) {
+                        Spacer(Modifier.width(6.dp))
+                        Icon(Icons.Default.Check, "Active", Modifier.size(16.dp), tint = Palette.Accent)
+                    }
                 }
+                val routes = o.bases.map { Routes.kindOf(it).label }.distinct().joinToString(" + ")
+                val called = o.name.takeIf { it.isNotBlank() && it != o.displayName }
+                val seen = when {
+                    connected == true -> null
+                    o.lastSeenAt > 0 -> "seen ${Workers.ago(o.lastSeenAt, now)}"
+                    else -> null
+                }
+                Text(
+                    listOfNotNull(called, o.project, routes, if (o.auth == AuthMode.Lan) "code until restart" else null, seen).joinToString(" · ").uppercase(),
+                    style = LocalOfficeType.current.eyebrow,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            val routes = o.bases.map { Routes.kindOf(it).label }.distinct().joinToString(" + ")
-            val called = o.name.takeIf { it.isNotBlank() && it != o.displayName }
-            val seen = when {
-                connected == true -> null
-                o.lastSeenAt > 0 -> "seen ${Workers.ago(o.lastSeenAt, now)}"
-                else -> null
-            }
-            Text(
-                listOfNotNull(called, o.project, routes, if (o.auth == AuthMode.Lan) "code until restart" else null, seen).joinToString(" · ").uppercase(),
-                style = LocalOfficeType.current.eyebrow,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            if (connected != null) RouteBadge(kind, connected)
+            if (overflow) OfficeActions(o, onRename, onForget) else OfficeActionButtons(o, onRename, onForget)
+        }
+    }
+}
+
+@Composable
+private fun OfficeActionButtons(o: PairedOffice, onRename: () -> Unit, onForget: () -> Unit) {
+    TextButton(onClick = onRename, modifier = Modifier.tagged(Tags.Offices.rename(o.id)), contentPadding = PaddingValues(horizontal = 8.dp)) {
+        Text("Rename", color = Palette.TextSecondary)
+    }
+    TextButton(onClick = onForget, modifier = Modifier.tagged(Tags.Offices.forget(o.id)), contentPadding = PaddingValues(horizontal = 8.dp)) {
+        Text("Forget", color = Palette.TextSecondary)
+    }
+}
+
+/** Rename and Forget, off the row. The button takes the click, so it does not switch offices. */
+@Composable
+private fun OfficeActions(o: PairedOffice, onRename: () -> Unit, onForget: () -> Unit) {
+    var open by remember(o.id) { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }, modifier = Modifier.tagged(Tags.Offices.actions(o.id))) {
+            Icon(Icons.Default.MoreVert, "Actions for ${o.displayName}", tint = Palette.TextSecondary)
+        }
+        DropdownMenu(
+            expanded = open,
+            onDismissRequest = { open = false },
+            containerColor = Palette.SurfaceRaised,
+            border = BorderStroke(1.dp, Palette.BorderStrong),
+        ) {
+            DropdownMenuItem(
+                text = { Text("Rename", color = Palette.Text) },
+                onClick = {
+                    open = false
+                    onRename()
+                },
+                modifier = Modifier.tagged(Tags.Offices.rename(o.id)),
             )
-        }
-        if (connected != null) RouteBadge(kind, connected)
-        TextButton(onClick = onRename, modifier = Modifier.tagged(Tags.Offices.rename(o.id)), contentPadding = PaddingValues(horizontal = 8.dp)) {
-            Text("Rename", color = Palette.TextSecondary)
-        }
-        TextButton(onClick = onForget, modifier = Modifier.tagged(Tags.Offices.forget(o.id)), contentPadding = PaddingValues(horizontal = 8.dp)) {
-            Text("Forget", color = Palette.TextSecondary)
+            DropdownMenuItem(
+                text = { Text("Forget", color = Palette.Danger) },
+                onClick = {
+                    open = false
+                    onForget()
+                },
+                modifier = Modifier.tagged(Tags.Offices.forget(o.id)),
+            )
         }
     }
 }

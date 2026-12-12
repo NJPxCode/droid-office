@@ -711,6 +711,7 @@ object Tags {
         const val RENAME_CANCEL = "offices.rename.cancel"
 
         fun office(id: String) = "offices.office/$id"
+        fun actions(id: String) = "offices.actions/$id"
         fun forget(id: String) = "offices.forget/$id"
         fun rename(id: String) = "offices.rename/$id"
         fun name(id: String) = "offices.name/$id"
