@@ -37,7 +37,9 @@ import ai.factory.droidoffice.core.Tags
 import ai.factory.droidoffice.core.WorkerActions
 import ai.factory.droidoffice.core.WorkerInfo
 import ai.factory.droidoffice.core.WorktreeState
+import ai.factory.droidoffice.core.risky
 import ai.factory.droidoffice.ui.LocalGraph
+import ai.factory.droidoffice.ui.LocalSnackbar
 import ai.factory.droidoffice.session.Phase
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ai.factory.droidoffice.ui.components.Spinner
@@ -48,6 +50,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlin.uuid.Uuid
@@ -56,25 +59,23 @@ import kotlin.uuid.Uuid
 fun describeWorktree(s: WorktreeState, branch: String): Pair<List<String>, Boolean> {
     if (s.error != null) return listOf("Couldn't check the worktree: ${s.error}.") to true
     val lines = mutableListOf<String>()
-    var risky = false
     if (!s.exists) lines += "The worktree folder is already gone."
     if (s.dirty > 0) {
         lines += "⚠️ ${plural(s.dirty, "uncommitted change")} in the worktree. Deleting it loses them."
-        risky = true
     }
     if (s.unpushed > 0) {
         lines += "⚠️ ${plural(s.unpushed, "commit")} on $branch that no remote has. Deleting the branch loses them."
-        risky = true
     } else if (s.ahead > 0) lines += "${plural(s.ahead, "commit")} on $branch, all pushed or merged."
     if (lines.isEmpty()) lines += "Nothing on the branch yet and a clean worktree: safe to delete."
-    return lines to risky
+    return lines to s.risky
 }
 
 private fun plural(n: Int, noun: String) = "$n $noun${if (n == 1) "" else "s"}"
 
 @Composable
-fun SendHomeDialog(w: WorkerInfo, onDismiss: () -> Unit, onSent: () -> Unit) {
+fun SendHomeDialog(w: WorkerInfo, onDismiss: () -> Unit, onSent: () -> Unit, suggestDelete: Boolean = false) {
     val graph = LocalGraph.current
+    val snackbar = LocalSnackbar.current
     val data by graph.connection.data.collectAsStateWithLifecycle()
     val link by graph.connection.link.collectAsStateWithLifecycle()
     val floor = remember(w.id) { data.workerFloorId(w.id) ?: data.floorId }
@@ -83,8 +84,9 @@ fun SendHomeDialog(w: WorkerInfo, onDismiss: () -> Unit, onSent: () -> Unit) {
     var pending by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val wt = w.worktree?.takeIf { it.branch.isNotBlank() }
-    var cleanup by remember(w.id, wt) { mutableStateOf("keep") }
-    var status by remember(w.id, wt) { mutableStateOf<Pair<List<String>, Boolean>?>(null) }
+    var choice by remember(w.id, wt) { mutableStateOf<String?>(null) }
+    var inspection by remember(w.id, wt) { mutableStateOf<WorktreeState?>(null) }
+    val (cleanup, canConfirm) = WorkerActions.cleanup(inspection, choice, suggestDelete)
     var deleteSession by remember(w.id) { mutableStateOf(false) }
 
     if (wt != null) {
@@ -94,8 +96,7 @@ fun SendHomeDialog(w: WorkerInfo, onDismiss: () -> Unit, onSent: () -> Unit) {
                 graph.connection.send(ClientMsg.worktree(w.id))
                 withTimeoutOrNull(8_000) { answer.await() }.also { answer.cancel() }
             }
-            val described = describeWorktree(state?.state ?: WorktreeState(error = "the office did not answer"), wt.branch)
-            status = described
+            inspection = state?.state ?: WorktreeState(error = "the office did not answer")
         }
     }
 
@@ -147,7 +148,7 @@ fun SendHomeDialog(w: WorkerInfo, onDismiss: () -> Unit, onSent: () -> Unit) {
                         Triple("keep", "Keep both", "Leaves everything as it is; droid-office prune tidies up later."),
                     ).forEach { (value, title, sub) ->
                         Row(
-                            Modifier.fillMaxWidth().selectable(cleanup == value, enabled = !pending, role = Role.RadioButton) { cleanup = value }.tagged(Tags.SendHome.option(value)).padding(vertical = 4.dp),
+                            Modifier.fillMaxWidth().selectable(cleanup == value, enabled = !pending, role = Role.RadioButton) { choice = value }.tagged(Tags.SendHome.option(value)).padding(vertical = 4.dp),
                             verticalAlignment = Alignment.Top,
                         ) {
                             RadioButton(cleanup == value, null, colors = RadioButtonDefaults.colors(selectedColor = Palette.Accent))
@@ -158,7 +159,7 @@ fun SendHomeDialog(w: WorkerInfo, onDismiss: () -> Unit, onSent: () -> Unit) {
                         }
                     }
                     Spacer(Modifier.height(8.dp))
-                    val s = status
+                    val s = inspection?.let { describeWorktree(it, wt.branch) }
                     if (s == null) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Spinner(Modifier.size(12.dp), Palette.TextSecondary)
@@ -173,19 +174,30 @@ fun SendHomeDialog(w: WorkerInfo, onDismiss: () -> Unit, onSent: () -> Unit) {
             }
         },
         confirmButton = {
-            TextButton(enabled = !pending && refusal == null && (cleanup == "keep" || status != null), onClick = {
+            TextButton(enabled = !pending && refusal == null && canConfirm, onClick = {
                 val latest = graph.connection.data.value
                 val latestFloor = latest.workerFloorId(w.id) ?: latest.floorId
                 if (!graph.connection.connected || latestFloor != floor || latest.officeId != office || latest.deskWorker(w.id) == null) return@TextButton
+                choice = cleanup
                 pending = true
                 error = null
-                scope.launch {
+                // The card disappears before Git cleanup finishes. Only clients on that floor get the office's warning toast.
+                val crossFloor = latest.floorId != floor
+                val receiptScope = if (crossFloor) graph.scope else scope
+                receiptScope.launch {
                     val id = Uuid.random().toString()
                     val result = WorkerActions.confirm(onFinished = { pending = false }) {
                         graph.connection.actionConfirmed(id, ClientMsg.kill(w.id, if (wt != null) cleanup else null, deleteSession = w.isCloud && deleteSession, requestId = id, floor = floor))
                     }
-                    if (result?.ok == true) onSent()
-                    else error = result?.error ?: "Dismissal could not be confirmed. Check the floor before trying again. Nothing will be resent automatically."
+                    if (result?.ok == true) {
+                        if (scope.isActive) onSent()
+                    } else {
+                        val warning = result?.error ?: "Dismissal could not be confirmed. Check the floor before trying again. Nothing will be resent automatically."
+                        val current = graph.connection.data.value
+                        if (crossFloor && current.officeId == office && (!scope.isActive || current.deskWorker(w.id) == null)) {
+                            snackbar.showSnackbar(warning, withDismissAction = true)
+                        } else error = warning
+                    }
                 }
             }, modifier = Modifier.tagged(Tags.SendHome.CONFIRM)) { Text(if (pending) "Sending home…" else labels.getValue(if (wt != null) cleanup else "keep"), color = if (pending || refusal != null) Palette.TextSecondary else Palette.Danger) }
         },

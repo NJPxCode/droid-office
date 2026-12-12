@@ -123,9 +123,11 @@ test('one socket per connection; request receipts confirm actions, and disconnec
   const pending = net.request({ t: 'worker.prompt', workerId: 'a', prompt: 'hello' });
   const sent = JSON.parse(ws.sent[0]!);
   assert.ok(sent.requestId);
+  assert.equal(sent.requestFloor, 'floor-a');
   ws.message({ t: 'action.result', requestId: sent.requestId, ok: true });
   assert.equal((await pending).ok, true);
-  const uncertain = net.request({ t: 'worker.kill', workerId: 'a' });
+  const uncertain = net.request({ t: 'worker.kill', workerId: 'b', cleanup: 'worktree', requestFloor: 'floor-b' });
+  assert.equal(JSON.parse(ws.sent[1]!).requestFloor, 'floor-b');
   ws.drop(1006);
   assert.match((await uncertain).error!, /not replayed/);
   assert.equal(net.send({ t: 'term.input', workerId: 'a', data: 'never buffer me' }), false);

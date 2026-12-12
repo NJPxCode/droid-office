@@ -7,6 +7,7 @@ The Android companion app lists every worker on every floor of the paired office
 - `android-home` lists workers grouped by floor (`screen.home`, `home.worker/<id>`, `home.floor/<id>`).
 - `android-status` shows each worker's status as the content-desc of `home.worker.status` (`Needs you`, `Working`, `Ready`, `Done`, `Asleep`).
 - `android-open` opens a worker (`screen.worker`), with `worker.view.thread` and `worker.view.tty`.
+- `android-dismiss` opens the send-home dialog directly from a building-wide Workers card.
 - `android-hire` hires from the phone (`hire.droid`; `hire.shell` opens a shell at once).
 - `android-hire-asks` opens a shell's terminal from Asks → Hire → Shell, without switching to Office first.
 - `android-hire-snackbar` opens a shell immediately even while a Droid's Open snackbar remains visible.
@@ -30,6 +31,7 @@ Preconditions:
 - **Pair on loopback.** Open `droidoffice://pair?v=1&name=Office%20clone&t=loopback-verification&u=http://127.0.0.1:$PORT` with `adb shell am start -a android.intent.action.VIEW -d '<link>' -p ai.factory.droidoffice.debug`, then tap `pair.open`. The placeholder is not a real LAN token: the isolated server trusts the connection arriving through `adb reverse` on loopback. Do not use this outside the isolated run.
 - **Open the list.** Run `adb shell am start -n ai.factory.droidoffice.debug/ai.factory.droidoffice.MainActivity`, then `adb exec-out uiautomator dump /dev/tty | sed 's/<node /\n<node /g' | grep 'resource-id="[^"]'`. The dump has `screen.home` and a `home.worker/<id>` whose id matches the office's worker.
 - **Status.** The same dump has `home.worker.status` with the content-desc `Ready` for an idle Shell.
+- **Dismiss.** On Workers, tap `workers.dismiss/<id>` and check for `send_home.dialog` without the actions sheet. Cancel with `send_home.cancel` and check the card remains. For a clone hire with a clean worktree and no unpushed commits, `send_home.option/all` becomes checked; an untracked file keeps `send_home.option/keep` checked. Confirm with `send_home.confirm` and check the card disappears without a floor switch. To check late failures, lock the test branch ref in the scratch clone before confirming from another floor. Expect a warning after the card disappears and verify the branch remains.
 - **Proof.** Run `adb exec-out screencap -p > $EVIDENCE/android/home.png` and save the dump to `$EVIDENCE/android/home.xml`.
 
 ## Gotchas

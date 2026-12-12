@@ -180,6 +180,7 @@ object Tags {
         const val CARD_TODOS = "workers.card.todos"
 
         fun card(id: String) = "workers.card/$id"
+        fun dismiss(id: String) = "workers.dismiss/$id"
         fun ask(id: String) = "workers.ask/$id"
     }
 

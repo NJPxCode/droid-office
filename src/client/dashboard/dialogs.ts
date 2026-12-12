@@ -15,7 +15,7 @@ interface DialogOptions {
   connection: DashboardConnection;
   nativeCompanion: boolean;
   action: WorkerAction;
-  usable(id: string, floor: string): boolean;
+  canDismiss(id: string, floor: string): boolean;
   goFloor(id: string): void;
   openBesideHere(id: string): void;
   onCardOpened?(card: string): void;
@@ -24,7 +24,7 @@ export function warn(error: string | undefined) {
   if (error) toast(error, 'warn');
 }
 
-export function createDashboardDialogs({ connection, nativeCompanion, action, usable, goFloor, openBesideHere, onCardOpened }: DialogOptions) {
+export function createDashboardDialogs({ connection, nativeCompanion, action, canDismiss, goFloor, openBesideHere, onCardOpened }: DialogOptions) {
   const { net, live, status } = connection;
   let terminal: typeof import('../ui/terminal') | undefined;
   let whiteboard: typeof import('../ui/whiteboard') | undefined;
@@ -79,21 +79,21 @@ export function createDashboardDialogs({ connection, nativeCompanion, action, us
     if (!live()) return;
     addFloorUi.openAddFloor(net, (id) => goFloor(id));
   }
-  function sendHome(w: WorkerInfo) {
-    if (!connection.abilities.work) return;
-    const intended = status.floor;
-    const confirm = (cleanup: 'keep' | 'worktree' | 'all' = 'keep') => void action({ t: 'worker.kill', workerId: w.id, cleanup, deleteSession: false }, w.id, intended, `${w.name} went home.`).then(warn);
+  function sendHome(w: WorkerInfo, intended = status.floor) {
+    if (!canDismiss(w.id, intended)) return;
+    const confirm = (cleanup: 'keep' | 'worktree' | 'all' = 'keep') => void action({ t: 'worker.kill', workerId: w.id, requestFloor: intended, cleanup, deleteSession: false }, w.id, intended, `${w.name} went home.`).then(warn);
     void (promptUi ? Promise.resolve(promptUi) : import('../ui/prompt')).then((loadedPrompt) => {
       promptUi = loadedPrompt;
+      if (!canDismiss(w.id, intended)) return;
+      const floor = store.floors.find((f) => f.id === intended)?.name ?? intended;
       if (w.worktree && !w.cloud && !w.ssh)
         promptUi.sendHomeDialog({
           workerId: w.id,
           name: w.name,
-          where: store.currentFloor()?.name ?? 'this floor',
+          where: floor,
           worktree: w.worktree,
-          ask: () => {
-            if (usable(w.id, intended)) net.send({ t: 'worker.worktree', workerId: w.id });
-          },
+          repos: w.repos?.length ? [floor, ...w.repos.map((r) => r.name)] : undefined,
+          ask: () => net.send({ t: 'worker.worktree', workerId: w.id }),
           onConfirm: confirm,
         });
       else

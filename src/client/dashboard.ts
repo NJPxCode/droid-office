@@ -49,7 +49,7 @@ const workspace = createWorkspace(
 const { panes, workerOf, workerAbsent, floorClosed, openBesideHere, inMission } = workspace;
 const busy = new Set<string>();
 let clearTurnedAway: ((card: string) => void) | undefined;
-const dialogs = createDashboardDialogs({ connection, nativeCompanion, action, usable, goFloor, openBesideHere, onCardOpened: (card) => clearTurnedAway?.(card) });
+const dialogs = createDashboardDialogs({ connection, nativeCompanion, action, canDismiss, goFloor, openBesideHere, onCardOpened: (card) => clearTurnedAway?.(card) });
 const { loadWhiteboard, loadTerminal, toBoard, showChanges, sendHome, showSettings, openBoard } = dialogs;
 const presenter = createDashboardPresenter({
   connection,
@@ -116,6 +116,7 @@ const buildingView = createBuildingView({
     else openHere(row.worker.id, true);
   },
   workspace: () => showWorkers(false),
+  dismiss: (row) => sendHome(row.worker, row.floorId),
   hire: () => hire(),
 });
 
@@ -259,8 +260,14 @@ function followWorkerLink() {
 function usable(id: string, intendedFloor: string) {
   return live() && status.floor === intendedFloor && !!workerOf(id);
 }
+function canDismiss(id: string, floor: string) {
+  if (!live() || !connection.abilities.work || !store.floors.some((f) => f.id === floor)) return false;
+  const worker = floor === status.floor ? store.workers.get(id) : store.building.get(floor)?.workers.find((w) => w.id === id);
+  return !!worker && !worker.remote;
+}
 async function action(msg: ClientMsg, id = '', intendedFloor = status.floor, done?: string, targetPane?: number): Promise<string | undefined> {
-  if (!live() || status.floor !== intendedFloor || (id && !workerOf(id))) return 'The connection, floor or worker changed. Nothing was sent.';
+  const valid = msg.t === 'worker.kill' ? canDismiss(id, intendedFloor) : live() && status.floor === intendedFloor && (!id || !!workerOf(id));
+  if (!valid) return 'The connection, floor or worker changed. Nothing was sent.';
   const key = id || 'hire';
   if (busy.has(key)) return 'An action for this worker is still waiting for confirmation.';
   busy.add(key);
@@ -356,7 +363,7 @@ function paintNow() {
   allWorkersCount.textContent = String(buildingRows.length);
   allWorkersBtn.setAttribute('aria-label', `All workers, ${buildingRows.length}`);
   // Shared links do not receive the owner's Worker labels setting.
-  if (showingWorkers) buildingView.update({ rows: buildingRows, labelsOn: abilities.owner && store.workerLabels.settings.on, live: up, canHire: !!here, mission, work: abilities.work });
+  if (showingWorkers) buildingView.update({ rows: buildingRows, labelsOn: abilities.owner && store.workerLabels.settings.on, live: up, canHire: !!here, mission, work: abilities.work, busy });
   const b = store.floor && store.whiteboard.board(store.floor);
   const unread = b ? cardsNewestFirst(b).filter((c) => cardChanged(b, OWNER, c.id)).length : 0;
   boardCount.textContent = String(unread);

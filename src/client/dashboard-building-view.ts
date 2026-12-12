@@ -13,13 +13,14 @@ interface BuildingViewState {
   labelsOn: boolean;
   live: boolean;
   canHire: boolean;
+  busy: ReadonlySet<string>;
   mission?: MissionControlState;
-  work?: boolean;
+  work: boolean;
 }
 
-export function createBuildingView(host: { open(row: BuildingWorkerRow): void; workspace(): void; hire(): void }) {
+export function createBuildingView(host: { open(row: BuildingWorkerRow): void; dismiss(row: BuildingWorkerRow): void; workspace(): void; hire(): void }) {
   let state: BuildingViewState;
-  const nodes = new Map<string, { button: HTMLButtonElement; item: HTMLElement; key: string }>();
+  const nodes = new Map<string, { button: HTMLButtonElement; dismiss: HTMLButtonElement; item: HTMLElement; key: string }>();
   const heading = h('h1', { id: 'all-workers-heading', tabindex: '-1' }, 'Crew deck');
   const back = h('button.btn.ghost.sm', { type: 'button', onclick: host.workspace }, icon('back', 14), 'Workspace');
   const hire = h('button.btn.primary', { type: 'button', onclick: host.hire }, icon('plus', 14), 'Hire Droid');
@@ -35,27 +36,28 @@ export function createBuildingView(host: { open(row: BuildingWorkerRow): void; w
 
   list.addEventListener('keydown', (event) => {
     if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-    const buttons = [...list.querySelectorAll('button')];
-    const at = buttons.indexOf(event.target as HTMLButtonElement);
+    if (!(event.target instanceof HTMLButtonElement)) return;
+    const cards = [...list.children];
+    const at = cards.indexOf(event.target.parentElement!);
     if (at < 0) return;
     const columns = getComputedStyle(list).gridTemplateColumns.split(' ').length;
-    const next = { ArrowLeft: at - 1, ArrowRight: at + 1, ArrowDown: at + columns, ArrowUp: at - columns, Home: 0, End: buttons.length - 1 }[event.key];
+    const next = { ArrowLeft: at - 1, ArrowRight: at + 1, ArrowDown: at + columns, ArrowUp: at - columns, Home: 0, End: cards.length - 1 }[event.key];
     if (next === undefined) return;
     event.preventDefault();
-    buttons[Math.max(0, Math.min(buttons.length - 1, next))]?.focus();
+    cards[Math.max(0, Math.min(cards.length - 1, next))]?.querySelector<HTMLButtonElement>('.dash-building-worker')?.focus();
   });
 
   function update(next: BuildingViewState) {
     state = next;
     const focused = document.activeElement instanceof HTMLButtonElement && list.contains(document.activeElement) ? document.activeElement : undefined;
-    const focusedIndex = focused ? [...list.querySelectorAll('button')].indexOf(focused) : -1;
+    const focusedIndex = focused ? [...list.children].indexOf(focused.parentElement!) : -1;
     const { all, needs_input: waiting } = buildingCounts(state.rows);
     const floors = new Set(state.rows.map((r) => r.floorId)).size;
     const message = `${all} worker${all === 1 ? '' : 's'}${all ? ` across ${floors} floor${floors === 1 ? '' : 's'}` : ''}${state.live ? '' : ' · Reconnecting, actions unavailable'}`;
     if (result.textContent !== message) result.textContent = message;
     tally.hidden = !waiting;
     tally.textContent = `${waiting} ${waiting === 1 ? 'worker needs' : 'workers need'} you`;
-    hire.hidden = state.work === false;
+    hire.hidden = !state.work;
     hire.disabled = !state.live || !state.canHire;
     hire.title = state.canHire ? 'Hire a Droid on the current floor' : 'Choose a project floor above to hire a Droid';
     const content: HTMLElement[] = [];
@@ -71,12 +73,28 @@ export function createBuildingView(host: { open(row: BuildingWorkerRow): void; w
             if (state.live && current) host.open(current);
           },
         });
-        node = { button, item: h('div', { role: 'listitem' }, button), key: '' };
+        const dismiss = h(
+          'button.btn.sm.ghost.dash-building-dismiss',
+          {
+            type: 'button',
+            onclick: () => {
+              const current = state.rows.find((r) => r.worker.id === w.id);
+              if (state.live && state.work && current?.kind === 'desk' && !state.busy.has(w.id)) host.dismiss(current);
+            },
+          },
+          icon('home', 14),
+          'Dismiss',
+        );
+        node = { button, dismiss, item: h('div.dash-building-card', { role: 'listitem' }, button, dismiss), key: '' };
         nodes.set(w.id, node);
       }
       content.push(node.item);
-      const { button } = node;
+      const { button, dismiss } = node;
       button.disabled = !state.live;
+      dismiss.hidden = !state.work || row.kind !== 'desk';
+      dismiss.disabled = !state.live || state.busy.has(w.id);
+      dismiss.setAttribute('aria-label', `Dismiss ${w.name} on ${row.floorName}`);
+      dismiss.title = w.worktree ? `Dismiss ${w.name} and choose what to do with the worktree` : `Dismiss ${w.name}`;
       const bot = row.kind === 'bot';
       const blocked = row.kind === 'orchestrator' ? orchestratorBlocked(state.mission) : undefined;
       const mark = statusMark(w.status, w.acked, !!blocked);
@@ -112,7 +130,8 @@ export function createBuildingView(host: { open(row: BuildingWorkerRow): void; w
     for (const id of nodes.keys()) if (!ids.has(id)) nodes.delete(id);
     reconcileChildren(list, content);
     if (focused) {
-      const target = focused.isConnected && !focused.disabled ? focused : ((content[Math.min(focusedIndex, content.length - 1)]?.querySelector('button:not(:disabled)') as HTMLElement | null) ?? heading);
+      const fallback = content[Math.min(focusedIndex, content.length - 1)]?.querySelector<HTMLButtonElement>('.dash-building-worker:enabled');
+      const target = focused.isConnected && !focused.disabled && !focused.hidden ? focused : (fallback ?? heading);
       if (document.activeElement !== target) target.focus({ preventScroll: true });
     }
     list.hidden = !all;

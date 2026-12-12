@@ -33,6 +33,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -113,8 +114,11 @@ import ai.factory.droidoffice.ui.mission.OrchestratorTint
 import ai.factory.droidoffice.ui.theme.LocalOfficeType
 import ai.factory.droidoffice.ui.theme.OfficeIcons
 import ai.factory.droidoffice.ui.theme.Palette
+import ai.factory.droidoffice.ui.worker.SendHomeDialog
 import ai.factory.droidoffice.ui.worker.WorkerScreen
 import kotlinx.coroutines.delay
+
+private data class RosterAction(val workerId: String, val directDismiss: Boolean)
 
 private data class AnsweredAsk(
     val workerId: String,
@@ -148,7 +152,7 @@ fun WorkersScreen(
     val store by graph.store.snapshot.collectAsStateWithLifecycle()
     val office = store.active
 
-    var actionWorker by remember(data.officeId) { mutableStateOf<String?>(null) }
+    var action by remember(data.officeId) { mutableStateOf<RosterAction?>(null) }
 
     LaunchedEffect(link.phase, link.officeId) {
         if (link.phase == Phase.Connected) connection.models()
@@ -178,7 +182,7 @@ fun WorkersScreen(
                     selected = if (wide) selected else null,
                     onOpen = onOpenWorker,
                     onOpenRawTty = { id -> if (wide) onOpenWorker(id) else onOpenRawTty(id) },
-                    onActions = { actionWorker = it },
+                    onAction = { action = it },
                     onHire = onHire,
                     onRetry = connection::retryNow,
                     onScan = onScan,
@@ -206,13 +210,18 @@ fun WorkersScreen(
         }
     }
 
-    val actionId = actionWorker
+    val actionId = action?.workerId
     LaunchedEffect(actionId, data.workers, data.buildingWorkers) {
-        if (actionId != null && data.deskWorker(actionId) == null) actionWorker = null
+        if (actionId != null && data.deskWorker(actionId) == null) action = null
     }
     val actionTarget = actionId?.let(data::deskWorker)
     if (actionTarget != null) {
-        WorkerActionsSheet(actionTarget, onDismiss = { actionWorker = null })
+        val close = { action = null }
+        if (action?.directDismiss == true) {
+            SendHomeDialog(actionTarget, onDismiss = close, onSent = close, suggestDelete = true)
+        } else {
+            WorkerActionsSheet(actionTarget, onDismiss = close)
+        }
     }
 }
 
@@ -228,7 +237,7 @@ private fun WorkersRosterPane(
     selected: String?,
     onOpen: (String) -> Unit,
     onOpenRawTty: (String) -> Unit,
-    onActions: (String) -> Unit,
+    onAction: (RosterAction) -> Unit,
     onHire: () -> Unit,
     onRetry: () -> Unit,
     onScan: () -> Unit,
@@ -369,7 +378,8 @@ private fun WorkersRosterPane(
                                 now = now,
                                 selected = row.worker.id == selected,
                                 onOpen = onOpen,
-                                onActions = if (row.kind == RosterKind.Desk) onActions else null,
+                                connected = connected,
+                                onAction = if (row.kind == RosterKind.Desk) onAction else null,
                                 modifier = Modifier.animateItem(),
                             )
                         }
@@ -597,7 +607,8 @@ private fun BuildingWorkerCard(
     now: Long,
     selected: Boolean,
     onOpen: (String) -> Unit,
-    onActions: ((String) -> Unit)?,
+    connected: Boolean,
+    onAction: ((RosterAction) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val w = row.worker
@@ -619,11 +630,11 @@ private fun BuildingWorkerCard(
                 Box(Modifier.align(Alignment.BottomStart).width(10.dp).height(1.dp).background(Palette.BorderStrong))
             }
         }
-        val interaction = if (onActions != null) {
+        val interaction = if (onAction != null) {
             Modifier.combinedClickable(
                 onClickLabel = "Open ${w.name.ifBlank { w.id }}",
                 onLongClickLabel = "Worker actions",
-                onLongClick = { onActions(w.id) },
+                onLongClick = { onAction(RosterAction(w.id, directDismiss = false)) },
                 onClick = { onOpen(w.id) },
             )
         } else {
@@ -643,6 +654,17 @@ private fun BuildingWorkerCard(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 StatusIcon(state, acked = w.acked, tag = Tags.Workers.CARD_STATUS, blocked = row.blocked != null)
                 Text(if (row.blocked != null) "Blocked" else look.label, color = if (row.blocked != null) Palette.Warning else look.color, style = MaterialTheme.typography.labelLarge)
+                if (onAction != null) {
+                    Spacer(Modifier.weight(1f))
+                    IconButton(
+                        onClick = { onAction(RosterAction(w.id, directDismiss = true)) },
+                        enabled = connected,
+                        modifier = Modifier.size(28.dp).tagged(Tags.Workers.dismiss(w.id))
+                            .semantics { contentDescription = "Dismiss ${w.name.ifBlank { w.id }}" },
+                    ) {
+                        Icon(OfficeIcons.Trash, null, Modifier.size(18.dp), tint = if (connected) Palette.TextSecondary else Palette.TextTertiary)
+                    }
+                }
             }
             val subject = Workers.title(w) ?: w.prompt?.takeIf { it.isNotBlank() } ?: when {
                 w.isShell -> "Shell session"
