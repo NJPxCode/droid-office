@@ -170,7 +170,6 @@ function spool() {
   const size = Buffer.byteLength(line);
   if (size > MAX) return;
   try {
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     let had = 0;
     try {
       had = fs.statSync(file).size;

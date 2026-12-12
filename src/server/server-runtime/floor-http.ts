@@ -248,6 +248,7 @@ export function createFloorHttp({ floors, orchestrator, workerFloor, workerThrea
       } catch (err) {
         return (err as Error).message === 'too large' ? send(res, 413, { error: tooBig }) : send(res, 400, { error: 'Bad request' });
       }
+      if (!mission && floor && floors.get(floor.id) !== floor) return send(res, 404, { error: 'The floor closed' });
       const name = str(url.searchParams.get('name'), 256);
       const type = str(req.headers['content-type'], 128);
       try {
@@ -276,6 +277,7 @@ export function createFloorHttp({ floors, orchestrator, workerFloor, workerThrea
       } catch (err) {
         return (err as Error).message === 'too large' ? send(res, 413, { error: tooBig }) : send(res, 400, { error: 'Bad request' });
       }
+      if (floor && stage === floor.workers && floors.get(floor.id) !== floor) return send(res, 404, { error: 'The floor closed' });
       const id = stage.stageImage(str(url.searchParams.get('name'), 256), body);
       return id ? send(res, 200, { id }) : send(res, 415, { error: 'Only PNG, JPEG, GIF and WebP pictures can be sent with a prompt' });
     }

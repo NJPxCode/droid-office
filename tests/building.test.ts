@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Building, type FloorDef } from '../src/server/building.js';
@@ -54,8 +54,12 @@ test('invalid, stale and unpersistable moves leave the floor order unchanged', (
     assert.ok(building.reorder(floor, before));
     assert.deepEqual(saved(dataDir), ['api', 'web', 'docs']);
   }
-  mkdirSync(path.join(dataDir, 'floors.json.tmp'));
+  const file = path.join(dataDir, 'floors.json');
+  renameSync(file, `${file}.saved`);
+  mkdirSync(file);
   assert.match(building.reorder('api', null)!, /Couldn't save/);
+  rmSync(file, { recursive: true });
+  renameSync(`${file}.saved`, file);
   assert.deepEqual(
     building.list().map((f) => f.id),
     ['api', 'web', 'docs'],

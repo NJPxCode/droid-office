@@ -348,6 +348,7 @@ export class WorkerLaunchSettings {
     // Minimal VPS images sometimes lack curl; the office's own node binary is always there. It also
     // keeps what couldn't be delivered (spool), which curl can't do within a size cap.
     const nodeHook = path.join(this.dataDir, 'hook.cjs');
+    mkdirSync(path.join(this.dataDir, 'hook-spool'), { recursive: true, mode: 0o700 });
     writeFileSync(nodeHook, hookScript(), { mode: 0o600 });
     const node = `${runAsNode().sh}${shq(process.execPath)} ${shq(nodeHook)}`;
     this.hookCommand = (event) => this.hookCommandFor(node, event);

@@ -309,6 +309,7 @@ export async function startServer(cfg: Config) {
     onAppFirstBuild: (floorId, card, ok) => (ok ? Boolean(whiteboardPresent.flushPending(floorId, card)) : whiteboardPresent.dropPending(floorId, card)),
   });
 
+  await building.recoverRemovedFloors(cfg.homeFloor);
   // Started in a project: it's a floor too (the one it has always been).
   if (cfg.project) building.ensureLocal(cfg.project, 'the office');
   // The home folder is always a floor, after the projects.

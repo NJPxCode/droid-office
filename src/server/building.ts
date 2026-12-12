@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { type Dirent, accessSync, constants, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { type Dirent, accessSync, constants, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,6 +7,7 @@ import { FLOOR_PALETTES, MAX_FLOORS, type CloneUrl, forgeOf, forgeWords, normali
 import { moveFloor } from '../shared/floor-order.js';
 import type { FolderChoice, ProjectsDirState, RepoChoice } from '../shared/protocol.js';
 import { isGitlabHost } from './gitlab.js';
+import { FloorCleanup, writeRegistry } from './floor-cleanup.js';
 
 /** A floor as floors.json keeps it. */
 export interface FloorDef {
@@ -86,6 +87,8 @@ export class Building {
   private homeDir = path.resolve(os.homedir());
   /** That checkout was taken off the building: a restart doesn't put it back. */
   private localOff?: LocalOff;
+  private loadedAll = false;
+  private cleanup: FloorCleanup;
 
   constructor(
     /** The office's own data folder. */
@@ -94,6 +97,7 @@ export class Building {
     private defaultProjectsDir: string,
   ) {
     this.file = path.join(dataDir, 'floors.json');
+    this.cleanup = new FloorCleanup(dataDir);
     this.pickedFile = path.join(dataDir, 'projects-folder.json');
     this.localFile = path.join(dataDir, 'local-floor.json');
     this.load();
@@ -104,6 +108,11 @@ export class Building {
   /** The workspace folder: where checkouts are looked for. Floors elsewhere stay when it moves. */
   get projectsDir(): string {
     return this.picked?.dir ?? this.defaultProjectsDir;
+  }
+
+  /** Only a complete registry read from disk can tell an upgrade which checkouts are absent. */
+  recoverRemovedFloors(home = this.homeDir) {
+    if (this.loadedAll) return this.cleanup.recover(this.defs, home, this.localOff?.dir);
   }
 
   projectsDirState(): ProjectsDirState {
@@ -154,21 +163,18 @@ export class Building {
     if (!ordered) return 'That floor is no longer in the building. Reopen the floor list and try again.';
     const next = ordered.flatMap((f) => this.defs.filter((d) => checkoutKey(d.dir) === checkoutKey(f.dir)));
     if (next.length === this.defs.length && next.every((d, i) => d === this.defs[i])) return undefined;
-    const temp = `${this.file}.tmp`;
+    return this.replace(next) ? undefined : "Couldn't save the floor order. Nothing was reordered.";
+  }
+
+  private replace(next: FloorDef[]): boolean {
     try {
-      writeFileSync(temp, JSON.stringify(next, null, 2), { mode: 0o600 });
-      renameSync(temp, this.file);
+      writeRegistry(this.file, next);
     } catch (err) {
-      console.error(`droid-office: couldn't save the floor order: ${(err as Error).message}`);
-      try {
-        rmSync(temp, { force: true });
-      } catch {
-        // A blocked temporary path must not turn a refused reorder into an exception.
-      }
-      return "Couldn't save the floor order. Nothing was reordered.";
+      console.error(`droid-office: couldn't save the floors: ${(err as Error).message}`);
+      return false;
     }
     this.defs = next;
-    return undefined;
+    return true;
   }
 
   /**
@@ -189,9 +195,8 @@ export class Building {
     if (this.localOff && checkoutKey(this.localOff.dir) === checkoutKey(abs)) return undefined;
     // Named after its folder, as the office always called it.
     const def = this.newDef(path.basename(abs), this.local.repo, abs, by);
-    this.defs.unshift(def);
+    if (!this.replace([def, ...this.defs])) return undefined;
     this.localId = def.id;
-    this.save();
     return def;
   }
 
@@ -211,8 +216,7 @@ export class Building {
       return undefined;
     }
     const def = this.newDef('Home', originRepo(dir), dir, 'the office');
-    this.defs.push(def);
-    this.save();
+    if (!this.replace([...this.defs, def])) return undefined;
     return def;
   }
 
@@ -232,13 +236,8 @@ export class Building {
     return id === this.localId;
   }
 
-  /**
-   * Takes a floor off the building. Its checkout stays where it is, with its workers and
-   * pictures in its .droid-office folder: adding the checkout again moves back in. An alias saved
-   * for that same checkout comes off with the open floor, so a restart does not open a floor the
-   * office never started. Returns the floor, or why it can't.
-   */
-  remove(id: string, by = '?'): FloorDef | string {
+  /** Commit the registry change before the runtime stops workers and purges their floor. */
+  remove(id: string, by = '?', close?: () => void, identity?: string): FloorDef | string {
     const def = this.defs.find((d) => d.id === id);
     if (!def) return 'No such floor';
     if (this.isHome(id)) return `${def.name} is the home floor: it's always in the building`;
@@ -246,13 +245,34 @@ export class Building {
     const key = checkoutKey(def.dir);
     // The server only starts the open floor. Its aliases go with it. A suppressed alias removed by
     // id drops only that row, and the open floor stays.
-    this.defs = this.defs.filter((d) => (opened ? checkoutKey(d.dir) !== key : d.id !== id));
-    if (this.isLocal(id)) {
-      this.localId = undefined;
-      this.setLocalOff({ dir: def.dir, by, at: Date.now() });
+    const next = this.defs.filter((d) => (opened ? checkoutKey(d.dir) !== key : d.id !== id));
+    try {
+      if (identity && !opened) throw new Error('The floor folder has changed. Restart the office first.');
+      if (opened) this.cleanup.record(def.dir, this.isLocal(id), identity);
+      // A still-registered checkout wins over local-floor.json if the registry commit fails.
+      if (this.isLocal(id)) this.setLocalOff({ dir: this.local?.dir ?? def.dir, by, at: Date.now() });
+    } catch (err) {
+      return `Couldn't remove ${def.name}: ${(err as Error).message}`;
     }
-    this.save();
+    if (!this.replace(next)) return "Couldn't save the floors. Nothing was removed.";
+    if (this.isLocal(id)) this.localId = undefined;
+    close?.();
+    try {
+      if (opened) this.cleanup.finish(def.dir, next, this.homeDir, true);
+    } catch (err) {
+      console.error(`droid-office: couldn't clean ${def.dir}: ${(err as Error).message}`);
+      return `Removed ${def.name}, but cleanup couldn't finish. The office will retry on restart or before adding it back.`;
+    }
     return def;
+  }
+
+  async addFolder(input: string, by: string) {
+    try {
+      const stopped = await this.cleanup.probe(untildify(input.trim()));
+      return this.add(input, by, stopped);
+    } catch (err) {
+      return `Couldn't add the floor: ${(err as Error).message}`;
+    }
   }
 
   /**
@@ -262,7 +282,7 @@ export class Building {
    * office can read and write. A symlink to a folder that already has a floor is that floor: the
    * path already saved is left as it was. Returns the floor, or why there's none.
    */
-  add(input: string, by: string): FloorDef | string {
+  add(input: string, by: string, stopped?: string): FloorDef | string {
     const text = input.trim();
     if (!text) return 'Pick a project from the list, browse to a folder, or type its full path, like ~/Workspace/my-project';
     const typed = untildify(text);
@@ -277,16 +297,20 @@ export class Building {
     if (known) return `${shown} already has a floor (${known.name})`;
     // A saved alias is not a second floor, so it does not fill the building.
     if (this.list().length >= MAX_FLOORS) return `The building is full (${MAX_FLOORS} floors)`;
+    try {
+      this.cleanup.finish(dir, this.defs, this.homeDir, stopped);
+    } catch (err) {
+      return `Couldn't finish cleaning the removed floor: ${(err as Error).message}`;
+    }
     const repo = git ? originRepo(dir) : undefined;
     // The path as given is what is saved, not its real path, so a later start still finds it as written.
     const def = this.newDef(repo?.split('/').pop() ?? path.basename(dir), repo, dir, by);
-    this.defs.push(def);
+    if (!this.replace([...this.defs, def])) return "Couldn't save the floors. Nothing was added.";
     // The office's own checkout, taken off before: it moves back in where it is, including through an alias the workspace allows.
     if (this.localOff && checkoutKey(this.localOff.dir) === checkoutKey(dir)) {
       this.localId = def.id;
       this.setLocalOff(undefined);
     }
-    this.save();
     return def;
   }
 
@@ -309,7 +333,7 @@ export class Building {
     if (existsSync(targetDir)) {
       const existingRepo = isCheckout(targetDir) ? originRepo(targetDir) : undefined;
       if (existingRepo?.toLowerCase() === parsed.repo.toLowerCase()) {
-        return this.add(targetDir, by);
+        return this.addFolder(targetDir, by);
       }
       const shown = tildify(targetDir);
       return existingRepo ? `${shown} already exists (${existingRepo}). Pick another workspace folder or add it directly.` : `${shown} already exists. Remove or rename it, or pick another workspace folder.`;
@@ -351,7 +375,7 @@ export class Building {
         }
       }
       this.repoCache = undefined;
-      return this.add(targetDir, by);
+      return this.addFolder(targetDir, by);
     } finally {
       this.cloning.delete(targetDir);
     }
@@ -438,8 +462,9 @@ export class Building {
     if (!existsSync(this.file)) return;
     try {
       const saved = JSON.parse(readFileSync(this.file, 'utf8')) as Partial<FloorDef>[];
+      if (!Array.isArray(saved)) return;
       const ids = new Set<string>();
-      for (const s of Array.isArray(saved) ? saved : []) {
+      for (const s of saved) {
         if (typeof s.id !== 'string' || !/^[a-z0-9-]{1,40}$/.test(s.id) || ids.has(s.id) || typeof s.dir !== 'string' || !path.isAbsolute(s.dir)) continue;
         ids.add(s.id);
         this.defs.push({
@@ -452,6 +477,7 @@ export class Building {
           addedAt: typeof s.addedAt === 'number' ? s.addedAt : Date.now(),
         });
       }
+      this.loadedAll = this.defs.length === saved.length;
     } catch (err) {
       console.error(`droid-office: ${this.file} couldn't be read, so the building starts empty: ${(err as Error).message}`);
     }
@@ -480,20 +506,13 @@ export class Building {
   }
 
   private setLocalOff(off: LocalOff | undefined) {
-    this.localOff = off;
     try {
-      if (off) writeFileSync(this.localFile, JSON.stringify(off, null, 2), { mode: 0o600 });
+      if (off) writeRegistry(this.localFile, off);
       else rmSync(this.localFile, { force: true });
+      this.localOff = off;
     } catch (err) {
+      if (off) throw err;
       console.error(`droid-office: couldn't save ${this.localFile}: ${(err as Error).message}`);
-    }
-  }
-
-  private save() {
-    try {
-      writeFileSync(this.file, JSON.stringify(this.defs, null, 2), { mode: 0o600 });
-    } catch (err) {
-      console.error(`droid-office: couldn't save the floors: ${(err as Error).message}`);
     }
   }
 }

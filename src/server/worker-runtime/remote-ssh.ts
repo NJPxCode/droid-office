@@ -212,7 +212,7 @@ process.stdin.on('end', () => {
   if (typeof payload.settings !== 'string' || typeof payload.hook !== 'string' || (payload.apiKey !== undefined && (typeof payload.apiKey !== 'string' || !payload.apiKey)) || (payload.connection !== undefined && (!payload.connection || typeof payload.connection !== 'object' || Array.isArray(payload.connection)))) throw new Error('Invalid office launch payload');
   const home = os.homedir();
   const dir = path.join(home, '.droid-office', 'workers', payload.workerId);
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(path.join(dir, 'hook-spool'), { recursive: true, mode: 0o700 });
   const write = (name, body) => {
     const file = path.join(dir, name);
     const tmp = file + '.tmp';

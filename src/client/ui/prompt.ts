@@ -347,7 +347,7 @@ export function openPrompt(opts: PromptOptions) {
   }, 30);
 }
 
-export function confirmDialog(title: string, body: string, confirmLabel: string, onConfirm: () => void) {
+export function confirmDialog(title: string, body: string, confirmLabel: string, onConfirm: () => void, focus: 'confirm' | 'cancel' = 'confirm') {
   const yes = h('button.btn.danger', { type: 'button' }, confirmLabel);
   const no = h('button.btn.ghost', { type: 'button' }, 'Cancel');
   const el = h('div.modal.sm.confirm', { role: 'alertdialog', 'aria-label': title }, h('header', {}, h('h2', {}, title)), h('div.body', {}, h('p.confirm-text', {}, body)), h('footer', {}, no, yes));
@@ -357,7 +357,7 @@ export function confirmDialog(title: string, body: string, confirmLabel: string,
     modal.close();
     onConfirm();
   });
-  setTimeout(() => yes.focus(), 30);
+  setTimeout(() => (focus === 'cancel' ? no : yes).focus(), 30);
 }
 
 export interface SendHomeOptions {

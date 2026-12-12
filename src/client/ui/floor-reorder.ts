@@ -10,17 +10,21 @@ export function floorDragHandle(name: string): HTMLButtonElement {
 }
 
 /**
- * Asks, then takes the floor off the building. Its folder and .droid-office state stay on disk.
+ * Asks, then takes the floor off the building.
  * [companion]: the web companion has no elevator, so the note on where you go says it plainly.
  */
 export function confirmFloorRemove(f: FloorInfo, net: Net, companion = false): void {
   const next = store.floors.find((o) => o.id !== f.id);
-  const workers = f.workers ? `Its ${f.workers} worker${f.workers === 1 ? '' : 's'} stop${f.workers === 1 ? 's' : ''}. ` : '';
+  const workers = f.workers ? `${f.workers} worker${f.workers === 1 ? '' : 's'}` : 'workers';
   const to = next ? next.name : 'the lobby';
   const ride = f.id !== store.floor ? '' : companion ? `You go to ${to}. ` : `You ride the elevator to ${to}. `;
   const own = f.local ? ' The office keeps its own settings there too, so it carries on as before, just without this floor.' : '';
-  confirmDialog(`Take ${f.name} off the building?`, `${workers}${ride}Nothing is deleted: its ${f.plain ? 'folder' : 'checkout'} stays in ${f.dir}, .droid-office folder and all.${own}`, 'Remove floor', () =>
-    net.send({ t: 'floor.remove', floor: f.id }),
+  confirmDialog(
+    `Remove ${f.name}?`,
+    `This permanently deletes the floor’s ${workers}, their saved history and all Whiteboard cards and files. ${ride}Your folder at ${f.dir}, Git worktrees and external sessions stay intact.${own}`,
+    'Remove floor',
+    () => net.send({ t: 'floor.remove', floor: f.id, addedAt: f.addedAt }),
+    'cancel',
   );
 }
 

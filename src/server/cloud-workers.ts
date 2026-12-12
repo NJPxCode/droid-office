@@ -73,6 +73,7 @@ export class CloudWorkers {
   private subscribers = new Map<string, Set<string>>();
   private file: string;
   private savedJson = '';
+  private stopped = false;
   readonly drops: DropStore;
 
   constructor(
@@ -87,6 +88,17 @@ export class CloudWorkers {
 
   list(): WorkerInfo[] {
     return [...this.workers.values()].map((w) => w.info);
+  }
+
+  get hiring() {
+    return this.held.size > 0;
+  }
+
+  stop() {
+    this.stopped = true;
+    this.workers.clear();
+    this.held.clear();
+    this.subscribers.clear();
   }
 
   get(id: string): WorkerInfo | undefined {
@@ -133,6 +145,7 @@ export class CloudWorkers {
 
   /** Seats a cloud worker whose session was just made (at a desk `hold` kept for it). */
   add(n: NewCloudWorker): WorkerInfo {
+    if (this.stopped) throw new Error('The floor closed during the hire');
     this.held.delete(n.deskId);
     const { names, colors } = this.seating.pool;
     const name = pickUniqueWorkerName(names, [...this.seating.names(), ...this.names()], this.seating.liveNamesElsewhere?.() ?? [], this.seating.allNamesElsewhere?.() ?? []);
@@ -276,6 +289,7 @@ export class CloudWorkers {
   }
 
   private persist() {
+    if (this.stopped) return;
     const saved: Saved[] = [...this.workers.values()].map((w) => {
       const info: Partial<WorkerInfo> = { ...w.info };
       for (const k of LIVE) delete info[k];

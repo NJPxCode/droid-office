@@ -118,7 +118,7 @@ export async function setupCommand(argv: string[]): Promise<number> {
       }
       console.log(`  📁 Looking for your projects in ${building.projectsDirState().dir}`);
     }
-    for (const d of dirs) if (!addFloor(building, d, 'droid-office setup')) code = 1;
+    for (const d of dirs) if (!(await addFloor(building, d, 'droid-office setup'))) code = 1;
     return code;
   }
 
@@ -190,13 +190,13 @@ async function pickProjects(building: Building) {
       printRepos(shown, building);
       continue;
     }
-    if (addFloor(building, pick, whoAmI())) added++;
+    if (await addFloor(building, pick, whoAmI())) added++;
   }
 }
 
 /** Makes the checkout at `dir` a floor, saying how it went. */
-function addFloor(building: Building, dir: string, by: string): boolean {
-  const r = building.add(dir, by);
+async function addFloor(building: Building, dir: string, by: string): Promise<boolean> {
+  const r = await building.addFolder(dir, by);
   if (typeof r === 'string') {
     console.log(`     ✗ ${r}`);
     return false;

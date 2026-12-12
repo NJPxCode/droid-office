@@ -92,6 +92,7 @@ export class Team {
   /** Workers being sent home, and by whom: a lead knows when it did it, and hears when the owner did. */
   private sending = new Map<string, 'lead' | 'owner'>();
   private path: string;
+  private stopped = false;
   private now: () => number;
   private idleSince = new Map<string, number>();
   private notes = new Map<string, TeamNote>();
@@ -393,6 +394,7 @@ export class Team {
   }
 
   stop() {
+    this.stopped = true;
     for (const t of this.timers.values()) clearTimeout(t);
     this.timers.clear();
     for (const t of this.holdTimers.values()) clearTimeout(t);
@@ -748,6 +750,7 @@ export class Team {
   }
 
   private persist() {
+    if (this.stopped) return;
     persistTeamState(this.persistedState(), this.path);
   }
 }

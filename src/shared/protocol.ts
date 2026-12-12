@@ -1073,7 +1073,7 @@ type ClientMessage =
   /** Make a folder a new floor (a checkout in the workspace folder, or a plain folder anywhere), or clone a GitHub/GitLab URL into the workspace folder and add it; answered with `floor.added`. */
   | { t: 'floor.add'; dir: string }
   /** Take a floor off the building. Its folder stays on disk; everyone on it rides to another floor. */
-  | { t: 'floor.remove'; floor: string }
+  | { t: 'floor.remove'; floor: string; addedAt: number }
   /** Workers whose pull request merged go home by themselves (true), or wait to be sent home. */
   | { t: 'leaveOnMerge.set'; on: boolean }
   /** Fresh workers start from the latest of the default branch (true), or from the branch the checkout is on. */

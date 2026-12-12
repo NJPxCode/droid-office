@@ -305,8 +305,9 @@ test('the linked-Markdown route is for the owner only', async (t) => {
   const md = path.join(r.folder, 'plan.md');
   writeFileSync(md, '# Plan');
   r.link('md', md);
-  const runtime = createWhiteboardRuntime({ floors: new Map(), prompts: {} as never, sendTo() {}, warn() {}, sees: () => true });
-  const floor = { dir: r.checkout, whiteboard: r.store } as never;
+  const floor = { id: 'f', dir: r.checkout, whiteboard: r.store } as never;
+  const floors = new Map([['f', floor]]);
+  const runtime = createWhiteboardRuntime({ floors, prompts: {} as never, sendTo() {}, warn() {}, sees: () => true });
   const call = async (own: boolean, body: unknown) => {
     const req = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), { method: 'POST', headers: {} }) as unknown as http.IncomingMessage;
     const out = { status: 0, body: '' };
@@ -327,6 +328,9 @@ test('the linked-Markdown route is for the owner only', async (t) => {
   assert.equal(readFileSync(md, 'utf8'), '# Plan');
   assert.equal((await call(true, { card: 'md' })).status, 400);
   assert.equal((await call(true, body)).status, 200);
+  assert.equal(readFileSync(md, 'utf8'), '# Owner');
+  floors.clear();
+  assert.equal((await call(true, { ...body, baseHash: sha(md), markdown: '# Late' })).status, 404);
   assert.equal(readFileSync(md, 'utf8'), '# Owner');
 });
 

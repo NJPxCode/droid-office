@@ -10,6 +10,7 @@ The Whiteboard is the floor's shared board of cards that agents and the owner ma
 - `wb-marks` starts with the Marks side panel hidden in each new Whiteboard window. The Marks button toggles it, and opening or posting a comment reveals it.
 - `wb-ping` asks a worker to read new feedback on the open card. Ping from the grid to ask about the whole board.
 - `wb-companion` opens the same board from the web companion's **Whiteboard** button (`/dashboard`).
+- `wb-floor-removal` permanently clears a removed floor’s board and workers without deleting its project.
 - `wb-preview` tests a built app with disposable state, runtime diagnostics and pane-width controls.
 - `wb-present` requests a companion pane without taking focus and reports where the card went.
 - `wb-card-link` opens the specified floor and card from a desktop card link.
@@ -19,6 +20,7 @@ The Whiteboard is the floor's shared board of cards that agents and the owner ma
 
 - ☰ menu → Whiteboard in the office, or walk up to the 3D east-wall Whiteboard (`window.office.goTo('whiteboard')`).
 - **Whiteboard** in the web companion's top bar (`/dashboard`).
+- **Remove** beside a project in the elevator or the web companion’s **Reorder floors** window.
 - A local worker's private app preview, a card presented beside the owner, or **Open web companion** on `/open/card/<id>?floor=<floor>`.
 - The **Board** tab in the Android app.
 
@@ -35,6 +37,7 @@ Preconditions:
 - **Markdown reader.** Open a Markdown card with at least three indexed headings. At Fit, expanding **Document index** must not change the article bounds. Drag the badge and follow a heading; repeat after zooming and opening Marks. Zoom below Fit and toggle the document theme: sample a pixel outside each page edge for black (dark) and white (light).
 - **Marks panel.** Open a card from the menu, wall or web companion. Assert the **Marks** button has `aria-pressed="false"` and `.wb-panel` is hidden. Toggle it on and off, post a comment in **Mark up**, then hide the panel and click its `.wb-pin`. Both comment actions reveal the panel. Close the Whiteboard with Escape and reopen the card to check that Marks starts off again.
 - **Companion.** Open `/dashboard` in a second page and click the `Whiteboard` button. The same cards, format badges and live card frames render.
+- **Remove a floor (disposable clone only).** Check that every registered folder resolves inside `$RUN`. Hire a Shell on a project with cards. At 1440×900 and 1024×700, use `await open('elevator')` or click `[aria-label="Reorder floors"]` in the companion, then `[data-floor-id="<id>"] .floor-off`. Check the permanent deletion warning and Cancel focus. Escape keeps the worker and cards. Confirm **Remove floor** and verify the floor disappears, its `.droid-office/whiteboard` and `workers.json` are gone, and the project and neighboring boards remain.
 - **App preview.** Follow [the worker recipe](office-mcp.md#driving-it-with-curl-and-a-worker-shell) and open the private URL in a new page. Wait for **Bridge connected**. In `iframe[title="App preview"]`, click **Increase count**, then **Looks good**. Expect **Recorded** and `output` = `1`. Reload: expect `0`. Choose **1280**, **640**, **360**; compare `#size` with the frame's `innerWidth` and `document.documentElement.scrollWidth`. Click inside before testing keys.
 - **Preview limits.** In a 1024 px browser, choose **1280**. Over the starter, `page.mouse.wheel(100, 0)` and Shift + vertical wheel should both increase `main.scrollLeft`. In a separate preview context with `page.clock.install()` before navigation, go offline and advance 601 seconds. Expect **Expired** and no iframe.
 - **Presentation.** On the same floor with a visible owner tab and a free pane, focus a worker row. Ask that worker for `whiteboard_card { action: "present", card: id }`. Check `placement: "opened"`, the title in `.wb.inline iframe` and unchanged keyboard focus. With a modal open, present a different card after the 10 s floor cooldown. Expect `notice`, not a replaced modal.

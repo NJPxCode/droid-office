@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { ChangesState, FloorInfo, GhPull, ProjectInfo, ServerMsg, WorkerInfo } from '../shared/protocol.js';
 import { isBusy } from '../shared/status.js';
 import { configOrigin, isCheckout, type FloorDef } from './building.js';
+import { floorIdentity } from './floor-cleanup.js';
 import { excludeFromGit } from './config.js';
 import { isProtectedBaseBranch, readHeadBranch } from './floor-watch.js';
 import { OFFICE_SHELL_ID } from '../shared/office-shell.js';
@@ -199,6 +200,7 @@ export function projectInfo(dir: string, name: string, agentCmd: string, agentAr
  * and PR boards and pictures, all kept in that checkout's .droid-office folder.
  */
 export class Floor {
+  readonly openedIdentity: string;
   readonly id: string;
   readonly dir: string;
   /** Not a git checkout of its own: no worktrees, branches, boards, pipelines or CI, and nothing asks gh or glab about it. */
@@ -587,6 +589,7 @@ export class Floor {
     );
     // Started with the workers, so a shell the host kept is claimed before leftover sessions are ended.
     this.workers.officeShell = this.shell;
+    this.openedIdentity = floorIdentity(def.dir);
     this.ready = this.workers.start();
     // Pruning counts the workers' read points, so it waits for the workers to be back.
     const startBoard = () => this.whiteboard.start();
@@ -773,6 +776,7 @@ export class Floor {
     this.visits.stop();
     this.changes.stop();
     this.whiteboard.stop();
+    this.cloud.stop();
     this.workers.shutdown(keep);
   }
 }

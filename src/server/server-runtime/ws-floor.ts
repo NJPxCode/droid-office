@@ -116,25 +116,22 @@ export function createFloorsHandler({
           sendTo(c, { t: 'floor.added', dir, floor: floor.id });
           done();
         };
-        if (building.isCloneUrl(dir)) {
-          defer();
-          void building.cloneAndAdd(dir, who).then(
-            (r) => finishAdd(r, true),
-            (err: Error) => finishAdd(err.message || "Couldn't clone repository", true),
-          );
-          break;
-        }
-        finishAdd(building.add(dir, who), false);
+        const clone = building.isCloneUrl(dir);
+        defer();
+        void (clone ? building.cloneAndAdd(dir, who) : building.addFolder(dir, who)).then(
+          (r) => finishAdd(r, clone),
+          (err: Error) => finishAdd(err.message || "Couldn't add the floor", clone),
+        );
         break;
       }
       case 'floor.remove': {
         const id = str(msg.floor, 64);
-        const r = building.remove(id, who);
-        if (typeof r === 'string') return stop(r);
-        console.log(`  ${who} took the ${r.name} floor off the building (${r.dir} stays where it is)`);
         const floor = floors.get(id);
-        if (floor) closeFloor(floor, who);
-        else publishFloors();
+        if (!floor || msg.addedAt !== floor.def.addedAt) return stop('That floor has changed. Reopen the floor list and try again.');
+        if (floor.cloud.hiring) return stop('Wait for the cloud worker hire to finish before removing this floor.');
+        const removed = building.remove(id, who, () => closeFloor(floor, who), floor.openedIdentity);
+        if (typeof removed === 'string') return stop(removed);
+        console.log(`  ${who} took the ${removed.name} floor off the building (${removed.dir} stays where it is)`);
         done();
         break;
       }

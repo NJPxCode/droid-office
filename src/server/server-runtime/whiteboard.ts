@@ -128,6 +128,7 @@ export function createWhiteboardRuntime({ floors, cardBases, prompts, sendTo, wa
       } catch (err) {
         return (err as Error).message === 'too large' ? send(res, 413, { error: tooBig }) : send(res, 400, { error: 'Bad request' });
       }
+      if (floors.get(floor.id) !== floor) return send(res, 404, { error: 'The floor closed' });
       return send(res, 200, store.stage(body, mime));
     }
     if (p === '/api/whiteboard/linked-markdown') {
@@ -144,6 +145,7 @@ export function createWhiteboardRuntime({ floors, cardBases, prompts, sendTo, wa
       if (typeof b.card !== 'string' || typeof b.markdown !== 'string' || typeof b.baseHash !== 'string' || typeof base.path !== 'string' || !base.author || typeof base.author !== 'object') {
         return send(res, 400, { error: 'Send JSON { card, baseLink: { path, author }, baseHash, markdown }' });
       }
+      if (floors.get(floor.id) !== floor) return send(res, 404, { error: 'The floor closed' });
       const out = store.writeLinkedMarkdown({ card: b.card, baseLink: { path: base.path, author: base.author as Author }, baseHash: b.baseHash, markdown: b.markdown }, floorCardBases(floor.dir, cardBases?.() ?? []));
       return send(res, out.status, out);
     }

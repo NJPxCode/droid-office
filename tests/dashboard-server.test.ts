@@ -19,6 +19,7 @@ import { DevicesStore } from '../src/server/devices.js';
 import { OFFICE_MCP_PATH, OFFICE_MCP_WORKER_HEADER } from '../src/server/office-mcp/index.js';
 import { ORCHESTRATOR_ID } from '../src/shared/mission-control.js';
 import type { ClientMsg, ServerMsg } from '../src/shared/protocol.js';
+import { OWNER_AUTHOR } from '../src/shared/whiteboard.js';
 import type { PairingState } from '../src/shared/devices.js';
 import { tailnetProxy } from './tailnet-proxy.js';
 
@@ -658,6 +659,69 @@ test('host update routes require office access and same-origin writes, with clea
   assert.equal((await fetch(`${base}/api/host/update`, { headers })).status, 401);
   const remote = await tailnetProxy(t, server.server);
   assert.equal((await remote.fetch(`${remote.base}/api/host/update`)).status, 401);
+});
+
+test('removing a live floor stops its shell, purges its board and workers, and reopens empty', async (t) => {
+  const { base, dir, server } = await office(t);
+  const owner = socket(t, base, 'client=dashboard');
+  const { floor: first } = await owner.wait('welcome');
+  const project = path.join(dir, 'notes');
+  mkdirSync(project);
+  owner.send({ t: 'floor.add', dir: project });
+  const { floor: id } = await owner.wait('floor.added');
+  assert.ok(id);
+  owner.send({ t: 'floor.go', floor: id });
+  await owner.wait('floor.enter', (m) => m.arrival.floor === id);
+  const floor = server.floors().find((f) => f.id === id)!;
+  await floor.ready;
+  const remove = { t: 'floor.remove', floor: id, addedAt: floor.def.addedAt } as const;
+  assert.equal(floor.cloud.hold('desk-1'), undefined);
+  owner.send({ ...remove, requestId: 'busy' });
+  assert.match((await owner.wait('action.result', (m) => m.requestId === 'busy')).error!, /cloud worker hire/);
+  floor.cloud.release('desk-1');
+  owner.send({ t: 'worker.spawn', kind: 'shell', deskId: 'auto', requestId: 'hire' });
+  const hire = await owner.wait('action.result', (m) => m.requestId === 'hire');
+  assert.ok(hire.workerId, hire.error);
+  owner.send({ t: 'worker.attach', workerId: hire.workerId });
+  await owner.wait('term.snapshot', (m) => m.workerId === hire.workerId);
+  const board = floor.whiteboard;
+  assert.equal(board.apply({ epoch: board.issueEpoch(), seq: 1, ops: [{ op: 'card.create', card: 'canvas', kind: 'canvas', title: 'Note' }] }, OWNER_AUTHOR, 'window').kind, 'ack');
+  const data = path.join(project, '.droid-office');
+  const key = readFileSync(path.join(data, 'whiteboard/key'));
+  assert.equal(JSON.parse(readFileSync(path.join(data, 'workers.json'), 'utf8'))[0].id, hire.workerId);
+  const uploads = [];
+  for (const endpoint of ['term/drop', 'prompt/image', 'whiteboard/blob']) {
+    const incoming = once(server.server, 'request');
+    const req = http.request(`${base}/api/${endpoint}?floor=${id}&worker=${hire.workerId}&name=test.png`, { method: 'POST', headers: { origin: base, 'content-type': 'image/png' } });
+    const response = once(req, 'response');
+    req.write(Buffer.from('89504e470d0a1a0a', 'hex'));
+    await incoming;
+    uploads.push({ req, response });
+  }
+  owner.send({ ...remove, requestId: 'remove' });
+  assert.ok((await owner.wait('action.result', (m) => m.requestId === 'remove')).ok);
+  await owner.wait('floor.enter', (m) => m.arrival.floor === first);
+  assert.match(String(floor.workers.spawn('desk-1', 'Owner', undefined, false, 'shell')), /closing/);
+  for (const file of ['whiteboard', 'workers.json', 'scrollback', 'team.json']) assert.ok(!existsSync(path.join(data, file)), file);
+  assert.ok(existsSync(path.join(dir, '.droid-office/whiteboard/key')));
+  owner.send({ t: 'floor.add', dir: project, requestId: 'again' });
+  assert.ok((await owner.wait('action.result', (m) => m.requestId === 'again')).ok);
+  const reopened = server.floors().find((f) => f.dir === project)!;
+  await reopened.ready;
+  owner.send({ ...remove, requestId: 'stale' });
+  assert.match((await owner.wait('action.result', (m) => m.requestId === 'stale')).error!, /has changed/);
+  for (const { req, response } of uploads) {
+    req.end('payload');
+    const [res] = await response;
+    res.resume();
+    assert.equal(res.statusCode, 404);
+  }
+  assert.ok(!existsSync(path.join(data, 'drops', hire.workerId)));
+  assert.deepEqual(reopened.everyone(), []);
+  assert.deepEqual(reopened.whiteboard.board.cards, []);
+  assert.notDeepEqual(readFileSync(path.join(data, 'whiteboard/key')), key);
+  assert.equal(board.applyOffice([{ op: 'card.rm', card: 'canvas' }]).kind, 'rejected');
+  assert.ok(!existsSync(path.join(data, 'whiteboard/board.json')));
 });
 
 test('floor moves from a companion update every client and the next welcome, with invalid moves refused', async (t) => {

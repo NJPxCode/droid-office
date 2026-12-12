@@ -423,6 +423,7 @@ export class WhiteboardStore {
   }
 
   private commitBatch(ops: Op[], actor: Author, blobs: Map<string, Buffer>, origin?: { epoch: string; seq: number; issued: number }, linked?: ReadonlyMap<string, InitialLinkState>): ApplyOutcome {
+    if (this.stopped) return { kind: 'rejected', reason: 'expired' };
     const bad = checkBatchFiles(ops, blobs, (h) => blobSize(this.blobDir, h));
     if (bad) return { kind: 'rejected', reason: 'invalid', error: bad };
     const now = this.now();

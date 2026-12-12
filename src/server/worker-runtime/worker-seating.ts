@@ -81,6 +81,7 @@ export function createSeating(ctx: SeatingDependencies) {
     branch?: string,
     ssh?: SshWorker,
   ): WorkerInfo | string {
+    if (ctx.closing()) return 'The office is closing';
     if (ssh && (kind !== 'agent' || worktree || repos.length || lead !== undefined || from !== undefined || branch !== undefined)) return 'An SSH worker uses one existing remote folder, without worktrees or subagents';
     if (ssh && images?.length) return 'Pictures are not available to SSH workers yet: send text, or paste the picture on the remote computer';
     if (ctx.selectingBranch()) return 'Wait for the floor branch switch to finish before hiring';

@@ -169,6 +169,14 @@ class RemotePty implements Pty {
   }
 }
 
+export function ptySocketPath(dataDir: string): string {
+  // Unix socket paths are capped at ~104 bytes; a deep project falls back to the temp dir.
+  const inData = path.join(dataDir, 'pty.sock');
+  if (Buffer.byteLength(inData) < 100) return inData;
+  const hash = createHash('sha256').update(dataDir).digest('hex').slice(0, 16);
+  return path.join(os.tmpdir(), `droid-office-${hash}.sock`);
+}
+
 export class PtyHost {
   private sock: net.Socket | null = null;
   private ptys = new Map<string, RemotePty>();
@@ -187,10 +195,7 @@ export class PtyHost {
     private onLost: () => void,
   ) {
     this.infoPath = path.join(dataDir, 'pty-host.json');
-    // Unix socket paths are capped at ~104 bytes; a deep project falls back to the temp dir.
-    const inData = path.join(dataDir, 'pty.sock');
-    const hash = createHash('sha256').update(dataDir).digest('hex').slice(0, 16);
-    this.socketPath = Buffer.byteLength(inData) < 100 ? inData : path.join(os.tmpdir(), `droid-office-${hash}.sock`);
+    this.socketPath = ptySocketPath(dataDir);
   }
 
   get hosted(): boolean {
