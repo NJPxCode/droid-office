@@ -14,6 +14,10 @@ files:
   - bin/**/*
   - dist/**/*
   - '!dist/**/*.map'
+  # Squirrel unpacks and verifies each file. Keep runtime JS, not source maps,
+  # type declarations or Zod's duplicate source tree and benchmarks.
+  - '!node_modules/**/*.{map,d.cts,d.mts}'
+  - '!**/node_modules/zod/src/**'
   - skills/**/*
   # Only the compiled presenter (npm run build:native), not its sources or node-gyp's intermediates. It
   # stays a file on disk (no asar), signed with the app by electron-builder, and src/desktop loads it by path.
@@ -23,6 +27,7 @@ files:
 # as files on disk with Electron's Node, and node-pty spawns its spawn-helper from disk,
 # so nothing is packed into an asar archive.
 asar: false
+afterPack: ./build/update-timestamps.mjs
 # node-pty ships Node-API prebuilds, which load in Electron as they are.
 npmRebuild: false
 electronLanguages:

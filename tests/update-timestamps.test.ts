@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import afterPack from '../build/update-timestamps.mjs';
+
+test('repacking keeps ZIP timestamps stable without hiding equal-size edits from static asset caches', (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'update-timestamps-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const resources = path.join(dir, 'Resources');
+  const framework = path.join(dir, 'Framework');
+  const assets = path.join(resources, 'app/dist/public/themes');
+  mkdirSync(assets, { recursive: true });
+  mkdirSync(framework);
+  const pak = path.join(framework, 'resources.pak');
+  writeFileSync(pak, 'pak');
+  const asset = path.join(assets, 'theme.jpg');
+  const outside = path.join(dir, 'other');
+  writeFileSync(outside, 'untouched');
+  const mtime = (file: string) => lstatSync(file).mtimeMs;
+  const original = mtime(outside);
+  symlinkSync(outside, path.join(assets, 'link'));
+  const pack = () => afterPack({ appOutDir: dir, packager: { getResourcesDir: () => resources, getMacOsElectronFrameworkResourcesDir: () => framework } });
+
+  writeFileSync(asset, 'old');
+  pack();
+  const first = mtime(asset);
+  const firstPak = mtime(pak);
+  assert.equal(first % 2000, 0);
+  utimesSync(asset, new Date(), new Date());
+  utimesSync(pak, new Date(), new Date());
+  pack();
+  assert.equal(mtime(asset), first);
+  assert.equal(mtime(pak), firstPak);
+  writeFileSync(asset, 'new');
+  pack();
+  assert.notEqual(mtime(asset), first);
+  assert.equal(readFileSync(asset, 'utf8'), 'new');
+  assert.equal(mtime(outside), original);
+});
