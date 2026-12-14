@@ -21,13 +21,16 @@ export function leaveFullScreen(win: FullScreenWindow, timeoutMs = LEAVE_FULL_SC
     const done = () => {
       clearTimeout(timer);
       if (!win.isDestroyed()) {
-        win.removeListener('leave-full-screen', done);
+        win.removeListener('leave-full-screen', left);
         win.removeListener('closed', done);
       }
       resolve();
     };
     const timer = setTimeout(done, timeoutMs);
-    win.once('leave-full-screen', done);
+    // Electron fires leave-full-screen from inside macOS's exit-full-screen notification and keeps using the window after it;
+    // closing the window before that notification returns frees it under AppKit and crashes the app (EXC_BAD_ACCESS).
+    const left = () => setImmediate(done);
+    win.once('leave-full-screen', left);
     win.once('closed', done);
     win.setFullScreen(false);
   });
