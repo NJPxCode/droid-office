@@ -1,5 +1,5 @@
-import { spawn } from 'node:child_process';
-import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
+import { execFile, spawn } from 'node:child_process';
+import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync, appendFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -46,7 +46,7 @@ let quitting = false;
 let replacing = false;
 let opening = false;
 let starting = true;
-let windowWanted = true;
+let windowWanted = !app.commandLine.hasSwitch('quick-send');
 let switching = false;
 let leavingToMenuBar = false;
 let stopWorkersOnQuit = false;
@@ -260,7 +260,25 @@ async function findPort(): Promise<{ port: number; running: boolean }> {
   }
   throw new Error(`ports ${first} to ${first + PORT_TRIES - 1} are all in use.`);
 }
+function quickSendEndpoint(port?: number) {
+  const file = path.join(app.getPath('userData'), 'quick-send.json');
+  try {
+    if (port) writeFileSync(file, JSON.stringify({ pid: process.pid, port }), { mode: 0o600 });
+    else rmSync(file, { force: true });
+  } catch (err) {
+    console.warn('Quick Send endpoint unavailable', err);
+  }
+}
+function quickSend() {
+  const helpers = app.isPackaged ? path.join(process.resourcesPath, '..', 'Helpers') : path.join(app.getAppPath(), 'native', 'quick-send', 'build');
+  const bundle = path.join(helpers, 'Droid Quick Send.app');
+  const args = isolated ? ['-n', bundle, '--args', `--user-data-dir=${userDataSwitch}`] : [bundle];
+  execFile('/usr/bin/open', args, (err) => {
+    if (err) dialog.showErrorBox('Could not open Droid Quick Send', err.message);
+  });
+}
 async function openOffice() {
+  quickSendEndpoint();
   void ((opening = true), void refreshTray(), show(page('Opening the office…')));
   try {
     const { port, running } = await findPort();
@@ -286,6 +304,7 @@ async function openOffice() {
         if (!stopping && !quitting) void officeStopped(code);
       });
     }
+    if (!quitting) quickSendEndpoint(port);
     void ((opening = false), show(officePage()), void refreshTray());
   } catch (err) {
     void ((windowWanted = true), (officeUrl = undefined), (opening = false), void refreshTray(), show(page("The office didn't open", (err as Error).message)), toFront());
@@ -296,6 +315,7 @@ async function openOffice() {
   }
 }
 async function officeStopped(code: number | null) {
+  quickSendEndpoint();
   void ((officeUrl = undefined), void refreshTray(), show(page('The office stopped', `exit ${code ?? 'signal'} — see ${officeLog}`)), toFront());
   const { response } = await dialog.showMessageBox({ type: 'warning', message: 'The office stopped', buttons: ['Restart', 'Show Log', 'Quit'], defaultId: 0 });
   if (response === 0) await openOffice();
@@ -303,6 +323,7 @@ async function officeStopped(code: number | null) {
   if (response === 2) app.quit();
 }
 async function stopOffice(keepWorkers: boolean) {
+  quickSendEndpoint();
   const running = office;
   if (!running) return;
   stopping = true;
@@ -458,6 +479,7 @@ async function quitStoppingWorkers() {
 }
 function trayAction(action: TrayAction) {
   if (action === 'open') openWindow();
+  else if (action === 'quickSend') quickSend();
   else if (action === 'notify') {
     void ((settings = { ...settings, notify: settings.notify === false }), saveSettings(settingsFile, settings));
     if (settings.notify === false) clearNotices();
@@ -526,6 +548,7 @@ function menu(): Menu {
       label: 'Office',
       submenu: [
         { label: switchLabel(settings.mode ?? 'office'), click: () => trayAction('switch') },
+        { label: 'Quick Send to Orchestrator…', click: quickSend },
         { label: 'Restart Office', click: () => void restartOffice() },
         { label: 'Change Office Folder…', click: () => void changeOfficeDir() },
         { type: 'separator' },
@@ -583,14 +606,16 @@ function menu(): Menu {
 }
 if (!isStartupCheck() && !app.requestSingleInstanceLock()) app.quit();
 else {
-  void (app.on('second-instance', () => openWindow()),
+  void (app.on('second-instance', (_, argv) => {
+    if (!argv.includes('--quick-send')) openWindow();
+  }),
   app.on('activate', () => {
     if (!starting) openWindow();
   }),
   app.on('window-all-closed', () => {}));
   app.on('before-quit', (e) => {
     void ((quitting = true), syncTrayTimer(), updates.stop());
-    if (!office) return;
+    if (!office) return quickSendEndpoint();
     void (e.preventDefault(), void stopOffice(!stopWorkersOnQuit).finally(() => app.quit()));
   });
   void app

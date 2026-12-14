@@ -3,7 +3,7 @@ export type StatusWaiting = { id: string; name: string; status: 'needs_input' | 
 export type OfficeStatus = { workers: number; working: number; needsInput: number; done: number; phones: number; browsers: number; floors: number; waiting: StatusWaiting[] };
 export type TrayOfficeState = 'starting' | 'running' | 'stopped';
 export type TrayView = { state: TrayOfficeState; status?: OfficeStatus; ownWindows: number; mode: WindowMode; external: boolean; notify: boolean; version: string };
-export type TrayAction = 'open' | 'switch' | 'restart' | 'updates' | 'notify' | 'quit' | 'quitStoppingWorkers';
+export type TrayAction = 'open' | 'switch' | 'quickSend' | 'restart' | 'updates' | 'notify' | 'quit' | 'quitStoppingWorkers';
 export type WorkerLink = { worker: string; floor: string; view?: 'thread' };
 export type TrayItem = { type: 'separator' } | { label: string; enabled: boolean; sublabel?: string; action?: TrayAction; checked?: boolean };
 const MODE_NAME: Record<WindowMode, string> = { office: '3D Office', companion: 'Office Companion' };
@@ -72,6 +72,7 @@ export function trayMenu(v: TrayView): TrayItem[] {
     { type: 'separator' },
     { label: `Open ${MODE_NAME[v.mode]}`, enabled: v.state !== 'starting', action: 'open' },
     { label: switchLabel(v.mode), enabled: true, action: 'switch' },
+    { label: 'Quick Send to Orchestrator…', enabled: running, action: 'quickSend' },
     { type: 'separator' },
     { label: v.state === 'stopped' ? 'Start Office' : 'Restart Office', enabled: v.state !== 'starting' && !v.external, action: 'restart' },
     { type: 'separator' },

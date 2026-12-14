@@ -3,7 +3,8 @@ import './helpers/neutral-shell.js';
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import { once } from 'node:events';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -269,6 +270,29 @@ async function ownerWindow(t: TestContext, base: string) {
   if (welcome.missionControl?.orchestrator.blocked) void (owner.send({ t: 'setup.check' }), await owner.wait('missionControl', (m) => !m.state.orchestrator.blocked));
   return owner;
 }
+test('Mac Quick Send reports refusals and sends a building-wide prompt only once', { skip: process.platform !== 'darwin' }, async (t) => {
+  const o = await missionOffice(t);
+  const owner = await ownerWindow(t, o.base);
+  const run = promisify(execFile);
+  const binary = path.join(o.dir, 'quick-send');
+  await run('swiftc', ['native/quick-send/Office.swift', 'tests/helpers/quick-send.swift', '-o', binary]);
+  const send = async () => (await run(binary, [new URL(o.base).port])).stdout.trim();
+  const enable = async (on: boolean) => {
+    const requestId = String(on);
+    owner.send({ t: 'orchestrator.set', settings: { on }, requestId });
+    assert.equal((await owner.wait('action.result', (m) => m.requestId === requestId)).ok, true);
+  };
+  await enable(false);
+  assert.match(await send(), /Orchestrator is off/);
+  await enable(true);
+  assert.equal(await send(), '');
+  const session = await o.launched(ORCHESTRATOR_ID);
+  await o.hook(session, 'SessionStart', { source: 'startup' });
+  const end = Date.now() + 8000;
+  while (!o.typed(ORCHESTRATOR_ID).length && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.deepEqual(o.typed(ORCHESTRATOR_ID), ['Plan the release']);
+  assert.equal(await o.hook(session, 'UserPromptSubmit', { prompt: 'Plan the release' }), '');
+});
 test('the Orchestrator finds Mission Control in office_roster and may read only its own terminal there', async (t) => {
   const o = await missionOffice(t);
   const owner = await ownerWindow(t, o.base);

@@ -23,6 +23,10 @@ files:
   # stays a file on disk (no asar), signed with the app by electron-builder, and src/desktop loads it by path.
   - native/presenter/build/Release/presenter.node
 
+extraFiles:
+  - from: native/quick-send/build/Droid Quick Send.app
+    to: Helpers/Droid Quick Send.app
+
 # The office runs bin/droid-office.js, its PTY host and the workers' hook scripts
 # as files on disk with Electron's Node, and node-pty spawns its spawn-helper from disk,
 # so nothing is packed into an asar archive.

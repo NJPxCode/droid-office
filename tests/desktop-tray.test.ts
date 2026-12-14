@@ -93,12 +93,13 @@ test('the menu does not list waiting workers or offer the office log', () => {
 });
 test('the menu offers only what the office can do in its state', () => {
   const enabled = (v: TrayView) => Object.fromEntries(trayMenu(v).flatMap((i) => ('action' in i && i.action ? [[i.action, i.enabled]] : [])));
-  const all = { open: true, switch: true, restart: true, notify: true, updates: true, quit: true, quitStoppingWorkers: true };
+  const all = { open: true, switch: true, quickSend: true, restart: true, notify: true, updates: true, quit: true, quitStoppingWorkers: true };
   assert.deepEqual(enabled({ ...running, status: { ...status, needsInput: 0, done: 0, waiting: [] } }), all);
   const actions = labels(running);
   assert.deepEqual(actions.slice(actions.indexOf('Open 3D Office')), [
     'Open 3D Office',
     'Switch to Office Companion',
+    'Quick Send to Orchestrator…',
     'Restart Office',
     'Notify When Workers Wait on You',
     'Check for Updates…',
@@ -117,8 +118,8 @@ test('the menu offers only what the office can do in its state', () => {
   assert.equal(item({ ...running, notify: false }, 'Notify When Workers Wait on You')?.checked, false);
   assert.deepEqual(enabled({ ...running, status: undefined, external: true }), { ...all, restart: false, quitStoppingWorkers: false });
   const stopped: TrayView = { state: 'stopped', ...base };
-  void (assert.deepEqual(enabled(stopped), { ...all, quitStoppingWorkers: false }), assert.ok(labels(stopped).includes('Start Office')));
-  assert.deepEqual(enabled({ state: 'starting', ...base }), { ...all, open: false, restart: false, quitStoppingWorkers: false });
+  void (assert.deepEqual(enabled(stopped), { ...all, quickSend: false, quitStoppingWorkers: false }), assert.ok(labels(stopped).includes('Start Office')));
+  assert.deepEqual(enabled({ state: 'starting', ...base }), { ...all, open: false, quickSend: false, restart: false, quitStoppingWorkers: false });
 });
 test('worker wait notifications respect settings, support, and window focus', () => {
   const closed = { enabled: true, supported: true, windowOpen: false, windowFocused: false };
