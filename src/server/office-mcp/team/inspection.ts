@@ -149,7 +149,7 @@ export function registerInspection(server: OfficeMcpServer, deps: OfficeMcpDeps)
     {
       name: 'worker_log',
       description:
-        'Read your subagent’s structured state (plan, tool, model cooldown, PR/CI) and optional terminal tail (default tail: 0 = structured state only; pass tail: 1–400 for raw terminal output in text, capped at 48 KB), read-only.',
+        'Read your subagent’s structured state (plan, tool, model cooldown, PR/CI) and optional terminal tail (default tail: 0 = structured state only; pass tail: 1–400 for raw terminal output in text, capped at 48,000 characters), read-only.',
       inputSchema: z.strictObject({
         worker,
         floor: floorArg,

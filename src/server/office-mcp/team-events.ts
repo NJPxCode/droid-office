@@ -556,8 +556,7 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
   server.tool(
     {
       name: 'team_wait',
-      description:
-        'Wait (when Wake the lead is off or as an external bot) until a subagent reports, asks, blocks, or settles; returns matched events, waiting questions, and cursor by default (pass sections: ["events","questions","workers"] to include the fleet roster; holds up to 90s per call to stay under MCP client timeouts, returning matched: false with cursor; reuse cursor only with same until). On return, inspect worker_diff, answer technical questions via question_answer, and relay contract changes via team_message.',
+      description: `Wait (when Wake the lead is off or as an external bot) until a subagent reports, asks, blocks, or settles; returns matched events, waiting questions, and cursor by default (pass sections: ["events","questions","workers"] to include the fleet roster; holds up to ${WAIT_HOLD_MAX_SEC}s per call to stay under MCP client timeouts, returning matched: false with cursor; reuse cursor only with same until). On return, inspect worker_diff, answer technical questions via question_answer, and relay contract changes via team_message.`,
       inputSchema: z.object({
         until: z
           .array(z.enum(WAIT_FOR))

@@ -459,7 +459,7 @@ test('real MCP transport enforces host, tailnet identity, remote bearer auth, re
   const names = (await client.listTools()).tools.map((t) => t.name);
   assert.ok(names.includes('office_inbox') && names.includes('team_hire') && names.includes('office_status'));
   assert.ok(!names.includes('team_report') && !names.includes('office_move') && !names.includes('visit_message'));
-  assert.match(client.getInstructions()!, /OFFICE MACHINE/);
+  assert.match(client.getInstructions()!, /the office's machine/);
   const who = await client.callTool({ name: 'office_whoami', arguments: {} });
   assert.equal(who.structuredContent?.floor, null, 'Mission Control is no floor');
   assert.equal(who.structuredContent?.room, 'Mission Control');

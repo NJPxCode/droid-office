@@ -24,11 +24,11 @@ export function registerIntegration(server: OfficeMcpServer, deps: OfficeMcpDeps
     {
       name: 'team_merge',
       description:
-        'Integrate a reviewed subagent’s committed branch into your branch or local target (building agents MUST pass target; uncommitted files excluded). Returns landed summary or structured conflict hunks while keeping Git state open. Land foundational branches first; never merge before team_review approve.',
+        'Integrate a reviewed subagent’s committed branch into your branch or a local target (building agents pass target; uncommitted files are excluded). Returns a landed summary, or structured conflict hunks with the Git state left open for resolution. Land foundational branches first, and merge only after team_review approve.',
       inputSchema: z.strictObject({
         worker,
         floor: floorArg,
-        target: z.string().trim().min(1).max(200).optional().describe('Local target branch (REQUIRED for building agents; omit for floor lead).'),
+        target: z.string().trim().min(1).max(200).optional().describe('Local target branch (required for building agents; a floor lead omits it to integrate into its current branch).'),
         mode: z.enum(['merge', 'cherry-pick']).optional().describe('Default merge; cherry-pick replays non-merge commits.'),
         commits: z.array(z.string().trim().min(1).max(200)).min(1).max(1000).optional().describe('Cherry-pick commits in order.'),
       }),

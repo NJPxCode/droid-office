@@ -44,7 +44,7 @@ export const OWNER_TOOLS = [
   tool(
     'worker.spawn',
     'office_worker_spawn',
-    'Spawn a standalone owner-managed worker, shell, or cloud worker ONLY when explicitly requested (may incur cloud charges). To delegate as a lead, ALWAYS use team_hire.',
+    'Spawn a standalone owner-managed agent, shell, or cloud worker at a desk when the owner asks for one. kind: "cloud" starts a Factory session, which may incur charges. Delegated work goes through team_hire instead, so the subagent reports back to you for review and integration.',
     z
       .strictObject({
         floor: floorRef,
@@ -104,7 +104,15 @@ export const OWNER_TOOLS = [
     'worker',
     'delete',
   ),
-  tool('worker.interrupt', 'office_worker_interrupt', 'Interrupt a floor worker’s running turn without dismissing it.', z.strictObject({ ...worker }).refine(hasWorker, WORKER_TARGET_ERROR), 'worker', 'delete', true),
+  tool(
+    'worker.interrupt',
+    'office_worker_interrupt',
+    'Stop a floor worker’s running turn without dismissing it: a local agent gets Escape (Droid’s cancel key) and a cloud worker’s Factory session is interrupted. Shells have no turn and are refused, as is a worker that is not running. The worker keeps its desk and session, ready for office_worker_prompt.',
+    z.strictObject({ ...worker }).refine(hasWorker, WORKER_TARGET_ERROR),
+    'worker',
+    'delete',
+    true,
+  ),
   tool(
     'thread.read',
     'office_worker_thread',
