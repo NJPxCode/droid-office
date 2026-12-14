@@ -9,8 +9,6 @@ import { onJiraSetup } from '../jira';
 import { field } from '../kit';
 import { subscriptionsSettings } from '../subscriptions-settings';
 import { card, desc, group } from './helpers';
-
-/** Jira: the office's one account (a read-only token is enough), and the epic this floor's issue board shows. */
 function jiraSection(net: Net) {
   const jiraSite = h('input.input', { type: 'text', placeholder: 'https://your-site.atlassian.net', 'aria-label': 'Jira Cloud site', spellcheck: 'false', autocomplete: 'off' }) as HTMLInputElement;
   const jiraEmail = h('input.input', { type: 'email', placeholder: 'you@example.com', 'aria-label': 'Atlassian account email', spellcheck: 'false', autocomplete: 'off' }) as HTMLInputElement;
@@ -36,39 +34,24 @@ function jiraSection(net: Net) {
   let epicError = '';
   const paintJira = () => {
     const { connection, epic } = store.jira;
-    jiraForm.classList.toggle('hidden', !!connection && !editingJira);
-    jiraCancel.classList.toggle('hidden', !connection);
-    jiraActions.classList.toggle('hidden', !connection || editingJira);
-    jiraConnect.disabled = jiraBusy === 'connect';
-    jiraConnect.textContent = jiraBusy === 'connect' ? 'Checking…' : 'Connect';
-    jiraFail.classList.toggle('hidden', !jiraError);
-    jiraFail.textContent = jiraError;
+    void (jiraForm.classList.toggle('hidden', !!connection && !editingJira), jiraCancel.classList.toggle('hidden', !connection), jiraActions.classList.toggle('hidden', !connection || editingJira));
+    void ((jiraConnect.disabled = jiraBusy === 'connect'), (jiraConnect.textContent = jiraBusy === 'connect' ? 'Checking…' : 'Connect'), jiraFail.classList.toggle('hidden', !jiraError), (jiraFail.textContent = jiraError));
     jiraNote.textContent = connection
       ? `Reading ${connection.site} as ${connection.name === connection.email ? connection.email : `${connection.name} (${connection.email})`}. The office only reads Jira; it never changes a ticket.`
       : 'Connect with your site, email and an API token from https://id.atlassian.com/manage-profile/security/api-tokens (read:jira-work is enough). Each floor then picks its own epic.';
-    epicCard.classList.toggle('hidden', !connection || !store.floor);
-    epicRemove.classList.toggle('hidden', !epic);
-    epicSave.disabled = jiraBusy === 'epic';
+    void (epicCard.classList.toggle('hidden', !connection || !store.floor), epicRemove.classList.toggle('hidden', !epic), (epicSave.disabled = jiraBusy === 'epic'));
     epicSave.textContent = jiraBusy === 'epic' ? 'Checking…' : 'Set epic';
     if (!epicInput.value && epic) epicInput.value = epic.key;
-    epicFail.classList.toggle('hidden', !epicError);
-    epicFail.textContent = epicError;
+    void (epicFail.classList.toggle('hidden', !epicError), (epicFail.textContent = epicError));
     epicNote.textContent = epic
       ? `This floor’s issue board has a Jira tab for ${epic.key}${epic.summary ? ` (“${epic.summary}”)` : ''}, in To Do, In Progress and Done.`
       : 'Give this floor an epic and its issue board gets a Jira tab with the epic’s tickets.';
   };
   const offSetup = onJiraSetup((msg) => {
     if (msg.step === 'connect') {
-      jiraBusy = '';
-      jiraError = msg.error ?? '';
-      if (msg.ok) {
-        editingJira = false;
-        jiraToken.value = '';
-      }
-    } else {
-      jiraBusy = '';
-      epicError = msg.error ?? '';
-    }
+      void ((jiraBusy = ''), (jiraError = msg.error ?? ''));
+      if (msg.ok) void ((editingJira = false), (jiraToken.value = ''));
+    } else void ((jiraBusy = ''), (epicError = msg.error ?? ''));
     paintJira();
   });
   paintJira();
@@ -76,59 +59,30 @@ function jiraSection(net: Net) {
     if (!jiraSite.value.trim()) return jiraSite.focus();
     if (!jiraEmail.value.trim()) return jiraEmail.focus();
     if (!jiraToken.value.trim()) return jiraToken.focus();
-    jiraBusy = 'connect';
-    jiraError = '';
-    net.send({ t: 'jira.connect', site: jiraSite.value.trim(), email: jiraEmail.value.trim(), token: jiraToken.value.trim() });
-    paintJira();
+    void ((jiraBusy = 'connect'), (jiraError = ''), net.send({ t: 'jira.connect', site: jiraSite.value.trim(), email: jiraEmail.value.trim(), token: jiraToken.value.trim() }), paintJira());
   };
-  jiraConnect.addEventListener('click', connectJira);
+  void (jiraConnect.addEventListener('click', connectJira),
   jiraToken.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') connectJira();
-  });
-  jiraChange.addEventListener('click', () => {
-    editingJira = true;
-    jiraSite.value = store.jira.connection?.site ?? '';
-    jiraEmail.value = store.jira.connection?.email ?? '';
-    paintJira();
-    jiraToken.focus();
-  });
-  jiraCancel.addEventListener('click', () => {
-    editingJira = false;
-    jiraError = '';
-    jiraToken.value = '';
-    paintJira();
-  });
+  }));
+  jiraChange.addEventListener('click', () => void ((editingJira = true), (jiraSite.value = store.jira.connection?.site ?? ''), (jiraEmail.value = store.jira.connection?.email ?? ''), paintJira(), jiraToken.focus()));
+  jiraCancel.addEventListener('click', () => void ((editingJira = false), (jiraError = ''), (jiraToken.value = ''), paintJira()));
   jiraRemove.addEventListener('click', () => {
     if (confirm('Disconnect the office from Jira? Every floor’s Jira tab goes away until someone connects it again.')) net.send({ t: 'jira.disconnect' });
   });
   const saveEpic = () => {
     const key = epicInput.value.trim();
     if (!key) return epicInput.focus();
-    jiraBusy = 'epic';
-    epicError = '';
-    net.send({ t: 'jira.epic', key });
-    paintJira();
+    void ((jiraBusy = 'epic'), (epicError = ''), net.send({ t: 'jira.epic', key }), paintJira());
   };
-  epicSave.addEventListener('click', saveEpic);
+  void (epicSave.addEventListener('click', saveEpic),
   epicInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') saveEpic();
-  });
-  epicRemove.addEventListener('click', () => {
-    epicInput.value = '';
-    net.send({ t: 'jira.epic', key: '' });
-  });
+  }));
+  epicRemove.addEventListener('click', () => void ((epicInput.value = ''), net.send({ t: 'jira.epic', key: '' })));
   const offJira = store.on('jira', paintJira);
-
-  return {
-    element: group('Jira', card('Jira', { desc: jiraNote, below: [jiraForm, jiraFail, jiraActions] }), epicCard),
-    dispose: () => {
-      offJira();
-      offSetup();
-    },
-  };
+  return { element: group('Jira', card('Jira', { desc: jiraNote, below: [jiraForm, jiraFail, jiraActions] }), epicCard), dispose: () => void (offJira(), offSetup()) };
 }
-
-/** Connections pane: Factory, Subscriptions, Benchmarks, Google AI, and (on desktop) Jira. */
 export function connectionsRows(net: Net, includeIssueTrackers: boolean) {
   const droid = droidSettings(net);
   const factoryKey = factoryKeySettings(net);
@@ -140,16 +94,8 @@ export function connectionsRows(net: Net, includeIssueTrackers: boolean) {
   const benchmarks = benchmarksSettings(net);
   const benchmarksGroup = group('Model benchmarks', card('Artificial Analysis', benchmarks.card));
   const jira = includeIssueTrackers ? jiraSection(net) : undefined;
-
   return {
     groups: [group('Factory', card('Droid', droid.parts), card('Factory API key', factoryKey.key)), subscriptions.unsupported, subscriptionGroup, benchmarksGroup, geminiGroup, ...(jira ? [jira.element] : [])],
-    dispose: () => {
-      factoryKey.dispose();
-      gemini.dispose();
-      benchmarks.dispose();
-      subscriptions.dispose();
-      droid.dispose();
-      jira?.dispose();
-    },
+    dispose: () => void void (factoryKey.dispose(), gemini.dispose(), benchmarks.dispose(), subscriptions.dispose(), droid.dispose(), jira?.dispose()),
   };
 }

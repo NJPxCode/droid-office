@@ -1,18 +1,11 @@
-import { qrCode } from './svg/qr-code';
+import { qrCode } from './svg/dom';
 import type { PairedDevice, PairingAddress, PairingState } from '../../shared/devices';
 import { withToken } from '../token';
 import { h, openModal, timeAgo } from './dom';
 import { emptyState, windowHeader } from './kit';
 import { icon } from './icons';
 import { openCompanion } from './companion';
-
-// The 📱 Phone window: the QR code Droid Office for Android scans to pair, the addresses it carries,
-// and the phones that are paired. Only the office's own page on its own machine can read it (see
-// /api/mobile/pairing in server.ts), so it polls separately from the game connection while open.
-
 const KIND: Record<PairingAddress['kind'], string> = { wifi: 'Wi-Fi', tailscale: 'Tailscale' };
-
-/** Opens the Phone window. `onChange` hears the paired phones whenever they're read again. */
 export function openPhone(onChange?: (devices: PairedDevice[]) => void) {
   const tile = h('div.phone-qr', { 'aria-busy': 'true' }, h('div.spinner'));
   const caption = h('p.phone-qr-caption', {}, 'Scan with ', h('b', {}, 'Droid Office for Android'));
@@ -39,7 +32,6 @@ export function openPhone(onChange?: (devices: PairedDevice[]) => void) {
   );
   const footer = h('footer', {}, h('span.grow', {}, 'The code changes every time the office starts. A paired phone stays paired until you forget it.'));
   const el = h('div.modal.lg.phone', { role: 'dialog', 'aria-label': 'Phone' }, windowHeader('📱 Phone', 'Droid Office for Android'), h('div.body', {}, h('div.stack.loose', {}, pairCard, status, paired, companion)), footer);
-
   let link = '';
   let known: Set<string> | undefined;
   const fresh = new Set<string>();
@@ -49,17 +41,14 @@ export function openPhone(onChange?: (devices: PairedDevice[]) => void) {
   let disposed = false;
   let stopped = false;
   let last: PairingState | undefined;
-
   const paintQr = (state: PairingState) => {
     tile.removeAttribute('aria-busy');
     if (state.link && state.link === link) return;
-    link = state.link ?? '';
-    tile.classList.toggle('off', !state.link);
+    void ((link = state.link ?? ''), tile.classList.toggle('off', !state.link));
     if (state.link) tile.replaceChildren(qrCode(state.link), ...['tl', 'tr', 'bl', 'br'].map((c) => h('i.phone-corner', { class: c, 'aria-hidden': 'true' })));
     else tile.replaceChildren(h('div.phone-qr-off', {}, h('span', { 'aria-hidden': 'true' }, '🔌'), h('p', {}, state.reason ?? 'Nothing off this machine can reach the office.')));
     caption.classList.toggle('hidden', !state.link);
   };
-
   const paintAddresses = (state: PairingState) => {
     addresses.replaceChildren(
       ...state.addresses.map((a) =>
@@ -75,28 +64,24 @@ export function openPhone(onChange?: (devices: PairedDevice[]) => void) {
     addresses.classList.toggle('hidden', !state.addresses.length);
     addressNote.textContent = !state.addresses.length ? '' : 'Tailscale HTTPS works from anywhere on your tailnet. Both devices need Tailscale, even on the same Wi-Fi. Pair again if you previously used an HTTP address.';
   };
-
   const forgetButton = (d: PairedDevice) => {
     const b = h('button.btn.sm', { type: 'button', title: `Unpair ${d.name}: its token stops working right away` }, armed === d.id ? 'Sure? Forget' : 'Forget') as HTMLButtonElement;
     if (armed === d.id) b.classList.add('danger');
     b.addEventListener('click', () => {
       if (armed !== d.id) {
-        armed = d.id;
-        clearTimeout(armTimer);
-        armTimer = setTimeout(() => {
+        void ((armed = d.id),
+        clearTimeout(armTimer),
+        (armTimer = setTimeout(() => {
           armed = '';
           if (last) paintDevices(last);
-        }, 4000);
+        }, 4000)));
         if (last) paintDevices(last);
         return;
       }
-      armed = '';
-      b.disabled = true;
-      void request('DELETE', `/api/mobile/devices/${encodeURIComponent(d.id)}`);
+      void ((armed = ''), (b.disabled = true), void request('DELETE', `/api/mobile/devices/${encodeURIComponent(d.id)}`));
     });
     return b;
   };
-
   const paintDevices = (state: PairingState) => {
     const list = state.devices.filter((d) => d.kind !== 'browser');
     devicesCount.textContent = list.length ? String(list.length) : '';
@@ -121,28 +106,17 @@ export function openPhone(onChange?: (devices: PairedDevice[]) => void) {
       ),
     );
   };
-
   const paint = (state: PairingState) => {
     last = state;
     if (known) for (const d of state.devices) if (!known.has(d.id)) fresh.add(d.id);
-    known = new Set(state.devices.map((d) => d.id));
-    paintQr(state);
-    paintAddresses(state);
-    paintDevices(state);
+    void ((known = new Set(state.devices.map((d) => d.id))), paintQr(state), paintAddresses(state), paintDevices(state));
     const newest = state.devices.find((d) => fresh.has(d.id));
-    status.textContent = newest ? `${newest.name} is paired. You can close this window.` : '';
-    status.classList.toggle('good', !!newest);
-    onChange?.(state.devices);
+    void ((status.textContent = newest ? `${newest.name} is paired. You can close this window.` : ''), status.classList.toggle('good', !!newest), onChange?.(state.devices));
   };
-
   const fail = (text: string, final = false) => {
-    stopped ||= final;
-    status.textContent = text;
-    status.classList.remove('good');
-    status.classList.add('bad');
+    void ((stopped ||= final), (status.textContent = text), status.classList.remove('good'), status.classList.add('bad'));
     if (final) for (const part of [pairCard, paired, footer]) part.classList.add('hidden');
   };
-
   const request = async (method: 'GET' | 'DELETE', path: string) => {
     clearTimeout(timer);
     try {
@@ -152,33 +126,20 @@ export function openPhone(onChange?: (devices: PairedDevice[]) => void) {
       if (res.status === 401) return fail('The office restarted: reopen it from the join link in its terminal.', true);
       const body = (await res.json()) as PairingState | { error?: string };
       if (!res.ok) throw new Error(('error' in body && body.error) || `Request failed (${res.status})`);
-      status.classList.remove('bad');
-      paint(body as PairingState);
+      void (status.classList.remove('bad'), paint(body as PairingState));
     } catch (err) {
       if (!disposed) fail(err instanceof Error ? err.message : 'Could not reach the office. Retrying…');
     } finally {
       if (!disposed && !stopped) timer = setTimeout(() => void request('GET', '/api/mobile/pairing'), 3000);
     }
   };
-
-  openModal(el, {
-    doing: '📱 pairing a phone',
-    onClose: () => {
-      disposed = true;
-      clearTimeout(timer);
-      clearTimeout(armTimer);
-    },
-  });
-  void request('GET', '/api/mobile/pairing');
+  void (openModal(el, { doing: '📱 pairing a phone', onClose: () => void ((disposed = true), clearTimeout(timer), clearTimeout(armTimer)) }), void request('GET', '/api/mobile/pairing'));
 }
-
-/** The paired phones as Settings shows them, or why it can't. */
 export async function pairedPhones(): Promise<PairedDevice[] | string> {
   try {
     const res = await fetch(withToken('/api/mobile/pairing'), { credentials: 'same-origin', cache: 'no-store' });
     if (res.status === 403) return 'Phones pair from the office on its own machine.';
-    if (!res.ok) return 'Could not read the paired phones.';
-    return ((await res.json()) as PairingState).devices.filter((d) => d.kind !== 'browser');
+    return !res.ok ? 'Could not read the paired phones.' : ((await res.json()) as PairingState).devices.filter((d) => d.kind !== 'browser');
   } catch {
     return 'Could not reach the office.';
   }

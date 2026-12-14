@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// ABBA thermal comparison, using office-run and a real-office clone. No global installs or fan controls.
 import { execFileSync, spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -9,7 +8,6 @@ import { parseArgs } from 'node:util';
 import { clonePort } from './launch.mjs';
 import { machineRecord, storageFor } from './lib.mjs';
 import { summarizeTrials } from './thermal-lib.mjs';
-
 const repo = fileURLToPath(new URL('../../', import.meta.url));
 const help = `Usage:
   node tools/frame-bench/thermal.mjs --clone DIR --before BUILD --after BUILD --macmon PATH --out DIR [--fps 120]
@@ -23,7 +21,6 @@ Options: --fps 120|60|40, --config remastered-sdr|remastered-hdr|classic,
   --stability 0.3, --min-cool 90, --max-cool 900, --size 3456x2168 (headless only).
 Output is fresh per trial. Failed runs retain logs but never get result.json.
 No physical scan-out, hottest-core, ambient or battery-life claims.`;
-
 export function thermalOptions(argv) {
   const names = ['clone', 'before', 'after', 'build', 'variant', 'label', 'macmon', 'out', 'compare', 'fps', 'backend', 'config', 'target', 'warmup', 'seconds', 'cpu-max', 'gpu-max', 'stability', 'min-cool', 'max-cool', 'size'];
   const { values } = parseArgs({ args: argv, options: { ...Object.fromEntries(names.map((name) => [name, { type: 'string' }])), help: { type: 'boolean', short: 'h' } } });
@@ -56,7 +53,6 @@ export function thermalOptions(argv) {
     maxCool: number('max-cool', 900, 30, 3600),
   };
 }
-
 function hostPids(clone) {
   const roots = [
     path.join(clone, 'home'),
@@ -77,23 +73,18 @@ function hostPids(clone) {
     throw error;
   }
 }
-
 async function stop(child) {
   if (!child || child.exitCode !== null || child.signalCode !== null) return;
   const ended = new Promise((resolve) => child.once('close', resolve));
   child.kill('SIGTERM');
   const timer = setTimeout(() => child.kill('SIGKILL'), 5000);
-  await ended;
-  clearTimeout(timer);
+  void (await ended, clearTimeout(timer));
 }
-
 function compare(out) {
   const trials = ['A1', 'B1', 'B2', 'A2'].map((label) => JSON.parse(readFileSync(path.join(out, label, 'result.json'), 'utf8')));
   const summary = summarizeTrials(trials);
-  writeFileSync(path.join(out, 'summary.json'), `${JSON.stringify({ summary, trials }, null, 2)}\n`);
-  console.log(JSON.stringify(summary, null, 2));
+  void (writeFileSync(path.join(out, 'summary.json'), `${JSON.stringify({ summary, trials }, null, 2)}\n`), console.log(JSON.stringify(summary, null, 2)));
 }
-
 async function run(options) {
   if (options.help) {
     console.log(help);
@@ -126,18 +117,12 @@ async function run(options) {
         ['A2', 'before', options.before],
       ];
   for (const [label] of plan) if (existsSync(path.join(out, label))) throw new Error(`refusing to overwrite trial ${label}`);
-  // Snapshot once before launching any measured workload. This is deliberately outside the sensor window.
   writeFileSync(path.join(out, 'machine.json'), `${JSON.stringify(machineRecord(), null, 2)}\n`);
   let server,
     runner,
     interrupted = false;
-  const interrupt = () => {
-    interrupted = true;
-    runner?.kill('SIGTERM');
-    server?.kill('SIGTERM');
-  };
-  process.once('SIGINT', interrupt);
-  process.once('SIGTERM', interrupt);
+  const interrupt = () => void ((interrupted = true), runner?.kill('SIGTERM'), server?.kill('SIGTERM'));
+  void (process.once('SIGINT', interrupt), process.once('SIGTERM', interrupt));
   const oldHosts = new Set(hostPids(clone));
   try {
     for (const [label, variant, buildPath] of plan) {
@@ -164,9 +149,7 @@ async function run(options) {
           stdio: ['ignore', serverLog, serverLog],
         });
         let serverError;
-        server.once('error', (error) => {
-          serverError = error;
-        });
+        server.once('error', (error) => void (serverError = error));
         const deadline = Date.now() + 45000;
         while (
           !(await fetch(`http://127.0.0.1:${port}/`).then(
@@ -193,24 +176,18 @@ async function run(options) {
         runner = spawn(process.execPath, args, { cwd: repo, env: { ...process.env, OFFICE_THERMAL_OPTIONS: JSON.stringify(params) }, stdio: 'inherit' });
         const timeout = setTimeout(() => runner.kill('SIGTERM'), (options.maxCool + options.warmup + options.seconds + 600) * 1000);
         try {
-          const code = await new Promise((resolve, reject) => {
-            runner.once('error', reject);
-            runner.once('close', resolve);
-          });
+          const code = await new Promise((resolve, reject) => void (runner.once('error', reject), runner.once('close', resolve)));
           if (code !== 0 || interrupted) throw new Error(`${label} failed (${code}); logs retained, no comparison generated`);
         } finally {
           clearTimeout(timeout);
         }
       } finally {
-        await stop(runner);
-        await stop(server);
-        closeSync(serverLog);
+        void (await stop(runner), await stop(server), closeSync(serverLog));
       }
     }
     if (!options.build) compare(out);
   } finally {
-    process.removeListener('SIGINT', interrupt);
-    process.removeListener('SIGTERM', interrupt);
+    void (process.removeListener('SIGINT', interrupt), process.removeListener('SIGTERM', interrupt));
     for (const pid of hostPids(clone))
       if (!oldHosts.has(pid)) {
         try {
@@ -221,12 +198,9 @@ async function run(options) {
       }
   }
 }
-
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (process.argv[1] === fileURLToPath(import.meta.url))
   try {
     await run(thermalOptions(process.argv.slice(2)));
   } catch (error) {
-    console.error(`thermal: ${error.message}`);
-    process.exitCode = 1;
+    void (console.error(`thermal: ${error.message}`), (process.exitCode = 1));
   }
-}

@@ -1,452 +1,326 @@
 import DOMPurify from 'dompurify';
 import katex from 'katex';
 import { Marked } from 'marked';
-import { renderThreadMermaid } from './diagram';
-import { localImagePath } from '../../shared/worker-thread';
 import { CODE_PATH_LINE_RE, codePathRef, type WorkspacePathRef } from '../../shared/path-links';
-import { h, openModal } from './dom';
-import { extractJsonRenderBlocks, renderJsonWidget } from './json-render';
+import { localImagePath } from '../../shared/worker-thread';
+import { highlightCodeBlock } from './code-highlight';
+import { renderThreadMermaid } from './diagram';
+import { claimEscape, h, openModal } from './dom';
+import { extractJsonRenderBlocks, renderJsonWidget, scanMarkdownOutsideCode, uniquePrefix } from './json-render';
 import { windowHeader } from './kit';
-import { renderMdCodeBlock } from './thread-md-code';
 import { type MdIconName, mdIcon, wireIconCopy } from './thread-md-icons';
 import { openImageLightbox } from './thread-md-lightbox';
-import { QUOTABLE_ATTR } from './thread-md-quote';
-
-// Rich Markdown renderer for Thread view: code blocks with copy and "Show more", tables with
-// Expand and Copy, colored alerts, Mermaid cards with a pan and zoom viewer, an image lightbox,
-// offline KaTeX MathML, <json-render> widgets, clickable inline-code file paths, and sanitized
-// user-message Markdown. Free of window/document calls at import time so Node unit tests import
-// pure tokenizers and parsers directly.
-
+export { codePathRef, parseWorkspacePathRefs, type WorkspacePathMatch, type WorkspacePathRef } from '../../shared/path-links';
+export { type LightboxImage, openImageLightbox } from './thread-md-lightbox';
+export const CODE_COLLAPSE_LINES = 10;
+export const QUOTABLE_ATTR = 'data-response-message-id';
 const md = new Marked({ gfm: true, breaks: true });
-
 const FORBIDDEN_TAGS = ['style', 'form', 'button', 'select', 'textarea', 'script', 'iframe', 'object', 'embed'];
 const FORBIDDEN_ATTR = ['style'];
-
-let purifyInstance: ReturnType<typeof DOMPurify> | undefined;
-
-function getPurify(): ReturnType<typeof DOMPurify> {
-  if (!purifyInstance) {
-    purifyInstance = DOMPurify(window);
-    purifyInstance.addHook('afterSanitizeAttributes', (node) => {
+let purify: ReturnType<typeof DOMPurify> | undefined;
+function getPurify() {
+  if (!purify) {
+    purify = DOMPurify(window);
+    purify.addHook('afterSanitizeAttributes', (node) => {
       if (node.tagName === 'A') {
-        const href = node.getAttribute('href') ?? '';
-        if (!href.toLowerCase().startsWith('mailto:')) {
-          node.setAttribute('target', '_blank');
-        }
+        if (!(node.getAttribute('href') ?? '').toLowerCase().startsWith('mailto:')) node.setAttribute('target', '_blank');
         node.setAttribute('rel', 'noopener noreferrer');
-      } else if (node.tagName === 'IMG') {
-        node.setAttribute('loading', 'lazy');
-        node.setAttribute('referrerpolicy', 'no-referrer');
-      } else if (node.tagName === 'INPUT') {
-        node.setAttribute('disabled', '');
-      }
+      } else if (node.tagName === 'IMG') void (node.setAttribute('loading', 'lazy'), node.setAttribute('referrerpolicy', 'no-referrer'));
+      else if (node.tagName === 'INPUT') node.setAttribute('disabled', '');
     });
   }
-  return purifyInstance;
+  return purify;
 }
-
-function sanitizeHtml(html: string): DocumentFragment {
+const sanitize = (html: string, mathMl = false): DocumentFragment =>
+  getPurify().sanitize(html, { RETURN_DOM_FRAGMENT: true, ...(mathMl ? { USE_PROFILES: { html: true, mathMl: true } } : {}), FORBID_TAGS: FORBIDDEN_TAGS, FORBID_ATTR: FORBIDDEN_ATTR }) ?? document.createDocumentFragment();
+export const codeBlockLabel = (lang: string | undefined) => {
+  const l = (lang ?? '').trim();
+  return l && l.toLowerCase() !== 'plaintext' ? l : 'code';
+};
+export const codeBlockCollapses = (code: string) => code.split('\n').length > CODE_COLLAPSE_LINES;
+export function renderMdCodeBlock(code: string, lang?: string): HTMLElement {
+  const label = codeBlockLabel(lang);
+  const copy = h('button.wt-md-code-copy', { type: 'button' });
+  wireIconCopy(copy, () => code, { idle: 'Copy code', done: 'Code copied' });
+  const body = h('div.wt-md-code-body', { 'data-testid': 'code-block-content' }, h('pre.wt-md-code-pre', {}, highlightCodeBlock(code, label === 'code' ? undefined : label)));
+  const block = h('div.wt-md-code', { 'data-testid': 'code-block' }, h('div.wt-md-code-head', { 'data-testid': 'code-block-header' }, h('span.wt-md-code-lang', {}, label), copy), body);
+  if (codeBlockCollapses(code)) {
+    body.classList.add('collapsed');
+    const toggle = h('button.wt-md-code-more', { type: 'button', 'aria-expanded': 'false' }, 'Show more');
+    toggle.onclick = () => {
+      const open = body.classList.contains('collapsed');
+      void (body.classList.toggle('collapsed', !open), body.classList.toggle('expanded', open), (toggle.textContent = open ? 'Show less' : 'Show more'), toggle.setAttribute('aria-expanded', String(open)));
+    };
+    block.append(h('div.wt-md-code-foot', { 'data-testid': 'code-block-footer' }, toggle));
+  }
+  return block;
+}
+export function quoteAsMarkdown(text: string): string {
+  const lines = text
+    .replace(/\r\n?/g, '\n')
+    .replace(/\u00a0/g, ' ')
+    .split('\n')
+    .map((l) => l.replace(/\s+$/, ''));
+  while (lines.length && !lines[0].trim()) lines.shift();
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  return lines.length ? `${lines.map((l) => (l ? `> ${l}` : '>')).join('\n')}\n\n` : '';
+}
+export function quotePillPosition(rect: { top: number; bottom: number; left: number; width: number }, halfWidth: number, viewport: { width: number; height: number }) {
+  const above = rect.top - 34 >= 8;
+  const min = 8 + halfWidth;
+  return { top: above ? rect.top - 8 : Math.min(rect.bottom + 8, viewport.height - 34), left: Math.min(Math.max(rect.left + rect.width / 2, min), viewport.width - min), above };
+}
+function selectedQuote(container: HTMLElement): { text: string; rect: DOMRect } | undefined {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || sel.rangeCount !== 1) return;
+  const range = sel.getRangeAt(0);
+  const el = range.commonAncestorContainer instanceof Element ? range.commonAncestorContainer : range.commonAncestorContainer.parentElement;
+  if (!el || !container.contains(el)) return;
+  if (el.closest(`[${QUOTABLE_ATTR}]`)) {
+    const text = sel.toString().trim();
+    return text ? { text, rect: range.getBoundingClientRect() } : undefined;
+  }
+  const parts: string[] = [];
+  for (const root of [...container.querySelectorAll(`[${QUOTABLE_ATTR}]`)].filter((r) => range.intersectsNode(r))) {
+    const part = document.createRange();
+    part.selectNodeContents(root);
+    if (range.compareBoundaryPoints(Range.START_TO_START, part) > 0) part.setStart(range.startContainer, range.startOffset);
+    if (range.compareBoundaryPoints(Range.END_TO_END, part) < 0) part.setEnd(range.endContainer, range.endOffset);
+    const t = part.toString().trim();
+    if (t) parts.push(t);
+  }
+  return parts.length ? { text: parts.join('\n\n'), rect: range.getBoundingClientRect() } : undefined;
+}
+export function attachQuoteReply(container: HTMLElement, onQuote: (quote: string, text: string) => void, enabled: () => boolean = () => true): () => void {
+  const button = h('button.wt-quote-btn', { type: 'button' }, mdIcon('textQuote', 14), h('span', {}, 'Add to chat'));
+  const pill = h('div.wt-quote-pill', { role: 'toolbar', 'aria-label': 'Selection actions' }, button);
+  let current: string | undefined;
+  let dragging = false;
+  let releaseEsc: (() => void) | undefined;
+  const hide = () => void ((current = undefined), pill.remove(), releaseEsc?.(), (releaseEsc = undefined));
+  const place = () => {
+    if (!enabled()) return hide();
+    const hit = selectedQuote(container);
+    if (!hit || (!hit.rect.width && !hit.rect.height)) return hide();
+    current = hit.text;
+    if (!pill.isConnected) document.body.append(pill);
+    releaseEsc ??= claimEscape(container, () => (pill.isConnected ? (hide(), true) : false));
+    const pos = quotePillPosition(hit.rect, (pill.offsetWidth || 112) / 2, { width: innerWidth, height: innerHeight });
+    void (Object.assign(pill.style, { top: `${pos.top}px`, left: `${pos.left}px` }), pill.classList.toggle('above', pos.above));
+  };
+  void ((pill.onmousedown = (e) => e.preventDefault()),
+  (button.onclick = () => {
+    const text = current;
+    void (hide(), window.getSelection()?.removeAllRanges());
+    if (text) onQuote(quoteAsMarkdown(text), text);
+  }));
+  const onDown = (e: PointerEvent) => {
+    if (!pill.contains(e.target as Node)) dragging = e.button === 0;
+  };
+  const onUp = () => {
+    if (dragging) void ((dragging = false), place());
+  };
+  const onSelection = () => {
+    if (dragging || pill.contains(document.activeElement)) return;
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed) hide();
+    else if (current !== undefined) place();
+  };
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === 'Escape' && pill.isConnected) hide();
+    else if (e.shiftKey && !dragging) requestAnimationFrame(place);
+  };
+  const onMove = () => {
+    if (current !== undefined) place();
+  };
+  const docEvs: [string, EventListener, boolean?][] = [
+    ['pointerdown', onDown as EventListener, true],
+    ['pointerup', onUp, true],
+    ['pointercancel', onUp, true],
+    ['selectionchange', onSelection],
+    ['keyup', onKey as EventListener, true],
+    ['scroll', onMove, true],
+  ];
+  for (const [ev, fn, cap] of docEvs) document.addEventListener(ev, fn, cap);
   return (
-    getPurify().sanitize(html, {
-      RETURN_DOM_FRAGMENT: true,
-      FORBID_TAGS: FORBIDDEN_TAGS,
-      FORBID_ATTR: FORBIDDEN_ATTR,
-    }) ?? document.createDocumentFragment()
+    window.addEventListener('resize', onMove),
+    () => {
+      hide();
+      for (const [ev, fn, cap] of docEvs) document.removeEventListener(ev, fn, cap);
+      window.removeEventListener('resize', onMove);
+    }
   );
 }
-
-function sanitizeMathMl(mathMarkup: string): DocumentFragment {
-  return (
-    getPurify().sanitize(mathMarkup, {
-      RETURN_DOM_FRAGMENT: true,
-      USE_PROFILES: { html: true, mathMl: true },
-      FORBID_TAGS: FORBIDDEN_TAGS,
-      FORBID_ATTR: FORBIDDEN_ATTR,
-    }) ?? document.createDocumentFragment()
-  );
-}
-
-// ------------------------------------------------------------------------------------------------
-// TeX Math ($...$ and $$...$$)
-
-export interface MathSegment {
-  placeholder: string;
-  tex: string;
-  raw: string;
-  display: boolean;
-}
-
-const PLAIN_NUMBER_MATH_RE = /^[+-]?\d+(?:[.,]\d+)*(?:[kKmMbB%])?$/;
-const ALPHA_NUM_RE = /[A-Za-z0-9]/;
+export type MathSegment = { placeholder: string; tex: string; raw: string; display: boolean };
+const PLAIN_NUM_RE = /^[+-]?\d+(?:[.,]\d+)*(?:[kKmMbB%])?$/;
+const ALNUM_RE = /[A-Za-z0-9]/;
 const URL_START_RE = /^(?:https?:\/\/|mailto:)[^\s<>()]+/i;
-const HTML_TAG_START_RE = /^<(?:[A-Za-z][A-Za-z0-9:-]*(?:\s[^>\n]*)?|\/[A-Za-z][A-Za-z0-9:-]*\s*|!--[\s\S]*?--)>/;
-
-function uniqueMathPrefix(src: string): string {
-  let prefix = 'WTMATHSEG';
-  let salt = 0;
-  while (src.includes(prefix)) prefix = `WTMATHSEG${++salt}X`;
-  return prefix;
-}
-
-function skipFenceIndent(src: string, pos: number, lineEnd: number): number {
-  let i = pos;
-  while (i < lineEnd) {
-    let spaces = 0;
-    while (i < lineEnd && src[i] === ' ' && spaces < 3) {
-      i++;
-      spaces++;
-    }
-    if (i < lineEnd && src[i] === '>') {
-      i++;
-      if (i < lineEnd && src[i] === ' ') i++;
-      continue;
-    }
-    break;
-  }
-  return i;
-}
-
-function matchFenceOpen(src: string, lineStart: number, lineEnd: number): { ch: '`' | '~'; len: number } | null {
-  let i = skipFenceIndent(src, lineStart, lineEnd);
-  if (i >= lineEnd) return null;
-  const ch = src[i];
-  if (ch !== '`' && ch !== '~') return null;
-  let len = 0;
-  while (i < lineEnd && src[i] === ch) {
-    len++;
-    i++;
-  }
-  if (len < 3) return null;
-  if (ch === '`' && src.slice(i, lineEnd).includes('`')) return null;
-  return { ch, len };
-}
-
-function isFenceClose(src: string, lineStart: number, lineEnd: number, fence: { ch: '`' | '~'; len: number }): boolean {
-  let i = skipFenceIndent(src, lineStart, lineEnd);
-  let count = 0;
-  while (i < lineEnd && src[i] === fence.ch) {
-    count++;
-    i++;
-  }
-  if (count < fence.len) return false;
-  while (i < lineEnd && (src[i] === ' ' || src[i] === '\t' || src[i] === '\r')) i++;
-  return i === lineEnd;
-}
-
-function findUnescapedDoubleDollar(src: string, from: number): number {
-  let i = from;
-  while (i < src.length - 1) {
-    if (src[i] === '\\') {
-      i += 2;
-      continue;
-    }
-    if (src[i] === '$' && src[i + 1] === '$') return i;
-    i++;
-  }
+const HTML_TAG_RE = /^<(?:[A-Za-z][A-Za-z0-9:-]*(?:\s[^>\n]*)?|\/[A-Za-z][A-Za-z0-9:-]*\s*|!--[\s\S]*?--)>/;
+function findMathClose(src: string, from: number, end: number, dbl: boolean): number {
+  for (let i = from; i < (dbl ? end - 1 : end); i++)
+    if (src[i] === '\\') i++;
+    else if (!dbl && src[i] === '`') return -1;
+    else if (src[i] === '$' && (!dbl || src[i + 1] === '$')) return i;
   return -1;
 }
-
-function findInlineDollarClose(src: string, from: number, lineEnd: number): number {
-  let i = from;
-  while (i < lineEnd) {
-    const ch = src[i];
-    if (ch === '\\') {
-      i += 2;
-      continue;
-    }
-    if (ch === '`') return -1;
-    if (ch === '$') return i;
-    i++;
-  }
-  return -1;
-}
-
-/**
- * Pure TeX math tokenizer (`$$...$$` display and Pandoc-strict `$...$` inline) that skips fenced code
- * blocks, inline backtick spans, HTML tags, URLs, and currency (`$100`, `$50 - $100`, `$0.00`, `$PATH`).
- */
 export function extractMathSegments(src: string): { textWithPlaceholders: string; segments: MathSegment[] } {
   if (!src.includes('$')) return { textWithPlaceholders: src, segments: [] };
-
-  const prefix = uniqueMathPrefix(src);
+  const prefix = uniquePrefix(src, 'WTMATHSEG');
   const segments: MathSegment[] = [];
-  let out = '';
-  let i = 0;
   const n = src.length;
-  let atLineStart = true;
-  let activeFence: { ch: '`' | '~'; len: number } | null = null;
-
-  while (i < n) {
-    if (atLineStart) {
-      const nl = src.indexOf('\n', i);
-      const lineEnd = nl === -1 ? n : nl;
-      if (activeFence) {
-        if (isFenceClose(src, i, lineEnd, activeFence)) activeFence = null;
-        out += src.slice(i, nl === -1 ? n : nl + 1);
-        i = nl === -1 ? n : nl + 1;
-        atLineStart = true;
-        continue;
-      }
-      const opened = matchFenceOpen(src, i, lineEnd);
-      if (opened) {
-        activeFence = opened;
-        out += src.slice(i, nl === -1 ? n : nl + 1);
-        i = nl === -1 ? n : nl + 1;
-        atLineStart = true;
-        continue;
-      }
-      atLineStart = false;
-    }
-
+  const textWithPlaceholders = scanMarkdownOutsideCode(src, (i) => {
     const ch = src[i];
-    if (ch === '\n') {
-      out += '\n';
-      i++;
-      atLineStart = true;
-      continue;
-    }
-
-    // Escaped character (such as \$100): emit both characters verbatim so \$ never opens math.
-    if (ch === '\\' && i + 1 < n) {
-      out += src.slice(i, i + 2);
-      i += 2;
-      continue;
-    }
-
-    // Skip inline code spans (`...`, ``...``).
-    if (ch === '`') {
-      let ticks = 0;
-      while (i + ticks < n && src[i + ticks] === '`') ticks++;
-      let search = i + ticks;
-      let matchedEnd = -1;
-      while (search < n) {
-        const nextTick = src.indexOf('`', search);
-        if (nextTick === -1) break;
-        let run = 0;
-        while (nextTick + run < n && src[nextTick + run] === '`') run++;
-        if (run === ticks) {
-          matchedEnd = nextTick + run;
-          break;
-        }
-        search = nextTick + run;
-      }
-      if (matchedEnd !== -1) {
-        const span = src.slice(i, matchedEnd);
-        out += span;
-        atLineStart = span.endsWith('\n');
-        i = matchedEnd;
-      } else {
-        out += src.slice(i, i + ticks);
-        i += ticks;
-      }
-      continue;
-    }
-
-    // Skip HTML tags (<a href="...">, <img ...>, etc.).
+    if (ch === '\\' && i + 1 < n) return { next: i + 2, emit: src.slice(i, i + 2) };
     if (ch === '<') {
-      const tagMatch = HTML_TAG_START_RE.exec(src.slice(i));
-      if (tagMatch) {
-        out += tagMatch[0];
-        i += tagMatch[0].length;
-        continue;
+      const m = HTML_TAG_RE.exec(src.slice(i));
+      if (m) return { next: i + m[0].length, emit: m[0] };
+    }
+    if ((ch === 'h' || ch === 'H' || ch === 'm' || ch === 'M') && (i === 0 || !ALNUM_RE.test(src[i - 1]))) {
+      const m = URL_START_RE.exec(src.slice(i));
+      if (m) return { next: i + m[0].length, emit: m[0] };
+    }
+    if (ch !== '$') return null;
+    const prev = i > 0 ? src[i - 1] : '';
+    if (src[i + 1] === '$') {
+      if (src[i + 2] === '$') {
+        let run = 0;
+        while (src[i + run] === '$') run++;
+        return { next: i + run, emit: src.slice(i, i + run) };
+      }
+      const closeIdx = findMathClose(src, i + 2, n, true);
+      const inner = closeIdx !== -1 ? src.slice(i + 2, closeIdx).trim() : '';
+      if (!inner) return { next: i + 2, emit: '$$' };
+      const placeholder = `${prefix}${segments.length}END`;
+      segments.push({ placeholder, tex: inner, raw: src.slice(i, closeIdx + 2), display: true });
+      const standalone = (i === 0 || src[i - 1] === '\n') && (closeIdx + 2 >= n || src[closeIdx + 2] === '\n' || src[closeIdx + 2] === '\r');
+      return { next: closeIdx + 2, emit: standalone ? `\n\n${placeholder}\n\n` : placeholder };
+    }
+    const next = src[i + 1] ?? '';
+    if (prev !== '\\' && prev !== '$' && (!prev || !ALNUM_RE.test(prev)) && next && !/\s/.test(next) && next !== '$') {
+      const nl = src.indexOf('\n', i + 1);
+      const cr = src.indexOf('\r', i + 1);
+      const closeIdx = findMathClose(src, i + 1, Math.min(nl === -1 ? n : nl, cr === -1 ? n : cr), false);
+      const after = src[closeIdx + 1] ?? '';
+      const inner = closeIdx >= i + 2 ? src.slice(i + 1, closeIdx) : '';
+      if (inner && !/\s/.test(src[closeIdx - 1]) && after !== '$' && (!after || !ALNUM_RE.test(after)) && !PLAIN_NUM_RE.test(inner)) {
+        const placeholder = `${prefix}${segments.length}END`;
+        return segments.push({ placeholder, tex: inner, raw: src.slice(i, closeIdx + 1), display: false }), { next: closeIdx + 1, emit: placeholder };
       }
     }
-
-    // Skip raw URLs (https://..., http://..., mailto:...).
-    if ((ch === 'h' || ch === 'H' || ch === 'm' || ch === 'M') && (i === 0 || !ALPHA_NUM_RE.test(src[i - 1]))) {
-      const urlMatch = URL_START_RE.exec(src.slice(i));
-      if (urlMatch) {
-        out += urlMatch[0];
-        i += urlMatch[0].length;
-        continue;
-      }
-    }
-
-    if (ch === '$') {
-      const prev = i > 0 ? src[i - 1] : '';
-
-      // Display math: $$...$$
-      if (i + 1 < n && src[i + 1] === '$') {
-        if (i + 2 < n && src[i + 2] === '$') {
-          // Run of 3+ dollars without content: emit literally.
-          let run = 0;
-          while (i + run < n && src[i + run] === '$') run++;
-          out += src.slice(i, i + run);
-          i += run;
-          continue;
-        }
-        const closeIdx = findUnescapedDoubleDollar(src, i + 2);
-        if (closeIdx !== -1) {
-          const inner = src.slice(i + 2, closeIdx).trim();
-          if (inner.length > 0) {
-            const placeholder = `${prefix}${segments.length}END`;
-            const raw = src.slice(i, closeIdx + 2);
-            segments.push({ placeholder, tex: inner, raw, display: true });
-            const standaloneLine = (i === 0 || src[i - 1] === '\n') && (closeIdx + 2 >= n || src[closeIdx + 2] === '\n' || src[closeIdx + 2] === '\r');
-            out += standaloneLine ? `\n\n${placeholder}\n\n` : placeholder;
-            i = closeIdx + 2;
-            continue;
-          }
-        }
-        out += '$$';
-        i += 2;
-        continue;
-      }
-
-      // Inline math: $...$ (Pandoc/Factory strict boundary rules).
-      const next = i + 1 < n ? src[i + 1] : '';
-      const validOpen = prev !== '\\' && prev !== '$' && (!prev || !ALPHA_NUM_RE.test(prev)) && Boolean(next) && !/\s/.test(next) && next !== '$';
-      if (validOpen) {
-        const nl = src.indexOf('\n', i + 1);
-        const rIdx = src.indexOf('\r', i + 1);
-        const lineEnd = Math.min(nl === -1 ? n : nl, rIdx === -1 ? n : rIdx);
-        const closeIdx = findInlineDollarClose(src, i + 1, lineEnd);
-        if (closeIdx >= i + 2) {
-          const beforeClose = src[closeIdx - 1];
-          const afterClose = closeIdx + 1 < n ? src[closeIdx + 1] : '';
-          const validClose = !/\s/.test(beforeClose) && afterClose !== '$' && (!afterClose || !ALPHA_NUM_RE.test(afterClose));
-          const inner = src.slice(i + 1, closeIdx);
-          if (validClose && !PLAIN_NUMBER_MATH_RE.test(inner)) {
-            const placeholder = `${prefix}${segments.length}END`;
-            const raw = src.slice(i, closeIdx + 1);
-            segments.push({ placeholder, tex: inner, raw, display: false });
-            out += placeholder;
-            i = closeIdx + 1;
-            continue;
-          }
-        }
-      }
-    }
-
-    out += ch;
-    i++;
-  }
-
-  return { textWithPlaceholders: out, segments };
+    return null;
+  });
+  return { textWithPlaceholders, segments };
 }
-
-/**
- * Renders `tex` to pure presentation MathML via KaTeX (`output: 'mathml'`), with zero `style=""`
- * attributes and no KaTeX CSS or font requests: `style.css` draws it in the bundled STIX Two Math. Returns `null` when `tex` fails to parse.
- */
 export function renderMathToMathMl(tex: string, displayMode: boolean): string | null {
   if (!tex.trim()) return null;
   try {
-    const html = katex.renderToString(tex, {
-      displayMode,
-      throwOnError: false,
-      trust: false,
-      strict: 'ignore',
-      output: 'mathml',
-    });
-    if (!html.includes('<math') || html.includes('katex-error')) return null;
-    // Strip <annotation> and unwrap <semantics> so DOMPurify's built-in mathMl profile never leaks raw TeX text.
-    return html.replace(/<annotation(?:-xml)?\b[^>]*>[\s\S]*?<\/annotation(?:-xml)?>/gi, '').replace(/<\/?semantics\b[^>]*>/gi, '');
+    const html = katex.renderToString(tex, { displayMode, throwOnError: false, trust: false, strict: 'ignore', output: 'mathml' });
+    return html.includes('<math') && !html.includes('katex-error') ? html.replace(/<annotation(?:-xml)?\b[^>]*>[\s\S]*?<\/annotation(?:-xml)?>/gi, '').replace(/<\/?semantics\b[^>]*>/gi, '') : null;
   } catch {
     return null;
   }
 }
-
-// ------------------------------------------------------------------------------------------------
-// Workspace path:line link parser and DOM linkifier
-
-export { codePathRef, parseWorkspacePathRefs, type WorkspacePathMatch, type WorkspacePathRef } from '../../shared/path-links';
-
-function modifierKey(): { label: string; held: (e: MouseEvent) => boolean } {
-  const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
-  return mac ? { label: '⌘', held: (e) => e.metaKey } : { label: 'Ctrl', held: (e) => e.ctrlKey };
-}
-
-const OPEN_HINT = 'Click to open preview';
-
+const FILE_HREF = '#wt-file=';
+const ALERTS: Record<string, [string, MdIconName]> = { NOTE: ['Note', 'info'], TIP: ['Tip', 'sparkles'], IMPORTANT: ['Important', 'messageSquare'], WARNING: ['Warning', 'triangleAlert'], CAUTION: ['Caution', 'circleAlert'] };
 function wireFileLink(el: HTMLElement, label: string, ref: WorkspacePathRef, onOpenPath: (ref: WorkspacePathRef) => void): void {
   const link = el.closest('a');
-  const mod = modifierKey();
+  const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
   el.classList.add('wt-file-link');
-  el.setAttribute('role', 'link');
-  el.setAttribute('tabindex', '0');
-  el.setAttribute('aria-label', label);
-  el.setAttribute('title', link && el !== link ? `${OPEN_HINT}, ${mod.label}-click to open link` : OPEN_HINT);
+  Object.entries({ role: 'link', tabindex: '0', 'aria-label': label, title: link && el !== link ? `Click to open preview, ${mac ? '⌘' : 'Ctrl'}-click to open link` : 'Click to open preview' }).forEach(([k, v]) => el.setAttribute(k, v));
   el.dataset.path = ref.path;
   if (ref.line !== undefined) el.dataset.line = String(ref.line);
   if (ref.endLine !== undefined) el.dataset.endLine = String(ref.endLine);
-  const open = (e: Event) => {
-    e.preventDefault();
-    e.stopPropagation();
-    onOpenPath({ ...ref });
-  };
-  el.addEventListener('click', (e) => {
-    // A path inside a Markdown link: the modifier click follows the link instead.
-    if (link && el !== link && mod.held(e)) return;
-    open(e);
-  });
-  el.addEventListener('keydown', (e) => {
+  const open = (e: Event) => (e.preventDefault(), e.stopPropagation(), onOpenPath({ ...ref }));
+  void ((el.onclick = (e) => {
+    if (!(link && el !== link && (mac ? e.metaKey : e.ctrlKey))) open(e);
+  }),
+  (el.onkeydown = (e) => {
     if (e.key === 'Enter' || e.key === ' ') open(e);
-  });
+  }));
 }
-
-/** Inline code that names a workspace file becomes Factory's file link chip. */
-function linkifyCodePaths(root: HTMLElement, onOpenPath: (ref: WorkspacePathRef) => void): void {
-  for (const code of [...root.querySelectorAll('code')]) {
-    if (code.closest('pre, .wt-md-code, .jr-root') || code.childElementCount > 0) continue;
-    const raw = code.textContent ?? '';
-    const ref = codePathRef(raw);
-    if (ref) wireFileLink(code, raw.trim(), ref, onOpenPath);
-  }
-}
-
-const FILE_HREF_PREFIX = '#wt-file=';
-
-/** A `file://` URL or a bare workspace path written as a link target, as the marker href the sanitizer keeps. */
 function fileLinkHref(href: string): string | null {
-  if (/^file:\/\//i.test(href)) {
+  if (/^file:\/\//i.test(href))
     try {
-      const url = new URL(href);
-      if (url.hostname && url.hostname !== 'localhost') return null;
-      return `${FILE_HREF_PREFIX}${encodeURIComponent(decodeURIComponent(url.pathname))}`;
+      const u = new URL(href);
+      return !u.hostname || u.hostname === 'localhost' ? `${FILE_HREF}${encodeURIComponent(decodeURIComponent(u.pathname))}` : null;
     } catch {
       return null;
     }
-  }
-  if (/^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('#') || href.startsWith('//')) return null;
-  return codePathRef(href) ? `${FILE_HREF_PREFIX}${encodeURIComponent(href)}` : null;
+  return /^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('#') || href.startsWith('//') || !codePathRef(href) ? null : `${FILE_HREF}${encodeURIComponent(href)}`;
 }
-
-/** Links to files open the preview (or read as plain text when files cannot open here). */
-function upgradeFileAnchors(root: HTMLElement, onOpenPath: ((ref: WorkspacePathRef) => void) | undefined): void {
-  for (const a of [...root.querySelectorAll<HTMLAnchorElement>('a[href]')]) {
-    const href = a.getAttribute('href') ?? '';
-    if (!href.startsWith(FILE_HREF_PREFIX)) continue;
-    const target = decodeURIComponent(href.slice(FILE_HREF_PREFIX.length));
-    const m = CODE_PATH_LINE_RE.exec(target);
-    const ref: WorkspacePathRef = { path: m ? target.slice(0, m.index) : target };
-    if (m) ref.line = Number(m[1]);
-    if (m?.[3] !== undefined && Number(m[3]) >= Number(m[1])) ref.endLine = Number(m[3]);
-    if (!onOpenPath) {
-      a.replaceWith(h('span', {}, ...a.childNodes));
-      continue;
+export function tableToMarkdown(table: HTMLTableElement): string {
+  const rows = [...table.rows].map((r) => [...r.cells].map((c) => (c.textContent ?? '').replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim()));
+  if (!rows.length) return '';
+  const w = Math.max(...rows.map((r) => r.length));
+  const line = (cells: string[]) => `| ${Array.from({ length: w }, (_, i) => cells[i] ?? '').join(' | ')} |`;
+  return [line(rows[0]), `| ${Array.from({ length: w }, () => '---').join(' | ')} |`, ...rows.slice(1).map(line)].join('\n');
+}
+export function fenceClosed(raw: string): boolean {
+  const open = /^ {0,3}(`{3,}|~{3,})/.exec(raw);
+  if (!open) return true;
+  const lines = raw.replace(/\n+$/, '').split('\n');
+  const last = lines.length >= 2 ? lines[lines.length - 1].trim() : '';
+  return last.length >= open[1].length && [...last].every((c) => c === open[1][0]);
+}
+function hydratePlaceholders<T extends { placeholder: string }>(
+  root: HTMLElement,
+  items: readonly T[],
+  rejectSel: string,
+  render: (item: T) => Node | string | null,
+  unwrapSoloP: (node: Node | string | null, item: T, p: HTMLElement) => boolean,
+): void {
+  if (!items.length) return;
+  const byToken = new Map(items.map((x) => [x.placeholder, x]));
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.parentElement?.closest(rejectSel) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) });
+  const nodes: Text[] = [];
+  while (walker.nextNode()) {
+    const t = walker.currentNode as Text;
+    if (items.some((x) => t.data.includes(x.placeholder))) nodes.push(t);
+  }
+  for (const t of nodes) {
+    const parent = t.parentElement;
+    const solo = parent?.tagName === 'P' && parent.childNodes.length === 1 ? byToken.get(t.data.trim()) : undefined;
+    if (solo && parent && unwrapSoloP(render(solo), solo, parent)) continue;
+    let rem = t.data;
+    const frag = document.createDocumentFragment();
+    let changed = false;
+    while (rem) {
+      let bestIdx = -1;
+      let best: T | undefined;
+      for (const x of items) {
+        const idx = rem.indexOf(x.placeholder);
+        if (idx !== -1 && (bestIdx === -1 || idx < bestIdx)) void ((bestIdx = idx), (best = x));
+      }
+      if (bestIdx === -1 || !best) {
+        frag.append(rem);
+        break;
+      }
+      if (bestIdx > 0) frag.append(rem.slice(0, bestIdx));
+      const node = render(best);
+      if (node !== null) frag.append(node);
+      void ((rem = rem.slice(bestIdx + best.placeholder.length)), (changed = true));
     }
-    a.removeAttribute('target');
-    a.setAttribute('href', '#');
-    wireFileLink(a, a.textContent?.trim() || ref.path, ref, onOpenPath);
-    a.classList.add('wt-file-anchor');
+    if (changed) t.replaceWith(frag);
   }
 }
-
-// ------------------------------------------------------------------------------------------------
-// Shared post-processing: alerts, tables, fenced code blocks, math & <json-render> hydration
-
-const ALERTS: Record<string, { label: string; icon: MdIconName }> = {
-  NOTE: { label: 'Note', icon: 'info' },
-  TIP: { label: 'Tip', icon: 'sparkles' },
-  IMPORTANT: { label: 'Important', icon: 'messageSquare' },
-  WARNING: { label: 'Warning', icon: 'triangleAlert' },
-  CAUTION: { label: 'Caution', icon: 'circleAlert' },
-};
-
-/** `> [!NOTE]` (optionally `> [!NOTE] Custom title`) blockquotes become Factory's colored alerts. */
-function upgradeAlerts(root: HTMLElement): void {
+function postProcess(root: HTMLElement, lexed: { tables: string[]; fences: boolean[] }, richBlocks: boolean, streaming: boolean, onOpenPath?: (ref: WorkspacePathRef) => void): void {
+  const pres = [...root.querySelectorAll('pre')].filter((p) => !p.closest('.wt-md-code, .jr-root, .wt-mermaid-host'));
+  pres.forEach((pre, i) => {
+    const complete = lexed.fences.length === pres.length ? lexed.fences[i] : true;
+    const codeEl = pre.querySelector('code');
+    const raw = (codeEl?.textContent ?? pre.textContent ?? '').replace(/\n$/, '');
+    const lang = ([...(codeEl?.classList ?? [])].find((c) => c.startsWith('language-'))?.slice(9) ?? '').trim();
+    if (richBlocks && lang.toLowerCase() === 'mermaid') return pre.replaceWith(renderThreadMermaid(raw, { complete: !streaming || complete }));
+    if (richBlocks && lang.toLowerCase() === 'math' && complete) {
+      const mml = renderMathToMathMl(raw, true);
+      if (mml) {
+        const block = h('div.wt-math.wt-math-block');
+        block.append(sanitize(mml, true));
+        if (block.querySelector('math')) return pre.replaceWith(block);
+      }
+    }
+    pre.replaceWith(renderMdCodeBlock(raw, lang));
+  });
   for (const q of root.querySelectorAll('blockquote')) {
     if (q.closest('.jr-root')) continue;
     const p = q.firstElementChild;
@@ -457,302 +331,102 @@ function upgradeAlerts(root: HTMLElement): void {
     const first = p.firstChild;
     if (first?.nodeType === Node.TEXT_NODE) {
       const rest = (first.textContent ?? '').replace(/^\s*\[![A-Za-z]+\][ \t]*/, '');
-      const next = first.nextSibling;
-      if (rest.trim() && (!next || next.nodeName === 'BR')) {
-        title = rest.trim();
-        first.remove();
-      } else first.textContent = rest;
+      if (rest.trim() && (!first.nextSibling || first.nextSibling.nodeName === 'BR')) void ((title = rest.trim()), first.remove());
+      else first.textContent = rest;
     }
     if (p.firstChild?.nodeName === 'BR') p.firstChild.remove();
     if (!p.textContent?.trim() && !p.querySelector('img')) p.remove();
-    const { label, icon } = ALERTS[kind];
-    q.classList.add('wt-md-alert', `wt-md-alert-${kind.toLowerCase()}`);
-    q.dataset.markdownAlert = kind.toLowerCase();
-    q.prepend(h('div.wt-md-alert-title', {}, mdIcon(icon, 16), h('span', {}, title || label)));
+    const [label, icon] = ALERTS[kind];
+    void (q.classList.add('wt-md-alert', `wt-md-alert-${kind.toLowerCase()}`), (q.dataset.markdownAlert = kind.toLowerCase()), q.prepend(h('div.wt-md-alert-title', {}, mdIcon(icon, 16), h('span', {}, title || label))));
   }
-}
-
-/** A rendered table back to GitHub Markdown, for tables whose source could not be matched. */
-export function tableToMarkdown(table: HTMLTableElement): string {
-  const rows = [...table.rows].map((r) => [...r.cells].map((c) => (c.textContent ?? '').replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim()));
-  if (!rows.length) return '';
-  const width = Math.max(...rows.map((r) => r.length));
-  const line = (cells: string[]) => `| ${Array.from({ length: width }, (_, i) => cells[i] ?? '').join(' | ')} |`;
-  return [line(rows[0]), `| ${Array.from({ length: width }, () => '---').join(' | ')} |`, ...rows.slice(1).map(line)].join('\n');
-}
-
-function openTableViewer(table: HTMLTableElement): void {
-  const copy = table.cloneNode(true) as HTMLTableElement;
-  const content = h('div.modal.wt-md-table-modal', { 'aria-label': 'Table' }, windowHeader('Table'), h('div.body.flush.wt-md-table-viewer', {}, h('div.md.wt-md', {}, copy)));
-  openModal(content, { size: 'full', backdropCloses: true, reading: true, doing: 'reading a table' });
-}
-
-/** Tables get Factory's frame plus hover Expand and Copy Markdown table actions. */
-function upgradeTables(root: HTMLElement, sources: readonly string[] | undefined): void {
   const tables = [...root.querySelectorAll('table')].filter((t) => !t.closest('.jr-root, .wt-md-table'));
-  const matched = sources?.length === tables.length;
   tables.forEach((table, i) => {
-    const source = matched && sources ? sources[i] : undefined;
+    const src = lexed.tables.length === tables.length ? lexed.tables[i] : undefined;
     const scroll = h('div.wt-md-table-scroll');
-    const expand = h('button.wt-md-table-btn', { type: 'button', 'aria-label': 'Expand Markdown table', title: 'Expand Markdown table' }, mdIcon('maximize', 14));
-    expand.addEventListener('click', () => openTableViewer(table));
+    const expand = h(
+      'button.wt-md-table-btn',
+      {
+        type: 'button',
+        'aria-label': 'Expand Markdown table',
+        title: 'Expand Markdown table',
+        onclick: () =>
+          openModal(h('div.modal.wt-md-table-modal', { 'aria-label': 'Table' }, windowHeader('Table'), h('div.body.flush.wt-md-table-viewer', {}, h('div.md.wt-md', {}, table.cloneNode(true) as HTMLElement))), {
+            size: 'full',
+            backdropCloses: true,
+            reading: true,
+            doing: 'reading a table',
+          }),
+      },
+      mdIcon('maximize', 14),
+    );
     const copy = h('button.wt-md-table-btn', { type: 'button' });
-    wireIconCopy(copy, () => source ?? tableToMarkdown(table), { idle: 'Copy Markdown table', done: 'Markdown table copied' }, { size: 14 });
-    const wrap = h('div.wt-md-table', { 'data-markdown-table-scroll': 'true' }, scroll, h('div.wt-md-table-actions', { 'data-copy-exclude': 'true', 'data-testid': 'markdown-table-actions' }, expand, copy));
-    table.replaceWith(wrap);
+    wireIconCopy(copy, () => src ?? tableToMarkdown(table), { idle: 'Copy Markdown table', done: 'Markdown table copied' }, { size: 14 });
+    table.replaceWith(h('div.wt-md-table', { 'data-markdown-table-scroll': 'true' }, scroll, h('div.wt-md-table-actions', { 'data-copy-exclude': 'true', 'data-testid': 'markdown-table-actions' }, expand, copy)));
     scroll.append(table);
   });
-}
-
-function mediaFallback(img: HTMLImageElement): HTMLElement {
-  const src = img.getAttribute('src') ?? '';
-  const alt = img.getAttribute('alt') ?? '';
-  const parts = [mdIcon('image', 14), h('span', {}, 'Preview unavailable'), alt ? h('span.wt-md-media-alt', {}, alt) : null];
-  return /^https?:/i.test(src) ? h('a.wt-md-media-fallback', { href: src, target: '_blank', rel: 'noopener noreferrer', title: src }, ...parts) : h('span.wt-md-media-fallback', { title: alt }, ...parts);
-}
-
-/** Pictures open Factory's lightbox (stepping through this message's pictures) and fall back to a note when they fail to load. */
-function upgradeImages(root: HTMLElement): void {
   for (const img of [...root.querySelectorAll('img')]) {
     if (img.closest('.jr-root')) continue;
-    img.addEventListener('error', () => img.replaceWith(mediaFallback(img)), { once: true });
+    img.addEventListener(
+      'error',
+      () => {
+        const src = img.getAttribute('src') ?? '';
+        const alt = img.getAttribute('alt') ?? '';
+        const parts = [mdIcon('image', 14), h('span', {}, 'Preview unavailable'), alt ? h('span.wt-md-media-alt', {}, alt) : null];
+        img.replaceWith(/^https?:/i.test(src) ? h('a.wt-md-media-fallback', { href: src, target: '_blank', rel: 'noopener noreferrer', title: src }, ...parts) : h('span.wt-md-media-fallback', { title: alt }, ...parts));
+      },
+      { once: true },
+    );
     if (img.closest('a')) continue;
-    img.classList.add('wt-md-img');
-    img.setAttribute('tabindex', '0');
-    img.setAttribute('role', 'button');
-    img.setAttribute('title', 'Full size preview');
+    void (img.classList.add('wt-md-img'), Object.entries({ tabindex: '0', role: 'button', title: 'Full size preview' }).forEach(([k, v]) => img.setAttribute(k, v)));
     const open = () => {
       const all = [...root.querySelectorAll<HTMLImageElement>('img.wt-md-img')];
       openImageLightbox(
-        all.map((i) => ({ src: i.currentSrc || i.src, alt: i.alt })),
+        all.map((x) => ({ src: x.currentSrc || x.src, alt: x.alt })),
         Math.max(all.indexOf(img), 0),
       );
     };
-    img.addEventListener('click', open);
-    img.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        open();
-      }
-    });
+    void ((img.onclick = open),
+    (img.onkeydown = (e) => {
+      if (e.key === 'Enter' || e.key === ' ') return void (e.preventDefault(), open());
+    }));
   }
-}
-
-function codeFenceLang(codeEl: HTMLElement | null): string {
-  if (!codeEl) return '';
-  for (const cls of codeEl.classList) {
-    if (cls.startsWith('language-')) return cls.slice('language-'.length);
-  }
-  return '';
-}
-
-function displayMath(tex: string): HTMLElement | null {
-  const mathMl = renderMathToMathMl(tex, true);
-  if (!mathMl) return null;
-  const block = h('div.wt-math.wt-math-block');
-  block.append(sanitizeMathMl(mathMl));
-  return block.querySelector('math') ? block : null;
-}
-
-/** Whether a marked `code` token's source closed its fence (an indented block always has). */
-export function fenceClosed(raw: string): boolean {
-  const open = /^ {0,3}(`{3,}|~{3,})/.exec(raw);
-  if (!open) return true;
-  const lines = raw.replace(/\n+$/, '').split('\n');
-  if (lines.length < 2) return false;
-  const last = lines[lines.length - 1].trim();
-  return last.length >= open[1].length && [...last].every((c) => c === open[1][0]);
-}
-
-/**
- * Replaces `pre` blocks with code blocks, and (for rich replies) ```mermaid and ```math fences
- * with their rendered views. `closed` is each fence's {@link fenceClosed} in document order,
- * matched to the `pre` elements only when the counts agree.
- */
-function upgradeFencedBlocks(root: HTMLElement, richBlocks: boolean, closed: readonly boolean[] | undefined, streaming: boolean): void {
-  const pres = [...root.querySelectorAll('pre')].filter((pre) => !pre.closest('.wt-md-code, .jr-root, .wt-mermaid-host'));
-  const matched = closed?.length === pres.length;
-  pres.forEach((pre, i) => {
-    const complete = matched && closed ? closed[i] : true;
-    const codeEl = pre.querySelector('code');
-    const rawText = (codeEl?.textContent ?? pre.textContent ?? '').replace(/\n$/, '');
-    const lang = codeFenceLang(codeEl).trim();
-    const lower = lang.toLowerCase();
-
-    if (richBlocks && lower === 'mermaid') return pre.replaceWith(renderThreadMermaid(rawText, { complete: !streaming || complete }));
-    if (richBlocks && lower === 'math' && complete) {
-      const math = displayMath(rawText);
-      if (math) return pre.replaceWith(math);
-    }
-    pre.replaceWith(renderMdCodeBlock(rawText, lang));
-  });
-}
-
-function hydrateJsonRenderPlaceholders(root: HTMLElement, blocks: ReturnType<typeof extractJsonRenderBlocks>['blocks'], streaming: boolean): void {
-  if (!blocks.length) return;
-  const byToken = new Map(blocks.map((b) => [b.placeholder, b]));
-
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-    acceptNode: (n) => (n.parentElement?.closest('pre, code') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
-  });
-  const candidates: Text[] = [];
-  while (walker.nextNode()) {
-    const t = walker.currentNode as Text;
-    for (const b of blocks) {
-      if (t.data.includes(b.placeholder)) {
-        candidates.push(t);
-        break;
-      }
-    }
-  }
-
-  for (const t of candidates) {
-    const parent = t.parentElement;
-    const trimmed = t.data.trim();
-    const exact = byToken.get(trimmed);
-    if (exact && parent?.tagName === 'P' && parent.childNodes.length === 1) {
-      const widget = renderJsonWidget(exact.rawJson, !exact.complete || streaming);
-      if (widget) parent.replaceWith(widget);
-      else parent.remove();
+  for (const a of [...root.querySelectorAll<HTMLAnchorElement>('a[href]')]) {
+    const href = a.getAttribute('href') ?? '';
+    if (!href.startsWith(FILE_HREF)) continue;
+    const target = decodeURIComponent(href.slice(FILE_HREF.length));
+    const m = CODE_PATH_LINE_RE.exec(target);
+    const ref: WorkspacePathRef = { path: m ? target.slice(0, m.index) : target, ...(m ? { line: Number(m[1]) } : {}), ...(m?.[3] !== undefined && Number(m[3]) >= Number(m[1]) ? { endLine: Number(m[3]) } : {}) };
+    if (!onOpenPath) {
+      a.replaceWith(h('span', {}, ...a.childNodes));
       continue;
     }
-
-    let remaining = t.data;
-    const frag = document.createDocumentFragment();
-    let replaced = false;
-    while (remaining) {
-      let earliestIdx = -1;
-      let earliestBlock: (typeof blocks)[number] | undefined;
-      for (const b of blocks) {
-        const idx = remaining.indexOf(b.placeholder);
-        if (idx !== -1 && (earliestIdx === -1 || idx < earliestIdx)) {
-          earliestIdx = idx;
-          earliestBlock = b;
-        }
-      }
-      if (earliestIdx === -1 || !earliestBlock) {
-        frag.append(remaining);
-        break;
-      }
-      if (earliestIdx > 0) frag.append(remaining.slice(0, earliestIdx));
-      const widget = renderJsonWidget(earliestBlock.rawJson, !earliestBlock.complete || streaming);
-      if (widget) frag.append(widget);
-      remaining = remaining.slice(earliestIdx + earliestBlock.placeholder.length);
-      replaced = true;
-    }
-    if (replaced) t.replaceWith(frag);
+    void (a.removeAttribute('target'), a.setAttribute('href', '#'), wireFileLink(a, a.textContent?.trim() || ref.path, ref, onOpenPath), a.classList.add('wt-file-anchor'));
   }
-}
-
-function hydrateMathPlaceholders(root: HTMLElement, segments: readonly MathSegment[]): void {
-  if (!segments.length) return;
-
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-    acceptNode: (n) => (n.parentElement?.closest('pre, code, .jr-root') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
-  });
-  const candidates: Text[] = [];
-  while (walker.nextNode()) {
-    const t = walker.currentNode as Text;
-    for (const seg of segments) {
-      if (t.data.includes(seg.placeholder)) {
-        candidates.push(t);
-        break;
-      }
+  if (onOpenPath)
+    for (const code of [...root.querySelectorAll('code')]) {
+      if (code.closest('pre, .wt-md-code, .jr-root') || code.childElementCount > 0) continue;
+      const ref = codePathRef(code.textContent ?? '');
+      if (ref) wireFileLink(code, (code.textContent ?? '').trim(), ref, onOpenPath);
     }
-  }
-
-  for (const t of candidates) {
-    let remaining = t.data;
-    const frag = document.createDocumentFragment();
-    let changed = false;
-
-    while (remaining) {
-      let earliestIdx = -1;
-      let earliestSeg: MathSegment | undefined;
-      for (const seg of segments) {
-        const idx = remaining.indexOf(seg.placeholder);
-        if (idx !== -1 && (earliestIdx === -1 || idx < earliestIdx)) {
-          earliestIdx = idx;
-          earliestSeg = seg;
-        }
-      }
-      if (earliestIdx === -1 || !earliestSeg) {
-        frag.append(remaining);
-        break;
-      }
-      if (earliestIdx > 0) frag.append(remaining.slice(0, earliestIdx));
-      const mathMl = renderMathToMathMl(earliestSeg.tex, earliestSeg.display);
-      if (mathMl) {
-        const wrap = h(earliestSeg.display ? 'span.wt-math.wt-math-display' : 'span.wt-math.wt-math-inline');
-        wrap.append(sanitizeMathMl(mathMl));
-        if (wrap.querySelector('math')) frag.append(wrap);
-        else frag.append(earliestSeg.raw);
-      } else {
-        frag.append(earliestSeg.raw);
-      }
-      remaining = remaining.slice(earliestIdx + earliestSeg.placeholder.length);
-      changed = true;
-    }
-
-    if (changed) {
-      const parent = t.parentElement;
-      if (parent?.tagName === 'P' && parent.childNodes.length === 1 && frag.childNodes.length === 1 && (frag.firstChild as Element | null)?.classList?.contains('wt-math-display')) {
-        const block = h('div.wt-math.wt-math-block');
-        block.append(...(frag.firstChild as Element).childNodes);
-        parent.replaceWith(block);
-      } else {
-        t.replaceWith(frag);
-      }
-    }
-  }
 }
-
-// ------------------------------------------------------------------------------------------------
-// Public Thread Markdown Entry Points
-
-export interface ThreadMarkdownOptions {
-  /** Called when the user clicks a workspace `path` or `path:line(-endLine)` reference. */
-  onOpenPath?: (ref: WorkspacePathRef) => void;
-  /** True while the assistant message is still streaming, so incomplete widgets show a quiet loading state. */
-  streaming?: boolean;
-  /** The URL that loads a picture on the office's machine an image names ({@link localImagePath}); without it such images keep their own src. */
-  imageUrl?: (path: string) => string;
-  /**
-   * The message's stable id. While `streaming`, blocks that were not in this message's previous
-   * render get `data-entering` (Factory's 200ms fade-in); it also tags the reply for quote reply.
-   */
-  key?: string;
-}
-
-interface Lexed {
-  html: string;
-  /** Each table's Markdown source, in document order. */
-  tables: string[];
-  /** Whether each code block's fence closed, in document order. */
-  fences: boolean[];
-}
-
-/** Marked's HTML for `src`, with images of files on the office's machine pointed at `imageUrl` before sanitizing (which drops `file:` URLs), and file links marked. */
-function lex(src: string, imageUrl: ((path: string) => string) | undefined): Lexed {
+export type ThreadMarkdownOptions = { onOpenPath?: (ref: WorkspacePathRef) => void; streaming?: boolean; imageUrl?: (path: string) => string; key?: string };
+function lex(src: string, imageUrl?: (path: string) => string) {
   const tokens = md.lexer(src);
   const tables: string[] = [];
   const fences: boolean[] = [];
-  md.walkTokens(tokens, (token) => {
-    if (token.type === 'image') {
-      const local = imageUrl ? localImagePath(token.href) : null;
-      if (local && imageUrl) token.href = imageUrl(local);
-    } else if (token.type === 'link') {
-      const marked = fileLinkHref(token.href);
-      if (marked) token.href = marked;
-    } else if (token.type === 'table') tables.push(token.raw.replace(/\n+$/, ''));
-    else if (token.type === 'code') fences.push(fenceClosed(token.raw));
+  md.walkTokens(tokens, (tok) => {
+    if (tok.type === 'image') {
+      const local = imageUrl ? localImagePath(tok.href) : null;
+      if (local && imageUrl) tok.href = imageUrl(local);
+    } else if (tok.type === 'link') {
+      const marked = fileLinkHref(tok.href);
+      if (marked) tok.href = marked;
+    } else if (tok.type === 'table') tables.push(tok.raw.replace(/\n+$/, ''));
+    else if (tok.type === 'code') fences.push(fenceClosed(tok.raw));
   });
   return { html: md.parser(tokens), tables, fences };
 }
-
 const cellCount = (row: string) => row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').length;
-
-/** While streaming, a table's last row that is still arriving is held back until it is whole (Factory's provisional table). */
 export function trimProvisionalTable(src: string): string {
   if (src.endsWith('\n')) return src;
   const lines = src.split('\n');
@@ -760,105 +434,74 @@ export function trimProvisionalTable(src: string): string {
   if (!/^\s*\|/.test(last)) return src;
   let start = lines.length - 1;
   while (start > 0 && /^\s*\|/.test(lines[start - 1])) start--;
-  if (lines.length - 1 - start < 2) return src;
-  if (/\|\s*$/.test(last) && cellCount(last) === cellCount(lines[start])) return src;
-  return lines.slice(0, -1).join('\n');
+  return lines.length - 1 - start < 2 || (/\|\s*$/.test(last) && cellCount(last) === cellCount(lines[start])) ? src : lines.slice(0, -1).join('\n');
 }
-
-const MAX_ENTERING_KEYS = 64;
 const renderedBlocks = new Map<string, number>();
-
-function markEntering(root: HTMLElement, opts: ThreadMarkdownOptions | undefined): void {
-  const key = opts?.key;
-  if (!key) return;
-  if (!opts?.streaming) {
-    renderedBlocks.delete(key);
-    return;
-  }
-  const count = root.children.length;
-  const before = renderedBlocks.get(key);
-  // The first render of a streaming message is what it already showed: nothing fades.
-  if (before !== undefined) for (let i = before; i < count; i++) root.children[i].setAttribute('data-entering', '');
-  renderedBlocks.delete(key);
-  renderedBlocks.set(key, Math.max(before ?? 0, count));
-  if (renderedBlocks.size > MAX_ENTERING_KEYS) {
-    const oldest = renderedBlocks.keys().next().value;
-    if (oldest !== undefined) renderedBlocks.delete(oldest);
-  }
-}
-
-function restoreMath(text: string, segments: readonly MathSegment[]): string {
-  let out = text;
-  for (const seg of segments) if (out.includes(seg.placeholder)) out = out.split(seg.placeholder).join(seg.raw);
-  return out;
-}
-
-/** Reveal the finished DOM in reading order, keeping lists, code and interactive blocks intact. */
 export function revealReplyBlocks(body: HTMLElement, onReveal: () => void) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const pending = [...body.children].slice(1);
-  // At most three beats, even for a very long answer. The first block never waits.
   const batch = Math.ceil(pending.length / 3);
   for (let i = 0; i < pending.length; i += batch) {
     const group = pending.slice(i, i + batch);
-    for (const block of group) block.setAttribute('data-waiting-block', '');
+    group.forEach((b) => b.setAttribute('data-waiting-block', ''));
     window.setTimeout(
       () => {
-        for (const block of group) {
-          block.removeAttribute('data-waiting-block');
-          block.setAttribute('data-entering', '');
-        }
+        group.forEach((b) => (b.removeAttribute('data-waiting-block'), b.setAttribute('data-entering', '')));
         if (body.isConnected) onReveal();
       },
       400 * (1 + i / batch),
     );
   }
 }
-
-/** Renders rich assistant Markdown for Thread view. */
 export function threadMarkdown(src: string, opts?: ThreadMarkdownOptions): HTMLElement {
   const root = h('div.md.wt-md', opts?.key ? { [QUOTABLE_ATTR]: opts.key } : {});
   if (!src.trim()) return root;
   const streaming = Boolean(opts?.streaming);
-
-  const { textWithPlaceholders: withoutWidgets, blocks: jsonBlocks } = extractJsonRenderBlocks(streaming ? trimProvisionalTable(src) : src);
-  const { textWithPlaceholders: prepared, segments: mathSegments } = extractMathSegments(withoutWidgets);
-
+  const { textWithPlaceholders: noWidgets, blocks: jsonBlocks } = extractJsonRenderBlocks(streaming ? trimProvisionalTable(src) : src);
+  const { textWithPlaceholders: prepared, segments: mathSegments } = extractMathSegments(noWidgets);
   const lexed = lex(prepared, opts?.imageUrl);
-  root.append(sanitizeHtml(lexed.html));
-
-  hydrateJsonRenderPlaceholders(root, jsonBlocks, streaming);
-  hydrateMathPlaceholders(root, mathSegments);
-  upgradeFencedBlocks(root, true, lexed.fences, streaming);
-  upgradeAlerts(root);
-  upgradeTables(
+  root.append(sanitize(lexed.html));
+  hydratePlaceholders(
     root,
-    lexed.tables.map((t) => restoreMath(t, mathSegments)),
+    jsonBlocks,
+    'pre, code',
+    (b) => renderJsonWidget(b.rawJson, !b.complete || streaming),
+    (node, _, p) => (node ? p.replaceWith(node) : p.remove(), true),
   );
-  upgradeImages(root);
-  upgradeFileAnchors(root, opts?.onOpenPath);
-  if (opts?.onOpenPath) linkifyCodePaths(root, opts.onOpenPath);
-  markEntering(root, opts);
-
+  hydratePlaceholders(
+    root,
+    mathSegments,
+    'pre, code, .jr-root',
+    (seg) => {
+      const mml = renderMathToMathMl(seg.tex, seg.display);
+      if (!mml) return seg.raw;
+      const wrap = h(seg.display ? 'span.wt-math.wt-math-display' : 'span.wt-math.wt-math-inline');
+      return wrap.append(sanitize(mml, true)), wrap.querySelector('math') ? wrap : seg.raw;
+    },
+    (node, _, p) => {
+      if (!(node instanceof Element) || !node.classList.contains('wt-math-display')) return false;
+      const block = h('div.wt-math.wt-math-block');
+      return block.append(...node.childNodes), p.replaceWith(block), true;
+    },
+  );
+  lexed.tables = lexed.tables.map((t) => mathSegments.reduce((s, seg) => (s.includes(seg.placeholder) ? s.split(seg.placeholder).join(seg.raw) : s), t));
+  postProcess(root, lexed, true, streaming, opts?.onOpenPath);
+  if (opts?.key)
+    if (!opts.streaming) renderedBlocks.delete(opts.key);
+    else {
+      const before = renderedBlocks.get(opts.key);
+      if (before !== undefined) for (let i = before; i < root.children.length; i++) root.children[i].setAttribute('data-entering', '');
+      void (renderedBlocks.delete(opts.key), renderedBlocks.set(opts.key, Math.max(before ?? 0, root.children.length)));
+      if (renderedBlocks.size > 64) {
+        const oldest = renderedBlocks.keys().next().value;
+        if (oldest !== undefined) renderedBlocks.delete(oldest);
+      }
+    }
   return root;
 }
-
-/** Renders safe formatted Markdown for user messages in Thread view. */
 export function threadUserMarkdown(src: string): HTMLElement {
   const root = h('div.md.wt-md.wt-user-md');
   if (!src.trim()) return root;
-
-  const lexed = lex(src, undefined);
-  root.append(sanitizeHtml(lexed.html));
-
-  upgradeFencedBlocks(root, false, lexed.fences, false);
-  upgradeAlerts(root);
-  upgradeTables(root, lexed.tables);
-  upgradeImages(root);
-  upgradeFileAnchors(root, undefined);
-
-  return root;
+  const lexed = lex(src);
+  return root.append(sanitize(lexed.html)), postProcess(root, lexed, false, false), root;
 }
-
-export { attachQuoteReply, quoteAsMarkdown } from './thread-md-quote';
-export { type LightboxImage, openImageLightbox } from './thread-md-lightbox';

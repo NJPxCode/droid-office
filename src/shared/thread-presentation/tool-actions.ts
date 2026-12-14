@@ -3,7 +3,6 @@ import type { ThreadEntry } from '../worker-thread.js';
 import { baseName, clip, plural, sentence, str, threadToolName, threadToolPath } from './format.js';
 import { argumentsOf, bookkeeping, isMemoryTool, mcpParts, threadArguments } from './tool-entry.js';
 import type { ActionKind, ActivityState, ThreadAction, ThreadCardKind, ThreadCommandMeta, ThreadDelegationMeta, ThreadModelAction, ThreadToolIcon } from './types.js';
-
 function extractDelegationMeta(entry: ThreadEntry): ThreadDelegationMeta {
   const args = argumentsOf(entry);
   const taskObj = args.task && typeof args.task === 'object' && !Array.isArray(args.task) ? (args.task as Record<string, unknown>) : {};
@@ -15,16 +14,8 @@ function extractDelegationMeta(entry: ThreadEntry): ThreadDelegationMeta {
   const branch = str(taskObj.branch) || str(args.branch) || /Worktree: \S+ on (\S+?)[.\s]/.exec(output)?.[1]?.trim() || undefined;
   const summary = str(args.title) || str(args.description) || str(taskObj.title) || clip(str(args.prompt).split('\n')[0]?.trim() ?? '', 120) || 'Subagent task';
   const agent = workerName || role || 'Subagent';
-  return {
-    agent,
-    ...(role ? { role } : {}),
-    summary,
-    ...(workerId ? { workerId } : {}),
-    ...(workerName ? { workerName } : {}),
-    ...(branch ? { branch } : {}),
-  };
+  return { agent, ...(role ? { role } : {}), summary, ...(workerId ? { workerId } : {}), ...(workerName ? { workerName } : {}), ...(branch ? { branch } : {}) };
 }
-
 export function threadAction(entry: ThreadEntry, live = false, cancelled = false): ThreadAction {
   const name = leaf(entry.name);
   const args = argumentsOf(entry);
@@ -136,34 +127,23 @@ export function threadAction(entry: ThreadEntry, live = false, cancelled = false
       );
   }
 }
-
-/** Verbs a command's summary can start with ("Run the unit tests"); anything else reads as a noun phrase. */
 const IMPERATIVE = new Set(
   'add apply audit build bump capture change check clean clone collect commit compare compile confirm configure copy count create delete deploy diff download dump extract fetch find fix format generate grep inspect install launch lint list load locate look make map measure merge move open package prepare print probe publish pull push query read rebuild regenerate remove rename render reproduce rerun resolve restart restore review run save scan search set show split stage start stop survey sync tail test typecheck update upgrade validate verify view wait watch write'.split(
     ' ',
   ),
 );
 const DOUBLED = new Set(['run', 'rerun', 'set', 'stop', 'get', 'put', 'cut', 'map', 'plan', 'ship', 'grep', 'drop', 'tag', 'log']);
-
 function gerund(verb: string): string {
   const word = verb.toLowerCase();
   const ing = DOUBLED.has(word) ? `${word}${word.at(-1)}ing` : word.endsWith('ie') ? `${word.slice(0, -2)}ying` : word.endsWith('e') && !word.endsWith('ee') ? `${word.slice(0, -1)}ing` : `${word}ing`;
   return ing.charAt(0).toUpperCase() + ing.slice(1);
 }
-
-/** "Run the unit tests" → "Running the unit tests"; "Line counts of a file" → "Running line counts of a file". */
 function runningPhrase(summary: string): string {
   const [first, ...rest] = sentence(summary).split(' ');
   if (IMPERATIVE.has(first.toLowerCase())) return [gerund(first), ...rest].join(' ');
   const lowered = /^[A-Z][a-z]/.test(first) ? first.charAt(0).toLowerCase() + first.slice(1) : first;
   return ['Running', lowered, ...rest].join(' ');
 }
-
-/**
- * What a running call is doing, as the Thread's live line says it: the verb in the present tense and
- * only subjects the call names ("Reading thread-status.ts", "Running the unit tests"). `file` is the
- * call's file name when it must be told apart from another running call's.
- */
 export function doingLabel(action: ThreadAction, file?: string): string {
   const entry = action.entry;
   const name = leaf(entry.name);
@@ -204,8 +184,7 @@ export function doingLabel(action: ThreadAction, file?: string): string {
       return subject ? `Deleting ${subject}` : 'Deleting a file';
     case 'execute': {
       const summary = str(args.summary);
-      if (summary) return runningPhrase(summary);
-      return action.detail ? `Running ${clip(action.detail, 60)}` : 'Running a command';
+      return summary ? runningPhrase(summary) : action.detail ? `Running ${clip(action.detail, 60)}` : 'Running a command';
     }
     case 'task':
       return str(args.subagent_type) ? `Delegating to ${str(args.subagent_type)}` : 'Delegating to a subagent';
@@ -226,28 +205,14 @@ export function doingLabel(action: ThreadAction, file?: string): string {
       if (bookkeeping.has(name)) return 'Updating the plan';
       if (isMemoryTool(entry.name)) return 'Checking memory';
       const mcp = mcpParts(entry.name);
-      if (mcp) return `Running ${threadToolName(mcp.tool)}`;
-      return entry.name ? `Running ${threadToolName(entry.name)}` : 'Running a tool';
+      return mcp ? `Running ${threadToolName(mcp.tool)}` : entry.name ? `Running ${threadToolName(entry.name)}` : 'Running a tool';
     }
   }
 }
-
 const STATUS: Record<ActivityState, string> = { complete: '', working: 'Running', failed: '', incomplete: 'No result', cancelled: 'Cancelled' };
-
-export function cardKindFor(category: ActionKind): ThreadCardKind | undefined {
-  if (category === 'edit' || category === 'create') return 'change';
-  if (category === 'command') return 'command';
-  if (category === 'delegate') return 'delegate';
-  return undefined;
-}
-
-/** A fallback for a tool entry the usual transcript deliberately omits. */
-export function detailedThreadAction(entry: ThreadEntry, live: boolean): ThreadModelAction {
-  return modelAction(threadAction(entry, live, false));
-}
-
+export const cardKindFor = (category: ActionKind): ThreadCardKind | undefined => (category === 'edit' || category === 'create' ? 'change' : category === 'command' ? 'command' : category === 'delegate' ? 'delegate' : undefined);
+export const detailedThreadAction = (entry: ThreadEntry, live: boolean): ThreadModelAction => modelAction(threadAction(entry, live, false));
 export function modelAction(action: ThreadAction, fileText?: ThreadFileText): ThreadModelAction {
-  // A Read that returned a picture shows just the picture: its path is already in the title.
   const args = leaf(action.entry.name) === 'read' && action.entry.images?.length ? undefined : threadArguments(action.entry);
   const card = cardKindFor(action.category);
   const changes = card === 'change' ? extractThreadChanges(action.entry, fileText) : undefined;
@@ -260,7 +225,6 @@ export function modelAction(action: ThreadAction, fileText?: ThreadFileText): Th
   }
   const delegation = card === 'delegate' ? extractDelegationMeta(action.entry) : undefined;
   const face = toolFace(action, changes);
-
   return {
     id: action.entry.id,
     title: action.title,
@@ -282,14 +246,10 @@ export function modelAction(action: ThreadAction, fileText?: ThreadFileText): Th
     ...(face.failedLabel ? { failedLabel: face.failedLabel } : {}),
   };
 }
-
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string' && !!item.trim()) : str(value) ? [str(value)] : []);
 const more = (items: string[], keep: number) => (items.length > keep ? `${items.slice(0, keep).join(', ')}... (+${items.length - keep} more)` : items.join(', '));
 const lines = (count: number, verb: string) => (count > 0 ? `${verb} ${plural(count, 'line')}` : `${verb} file`);
-
 type ToolFace = Pick<ThreadModelAction, 'icon' | 'verb' | 'subject' | 'failedLabel'>;
-
-/** How Factory's transcript row for this call reads: its icon, action words and detail. */
 function toolFace(action: ThreadAction, changes: readonly ThreadFileChange[] | undefined): ToolFace {
   const entry = action.entry;
   const name = leaf(entry.name);
@@ -375,8 +335,7 @@ function toolFace(action: ThreadAction, changes: readonly ThreadFileChange[] | u
     default: {
       const mcp = mcpParts(entry.name);
       if (mcp) return { icon: isMemoryTool(entry.name) ? 'memory' : 'tool', verb: threadToolName(mcp.tool), subject: str(args.description ?? args.query ?? args.title ?? args.text), failedLabel: 'Tool call failed' };
-      if (bookkeeping.has(name)) return { ...fallback, icon: 'plan' };
-      return fallback;
+      return bookkeeping.has(name) ? { ...fallback, icon: 'plan' } : fallback;
     }
   }
 }

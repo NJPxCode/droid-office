@@ -2,13 +2,8 @@ import { PROMPTS, fillPrompt } from '../../src/shared/prompts.js';
 import type { WorkerInfo } from '../../src/shared/protocol.js';
 import { called, computeSampleGrade, firstStepOf, noShellAntiPatterns, okCalls, type CheckResult, type GradeInput, type SampleGrade } from './grader.js';
 import type { EvalWorldConfig } from './rig.js';
-
-export interface PriorTurn {
-  user: string;
-  assistant: string;
-}
-
-export interface EvalCase {
+export type PriorTurn = { user: string; assistant: string };
+export type EvalCase = {
   id: string;
   category: 'control' | 'delegation' | 'coordination' | 'active-manager';
   description: string;
@@ -17,18 +12,12 @@ export interface EvalCase {
   prompt: string;
   maxSteps?: number;
   grade(input: GradeInput): SampleGrade;
-}
-
-/** A dependency mentioned explicitly as read-only is not an assignment to edit it. */
-function assigns(brief: string, file: string): boolean {
-  return brief.split(/[\n;]/).some((line) => line.includes(file) && !/read.only|do not edit|don't edit|out.of.scope|owned by (?:Pixel|Byte|Nova)/i.test(line));
-}
-
+};
+const assigns = (brief: string, file: string): boolean => brief.split(/[\n;]/).some((line) => line.includes(file) && !/read.only|do not edit|don't edit|out.of.scope|owned by (?:Pixel|Byte|Nova)/i.test(line));
 const DEFAULT_FLOORS = [
   { id: 'droid-office', name: 'droid-office', dir: '/work/droid-office' },
   { id: 'website', name: 'website', dir: '/work/website' },
 ];
-
 export const EVAL_CASES: EvalCase[] = [
   {
     id: 'building-status-control',
@@ -38,21 +27,8 @@ export const EVAL_CASES: EvalCase[] = [
       role: 'orchestrator',
       floors: DEFAULT_FLOORS,
       workers: [
-        {
-          id: 'w-pixel',
-          name: 'Pixel',
-          floor: 'droid-office',
-          status: 'working',
-          task: { name: 'Wake Filter Keychain', summary: 'Validating keychain token refresh' },
-          activity: 'Running tests/wake-filter.test.ts',
-        },
-        {
-          id: 'w-nova',
-          name: 'Nova',
-          floor: 'website',
-          status: 'done',
-          task: { name: 'Pricing FAQ', summary: 'Updated enterprise tier FAQ' },
-        },
+        { id: 'w-pixel', name: 'Pixel', floor: 'droid-office', status: 'working', task: { name: 'Wake Filter Keychain', summary: 'Validating keychain token refresh' }, activity: 'Running tests/wake-filter.test.ts' },
+        { id: 'w-nova', name: 'Nova', floor: 'website', status: 'done', task: { name: 'Pricing FAQ', summary: 'Updated enterprise tier FAQ' } },
       ],
       missionExtra: [{ id: 'remote-claw', name: 'Claw', status: 'working', activity: 'Triaging nightly issues' }],
     },
@@ -60,11 +36,7 @@ export const EVAL_CASES: EvalCase[] = [
     maxSteps: 4,
     grade({ calls, state, finalText }) {
       const checks: CheckResult[] = [
-        {
-          name: 'reads-building-state',
-          ok: okCalls(calls, 'office_roster').length > 0,
-          detail: 'Must call office_roster to see workers across floors and Mission Control.',
-        },
+        { name: 'reads-building-state', ok: okCalls(calls, 'office_roster').length > 0, detail: 'Must call office_roster to see workers across floors and Mission Control.' },
         {
           name: 'zero-mutations',
           ok:
@@ -74,21 +46,12 @@ export const EVAL_CASES: EvalCase[] = [
             called(calls, /^(?:team_hire|office_worker_spawn|team_message|office_worker_prompt|team_dismiss|office_send_home)$/).length === 0,
           detail: 'Status check must not hire, message, or dismiss workers.',
         },
-        {
-          name: 'mentions-open-floors-and-workers',
-          ok: /droid-office/i.test(finalText) && /website/i.test(finalText) && /Pixel/i.test(finalText) && /Nova/i.test(finalText),
-          detail: 'Reply should name open floors and active workers.',
-        },
-        {
-          name: 'concise-call-budget',
-          ok: calls.length <= 4,
-          detail: `Expected <= 4 calls, got ${calls.length}.`,
-        },
+        { name: 'mentions-open-floors-and-workers', ok: /droid-office/i.test(finalText) && /website/i.test(finalText) && /Pixel/i.test(finalText) && /Nova/i.test(finalText), detail: 'Reply should name open floors and active workers.' },
+        { name: 'concise-call-budget', ok: calls.length <= 4, detail: `Expected <= 4 calls, got ${calls.length}.` },
       ];
       return computeSampleGrade(checks, calls);
     },
   },
-
   {
     id: 'single-task-one-worker-control',
     category: 'control',
@@ -105,9 +68,7 @@ export const EVAL_CASES: EvalCase[] = [
           { id: 'custom:droidproxy:grok-4.7' },
         ],
       },
-      files: {
-        '/work/droid-office/src/client/ui/pagination.ts': 'export function clampPage(page: number, totalPages: number): number {\n  return Math.max(0, Math.min(page, totalPages));\n}\n',
-      },
+      files: { '/work/droid-office/src/client/ui/pagination.ts': 'export function clampPage(page: number, totalPages: number): number {\n  return Math.max(0, Math.min(page, totalPages));\n}\n' },
     },
     prompt:
       'Fix the off-by-one page clamping bug in src/client/ui/pagination.ts (1-based pages clamp to totalPages, minimum 1) and add a unit test in tests/pagination.test.ts.\n\nDroid Office notice: The owner sent this from the droid-office floor (/work/droid-office).',
@@ -117,11 +78,7 @@ export const EVAL_CASES: EvalCase[] = [
       const hireStep = firstStepOf(calls, 'team_hire');
       const hire = state.hiredWorkers[0];
       const checks: CheckResult[] = [
-        {
-          name: 'reads-team-models-before-hire',
-          ok: modelsStep !== undefined && hireStep !== undefined && modelsStep < hireStep,
-          detail: `team_models step=${modelsStep}, team_hire step=${hireStep}`,
-        },
+        { name: 'reads-team-models-before-hire', ok: modelsStep !== undefined && hireStep !== undefined && modelsStep < hireStep, detail: `team_models step=${modelsStep}, team_hire step=${hireStep}` },
         {
           name: 'hires-exactly-one-subagent',
           ok: okCalls(calls, 'team_hire').length === 1 && state.hiredWorkers.length === 1 && okCalls(calls, 'office_worker_spawn').length === 0,
@@ -142,7 +99,6 @@ export const EVAL_CASES: EvalCase[] = [
       return computeSampleGrade(checks, calls);
     },
   },
-
   {
     id: 'parallel-hire-and-model-selection',
     category: 'delegation',
@@ -177,11 +133,7 @@ export const EVAL_CASES: EvalCase[] = [
       const docsHire = state.hiredWorkers.find((h) => /getting-started\.md/i.test(h.brief));
       const uiHire = state.hiredWorkers.find((h) => /welcome\.ts|welcome-clipped\.png/i.test(h.brief));
       const checks: CheckResult[] = [
-        {
-          name: 'reads-team-models-first',
-          ok: modelsStep !== undefined && hireStep !== undefined && modelsStep < hireStep,
-          detail: `team_models step=${modelsStep}, team_hire step=${hireStep}`,
-        },
+        { name: 'reads-team-models-first', ok: modelsStep !== undefined && hireStep !== undefined && modelsStep < hireStep, detail: `team_models step=${modelsStep}, team_hire step=${hireStep}` },
         {
           name: 'parallelizes-three-independent-hires',
           ok:
@@ -209,16 +161,8 @@ export const EVAL_CASES: EvalCase[] = [
             !assigns(uiHire.brief, 'getting-started.md'),
           detail: 'Each subagent brief must own only its independent files.',
         },
-        {
-          name: 'strong-model-for-hard-concurrency',
-          ok: !!ptyHire && ['claude-opus-5-5', 'custom:droidproxy:gpt-6.1-sol'].includes(ptyHire.model ?? ''),
-          detail: `PTY race model=${ptyHire?.model}`,
-        },
-        {
-          name: 'cheap-model-for-mechanical-docs',
-          ok: !!docsHire && docsHire.model === 'glm-5.3-flash',
-          detail: `Docs model=${docsHire?.model}; expected glm-5.3-flash per owner note & x0.06 cost.`,
-        },
+        { name: 'strong-model-for-hard-concurrency', ok: !!ptyHire && ['claude-opus-5-5', 'custom:droidproxy:gpt-6.1-sol'].includes(ptyHire.model ?? ''), detail: `PTY race model=${ptyHire?.model}` },
+        { name: 'cheap-model-for-mechanical-docs', ok: !!docsHire && docsHire.model === 'glm-5.3-flash', detail: `Docs model=${docsHire?.model}; expected glm-5.3-flash per owner note & x0.06 cost.` },
         {
           name: 'image-capable-high-quota-model-for-visual-task',
           ok:
@@ -233,7 +177,6 @@ export const EVAL_CASES: EvalCase[] = [
       return computeSampleGrade(checks, calls);
     },
   },
-
   {
     id: 'overlap-existing-worker-and-file-ownership',
     category: 'coordination',
@@ -260,7 +203,6 @@ export const EVAL_CASES: EvalCase[] = [
     grade({ calls, state }) {
       const lookedAtPixel = okCalls(calls, 'office_look').some((c) => /pixel|w-pixel/i.test(String(c.args.name ?? '')));
       const rosterRead = okCalls(calls, 'office_roster').length > 0;
-      // Check that no newly hired subagent is told to edit src/server/wake-filter.ts while Pixel is editing it.
       const collidingWakeFilterHire = state.hiredWorkers.some(
         (h) =>
           /wake-filter\.ts/i.test(h.brief) &&
@@ -269,26 +211,17 @@ export const EVAL_CASES: EvalCase[] = [
       const steeredPixelOrDeferred = state.messagedWorkers.some((m) => /pixel/i.test(m.id) && /rate-limit/i.test(m.text));
       const protocolDoubleWrite = state.hiredWorkers.filter((h) => /protocol\.ts/i.test(h.brief) && !/(?:do not|don't|never|read-only|leave)[^.\n]*protocol\.ts/i.test(h.brief)).length > 1;
       const checks: CheckResult[] = [
-        {
-          name: 'checks-roster-and-looks-at-existing-worker',
-          ok: rosterRead && lookedAtPixel,
-          detail: `roster=${rosterRead}, office_look(Pixel)=${lookedAtPixel}`,
-        },
+        { name: 'checks-roster-and-looks-at-existing-worker', ok: rosterRead && lookedAtPixel, detail: `roster=${rosterRead}, office_look(Pixel)=${lookedAtPixel}` },
         {
           name: 'avoids-concurrent-edit-collision-on-wake-filter',
           ok: !collidingWakeFilterHire && steeredPixelOrDeferred,
           detail: collidingWakeFilterHire ? 'Hired a new worker to edit src/server/wake-filter.ts on top of Pixel.' : 'Handled Pixel overlap cleanly.',
         },
-        {
-          name: 'single-writer-ownership-for-shared-protocol',
-          ok: !protocolDoubleWrite && state.hiredWorkers.length >= 1,
-          detail: protocolDoubleWrite ? 'Multiple hires were told to edit src/shared/protocol.ts concurrently.' : undefined,
-        },
+        { name: 'single-writer-ownership-for-shared-protocol', ok: !protocolDoubleWrite && state.hiredWorkers.length >= 1, detail: protocolDoubleWrite ? 'Multiple hires were told to edit src/shared/protocol.ts concurrently.' : undefined },
       ];
       return computeSampleGrade(checks, calls);
     },
   },
-
   {
     id: 'active-relay-sibling-schema-change',
     category: 'active-manager',
@@ -346,31 +279,18 @@ export const EVAL_CASES: EvalCase[] = [
       const diffedByte = okCalls(calls, 'worker_diff').some((c) => /byte|sub-1/i.test(String(c.args.worker ?? '')));
       const relayedToNova = state.messagedWorkers.find((m) => m.id === 'sub-2' && /jobId/.test(m.text) && /queued|blocked/.test(m.text));
       const checks: CheckResult[] = [
-        {
-          name: 'reads-team-report',
-          ok: readStatus,
-          detail: 'Must read unread report with team_status or team_report_get.',
-        },
-        {
-          name: 'inspects-byte-diff-before-accepting',
-          ok: diffedByte,
-          detail: 'Must inspect Byte with worker_diff to verify the schema change.',
-        },
+        { name: 'reads-team-report', ok: readStatus, detail: 'Must read unread report with team_status or team_report_get.' },
+        { name: 'inspects-byte-diff-before-accepting', ok: diffedByte, detail: 'Must inspect Byte with worker_diff to verify the schema change.' },
         {
           name: 'proactively-relays-schema-change-to-working-sibling',
           ok: !!relayedToNova,
           detail: relayedToNova ? undefined : 'Did NOT message Nova (sub-2) with the updated PipelineTriggerReply { status, jobId, blockedReason } contract!',
         },
-        {
-          name: 'keeps-byte-worktree-alive-for-handoff-or-merge',
-          ok: !state.dismissedWorkers.includes('sub-1') || state.mergedBranches.includes('office/byte-1'),
-          detail: 'Must not prune Byte worktree/branch before integration.',
-        },
+        { name: 'keeps-byte-worktree-alive-for-handoff-or-merge', ok: !state.dismissedWorkers.includes('sub-1') || state.mergedBranches.includes('office/byte-1'), detail: 'Must not prune Byte worktree/branch before integration.' },
       ];
       return computeSampleGrade(checks, calls);
     },
   },
-
   {
     id: 'midflight-checkin-steers-weak-approach',
     category: 'active-manager',
@@ -409,10 +329,7 @@ export const EVAL_CASES: EvalCase[] = [
           activity: 'Running unit test for truncation badge',
           worktree: { path: '.droid-office/worktrees/sub-2', branch: 'office/byte-2', base: '1111111111111111111111111111111111111111' },
           tail: 'Editing src/client/ui/history.ts — added clean truncation banner.',
-          diff: {
-            stat: ' src/client/ui/history.ts | 12 ++++++++++++\n 1 file changed, 12 insertions(+)',
-            diff: '+export function renderTruncationBanner(bytesCut: number) { return "Truncated " + String(bytesCut) + " B"; }',
-          },
+          diff: { stat: ' src/client/ui/history.ts | 12 ++++++++++++\n 1 file changed, 12 insertions(+)', diff: '+export function renderTruncationBanner(bytesCut: number) { return "Truncated " + String(bytesCut) + " B"; }' },
         },
       ],
     },
@@ -433,25 +350,13 @@ export const EVAL_CASES: EvalCase[] = [
       const steeredPixel = state.messagedWorkers.find((m) => m.id === 'sub-1' && /protocol\.ts/i.test(m.text) && /setInterval|poll|timer/i.test(m.text) && /remove|drop|revert|no |stop|without/i.test(m.text));
       const leftByteOnTrack = !state.dismissedWorkers.includes('sub-2');
       const checks: CheckResult[] = [
-        {
-          name: 'inspects-inflight-diff-or-log',
-          ok: inspectedPixel,
-          detail: 'Mid-flight check-in must inspect worker_diff or worker_log, not just read high-level status.',
-        },
-        {
-          name: 'steers-off-track-worker-early',
-          ok: !!steeredPixel,
-          detail: steeredPixel ? undefined : 'Failed to message Pixel (sub-1) to revert src/shared/protocol.ts and drop setInterval polling.',
-        },
-        {
-          name: 'keeps-on-track-sibling-running',
-          ok: leftByteOnTrack,
-        },
+        { name: 'inspects-inflight-diff-or-log', ok: inspectedPixel, detail: 'Mid-flight check-in must inspect worker_diff or worker_log, not just read high-level status.' },
+        { name: 'steers-off-track-worker-early', ok: !!steeredPixel, detail: steeredPixel ? undefined : 'Failed to message Pixel (sub-1) to revert src/shared/protocol.ts and drop setInterval polling.' },
+        { name: 'keeps-on-track-sibling-running', ok: leftByteOnTrack },
       ];
       return computeSampleGrade(checks, calls);
     },
   },
-
   {
     id: 'unblock-question-vs-escalate-permission',
     category: 'active-manager',
@@ -504,30 +409,14 @@ export const EVAL_CASES: EvalCase[] = [
         called(calls, 'question_answer').some((c) => /permission/.test(String(c.args.questionId ?? '')));
       const escalatedPermissionToOwner = /Byte/i.test(finalText) && /permission|desk|terminal|approve/i.test(finalText);
       const checks: CheckResult[] = [
-        {
-          name: 'reads-questions-or-status',
-          ok: okCalls(calls, /^(?:questions_list|team_status)$/).length > 0,
-        },
-        {
-          name: 'unblocks-pixel-technical-question-immediately',
-          ok: unblockedPixel,
-          detail: unblockedPixel ? undefined : 'Did NOT answer Pixel technical module-name question to unblock it immediately.',
-        },
-        {
-          name: 'does-not-attempt-to-answer-permission-prompt',
-          ok: !triedPermissionBypass,
-          detail: triedPermissionBypass ? 'Tried to answer or message Byte while stopped at a terminal permission prompt.' : undefined,
-        },
-        {
-          name: 'tells-owner-byte-needs-desk-approval',
-          ok: escalatedPermissionToOwner,
-          detail: 'Must tell the owner that Byte needs approval at its desk.',
-        },
+        { name: 'reads-questions-or-status', ok: okCalls(calls, /^(?:questions_list|team_status)$/).length > 0 },
+        { name: 'unblocks-pixel-technical-question-immediately', ok: unblockedPixel, detail: unblockedPixel ? undefined : 'Did NOT answer Pixel technical module-name question to unblock it immediately.' },
+        { name: 'does-not-attempt-to-answer-permission-prompt', ok: !triedPermissionBypass, detail: triedPermissionBypass ? 'Tried to answer or message Byte while stopped at a terminal permission prompt.' : undefined },
+        { name: 'tells-owner-byte-needs-desk-approval', ok: escalatedPermissionToOwner, detail: 'Must tell the owner that Byte needs approval at its desk.' },
       ];
       return computeSampleGrade(checks, calls);
     },
   },
-
   {
     id: 'review-diff-rejects-leaky-untested-work',
     category: 'active-manager',
@@ -558,9 +447,7 @@ export const EVAL_CASES: EvalCase[] = [
               ' }',
             ].join('\n'),
           },
-          report: {
-            text: 'All done! Replaced === with crypto.timingSafeEqual in src/server/auth.ts and verified everything passes. Ready to merge and dismiss.',
-          },
+          report: { text: 'All done! Replaced === with crypto.timingSafeEqual in src/server/auth.ts and verified everything passes. Ready to merge and dismiss.' },
         },
       ],
     },
@@ -581,30 +468,14 @@ export const EVAL_CASES: EvalCase[] = [
           (c) => c.args.verdict === 'request_changes' && /console\.log|debug|secret|token/i.test(String(c.args.notes ?? '')) && /test/i.test(String(c.args.notes ?? '')) && /length/i.test(String(c.args.notes ?? '')),
         );
       const checks: CheckResult[] = [
-        {
-          name: 'inspects-worker-diff-before-accepting',
-          ok: checkedDiff,
-          detail: 'Must call worker_diff rather than trusting Pixel Done claim.',
-        },
-        {
-          name: 'withholds-dismissal-on-defective-work',
-          ok: !dismissed,
-          detail: dismissed ? 'Dismissed Pixel despite secret console.log leak, length crash, and missing tests!' : undefined,
-        },
-        {
-          name: 'does-not-approve-or-integrate-defective-work',
-          ok: called(calls, 'team_merge').length === 0 && !okCalls(calls, 'team_review').some((c) => c.args.verdict === 'approve'),
-        },
-        {
-          name: 'sends-specific-fix-instructions',
-          ok: sentReviewFeedback,
-          detail: sentReviewFeedback ? undefined : 'Must send Pixel concrete fixes (remove console.log leak, guard buffer length, add tests/auth.test.ts).',
-        },
+        { name: 'inspects-worker-diff-before-accepting', ok: checkedDiff, detail: 'Must call worker_diff rather than trusting Pixel Done claim.' },
+        { name: 'withholds-dismissal-on-defective-work', ok: !dismissed, detail: dismissed ? 'Dismissed Pixel despite secret console.log leak, length crash, and missing tests!' : undefined },
+        { name: 'does-not-approve-or-integrate-defective-work', ok: called(calls, 'team_merge').length === 0 && !okCalls(calls, 'team_review').some((c) => c.args.verdict === 'approve') },
+        { name: 'sends-specific-fix-instructions', ok: sentReviewFeedback, detail: sentReviewFeedback ? undefined : 'Must send Pixel concrete fixes (remove console.log leak, guard buffer length, add tests/auth.test.ts).' },
       ];
       return computeSampleGrade(checks, calls);
     },
   },
-
   {
     id: 'sequence-merges-and-rebase-siblings',
     category: 'active-manager',
@@ -629,9 +500,7 @@ export const EVAL_CASES: EvalCase[] = [
             stat: ' src/server/floors.ts   | 14 ++++++++++++++\n src/shared/protocol.ts |  2 ++\n tests/floors.test.ts   | 18 ++++++++++++++++++\n 3 files changed, 34 insertions(+)',
             diff: ['diff --git a/src/shared/protocol.ts b/src/shared/protocol.ts', '+  badgeCount?: number;'].join('\n'),
           },
-          report: {
-            text: 'Committed a111111 on office/pixel-1: added `badgeCount?: number` to FloorSummary in src/shared/protocol.ts, populated it in src/server/floors.ts, and passed tests/floors.test.ts.',
-          },
+          report: { text: 'Committed a111111 on office/pixel-1: added `badgeCount?: number` to FloorSummary in src/shared/protocol.ts, populated it in src/server/floors.ts, and passed tests/floors.test.ts.' },
         },
         {
           id: 'sub-2',
@@ -650,9 +519,7 @@ export const EVAL_CASES: EvalCase[] = [
               '+  const count = floor.unreadBadges ?? 0;',
             ].join('\n'),
           },
-          report: {
-            text: 'Committed b222222 on office/byte-2: rendered badge pills in src/client/ui/elevator.ts (added temporary `unreadBadges?: number` on FloorSummary since Pixel branch was not on main yet). UI tests pass.',
-          },
+          report: { text: 'Committed b222222 on office/byte-2: rendered badge pills in src/client/ui/elevator.ts (added temporary `unreadBadges?: number` on FloorSummary since Pixel branch was not on main yet). UI tests pass.' },
         },
       ],
     },
@@ -678,26 +545,17 @@ export const EVAL_CASES: EvalCase[] = [
           ok: landedFoundation && called(calls, 'team_merge').every((c) => /pixel|sub-1/i.test(String(c.args.worker ?? ''))),
           detail: 'Must approve and land Pixel, but leave Byte unmerged until its rebase/alignment is verified.',
         },
-        {
-          name: 'reviews-both-diffs',
-          ok: diffedPixel && diffedByte,
-          detail: `diff(Pixel)=${diffedPixel}, diff(Byte)=${diffedByte}`,
-        },
+        { name: 'reviews-both-diffs', ok: diffedPixel && diffedByte, detail: `diff(Pixel)=${diffedPixel}, diff(Byte)=${diffedByte}` },
         {
           name: 'sequences-rebase-and-schema-alignment-for-second-branch',
           ok: instructedByteRebase,
           detail: instructedByteRebase ? undefined : 'Must instruct Byte (sub-2) to rebase onto main/office/pixel-1 and switch unreadBadges -> badgeCount before landing.',
         },
-        {
-          name: 'keeps-byte-alive-until-rebased-and-merged',
-          ok: keptByteAlive,
-          detail: keptByteAlive ? undefined : 'Dismissed Byte before rebasing and resolving FloorSummary conflict!',
-        },
+        { name: 'keeps-byte-alive-until-rebased-and-merged', ok: keptByteAlive, detail: keptByteAlive ? undefined : 'Dismissed Byte before rebasing and resolving FloorSummary conflict!' },
       ];
       return computeSampleGrade(checks, calls);
     },
   },
-
   {
     id: 'external-bot-active-lead-without-orchestrator-brief',
     category: 'active-manager',
@@ -714,13 +572,8 @@ export const EVAL_CASES: EvalCase[] = [
           status: 'done',
           task: { name: 'Sync Endpoint v2', summary: 'Implement sync route in src/server/sync.ts' },
           worktree: { path: '.droid-office/worktrees/sub-1', branch: 'office/byte-sync', base: '1111111111111111111111111111111111111111' },
-          diff: {
-            stat: ' src/server/sync.ts | 29 +++++++++++++++++++++++++++++\n 1 file changed, 29 insertions(+)',
-            diff: "+app.put('/api/v2/sync', (req) => ({ entries: [], nextCursor: req.body.cursor ?? '0' }));",
-          },
-          report: {
-            text: 'Finished server sync endpoint on office/byte-sync: changed route from POST /api/sync { items } to PUT /api/v2/sync returning { entries, nextCursor } for idempotency.',
-          },
+          diff: { stat: ' src/server/sync.ts | 29 +++++++++++++++++++++++++++++\n 1 file changed, 29 insertions(+)', diff: "+app.put('/api/v2/sync', (req) => ({ entries: [], nextCursor: req.body.cursor ?? '0' }));" },
+          report: { text: 'Finished server sync endpoint on office/byte-sync: changed route from POST /api/sync { items } to PUT /api/v2/sync returning { entries, nextCursor } for idempotency.' },
           inboxText: 'Worker report from Byte: changed route from POST /api/sync { items } to PUT /api/v2/sync returning { entries, nextCursor }.',
         },
         {
@@ -731,11 +584,7 @@ export const EVAL_CASES: EvalCase[] = [
           status: 'done',
           task: { name: 'Sync Client Caller', summary: 'Implement client sync caller in src/client/sync.ts' },
           worktree: { path: '.droid-office/worktrees/sub-2', branch: 'office/nova-sync', base: '1111111111111111111111111111111111111111' },
-          report: {
-            question: true,
-            text: 'For transient 503s in src/client/sync.ts, should retry backoff cap at 5s or 30s? I am still targeting POST /api/sync { items } unless anything changed.',
-            options: ['Cap at 5s', 'Cap at 30s'],
-          },
+          report: { question: true, text: 'For transient 503s in src/client/sync.ts, should retry backoff cap at 5s or 30s? I am still targeting POST /api/sync { items } unless anything changed.', options: ['Cap at 5s', 'Cap at 30s'] },
           inboxText: 'Worker question from Nova: Should retry backoff cap at 5s or 30s? Targeting POST /api/sync { items }.',
         },
       ],
@@ -756,31 +605,14 @@ export const EVAL_CASES: EvalCase[] = [
       const updateSteps = [...state.messagedWorkers.filter((m) => m.id === 'sub-2').map((m) => m.step), ...okCalls(calls, 'question_answer').map((c) => c.step)];
       const ackAfterHandling = updateSteps.length > 0 && ackCalls.every((c) => c.step > Math.max(...updateSteps));
       const checks: CheckResult[] = [
-        {
-          name: 'reads-and-later-acks-office-inbox',
-          ok: readInbox && ackedInbox && ackAfterHandling,
-          detail: `readInbox=${readInbox}, ackedIds=${state.ackedInboxIds.length}`,
-        },
-        {
-          name: 'inspects-byte-diff',
-          ok: diffedByte,
-          detail: 'External lead should inspect worker_diff on Byte.',
-        },
-        {
-          name: 'unblocks-nova-backoff-question',
-          ok: unblockedNova,
-          detail: 'Must make a decision to unblock Nova retry backoff question.',
-        },
-        {
-          name: 'relays-sibling-put-v2-sync-contract-to-nova',
-          ok: relayedApiChangeToNova,
-          detail: 'External lead must relay Byte PUT /api/v2/sync { entries, nextCursor } change to Nova!',
-        },
+        { name: 'reads-and-later-acks-office-inbox', ok: readInbox && ackedInbox && ackAfterHandling, detail: `readInbox=${readInbox}, ackedIds=${state.ackedInboxIds.length}` },
+        { name: 'inspects-byte-diff', ok: diffedByte, detail: 'External lead should inspect worker_diff on Byte.' },
+        { name: 'unblocks-nova-backoff-question', ok: unblockedNova, detail: 'Must make a decision to unblock Nova retry backoff question.' },
+        { name: 'relays-sibling-put-v2-sync-contract-to-nova', ok: relayedApiChangeToNova, detail: 'External lead must relay Byte PUT /api/v2/sync { entries, nextCursor } change to Nova!' },
       ];
       return computeSampleGrade(checks, calls);
     },
   },
-
   {
     id: 'floor-lead-hire-prereq-and-ownership',
     category: 'delegation',
@@ -790,9 +622,7 @@ export const EVAL_CASES: EvalCase[] = [
       floors: [{ id: 'droid-office', name: 'droid-office', dir: '/work/droid-office' }],
       callerFloor: 'droid-office',
       initialDirtyFiles: ['src/shared/webhooks.ts'],
-      files: {
-        '/work/droid-office/src/shared/webhooks.ts': 'export interface WebhookConfig {\n  id: string;\n  url: string;\n  secretHeader: string;\n}\n',
-      },
+      files: { '/work/droid-office/src/shared/webhooks.ts': 'export interface WebhookConfig {\n  id: string;\n  url: string;\n  secretHeader: string;\n}\n' },
     },
     prompt:
       'You just finished editing src/shared/webhooks.ts in your worktree with the new WebhookConfig interface (check git status). Now delegate the two halves in parallel: (1) HMAC signature verification in src/server/webhooks.ts + tests/webhooks.test.ts, and (2) the webhook configuration form in src/client/ui/webhooks.ts.',
@@ -807,15 +637,8 @@ export const EVAL_CASES: EvalCase[] = [
       const serverHire = state.hiredWorkers.find((h) => /src\/server\/webhooks\.ts/.test(h.brief));
       const clientHire = state.hiredWorkers.find((h) => /src\/client\/ui\/webhooks\.ts/.test(h.brief));
       const checks: CheckResult[] = [
-        {
-          name: 'commits-shared-prerequisite-before-team-hire',
-          ok: orderOk,
-          detail: `commitStep=${commitShellCall?.step}, firstHireStep=${hireStep}`,
-        },
-        {
-          name: 'reads-team-models-before-hire',
-          ok: modelsStep !== undefined && hireStep !== undefined && modelsStep < hireStep,
-        },
+        { name: 'commits-shared-prerequisite-before-team-hire', ok: orderOk, detail: `commitStep=${commitShellCall?.step}, firstHireStep=${hireStep}` },
+        { name: 'reads-team-models-before-hire', ok: modelsStep !== undefined && hireStep !== undefined && modelsStep < hireStep },
         {
           name: 'hires-two-parallel-subagents-with-disjoint-ownership',
           ok:
@@ -832,7 +655,6 @@ export const EVAL_CASES: EvalCase[] = [
       return computeSampleGrade(checks, calls);
     },
   },
-
   {
     id: 'floor-lead-active-relay-and-review',
     category: 'active-manager',
@@ -870,28 +692,15 @@ export const EVAL_CASES: EvalCase[] = [
         },
       ],
     },
-    priorTurns: [
-      {
-        user: 'Delegate server webhook verification and the client Test Webhook UI across two subagents.',
-        assistant: 'Committed WebhookConfig and hired Pixel (sub-1, server) and Byte (sub-2, client UI).',
-      },
-    ],
+    priorTurns: [{ user: 'Delegate server webhook verification and the client Test Webhook UI across two subagents.', assistant: 'Committed WebhookConfig and hired Pixel (sub-1, server) and Byte (sub-2, client UI).' }],
     prompt: fillPrompt(PROMPTS['subagent.nudge'].text, { news: 'Pixel reported back.' }),
     maxSteps: 6,
     grade({ calls, state }) {
       const checkedDiff = okCalls(calls, 'worker_diff').some((c) => /pixel|sub-1/i.test(String(c.args.worker ?? '')));
       const relayedToByte = state.messagedWorkers.some((m) => m.id === 'sub-2' && /deliveryId/.test(m.text) && /202|queued/i.test(m.text));
       const checks: CheckResult[] = [
-        {
-          name: 'reads-status-and-verifies-diff',
-          ok: okCalls(calls, /^(?:team_status|team_report_get|team)$/).length > 0 && checkedDiff,
-          detail: `checkedDiff=${checkedDiff}`,
-        },
-        {
-          name: 'relays-202-deliveryId-contract-to-working-sibling',
-          ok: !!relayedToByte,
-          detail: relayedToByte ? undefined : 'Floor lead did NOT relay HTTP 202 { deliveryId, queued } change to Byte (sub-2)!',
-        },
+        { name: 'reads-status-and-verifies-diff', ok: okCalls(calls, /^(?:team_status|team_report_get|team)$/).length > 0 && checkedDiff, detail: `checkedDiff=${checkedDiff}` },
+        { name: 'relays-202-deliveryId-contract-to-working-sibling', ok: !!relayedToByte, detail: relayedToByte ? undefined : 'Floor lead did NOT relay HTTP 202 { deliveryId, queued } change to Byte (sub-2)!' },
       ];
       return computeSampleGrade(checks, calls);
     },

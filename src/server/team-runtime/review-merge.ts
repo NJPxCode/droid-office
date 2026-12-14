@@ -14,8 +14,6 @@ import { parseAttachImages } from './delivery.js';
 import { clip, no, ok, str } from './formatting.js';
 import { fetchCatalogue, refuseModel, resolveModelChoice } from './models.js';
 import { FROM_MAX, READ_MAX, REVIEW_VERDICTS, TASK_MAX, TITLE_MAX, type ReviewVerdict, type TeamMember, type TeamReply, type TeamRuntimeContext, type WorkerResult, type WorkerReview } from './types.js';
-
-/** Starts or stops watching independent floor workers so their turns, prompts, stops, departures and PRs wake `lead`. */
 export function handleWatch(ctx: TeamRuntimeContext, lead: WorkerInfo, b: Record<string, unknown>): TeamReply {
   if (lead.lead) return no(403, 'Subagents cannot watch floor workers; only leads and building agents use team_watch.');
   if (b.watch !== undefined && typeof b.watch !== 'boolean') return no(400, 'watch takes true or false.');
@@ -37,17 +35,12 @@ export function handleWatch(ctx: TeamRuntimeContext, lead: WorkerInfo, b: Record
   } else if (Array.isArray(b.workers)) {
     if (b.worker !== undefined || !b.workers.length) return no(400, 'Choose exactly one of worker, workers, or all: true.');
     refs = b.workers;
-  } else if (typeof b.worker === 'string' && b.worker.trim()) {
-    refs = [b.worker];
-  } else {
-    return no(400, 'Choose worker, workers, or all: true for team_watch.');
-  }
-
+  } else if (typeof b.worker === 'string' && b.worker.trim()) refs = [b.worker];
+  else return no(400, 'Choose worker, workers, or all: true for team_watch.');
   const seen = new Set<string>();
   const results: Array<{ id: string; name?: string; watching?: boolean; note?: string; error?: string; worker?: TeamMember }> = [];
   let changed = false;
   const safety = ctx.opts.git ? analyzeCheckoutSafety([ctx.floorTreeContext()]) : undefined;
-
   for (const ref of refs) {
     const want = typeof ref === 'string' ? ref.trim().toLowerCase() : '';
     if (!want) {
@@ -67,11 +60,8 @@ export function handleWatch(ctx: TeamRuntimeContext, lead: WorkerInfo, b: Record
     if (seen.has(w.id)) continue;
     seen.add(w.id);
     if (w.lead === lead.id) {
-      if (!enable) {
-        results.push({ id: w.id, name: w.name, error: `${w.name} is your hired subagent, not a watched independent worker; use team_dismiss when finished.` });
-      } else {
-        results.push({ id: w.id, name: w.name, watching: true, note: 'Already reporting to you as your subagent.', worker: ctx.member(w, lead.id, safety?.perWorker.get(w.id)) });
-      }
+      if (!enable) results.push({ id: w.id, name: w.name, error: `${w.name} is your hired subagent, not a watched independent worker; use team_dismiss when finished.` });
+      else results.push({ id: w.id, name: w.name, watching: true, note: 'Already reporting to you as your subagent.', worker: ctx.member(w, lead.id, safety?.perWorker.get(w.id)) });
       continue;
     }
     if (w.lead && enable) {
@@ -81,19 +71,10 @@ export function handleWatch(ctx: TeamRuntimeContext, lead: WorkerInfo, b: Record
     }
     if (enable) {
       let set = ctx.watched.get(lead.id);
-      if (!set) {
-        set = new Set();
-        ctx.watched.set(lead.id, set);
-      }
-      if (!set.has(w.id)) {
-        set.add(w.id);
-        changed = true;
-      }
+      if (!set) void ((set = new Set()), ctx.watched.set(lead.id, set));
+      if (!set.has(w.id)) void (set.add(w.id), (changed = true));
       ctx.known.set(w.id, { name: w.name, lead: w.lead, status: w.status, prNumber: w.pr?.number });
-      if (w.pr && !ctx.pullStates.has(`${w.id}:${w.pr.number}`)) {
-        ctx.pullStates.set(`${w.id}:${w.pr.number}`, 'open');
-        changed = true;
-      }
+      if (w.pr && !ctx.pullStates.has(`${w.id}:${w.pr.number}`)) void (ctx.pullStates.set(`${w.id}:${w.pr.number}`, 'open'), (changed = true));
       results.push({ id: w.id, name: w.name, watching: true, worker: ctx.member(w, lead.id, safety?.perWorker.get(w.id)) });
     } else {
       const set = ctx.watched.get(lead.id);
@@ -108,13 +89,8 @@ export function handleWatch(ctx: TeamRuntimeContext, lead: WorkerInfo, b: Record
   const okAny = results.some((r) => !r.error);
   if (!okAny && results.length === 1) return no(results[0].error?.includes('No worker called') ? 404 : 409, results[0].error!);
   if (!okAny) return no(409, results.map((r) => `${r.name ?? r.id}: ${r.error}`).join('\n'));
-  return ok({
-    watch: enable,
-    results,
-    watching: ctx.watchedOf(lead.id).map((w) => ctx.member(w, lead.id, safety?.perWorker.get(w.id))),
-  });
+  return ok({ watch: enable, results, watching: ctx.watchedOf(lead.id).map((w) => ctx.member(w, lead.id, safety?.perWorker.get(w.id))) });
 }
-
 export async function handleHire(ctx: TeamRuntimeContext, lead: WorkerInfo, b: Record<string, unknown>): Promise<TeamReply> {
   const why = ctx.cannotHire(lead);
   if (why) return no(403, why);
@@ -130,7 +106,6 @@ export async function handleHire(ctx: TeamRuntimeContext, lead: WorkerInfo, b: R
   if (typeof choice === 'string') return no(400, choice);
   const refused = await refuseModel(ctx, choice.model, !!asked, list, catalogue);
   if (refused) return no(409, refused);
-  // Building agents have the owner's access, which no team size limits.
   const building = isBuildingAgent(lead);
   const full = () => {
     if (building) return undefined;
@@ -143,30 +118,25 @@ export async function handleHire(ctx: TeamRuntimeContext, lead: WorkerInfo, b: R
   const worktree = (typeof b.worktree === 'boolean' ? b.worktree : b.structured === true ? true : s.worktree) && ctx.opts.git;
   let from = typeof b.from === 'string' && b.from.trim() ? b.from.trim() : undefined;
   let handoff: Awaited<ReturnType<typeof handoffStart>> | undefined;
-  if (from && worktree && (from.startsWith('worker:') || path.isAbsolute(from))) {
+  if (from && worktree && (from.startsWith('worker:') || path.isAbsolute(from)))
     try {
       const source = from.startsWith('worker:') ? ctx.resolve(lead, from.slice(7)) : ctx.workers.list().find((w) => w.worktree && existsSync(workerCwd(ctx.opts.dir, w)) && canonicalPath(workerCwd(ctx.opts.dir, w)) === canonicalPath(from!));
       if (typeof source === 'string') return no(404, source);
-      handoff = await handoffStart(ctx.opts.dir, source ? workerCwd(ctx.opts.dir, source) : from, source);
-      from = handoff.commit;
+      void ((handoff = await handoffStart(ctx.opts.dir, source ? workerCwd(ctx.opts.dir, source) : from, source)), (from = handoff.commit));
     } catch (err) {
       return no(400, (err as Error).message);
     }
-  }
   const branch = typeof b.branch === 'string' ? b.branch.trim() : undefined;
   if (branch !== undefined && (!worktree || branch.length > 200 || !/^[^-\s][^\s]*$/.test(branch))) return no(400, 'branch requires a fresh worktree and a valid local branch name');
   if (from !== undefined) {
     if (!worktree) return no(400, 'from is where a subagent’s own worktree starts: hire it with a worktree, or leave from out');
     if (from.length > FROM_MAX || !/^[^-\s][^\s]*$/.test(from)) return no(400, `from takes a branch, tag or commit (got ${clip(from, 40)})`);
   }
-  // Fetched, so `--from origin/main` is what's on the forge now. Without --from it starts where the
-  // lead is, moved up to origin's copy of that branch when the lead's is behind it.
   if (worktree) await ctx.workers.fetchStart?.(lead.id, from);
   const still = ctx.workers.get(lead.id);
   if (!still) return no(410, "You've left the floor");
   const after = full();
   if (after) return no(409, after);
-  // A building agent has no desk: its subagent sits nearest Mission Control.
   const at = DESK_BY_ID.get(still.deskId) ?? (building ? MISSION_CONTROL_DOOR : undefined);
   const nearest = (taken: (id: string) => boolean) => (at ? nearestFreeSeat(at.x, at.z, taken) : undefined);
   const seat = ctx.workers.pickSeat ? ctx.workers.pickSeat(nearest) : nearest((id) => ctx.workers.deskOccupied(id));
@@ -181,20 +151,16 @@ export async function handleHire(ctx: TeamRuntimeContext, lead: WorkerInfo, b: R
   if (typeof info === 'string') return no(409, info);
   const title = str(b.title, TITLE_MAX).trim();
   if (title) ctx.workers.setTask(info.id, { name: title, summary: clip(task, 120) });
-  ctx.known.set(info.id, { name: info.name, lead: still.id, status: info.status });
-  ctx.rememberSubagent(ctx.workers.get(info.id) ?? info);
+  void (ctx.known.set(info.id, { name: info.name, lead: still.id, status: info.status }), ctx.rememberSubagent(ctx.workers.get(info.id) ?? info));
   ctx.opts.toast(`🧭 ${still.name} hired ${info.name} at ${seat.label}${title ? `: ${title}` : ''}`, 'info', info.id, [still]);
   return ok({ worker: ctx.member(ctx.workers.get(info.id) ?? info), worktree: info.worktree ? path.resolve(ctx.opts.dir, info.worktree.path) : ctx.opts.dir, branch: info.worktree?.branch ?? null, ...(handoff ? { handoff } : {}) });
 }
-
 export async function handleMerge(ctx: TeamRuntimeContext, lead: WorkerInfo, b: Record<string, unknown>): Promise<TeamReply> {
   if (lead.ssh) return no(409, 'SSH workers cannot integrate through the office: ask for the remote branch and integrate it from a local checkout.');
   const w = ctx.resolve(lead, b.worker);
   if (typeof w === 'string') return no(404, w);
   if (w.ssh) return no(409, `${w.name} works on ${w.ssh.computerName}. Ask it for its remote branch; the office cannot read or merge that checkout.`);
-  if (w.lead !== lead.id && !ctx.canControlWatched(lead)) {
-    return no(403, `${w.name} is an independent floor worker: floor peers can watch and inspect it, while only its lead or a building agent can integrate it.`);
-  }
+  if (w.lead !== lead.id && !ctx.canControlWatched(lead)) return no(403, `${w.name} is an independent floor worker: floor peers can watch and inspect it, while only its lead or a building agent can integrate it.`);
   if (!ctx.opts.git) return no(400, 'Integration requires a Git floor.');
   if (b.mode !== undefined && b.mode !== 'merge' && b.mode !== 'cherry-pick') return no(400, 'mode takes merge or cherry-pick.');
   if (b.target !== undefined && (typeof b.target !== 'string' || !b.target.trim())) return no(400, 'target takes an existing local branch.');
@@ -211,15 +177,12 @@ export async function handleMerge(ctx: TeamRuntimeContext, lead: WorkerInfo, b: 
     return { status: 400, body: { status: 'failed', summary, error: summary, remaining: ['Correct the repository or revision error before retrying.'] } satisfies WorkerResult & Record<string, unknown> };
   }
 }
-
 export async function handleOpenPull(ctx: TeamRuntimeContext, lead: WorkerInfo, b: Record<string, unknown>): Promise<TeamReply> {
   if (lead.ssh) return no(409, 'SSH workers cannot open PRs through the office: commit and open the PR from the remote checkout instead.');
   const w = ctx.resolve(lead, b.worker);
   if (typeof w === 'string') return no(404, w);
   if (w.ssh) return no(409, `${w.name} works on ${w.ssh.computerName}. Ask it to commit and open the PR from that remote checkout.`);
-  if (w.lead !== lead.id && !ctx.canControlWatched(lead)) {
-    return no(403, `${w.name} is an independent floor worker: floor peers can watch and inspect it, while only its lead or a building agent can open PRs for it.`);
-  }
+  if (w.lead !== lead.id && !ctx.canControlWatched(lead)) return no(403, `${w.name} is an independent floor worker: floor peers can watch and inspect it, while only its lead or a building agent can open PRs for it.`);
   if (!ctx.opts.git || !ctx.opts.pulls) return no(400, 'This floor cannot open pull requests.');
   const title = str(b.title, 200).trim();
   if (!title) return no(400, 'Provide the pull request title.');
@@ -242,16 +205,13 @@ export async function handleOpenPull(ctx: TeamRuntimeContext, lead: WorkerInfo, 
       };
     }
     const pr = await ctx.opts.pulls.createPull(workerCwd(ctx.opts.dir, w), branch, base, title, str(b.body, TASK_MAX));
-    w.pr = pr;
-    ctx.onPullState(w, { number: pr.number, url: pr.url, title, state: 'open' }, { excludeLead: lead.id });
-    ctx.opts.onPull?.(w.id, pr);
+    void ((w.pr = pr), ctx.onPullState(w, { number: pr.number, url: pr.url, title, state: 'open' }, { excludeLead: lead.id }), ctx.opts.onPull?.(w.id, pr));
     return ok({ status: 'ok', worker: w.id, branch, pr, artifacts: { prUrl: pr.url, prNumber: pr.number }, summary: `Opened ${pr.url} from ${branch}.` } satisfies WorkerResult & Record<string, unknown>);
   } catch (err) {
     const summary = (err as Error).message;
     return { status: 400, body: { status: 'failed', summary, error: summary, remaining: ['Read the forge error before retrying PR creation.'] } satisfies WorkerResult & Record<string, unknown> };
   }
 }
-
 export async function handleDiff(ctx: TeamRuntimeContext, caller: WorkerInfo, b: Record<string, unknown>): Promise<TeamReply> {
   const resolved = ctx.resolveWithFormer(caller, b.worker);
   if ('status' in resolved) return resolved;
@@ -267,7 +227,6 @@ export async function handleDiff(ctx: TeamRuntimeContext, caller: WorkerInfo, b:
     return no(400, (err as Error).message);
   }
 }
-
 export async function handleLog(ctx: TeamRuntimeContext, caller: WorkerInfo, b: Record<string, unknown>): Promise<TeamReply> {
   const w = ctx.resolve(caller, b.worker);
   if (typeof w === 'string') return no(404, w);
@@ -290,14 +249,11 @@ export async function handleLog(ctx: TeamRuntimeContext, caller: WorkerInfo, b: 
     inspection,
   });
 }
-
 export function handleReview(ctx: TeamRuntimeContext, lead: WorkerInfo, b: Record<string, unknown>): TeamReply {
   const resolved = ctx.resolveWithFormer(lead, b.worker);
   if ('status' in resolved) return resolved;
   const { live: w, record } = resolved;
-  if (w && w.lead !== lead.id && !ctx.canControlWatched(lead)) {
-    return no(403, `${w.name} is an independent floor worker: floor peers can watch and inspect it, while only its lead or a building agent can review it.`);
-  }
+  if (w && w.lead !== lead.id && !ctx.canControlWatched(lead)) return no(403, `${w.name} is an independent floor worker: floor peers can watch and inspect it, while only its lead or a building agent can review it.`);
   if (typeof b.verdict !== 'string' || !(REVIEW_VERDICTS as readonly string[]).includes(b.verdict)) return no(400, `verdict must be one of ${REVIEW_VERDICTS.join(', ')}.`);
   const verdict = b.verdict as ReviewVerdict;
   const notes = str(b.notes, TASK_MAX).trim();
@@ -306,15 +262,14 @@ export function handleReview(ctx: TeamRuntimeContext, lead: WorkerInfo, b: Recor
   const last = [...ctx.log].reverse().find((e) => e.worker === record.id && e.lead === lead.id && (e.kind === 'report' || e.kind === 'question' || (e.watched && (e.kind === 'done' || e.kind === 'pr'))));
   if (!last) return no(409, `${record.name} has not reported a result to review yet.`);
   const review: WorkerReview = { verdict, notes, by: lead.name, at: ctx.now() };
-  last.review = review;
-  ctx.persist();
+  void ((last.review = review), ctx.persist());
   if (w) ctx.emit({ type: 'worker', worker: w });
   const icon = verdict === 'approve' ? '✅' : verdict === 'request_changes' ? '🔁' : '💬';
   ctx.opts.toast(`${icon} ${lead.name} reviewed ${record.name} (${verdict}): “${clip(notes, 90)}”`, 'info', record.id, [lead]);
   const shouldNotify = typeof b.notify === 'boolean' ? b.notify : verdict === 'request_changes';
   let notified = false;
   let notifyNote: string | undefined;
-  if (shouldNotify) {
+  if (shouldNotify)
     if (!w) notifyNote = `${record.name} was already sent home; hire a follow-up subagent if changes are needed.`;
     else if (w.status === 'starting') notifyNote = `${w.name} is still starting up; send follow-up with team_message once ready.`;
     else if (w.status === 'needs_input') notifyNote = `${w.name} is waiting on an answer in its own terminal (${w.activity ?? 'a prompt'}).`;
@@ -322,28 +277,18 @@ export function handleReview(ctx: TeamRuntimeContext, lead: WorkerInfo, b: Recor
       const message = officePrompt(ctx.opts.prompts, 'subagent.message', { from: lead.name, ...workerMessageVars(`Review verdict: ${verdict}\n\n${notes}`) });
       const err = isAsleep(w.status) ? ctx.workers.resume(w.id, message) : ctx.workers.prompt(w.id, message);
       if (err) notifyNote = `${w.name}: ${err}`;
-      else {
-        notified = true;
-        ctx.reported.delete(w.id);
-        ctx.spoke.delete(w.id);
-        ctx.settleQuestions(w.id);
-      }
+      else void ((notified = true), ctx.reported.delete(w.id), ctx.spoke.delete(w.id), ctx.settleQuestions(w.id));
     }
-  }
   return ok({ worker: w ? ctx.member(ctx.workers.get(w.id) ?? w, lead.id) : ctx.formerMember(record), review: { ...review }, reportSeq: last.seq, notified, ...(notifyNote ? { notifyNote } : {}) });
 }
-
 export async function handleDismiss(ctx: TeamRuntimeContext, lead: WorkerInfo, b: Record<string, unknown>): Promise<TeamReply> {
   const w = ctx.resolve(lead, b.worker);
   if (typeof w === 'string') return no(404, w);
-  if (w.lead !== lead.id) {
-    return no(409, `${w.name} is a watched floor worker, not your hired subagent. Call team_watch with watch: false to stop watching, or office_send_home only when the owner asks to dismiss it.`);
-  }
+  if (w.lead !== lead.id) return no(409, `${w.name} is a watched floor worker, not your hired subagent. Call team_watch with watch: false to stop watching, or office_send_home only when the owner asks to dismiss it.`);
   if (b.pruneWorktree !== undefined && typeof b.pruneWorktree !== 'boolean') return no(400, 'pruneWorktree takes true or false.');
   if (b.keepBranch !== undefined && typeof b.keepBranch !== 'boolean') return no(400, 'keepBranch takes true or false.');
   if (b.keepBranch === false && b.pruneWorktree !== true) return no(400, 'keepBranch: false requires pruneWorktree: true.');
   const safe = b.pruneWorktree !== undefined || b.keepBranch !== undefined;
-  // Even false needs retention-safe dismissal: legacy kill may prune clean worktrees.
   if (safe && !ctx.workers.dismiss) return no(409, 'Safe worktree cleanup is unavailable on this floor; no worker was dismissed');
   ctx.rememberSubagent(w);
   let result: { note?: string; error?: string };
@@ -351,12 +296,9 @@ export async function handleDismiss(ctx: TeamRuntimeContext, lead: WorkerInfo, b
   try {
     result = await (safe ? ctx.workers.dismiss!(w.id, b.pruneWorktree === true, b.keepBranch !== false) : ctx.workers.kill(w.id));
   } finally {
-    // Safe dismissal checks Git asynchronously before killing; keep attribution through those awaits.
     ctx.sending.delete(w.id);
   }
   const { note, error } = result;
   if (error) return no(409, `${w.name}: ${error}`);
-  ctx.persist();
-  ctx.opts.toast(`👋 ${lead.name} sent ${w.name} home${note ? `. ${note}` : ''}`, 'info', undefined, [lead, w]);
-  return ok({ name: w.name, ...(note ? { note } : {}) });
+  return ctx.persist(), ctx.opts.toast(`👋 ${lead.name} sent ${w.name} home${note ? `. ${note}` : ''}`, 'info', undefined, [lead, w]), ok({ name: w.name, ...(note ? { note } : {}) });
 }

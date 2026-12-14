@@ -1,29 +1,10 @@
 import { rankItems, type PaletteItem, type PaletteMatch } from '../../shared/palette';
 import { h, openModal, type Child, type Modal } from './dom';
 import { emptyState } from './kit';
-import { searchGlassIcon } from './svg/search-glass-icon';
-
-// The command palette (Ctrl+K, ⌘K on a Mac): a few letters find a worker, an issue, a pull request,
-// a board or an action, and Enter opens it the way clicking it in the office does.
-// Shift+Enter walks you over to it first. What there is to find comes from main.ts.
-
-export interface PaletteEntry extends PaletteItem {
-  icon: Child;
-  /** What kind of thing it is, shown on the right: "Worker", "PR", "Action". */
-  kind: string;
-  /** Opens it, as clicking it (or E in front of it) in the office does. */
-  open(): void;
-  /** Walks you over to it and then opens it; missing for things that aren't anywhere in the room. */
-  walk?: () => void;
-}
-
+import { searchGlassIcon } from './svg/dom';
+export type PaletteEntry = PaletteItem & { icon: Child; kind: string; open(): void; walk?: () => void };
 let current: Modal | null = null;
-
-export function paletteOpen(): boolean {
-  return !!current;
-}
-
-/** Opens the palette over `entries`, or puts it away if it's open already. */
+export const paletteOpen = (): boolean => !!current;
 export function togglePalette(entries: () => PaletteEntry[]) {
   if (current) return current.close();
   const all = entries();
@@ -44,24 +25,15 @@ export function togglePalette(entries: () => PaletteEntry[]) {
   const hintKey = (key: string, what: string) => h('span.palette-hint', {}, h('span.key', {}, key), what);
   const hint = h('footer', {}, h('span.grow.palette-hints', {}, hintKey('↵', 'open'), hintKey('⇧↵', 'walk there first'), hintKey('↑↓', 'choose'), hintKey('Esc', 'close')));
   const el = h('div.modal.palette', { role: 'dialog', 'aria-label': 'Command palette' }, h('div.palette-find', {}, glass(), input), list, empty, hint);
-
   let found: PaletteMatch<PaletteEntry>[] = [];
-  /** The result rows, in `found`'s order (the list also holds the group headings). */
   let rows: HTMLElement[] = [];
   let at = 0;
-
   const select = (i: number) => {
-    rows[at]?.classList.remove('on');
-    rows[at]?.setAttribute('aria-selected', 'false');
-    at = found.length ? (i + found.length) % found.length : 0;
+    void (rows[at]?.classList.remove('on'), rows[at]?.setAttribute('aria-selected', 'false'), (at = found.length ? (i + found.length) % found.length : 0));
     const row = rows[at];
     if (!row) return input.removeAttribute('aria-activedescendant');
-    row.classList.add('on');
-    row.setAttribute('aria-selected', 'true');
-    input.setAttribute('aria-activedescendant', row.id);
-    row.scrollIntoView({ block: 'nearest' });
+    void (row.classList.add('on'), row.setAttribute('aria-selected', 'true'), input.setAttribute('aria-activedescendant', row.id), row.scrollIntoView({ block: 'nearest' }));
   };
-
   const go = (i: number, walk: boolean) => {
     const e = found[i]?.item;
     if (!e) return;
@@ -69,7 +41,6 @@ export function togglePalette(entries: () => PaletteEntry[]) {
     if (walk && e.walk) e.walk();
     else e.open();
   };
-
   const render = () => {
     found = groupByKind(rankItems(input.value, all));
     const items: HTMLElement[] = [];
@@ -83,44 +54,20 @@ export function togglePalette(entries: () => PaletteEntry[]) {
         h('span.list-main', {}, h('span.list-title', {}, ...marked(e.title, m.field === 'title' ? m.hits : [])), e.detail ? h('span.list-meta', {}, ...marked(e.detail, m.field === 'detail' ? m.hits : [])) : null),
         h('span.list-end', {}, h('span.key.palette-enter', { 'aria-hidden': 'true' }, '↵')),
       );
-      row.addEventListener('mousemove', () => at !== i && select(i));
-      // Before the input loses focus to it.
-      row.addEventListener('mousedown', (ev) => ev.preventDefault());
-      row.addEventListener('click', (ev) => go(i, ev.shiftKey));
-      items.push(row);
-      return row;
+      return row.addEventListener('mousemove', () => at !== i && select(i)), row.addEventListener('mousedown', (ev) => ev.preventDefault()), row.addEventListener('click', (ev) => go(i, ev.shiftKey)), items.push(row), row;
     });
-    list.replaceChildren(...items);
-    empty.classList.toggle('hidden', found.length > 0);
-    list.classList.toggle('hidden', !found.length);
-    select(0);
+    void (list.replaceChildren(...items), empty.classList.toggle('hidden', found.length > 0), list.classList.toggle('hidden', !found.length), select(0));
   };
-
   input.addEventListener('input', render);
   input.addEventListener('keydown', (e) => {
     if (e.isComposing) return;
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      select(at + (e.key === 'ArrowDown' ? 1 : -1));
-    } else if (e.key === 'PageDown' || e.key === 'PageUp') {
-      e.preventDefault();
-      select(Math.max(0, Math.min(found.length - 1, at + (e.key === 'PageDown' ? 8 : -8))));
-    } else if (e.key === 'Enter') {
-      e.preventDefault();
-      go(at, e.shiftKey);
-    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') void (e.preventDefault(), select(at + (e.key === 'ArrowDown' ? 1 : -1)));
+    else if (e.key === 'PageDown' || e.key === 'PageUp') void (e.preventDefault(), select(Math.max(0, Math.min(found.length - 1, at + (e.key === 'PageDown' ? 8 : -8)))));
+    else if (e.key === 'Enter') void (e.preventDefault(), go(at, e.shiftKey));
   });
-
   const modal = openModal(el, { closeButton: false, onClose: () => (current = null) });
-  current = modal;
-  render();
-  input.focus();
+  void ((current = modal), render(), input.focus());
 }
-
-/**
- * The matches with each kind's together, the kinds in the order their best match ranks. Within a kind
- * the ranking stands, so the best match of all is still first and Enter opens it.
- */
 function groupByKind<T extends PaletteEntry>(found: PaletteMatch<T>[]): PaletteMatch<T>[] {
   const kinds = new Map<string, PaletteMatch<T>[]>();
   for (const m of found) {
@@ -130,16 +77,10 @@ function groupByKind<T extends PaletteEntry>(found: PaletteMatch<T>[]): PaletteM
   }
   return [...kinds.values()].flat();
 }
-
-/** The magnifying glass at the start of the search row. */
 function glass(): HTMLElement {
   return h('span.palette-glass', { 'aria-hidden': 'true' }, searchGlassIcon());
 }
-
-/** A kind as a group heading: "Worker" heads "Workers". */
 const plural = (kind: string) => (/s$/i.test(kind) ? kind : `${kind}s`);
-
-/** `text` with the characters at `hits` marked. */
 function marked(text: string, hits: number[]): (string | HTMLElement)[] {
   if (!hits.length) return [text];
   const on = new Set(hits);
@@ -150,8 +91,7 @@ function marked(text: string, hits: number[]): (string | HTMLElement)[] {
     const hit = i < text.length && on.has(i);
     if (i === text.length || hit !== inHit) {
       if (run) out.push(inHit ? h('mark', {}, run) : run);
-      run = '';
-      inHit = hit;
+      void ((run = ''), (inHit = hit));
     }
     if (i < text.length) run += text[i];
   }

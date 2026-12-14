@@ -5,21 +5,15 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createDroidModelCatalogue, listDroidModels, parseDroidModelList, readDroidModels } from '../src/server/droid-models.js';
-
 function scratch(t: { after(fn: () => void): void }): string {
   const dir = mkdtempSync(path.join(tmpdir(), 'droid-office-droid-models-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  return dir;
+  return t.after(() => rmSync(dir, { recursive: true, force: true })), dir;
 }
-
 function settingsFile(t: { after(fn: () => void): void }, body: unknown): string {
   const file = path.join(scratch(t), 'settings.json');
-  writeFileSync(file, typeof body === 'string' ? body : JSON.stringify(body));
-  return file;
+  return writeFileSync(file, typeof body === 'string' ? body : JSON.stringify(body)), file;
 }
-
 const noLister = () => Promise.reject(new Error('no droid'));
-
 test('Droid catalogue lists custom models with their display names and efforts, dropping stale custom favorites and defaults', (t) => {
   const file = settingsFile(t, {
     customModels: [
@@ -38,32 +32,24 @@ test('Droid catalogue lists custom models with their display names and efforts, 
     { id: 'claude-sonnet-5-5', displayName: 'claude-sonnet-5-5' },
     { id: 'glm-5.3-flash', displayName: 'glm-5.3-flash' },
   ]);
-  assert.equal(catalogue.defaultModel, 'claude-sonnet-5-5');
-  assert.equal(catalogue.defaultReasoningEffort, 'max');
-
+  void (assert.equal(catalogue.defaultModel, 'claude-sonnet-5-5'), assert.equal(catalogue.defaultReasoningEffort, 'max'));
   const staleDefault = readDroidModels(
-    settingsFile(t, {
-      customModels: [{ id: 'custom:droidproxy:gpt-6-sol', displayName: 'DroidProxy: GPT 6 Sol' }],
-      sessionDefaultSettings: { model: 'custom:droidproxy:fable-5', reasoningEffort: 'high' },
-    }),
+    settingsFile(t, { customModels: [{ id: 'custom:droidproxy:gpt-6-sol', displayName: 'DroidProxy: GPT 6 Sol' }], sessionDefaultSettings: { model: 'custom:droidproxy:fable-5', reasoningEffort: 'high' } }),
   );
-  assert.deepEqual(
+  void (assert.deepEqual(
     staleDefault.models.map((m) => m.id),
     ['custom:droidproxy:gpt-6-sol'],
-  );
-  assert.equal(staleDefault.defaultModel, undefined);
-  assert.equal(staleDefault.defaultReasoningEffort, 'high');
+  ),
+  assert.equal(staleDefault.defaultModel, undefined),
+  assert.equal(staleDefault.defaultReasoningEffort, 'high'));
 });
-
 test('Droid catalogue tolerates missing, corrupt, or model-less settings', (t) => {
   const dir = scratch(t);
-  assert.deepEqual(readDroidModels(path.join(dir, 'nope.json')), { models: [] });
-  assert.deepEqual(readDroidModels(settingsFile(t, 'not json{{')), { models: [] });
+  void (assert.deepEqual(readDroidModels(path.join(dir, 'nope.json')), { models: [] }), assert.deepEqual(readDroidModels(settingsFile(t, 'not json{{')), { models: [] }));
   assert.deepEqual(readDroidModels(settingsFile(t, { theme: 'factory-dark' })), { models: [] });
   const badDefault = readDroidModels(settingsFile(t, { customModels: [], sessionDefaultSettings: { model: 'has a space', reasoningEffort: 'overdrive' } }));
   assert.deepEqual(badDefault, { models: [] });
 });
-
 test('Droid model list puts custom models first and legacy ones last, without disabled models or unpinnable efforts', () => {
   const models = parseDroidModelList([
     { id: 'claude-fable-5', displayName: 'Fable 5', legacy: true, defaultReasoningEffort: 'high', supportedReasoningEfforts: ['off', 'low', 'high'] },
@@ -85,7 +71,6 @@ test('Droid model list puts custom models first and legacy ones last, without di
     { id: 'minimax-m2.7', displayName: 'MiniMax M2.7 [Deprecated]', legacy: true },
   ]);
 });
-
 test('Droid model list keeps what a lead weighs: provider, credit multiplier, image support and promo', () => {
   const [opus, flash, bad] = parseDroidModelList([
     { id: 'claude-opus-5-5', displayName: 'Opus 5.5', modelProvider: 'anthropic', tokenMultiplier: 1.6 },
@@ -96,71 +81,58 @@ test('Droid model list keeps what a lead weighs: provider, credit multiplier, im
   assert.deepEqual(flash, { id: 'glm-5.3-flash', displayName: 'GLM-5.3-Flash', provider: 'factory', tokenMultiplier: 0.06, noImages: true, promo: '50% off, launch discount' });
   assert.deepEqual(bad, { id: 'odd', displayName: 'odd' });
 });
-
 test('the cached discovery catalogue retains Droid-disabled entries without adding them to picker models', async (t) => {
   const file = settingsFile(t, {});
   let calls = 0;
   const catalogue = createDroidModelCatalogue({
     settingsPath: file,
-    lister: async () => {
-      calls++;
-      return [
+    lister: async () => (
+      calls++,
+      [
         { id: 'glm-5.3-flash', displayName: 'disabled duplicate', disabled: true },
         { id: 'glm-5.3-flash', displayName: 'GLM-5.3-Flash' },
         { id: 'off-model', displayName: 'Off', disabled: true },
-      ];
-    },
+      ]
+    ),
   });
   const first = await catalogue.get();
-  assert.deepEqual(
+  void (assert.deepEqual(
     first.models.map((m) => m.id),
     ['glm-5.3-flash'],
-  );
-  assert.deepEqual(first.disabledModels, [{ id: 'off-model', displayName: 'Off', disabled: true }]);
-  assert.equal(await catalogue.get(), first);
-  assert.equal(calls, 1);
+  ),
+  assert.deepEqual(first.disabledModels, [{ id: 'off-model', displayName: 'Off', disabled: true }]));
+  void (assert.equal(await catalogue.get(), first), assert.equal(calls, 1));
   const onlyDisabled = createDroidModelCatalogue({ settingsPath: file, lister: async () => [{ id: 'off-model', displayName: 'Off', disabled: true }] });
-  assert.deepEqual((await onlyDisabled.get()).disabledModels, [{ id: 'off-model', displayName: 'Off', disabled: true }]);
-  assert.deepEqual((await onlyDisabled.get()).models, []);
+  void (assert.deepEqual((await onlyDisabled.get()).disabledModels, [{ id: 'off-model', displayName: 'Off', disabled: true }]), assert.deepEqual((await onlyDisabled.get()).models, []));
 });
-
 test("Droid catalogue trusts droid's own model list and drops stale favorites, disabled models and removed defaults", async (t) => {
-  const file = settingsFile(t, {
-    customModels: [{ id: 'custom:a', displayName: 'A' }],
-    sessionDefaultSettings: { model: 'glm-5.3', reasoningEffort: 'high' },
-    modelFavorites: ['custom:gone', 'retired-builtin', 'off-model'],
-  });
+  const file = settingsFile(t, { customModels: [{ id: 'custom:a', displayName: 'A' }], sessionDefaultSettings: { model: 'glm-5.3', reasoningEffort: 'high' }, modelFavorites: ['custom:gone', 'retired-builtin', 'off-model'] });
   const asked: string[][] = [];
   const catalogue = createDroidModelCatalogue({
     command: '/opt/droid',
     cwd: '/work',
     settingsPath: file,
-    lister: (command, cwd) => {
-      asked.push([command, cwd]);
-      return Promise.resolve([
+    lister: (command, cwd) => (
+      asked.push([command, cwd]),
+      Promise.resolve([
         { id: 'glm-5.3', displayName: 'GLM-5.3' },
         { id: 'custom:a', displayName: 'A (droid)', isCustom: true },
         { id: 'off-model', displayName: 'Off', disabled: true },
-      ]);
-    },
+      ])
+    ),
   });
   const listed = await catalogue.get();
-  assert.deepEqual(asked, [['/opt/droid', '/work']]);
+  void (assert.deepEqual(asked, [['/opt/droid', '/work']]),
   assert.deepEqual(
     listed.models.map((m) => [m.id, m.displayName]),
     [
       ['custom:a', 'A (droid)'],
       ['glm-5.3', 'GLM-5.3'],
     ],
-  );
-  assert.equal(listed.defaultModel, 'glm-5.3');
-  assert.equal(listed.defaultReasoningEffort, 'high');
-
+  ));
+  void (assert.equal(listed.defaultModel, 'glm-5.3'), assert.equal(listed.defaultReasoningEffort, 'high'));
   const staleDefault = createDroidModelCatalogue({
-    settingsPath: settingsFile(t, {
-      sessionDefaultSettings: { model: 'retired-builtin', reasoningEffort: 'xhigh' },
-      modelFavorites: ['off-model'],
-    }),
+    settingsPath: settingsFile(t, { sessionDefaultSettings: { model: 'retired-builtin', reasoningEffort: 'xhigh' }, modelFavorites: ['off-model'] }),
     lister: () =>
       Promise.resolve([
         { id: 'glm-5.3', displayName: 'GLM-5.3' },
@@ -168,26 +140,19 @@ test("Droid catalogue trusts droid's own model list and drops stale favorites, d
       ]),
   });
   const afterStale = await staleDefault.get();
-  assert.deepEqual(
+  void (assert.deepEqual(
     afterStale.models.map((m) => m.id),
     ['glm-5.3'],
-  );
-  assert.equal(afterStale.defaultModel, undefined);
-  assert.equal(afterStale.defaultReasoningEffort, 'xhigh');
-
+  ),
+  assert.equal(afterStale.defaultModel, undefined),
+  assert.equal(afterStale.defaultReasoningEffort, 'xhigh'));
   const onlyDisabledWithFav = createDroidModelCatalogue({
-    settingsPath: settingsFile(t, {
-      sessionDefaultSettings: { model: 'off-model', reasoningEffort: 'high' },
-      modelFavorites: ['off-model', 'stale-favorite'],
-    }),
+    settingsPath: settingsFile(t, { sessionDefaultSettings: { model: 'off-model', reasoningEffort: 'high' }, modelFavorites: ['off-model', 'stale-favorite'] }),
     lister: () => Promise.resolve([{ id: 'off-model', displayName: 'Off', disabled: true }]),
   });
   const afterDisabled = await onlyDisabledWithFav.get();
-  assert.deepEqual(afterDisabled.models, []);
-  assert.equal(afterDisabled.defaultModel, undefined);
-  assert.deepEqual(afterDisabled.disabledModels, [{ id: 'off-model', displayName: 'Off', disabled: true }]);
+  void (assert.deepEqual(afterDisabled.models, []), assert.equal(afterDisabled.defaultModel, undefined), assert.deepEqual(afterDisabled.disabledModels, [{ id: 'off-model', displayName: 'Off', disabled: true }]));
 });
-
 test('Droid catalogue falls back to settings when droid cannot list models', async (t) => {
   const file = settingsFile(t, { customModels: [{ id: 'custom:a', displayName: 'A' }] });
   const failing = createDroidModelCatalogue({ settingsPath: file, lister: noLister });
@@ -201,47 +166,35 @@ test('Droid catalogue falls back to settings when droid cannot list models', asy
     ['custom:a'],
   );
 });
-
 test('Droid catalogue caches briefly and shares one pending lookup', async (t) => {
   const file = settingsFile(t, { customModels: [{ id: 'custom:a', displayName: 'A' }] });
   let now = 1000;
   let asks = 0;
-  const catalogue = createDroidModelCatalogue({
-    settingsPath: file,
-    now: () => now,
-    lister: () => {
-      asks++;
-      return Promise.reject(new Error('no droid'));
-    },
-  });
-  assert.equal(catalogue.peek(), undefined);
-  assert.equal(asks, 0, 'peek never starts a lookup');
+  const catalogue = createDroidModelCatalogue({ settingsPath: file, now: () => now, lister: () => (asks++, Promise.reject(new Error('no droid'))) });
+  void (assert.equal(catalogue.peek(), undefined), assert.equal(asks, 0, 'peek never starts a lookup'));
   const [first, second] = await Promise.all([catalogue.get(), catalogue.get()]);
-  assert.equal(catalogue.peek(), first);
-  assert.equal(first, second);
-  assert.equal(asks, 1);
+  void (assert.equal(catalogue.peek(), first),
+  assert.equal(first, second),
+  assert.equal(asks, 1),
   assert.deepEqual(
     first.models.map((m) => m.id),
     ['custom:a'],
-  );
-  writeFileSync(file, JSON.stringify({ customModels: [{ id: 'custom:b', displayName: 'B' }] }));
-  now += 59_999;
+  ));
+  void (writeFileSync(file, JSON.stringify({ customModels: [{ id: 'custom:b', displayName: 'B' }] })),
+  (now += 59_999),
   assert.deepEqual(
     (await catalogue.get()).models.map((m) => m.id),
     ['custom:a'],
-  );
-  now += 2;
-  assert.equal(catalogue.peek(), first, 'expired display names remain usable without a refresh');
-  assert.equal(asks, 1);
+  ),
+  (now += 2));
+  void (assert.equal(catalogue.peek(), first, 'expired display names remain usable without a refresh'),
+  assert.equal(asks, 1),
   assert.deepEqual(
     (await catalogue.get()).models.map((m) => m.id),
     ['custom:b'],
-  );
-  assert.equal(asks, 2);
-  catalogue.forget();
-  assert.equal(catalogue.peek(), undefined);
+  ));
+  void (assert.equal(asks, 2), catalogue.forget(), assert.equal(catalogue.peek(), undefined));
 });
-
 test('listDroidModels asks droid over stream-jsonrpc and reads its response', { skip: process.platform === 'win32' }, async (t) => {
   const dir = scratch(t);
   const droid = path.join(dir, 'droid');
@@ -268,11 +221,8 @@ process.stdin.on('data', (chunk) => {
     0o700,
   );
   const result = await createDroidModelCatalogue({ command: droid, cwd: dir, settingsPath: path.join(dir, 'settings.json') }).get();
-  assert.deepEqual(result.models, [{ id: 'glm-5.3', displayName: 'GLM-5.3' }]);
-  assert.deepEqual(result.disabledModels, [{ id: 'auto', displayName: 'Auto', disabled: true, disabledReason: 'Disabled by admin' }]);
-
+  void (assert.deepEqual(result.models, [{ id: 'glm-5.3', displayName: 'GLM-5.3' }]), assert.deepEqual(result.disabledModels, [{ id: 'auto', displayName: 'Auto', disabled: true, disabledReason: 'Disabled by admin' }]));
   const quitter = path.join(dir, 'quitter');
-  writeFileSync(quitter, '#!/bin/sh\nexit 0\n', { mode: 0o700 });
-  await assert.rejects(listDroidModels(quitter, dir), /exited without answering/);
+  void (writeFileSync(quitter, '#!/bin/sh\nexit 0\n', { mode: 0o700 }), await assert.rejects(listDroidModels(quitter, dir), /exited without answering/));
   await assert.rejects(listDroidModels(path.join(dir, 'missing'), dir));
 });

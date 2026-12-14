@@ -1,10 +1,8 @@
-/* Client stylesheet manifest. Keep import order: later sections rely on the existing cascade. */
 @import './term-engine/wterm.css';
 @import './term-engine/wterm-links.css';
 @import './term-engine/wterm-scroll-thumb.css';
 @import './term-engine/wterm-search.css';
 @import './term-engine/wterm-prompts.css';
-
 @import './styles/tokens.css';
 @import './styles/office-hud.css';
 @import './styles/modals-and-ui-kit.css';

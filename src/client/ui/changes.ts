@@ -12,49 +12,21 @@ import { h, openModal, toast, type Modal } from './dom';
 import { colorDot, emptyState } from './kit';
 import { onTermFontSize, termFontSize } from './term-font';
 import { followTerminalPrefs, terminalOptions } from './terminal-prefs';
-
-// The Changes window at a desk: the files a worker changed and their diff against the branch the
-// office was opened on, refreshed while the worker works, read-only apart from a link to an existing PR.
-// T swaps the diff for its terminal.
-
 let current: { workerId: string; repo(): string | undefined; show(repo?: string): void; logging(): boolean; modal: Modal } | null = null;
 const listeners = new Set<(msg: ServerMsg) => void>();
-
-/** Main feeds every server message through here so the open window can pick its own. */
-export function routeChangesMessage(msg: ServerMsg) {
-  listeners.forEach((fn) => fn(msg));
-}
-
-/** Whose changes are on screen (and which of its repositories), so a reconnect can watch them again. */
-export function openChangesFor(): { workerId: string; repo?: string } | null {
-  return current ? { workerId: current.workerId, repo: current.repo() } : null;
-}
-
-/** The worker whose terminal the Changes window is following (T), so a reconnect can attach to it again. */
-export function changesLogFor(): string | null {
-  return current?.logging() ? current.workerId : null;
-}
-
+export const routeChangesMessage = (msg: ServerMsg) => void listeners.forEach((fn) => fn(msg));
+export const openChangesFor = (): { workerId: string; repo?: string } | null => (current ? { workerId: current.workerId, repo: current.repo() } : null);
+export const changesLogFor = (): string | null => (current?.logging() ? current.workerId : null);
 const STATUS_WORD: Record<ChangedFile['status'], string> = { M: 'modified', A: 'added', D: 'deleted', R: 'renamed', T: 'type changed', '?': 'new file' };
-
-function plusMinus(a: number, d: number, binary = false): HTMLElement {
-  if (binary) return h('span.pm', {}, h('span.bin', {}, 'binary'));
-  return h('span.pm', {}, h('span.add', {}, `+${a}`), ' ', h('span.del', {}, `−${d}`));
-}
-
-/** A file's git status as one letter in a colored box; an untracked file shows as added. */
+const plusMinus = (a: number, d: number, binary = false): HTMLElement => (binary ? h('span.pm', {}, h('span.bin', {}, 'binary')) : h('span.pm', {}, h('span.add', {}, `+${a}`), ' ', h('span.del', {}, `−${d}`)));
 function statusLetter(f: ChangedFile, title?: string): HTMLElement {
   const letter = f.status === '?' ? 'A' : f.status;
   return h('span.st', { class: letter, title }, letter);
 }
-
-/** A path with its folder dimmed, so the file name stands out in a long list. A long folder is cut first, never the name. */
 function pathLabel(p: string): HTMLElement {
   const i = p.lastIndexOf('/');
   return h('span.path.list-title', { title: p }, i >= 0 ? h('span.dir', {}, p.slice(0, i + 1)) : null, h('span.name', {}, p.slice(i + 1)));
 }
-
-/** Renders a unified diff: hunk headers, added and removed lines, with line numbers. */
 function renderDiff(text: string, truncated: boolean): HTMLElement {
   const out = h('div.diff-lines');
   let oldN = 0;
@@ -68,45 +40,26 @@ function renderDiff(text: string, truncated: boolean): HTMLElement {
     let n = '';
     let code = raw;
     if (raw.startsWith('@@')) {
-      inHunk = true;
-      cls = 'hunk';
+      void ((inHunk = true), (cls = 'hunk'));
       const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
-      if (m) {
-        oldN = Number(m[1]);
-        newN = Number(m[2]);
-      }
+      if (m) void ((oldN = Number(m[1])), (newN = Number(m[2])));
     } else if (!inHunk || raw.startsWith('diff --git')) {
       inHunk = false;
-      // The file names are already in the header; keep only the lines that say something else.
       if (/^(diff --git|index |--- |\+\+\+ |similarity index)/.test(raw)) continue;
       cls = 'meta';
-    } else if (raw.startsWith('+')) {
-      cls = 'add';
-      n = String(newN++);
-      code = raw.slice(1);
-    } else if (raw.startsWith('-')) {
-      cls = 'del';
-      o = String(oldN++);
-      code = raw.slice(1);
-    } else if (raw.startsWith('\\')) cls = 'meta';
-    else {
-      o = String(oldN++);
-      n = String(newN++);
-      code = raw.slice(1);
-    }
+    } else if (raw.startsWith('+')) void ((cls = 'add'), (n = String(newN++)), (code = raw.slice(1)));
+    else if (raw.startsWith('-')) void ((cls = 'del'), (o = String(oldN++)), (code = raw.slice(1)));
+    else if (raw.startsWith('\\')) cls = 'meta';
+    else void ((o = String(oldN++)), (n = String(newN++)), (code = raw.slice(1)));
     out.append(h('div.dl', { class: cls }, h('span.ln', {}, o), h('span.ln', {}, n), h('span.code', {}, code)));
   }
   if (truncated) out.append(h('div.dl.meta', {}, h('span.ln'), h('span.ln'), h('span.code', {}, '… the rest of this diff is too long to show here')));
   return out;
 }
-
-/** Where one side of a changed picture loads from. The file's signature makes a new URL whenever it changes. */
 function imageUrl(workerId: string, repo: string | undefined, f: ChangedFile, side: 'old' | 'new'): string {
   const q = new URLSearchParams({ floor: store.floor ?? '', worker: workerId, path: f.path, side, v: f.sig, ...(repo ? { repo } : {}) });
   return withToken(`/api/changes/file?${q}`);
 }
-
-/** A changed picture, before and after; new and deleted files only have the one side. */
 function renderPreview(workerId: string, repo: string | undefined, f: ChangedFile): HTMLElement {
   const sides: ('old' | 'new')[] = f.status === '?' || f.status === 'A' ? ['new'] : f.status === 'D' ? ['old'] : ['old', 'new'];
   return h(
@@ -118,32 +71,22 @@ function renderPreview(workerId: string, repo: string | undefined, f: ChangedFil
       const frame = h('div.img-frame');
       const img = h('img', { src: imageUrl(workerId, repo, f, side), alt: `${side === 'old' ? (f.from ?? f.path) : f.path} (${label.toLowerCase()})` });
       img.addEventListener('load', () => (size.textContent = `${img.naturalWidth} × ${img.naturalHeight}`));
-      img.addEventListener('error', () => frame.replaceChildren(h('p', {}, `Couldn't load the picture ${side === 'old' ? 'from before' : 'as it is now'}.`)));
-      frame.append(img);
+      void (img.addEventListener('error', () => frame.replaceChildren(h('p', {}, `Couldn't load the picture ${side === 'old' ? 'from before' : 'as it is now'}.`))), frame.append(img));
       return h('figure', {}, h('figcaption', {}, h('b', {}, label), size), frame);
     }),
   );
 }
-
-/**
- * The Changes window for a worker. A worker across repositories (see WorkerInfo.repos) gets a tab per
- * repository, its own floor's first; `repo` opens on another floor's one. `log: false` (a share link,
- * which has no terminal) leaves out the Log view of the worker's terminal.
- */
 export function openChanges(net: Net, workerId: string, onTerminal?: () => void, repo?: string, opts: { log?: boolean } = {}) {
   const withLog = opts.log !== false;
   if (current?.workerId === workerId) return current.show(repo);
   const info = store.workers.get(workerId);
   if (!info) return;
   const previous = current;
-
   let state: ChangesState | null = null;
   let selected: string | null = null;
-  /** The signature the shown diff was fetched for; a new one means the file changed underneath. */
   let shownSig: string | null = null;
   let requestedSig = '';
   let loading = false;
-
   const title = h('h2', {}, `${info.name} · changes`);
   const branch = h('p.sub.reserved-subtitle');
   const diffViewBtn = h('button.btn.on', { type: 'button', 'aria-pressed': 'true', title: 'The changed files and their diff (T)' }, 'Diff');
@@ -171,110 +114,66 @@ export function openChanges(net: Net, workerId: string, onTerminal?: () => void,
     logHost,
     h('footer', {}, summary, prSlot),
   );
-
-  /** The worker's terminal, read-only, made the first time T shows it and attached until the window closes. */
   let term: WTermAdapter | null = null;
   let logMirror: TerminalMirror | undefined;
   let unfollow = () => {};
   let attached = false;
   let view: 'diff' | 'log' = 'diff';
-
   const openLog = () => {
     if (term) return;
     const fixed = { cursorBlink: false };
-    const { term: t } = createWebTerminal({
-      ...terminalOptions(),
-      ...fixed,
-      fontFamily: TERM_FONT,
-      fontSize: termFontSize(),
-      theme: termTheme(),
-      disableStdin: true,
-      scrollback: 5000,
-    });
+    const { term: t } = createWebTerminal({ ...terminalOptions(), ...fixed, fontFamily: TERM_FONT, fontSize: termFontSize(), theme: termTheme(), disableStdin: true, scrollback: 5000 });
     const offPrefs = followTerminalPrefs(t, { fixed });
-    // The log keeps its PTY's rows and columns; only its cells grow or shrink.
     const offFont = onTermFontSize((px) => (t.options.fontSize = px));
     const offTheme = onTermTheme(() => (t.options.theme = termTheme()));
-    unfollow = () => {
-      offPrefs();
-      offFont();
-      offTheme();
-    };
-    // Keys belong to the window (T, Esc), never to the program in the terminal.
-    t.beginSnapshot();
-    t.useWindowKeyboard();
-    term = t;
-
+    void ((unfollow = () => void (offPrefs(), offFont(), offTheme())), t.beginSnapshot(), t.useWindowKeyboard(), (term = t));
     void loadFonts()
       .then(async () => {
         if (current?.modal !== modal || term !== t) return;
         await openTerminalRenderer(t, logHost, () => current?.modal === modal && term === t);
         if (current?.modal !== modal || term !== t) return;
-        // The PTY is shared and sized by whoever types to it, so this view takes its size rather than fitting.
         const w = store.workers.get(workerId);
         if (w) t.resize(w.cols, w.rows);
         attached = true;
         const attach = () => net.send({ t: 'worker.attach', workerId });
-        logMirror = new TerminalMirror(
+        void ((logMirror = new TerminalMirror(
           t,
-          () => {
-            t.scrollToBottom();
-            t.endSnapshot();
-          },
+          () => void (t.scrollToBottom(), t.endSnapshot()),
           attach,
           undefined,
           () => toast('Could not restore the terminal log. Reopen it to try again.', 'error'),
-        );
-        attach();
+        )),
+        attach());
       })
       .catch((error: unknown) => {
-        if (term === t) {
-          toast(`Could not open terminal log: ${error}`, 'error');
-          modal.close();
-        }
+        if (term === t) void (toast(`Could not open terminal log: ${error}`, 'error'), modal.close());
       });
   };
-
   const setView = (next: 'diff' | 'log') => {
     if (next === view || (next === 'log' && !withLog)) return;
     view = next;
     for (const [btn, on] of [
       [diffViewBtn, next === 'diff'],
       [logViewBtn, next === 'log'],
-    ] as const) {
-      btn.classList.toggle('on', on);
-      btn.setAttribute('aria-pressed', String(on));
-    }
-    changesBody.classList.toggle('hidden', next === 'log');
-    logHost.classList.toggle('hidden', next !== 'log');
-    term?.setRenderingPaused(next !== 'log');
+    ] as const)
+      void (btn.classList.toggle('on', on), btn.setAttribute('aria-pressed', String(on)));
+    void (changesBody.classList.toggle('hidden', next === 'log'), logHost.classList.toggle('hidden', next !== 'log'), term?.setRenderingPaused(next !== 'log'));
     if (next === 'log') openLog();
     el.focus();
   };
-  diffViewBtn.addEventListener('click', () => setView('diff'));
-  logViewBtn.addEventListener('click', () => setView('log'));
-
+  void (diffViewBtn.addEventListener('click', () => setView('diff')), logViewBtn.addEventListener('click', () => setView('log')));
   const where = () => (state?.dir ? state.dir : 'the project folder');
-
   const requestDiff = () => {
     const f = state?.files.find((x) => x.path === selected);
     if (!selected || !f) return;
-    loading = true;
-    requestedSig = f.sig;
-    net.send({ t: 'changes.diff', workerId, path: selected, repo });
+    void ((loading = true), (requestedSig = f.sig), net.send({ t: 'changes.diff', workerId, path: selected, repo }));
   };
-
   const select = (p: string | null) => {
     if (p === selected) return;
-    selected = p;
-    shownSig = null;
-    renderList();
-    renderDiffHead();
-    diffBody.replaceChildren();
+    void ((selected = p), (shownSig = null), renderList(), renderDiffHead(), diffBody.replaceChildren());
     if (p) requestDiff();
     else renderEmpty();
   };
-
   const renderEmpty = () => {
     diffHead.replaceChildren();
     if (!state) return diffBody.replaceChildren(h('div.empty-state', {}, h('span.spinner')));
@@ -287,7 +186,6 @@ export function openChanges(net: Net, workerId: string, onTerminal?: () => void,
       ),
     );
   };
-
   const renderList = () => {
     const s = state;
     list.replaceChildren();
@@ -307,7 +205,6 @@ export function openChanges(net: Net, workerId: string, onTerminal?: () => void,
     if (s.more) list.append(h('li.list-row.more', {}, `…and ${s.more} more`));
     list.querySelector('li.on')?.scrollIntoView({ block: 'nearest' });
   };
-
   const renderDiffHead = () => {
     const f = state?.files.find((x) => x.path === selected);
     if (!f) return diffHead.replaceChildren();
@@ -318,7 +215,6 @@ export function openChanges(net: Net, workerId: string, onTerminal?: () => void,
       plusMinus(f.additions, f.deletions, f.binary),
     );
   };
-
   const renderFooter = () => {
     const s = state;
     const busy = !!s?.busy;
@@ -339,7 +235,6 @@ export function openChanges(net: Net, workerId: string, onTerminal?: () => void,
     prSlot.replaceChildren();
     if (s?.pr) prSlot.append(h('a.btn.primary', { href: s.pr.url, target: '_blank', rel: 'noopener', title: `Open on ${words().site}` }, `${words().pr} ${words().ref(s.pr.number)} ↗`));
   };
-
   const renderHeader = () => {
     const w = store.workers.get(workerId);
     if (w) title.textContent = `${w.name} · changes`;
@@ -348,44 +243,33 @@ export function openChanges(net: Net, workerId: string, onTerminal?: () => void,
     else branch.textContent = s.base === 'HEAD' ? `🌿 ${s.branch} · uncommitted changes` : `🌿 ${s.branch} · vs ${s.base}`;
     branch.title = branch.textContent;
   };
-
   const onState = (s: ChangesState) => {
-    state = s;
-    renderHeader();
-    renderFooter();
+    void ((state = s), renderHeader(), renderFooter());
     const f = selected ? s.files.find((x) => x.path === selected) : undefined;
     if (!f) {
-      selected = null;
-      shownSig = null;
-      renderList();
+      void ((selected = null), (shownSig = null), renderList());
       if (s.files.length) select(s.files[0].path);
       else renderEmpty();
       return;
     }
-    renderList();
-    renderDiffHead();
+    void (renderList(), renderDiffHead());
     if (shownSig !== null && shownSig !== f.sig && !loading) requestDiff();
   };
-
   const onMsg = (msg: ServerMsg) => {
     if (msg.t === 'term.data' && msg.workerId === workerId) logMirror?.data(msg.data);
     else if (msg.t === 'term.snapshot' && msg.workerId === workerId) logMirror?.snapshot(msg);
     else if (msg.t === 'term.geometry' && msg.workerId === workerId) logMirror?.geometry(msg.cols, msg.rows);
     else if (msg.t === 'changes' && msg.state.workerId === workerId && msg.state.repo === repo) onState(msg.state);
     else if (msg.t === 'changes.diff' && msg.workerId === workerId && msg.repo === repo && msg.path === selected) {
-      loading = false;
-      shownSig = requestedSig;
+      void ((loading = false), (shownSig = requestedSig));
       const f = state?.files.find((x) => x.path === selected);
       const text = msg.error ? h('div.empty-state', {}, h('p', {}, msg.error)) : renderDiff(msg.diff, msg.truncated);
       const type = f ? changedImageType(f.path) : undefined;
-      // A picture's diff only says it differs, so show the picture instead. An SVG is text too: its diff stays below.
       if (f && type) diffBody.replaceChildren(renderPreview(workerId, repo, f), ...(type === 'image/svg+xml' ? [text] : []));
       else diffBody.replaceChildren(text);
-      // The file changed again while the diff was on its way: fetch the fresh one.
       if (f && f.sig !== shownSig) requestDiff();
     }
   };
-
   const move = (delta: number) => {
     if (!state?.files.length) return;
     const i = state.files.findIndex((f) => f.path === selected);
@@ -401,13 +285,7 @@ export function openChanges(net: Net, workerId: string, onTerminal?: () => void,
     else return;
     e.preventDefault();
   });
-
-  terminalBtn.addEventListener('click', () => {
-    onTerminal?.();
-    modal.close();
-  });
-
-  /** Across repositories: a tab per repository, its own floor's first (no repo), each followed on its own. */
+  terminalBtn.addEventListener('click', () => void (onTerminal?.(), modal.close()));
   const renderTabs = () => {
     const w = store.workers.get(workerId) ?? info;
     const repos = w.repos ?? [];
@@ -432,55 +310,28 @@ export function openChanges(net: Net, workerId: string, onTerminal?: () => void,
       ),
     );
   };
-
-  /** Switches to another of its repositories: stops following the one on screen and follows that one. */
   const show = (next?: string) => {
     if (next === repo || (next && !store.workers.get(workerId)?.repos?.some((r) => r.floor === next))) return;
-    net.send({ t: 'changes.unwatch', workerId, repo });
-    repo = next;
-    state = null;
-    selected = null;
-    shownSig = null;
-    loading = false;
-    renderTabs();
-    renderHeader();
-    renderList();
-    renderFooter();
-    renderEmpty();
+    void (net.send({ t: 'changes.unwatch', workerId, repo }), (repo = next), (state = null), (selected = null), (shownSig = null), (loading = false), renderTabs(), renderHeader(), renderList(), renderFooter(), renderEmpty());
     net.send({ t: 'changes.watch', workerId, repo });
   };
-
   listeners.add(onMsg);
   const unsub = store.on('workers', () => {
     const w = store.workers.get(workerId);
     if (!w) return modal.close();
-    renderHeader();
-    renderTabs();
-    renderFooter();
-    // Someone typing in its terminal resized the PTY: follow it, as the terminal window does.
+    void (renderHeader(), renderTabs(), renderFooter());
     if (term && attached && (w.cols !== term.cols || w.rows !== term.rows)) term.resize(w.cols, w.rows);
   });
   const modal = openModal(el, {
     doing: `🌿 looking over ${info.name}'s changes`,
     onClose: () => {
-      listeners.delete(onMsg);
-      unsub();
-      net.send({ t: 'changes.unwatch', workerId, repo });
+      void (listeners.delete(onMsg), unsub(), net.send({ t: 'changes.unwatch', workerId, repo }));
       if (attached) net.send({ t: 'worker.detach', workerId });
-      unfollow();
-      term?.dispose();
-      term = null;
+      void (unfollow(), term?.dispose(), (term = null));
       if (current?.modal === modal) current = null;
     },
   });
-  current = { workerId, repo: () => repo, show, logging: () => attached, modal };
-  previous?.modal.close();
-  closeBtn.addEventListener('click', () => modal.close());
+  void ((current = { workerId, repo: () => repo, show, logging: () => attached, modal }), previous?.modal.close(), closeBtn.addEventListener('click', () => modal.close()));
   if (repo && !info.repos?.some((r) => r.floor === repo)) repo = undefined;
-  renderTabs();
-  renderHeader();
-  renderFooter();
-  renderEmpty();
-  net.send({ t: 'changes.watch', workerId, repo });
-  setTimeout(() => el.focus(), 30);
+  void (renderTabs(), renderHeader(), renderFooter(), renderEmpty(), net.send({ t: 'changes.watch', workerId, repo }), setTimeout(() => el.focus(), 30));
 }

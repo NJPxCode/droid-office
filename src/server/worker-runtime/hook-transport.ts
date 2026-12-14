@@ -1,22 +1,11 @@
 import { readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import type { Worker } from './state.js';
-
-/**
- * The hook command's version, sent in its URL. Droid reads its hooks once, at start, so a worker
- * the terminal host kept across an office update still runs the command it started with: only one
- * that says 2 prints the office's reply and spools the events it can't deliver (see writeHookSettings).
- */
 export const HOOK_VERSION = 2;
-/** Replaced with the worker's remote launch directory while staging SSH settings. */
 export const SSH_REMOTE_DIR = '__DROID_OFFICE_REMOTE_DIR__';
-/** The events the office subscribes its workers' droids to. */
 export const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Notification', 'Stop', 'SubagentStop', 'PreCompact'];
-/** The most a worker's hook spool holds (see hook.cjs); the oldest events go first. */
 export const SPOOL_MAX_BYTES = 512 * 1024;
-/** Where hooks that couldn't reach the office wait for it, one file per worker, in the floor's .droid-office. */
 const SPOOL_DIR = 'hook-spool';
-/** How long after an office start a second look at the spools catches hooks that failed while it was coming up. */
 export const SPOOL_RECHECK_MS = 5000;
 export function safeEq(a: string, b: string) {
   if (a.length !== b.length) return false;
@@ -24,14 +13,7 @@ export function safeEq(a: string, b: string) {
   for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return r === 0;
 }
-
-interface SpoolContext {
-  get(id: string): Worker | undefined;
-  workers(): Iterable<Worker>;
-  accept(worker: Worker, event: string, payload: unknown, from: { at: number }): string | undefined;
-}
-
-/** Claims spool files before replay so concurrent hook writers are never truncated. */
+type SpoolContext = { get(id: string): Worker | undefined; workers(): Iterable<Worker>; accept(worker: Worker, event: string, payload: unknown, from: { at: number }): string | undefined };
 export class WorkerHookSpool {
   constructor(
     private dataDir: string,
@@ -40,19 +22,10 @@ export class WorkerHookSpool {
   file(id: string): string {
     return path.join(this.dataDir, SPOOL_DIR, `${id}.jsonl`);
   }
-
-  /**
-   * Replays the hooks its droid spooled while the office couldn't take them (see hook.cjs), in the
-   * order they fired, then forgets them. The file's place in the floor's .droid-office stands in for
-   * the hook token; the session checks still apply. Only hooks the office refused or couldn't be
-   * reached for are spooled; one older than the last hook the office took is stale, superseded by
-   * that newer one, and is skipped.
-   */
   replay(w: Worker) {
     const file = this.file(w.info.id);
     const taken = `${file}.replay`;
     try {
-      // Moved aside first, so a hook spooling meanwhile starts a new file instead of being truncated away.
       renameSync(file, taken);
     } catch {
       return;
@@ -75,19 +48,14 @@ export class WorkerHookSpool {
         continue;
       }
       if (typeof row.event !== 'string' || typeof row.at !== 'number' || row.at < since) continue;
-      // From an earlier run of its droid, which had another token.
       if (typeof row.token !== 'string' || !safeEq(row.token, w.hookToken)) continue;
       if (this.context.get(w.info.id) !== w || !w.pty) return;
       this.context.accept(w, row.event, row.payload, { at: row.at });
     }
   }
-
-  /** Every running worker's spooled hooks, replayed (see replaySpool). */
   replayAll() {
     for (const w of this.context.workers()) if (w.pty) this.replay(w);
   }
-
-  /** Spools of workers who aren't on the floor any more. */
   prune() {
     const dir = path.join(this.dataDir, SPOOL_DIR);
     let names: string[] = [];
@@ -102,13 +70,6 @@ export class WorkerHookSpool {
     }
   }
 }
-
-/**
- * The hook command's Node half (see writeHookSettings): posts one hook to the office with a short
- * connect timeout and prints its answer, or, given `spool` or when the office can't take it, keeps
- * it in hook-spool/<worker>.jsonl for the office to replay. The file holds at most SPOOL_MAX_BYTES;
- * the oldest hooks go first.
- */
 export function hookScript(): string {
   return String.raw`const http = require('http');
 const fs = require('fs');

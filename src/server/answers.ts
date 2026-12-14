@@ -1,24 +1,12 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { ASK_KEYS, canAnswer, menuKeys, menuOnTextRow, menuTextKeys, menuTextRowEmpty, readMenu, sameMenu, type AskWorker, type Menu } from '../shared/asks.js';
-
-export interface AnswerHost {
-  worker(): AskWorker | undefined;
-  lines(): string[] | undefined;
-  menu?(): Menu | undefined;
-  write(data: string): void;
-  live(): boolean;
-}
-
-/** One answer at a time, including while the TUI is moving onto its typed-answer row. */
+export type AnswerHost = { worker(): AskWorker | undefined; lines(): string[] | undefined; menu?(): Menu | undefined; write(data: string): void; live(): boolean };
 export class Answers {
   private busy = new Set<string>();
   private sent = new Map<string, Menu>();
-
-  /** Called on authoritative status changes/removal, so a later turn may ask the same question. */
   changed(id: string, status?: string) {
     if (status !== 'needs_input') this.sent.delete(id);
   }
-
   async answer(id: string, shown: Menu, reply: { choice?: number; choices?: number[]; text?: string }, host: AnswerHost): Promise<string | undefined> {
     const current = () => {
       const worker = host.worker();
@@ -56,16 +44,13 @@ export class Answers {
           if (delta) host.write((delta < 0 ? ASK_KEYS.UP : ASK_KEYS.DOWN).repeat(Math.abs(delta)));
           return waitFor((menu) => menu.pointer === target);
         };
-        // A response describes the complete answer, not text to append to a previous draft.
         if (!menuTextRowEmpty(host.lines() ?? [])) {
           if (!(await focus(now.choices.length)) || !menuOnTextRow(host.lines() ?? [])) return 'The typed-answer row could not be verified. Finish in the terminal.';
-          host.write('\x01\x0b'); // AskUser's Ctrl+A / Ctrl+K: start of line, delete to end.
+          host.write('\x01\x0b');
           if (!(await waitFor((menu) => menu.pointer === now.choices.length && menuTextRowEmpty(host.lines() ?? [])))) return 'The previous typed answer could not be cleared safely. Finish in the terminal.';
         }
         const desiredSelection = (menu: Menu | undefined) => sameMenu(now, menu) && menu!.choices.every((choice) => choice.selected === numbers.includes(choice.number));
-        // Digits typed on the custom row would edit its text instead of toggling a checkbox.
         if (!(await focus(0))) return 'Keyboard focus could not be verified. Nothing was submitted; use the terminal.';
-        // AskUser digits toggle without moving focus. Verify each change before the next key.
         for (const choice of now.choices) {
           const live = current();
           if (!sameMenu(now, live) || !live) return 'The question changed. Check the terminal before trying again.';
@@ -84,9 +69,8 @@ export class Answers {
           if (!(await focus(now.choices.length + 1)) || !desiredSelection(current())) return 'The submit row or selection could not be verified. Nothing was submitted; finish in the terminal.';
           host.write(ASK_KEYS.ENTER);
         }
-      } else if (reply.choices !== undefined) {
-        return 'This question takes one answer, not a checkbox selection.';
-      } else if (reply.choice !== undefined) {
+      } else if (reply.choices !== undefined) return 'This question takes one answer, not a checkbox selection.';
+      else if (reply.choice !== undefined) {
         const choice = now.choices.find((c) => c.number === reply.choice);
         if (!choice) return 'That choice is no longer available.';
         host.write(menuKeys(now, choice));
@@ -96,7 +80,6 @@ export class Answers {
         if (!now.freeText) {
           const keys = menuTextKeys(now, line);
           if (!keys) return 'This menu cannot safely take a typed answer. Your text is kept; use the terminal.';
-          // One write, matching Android replyKeys. The number or arrows open the row; splitting them would drop the text the shortcut already carries.
           host.write(keys);
         } else {
           const steps = Math.max(0, now.choices.length - (now.pointer ?? 0));
@@ -105,18 +88,13 @@ export class Answers {
           while (Date.now() < until) {
             await delay(40);
             if (!sameMenu(now, current())) return 'The question changed. Your text is kept; check the terminal.';
-            if (menuOnTextRow(host.lines() ?? [])) {
-              host.write(line + ASK_KEYS.ENTER);
-              this.sent.set(id, now);
-              return undefined;
-            }
+            if (menuOnTextRow(host.lines() ?? [])) return host.write(line + ASK_KEYS.ENTER), this.sent.set(id, now), undefined;
           }
           if (sameMenu(now, current())) host.write(ASK_KEYS.UP.repeat(steps));
           return 'The typed-answer row could not be verified. Your text is kept; finish in the terminal.';
         }
       }
-      this.sent.set(id, now);
-      return undefined;
+      return this.sent.set(id, now), undefined;
     } finally {
       this.busy.delete(id);
     }

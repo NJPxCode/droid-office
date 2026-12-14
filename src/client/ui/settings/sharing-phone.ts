@@ -9,23 +9,18 @@ import type { ShareState } from '../guest-links-model';
 import { openPhone, pairedPhones } from '../phone';
 import { remoteMcpSettings } from '../remote-mcp';
 import { card, desc, group } from './helpers';
-
 export function sharingRows(net: Net): Node[] {
   const shareOpen = h('button.btn.primary', { type: 'button' }, 'Share links…');
   const shareStatus = h('span.setting-meta', {}, 'Checking share links…');
   const paintShare = (s: ShareState | string) => (shareStatus.textContent = shareSummary(s));
-  void shareState().then(paintShare);
-  shareOpen.addEventListener('click', () => openShare(net, paintShare));
+  void (void shareState().then(paintShare), shareOpen.addEventListener('click', () => openShare(net, paintShare)));
   const share = card('Share links', {
     desc: h('span.stack.tight', {}, desc('Let someone outside your tailnet watch or work in the office through a secret link to the web companion, scoped to what you choose.'), shareStatus),
     control: shareOpen,
   });
   return [group(null, share, card('Chat profile', { desc: desc('Your display name and picture in floor chat. Guests in the chat can see both.'), below: [chatProfileForm()] }))];
 }
-
-/** Pair Android and browsers, manage the web companion, and connect bots on Tailscale. */
 export function phoneRows(surface: SettingsSurface): Node[] {
-  // Droid Office for Android: the pairing QR code is its own window, over this one.
   const phoneOpen = h('button.btn.primary', { type: 'button' }, 'Pair a phone…');
   const phoneStatus = h('span.setting-meta', {}, 'Checking for paired phones…');
   const paintPhones = (list: PairedDevice[] | string) => {
@@ -33,10 +28,7 @@ export function phoneRows(surface: SettingsSurface): Node[] {
     else if (!list.length) phoneStatus.textContent = 'No phones paired yet.';
     else phoneStatus.textContent = `${list.length} paired: ${list.map((d) => `${d.name} (seen ${timeAgo(d.lastSeenAt)})`).join(', ')}.`;
   };
-  void pairedPhones().then(paintPhones);
-  phoneOpen.addEventListener('click', () => openPhone(paintPhones));
-
-  // The web companion: /dashboard in a desktop browser. Its links and paired browsers are their own window.
+  void (void pairedPhones().then(paintPhones), phoneOpen.addEventListener('click', () => openPhone(paintPhones)));
   const webOpen = h('button.btn.primary', { type: 'button' }, 'Links & browsers…');
   const webStatus = h('span.setting-meta', {}, 'Checking the web companion…');
   const paintWeb = (s: PairingState | string) => {
@@ -46,12 +38,8 @@ export function phoneRows(surface: SettingsSurface): Node[] {
       webStatus.textContent = `${s.companion ? 'On' : 'Off'} · ${n ? `${n} browser${n === 1 ? '' : 's'} paired` : 'no browsers paired'} · ${s.local.replace(/^https?:\/\//, '')}/dashboard`;
     }
   };
-  void companionState().then(paintWeb);
-  webOpen.addEventListener('click', () => openCompanion(paintWeb, { companion: surface === 'mac-companion' }));
-
-  // External bots on the owner's Tailscale devices, as workers with their own desks.
+  void (void companionState().then(paintWeb), webOpen.addEventListener('click', () => openCompanion(paintWeb, { companion: surface === 'mac-companion' })));
   const remoteMcp = remoteMcpSettings();
-
   return [
     group(
       null,

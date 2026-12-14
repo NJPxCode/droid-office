@@ -1,19 +1,13 @@
-// Markdown tables for bench.mjs results (one JSON object per scenario run).
 const ms = (n) => (n == null ? '-' : `${n.toFixed(1)}`);
-/** A header row and its separator row, from the column names. */
 const header = (...cols) => [`| ${cols.join(' | ')} |`, `| ${cols.map(() => '---').join(' | ')} |`];
-
 const median = (xs) => {
   const s = [...xs].sort((a, b) => a - b);
   return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
 };
-/** `median` alone for one run, `median [min–max]` over repeats. */
 const spreadOf = (xs, digits = 1) => {
   const m = median(xs).toFixed(digits);
   return xs.length > 1 ? `${m} [${Math.min(...xs).toFixed(digits)}–${Math.max(...xs).toFixed(digits)}]` : m;
 };
-
-/** One table row per (config, cap, scenario): the median over repeats, with the range of the tail numbers in brackets. */
 export function tables(rows) {
   const paced = rows.filter((r) => r.report);
   const key = (r) => `${r.config}|${r.cap}|${r.scenario}`;

@@ -1,7 +1,6 @@
 import { CHAT_NAME_MAX, CHAT_PICTURE_MAX, CHAT_PROFILE_PATH, type ChatOwnerProfile } from '../../shared/floor-chat';
 import { withToken } from '../token';
 import { h } from './dom';
-
 async function thumbnail(file: File) {
   if (file.size > 10 * 1024 * 1024) throw new Error('Choose a picture of 10 MB or less.');
   const image = await createImageBitmap(file);
@@ -20,7 +19,6 @@ async function thumbnail(file: File) {
     image.close();
   }
 }
-
 export function chatProfileForm() {
   let picture: string | undefined;
   let ready = false;
@@ -32,45 +30,29 @@ export function chatProfileForm() {
   const save = h('button.btn.primary', { type: 'submit' }, 'Save profile');
   const status = h('span.setting-meta', { role: 'status' });
   const form = h('form.stack', {}, h('div.field', {}, h('label', { for: name.id }, 'Display name'), name), h('div.row.wrap', {}, preview, picker, choose, remove), h('div.row.wrap', {}, save, status));
-
   const paint = (busy: boolean) => {
-    name.disabled = choose.disabled = save.disabled = busy;
-    remove.hidden = !picture;
-    remove.disabled = busy;
+    void ((name.disabled = choose.disabled = save.disabled = busy), (remove.hidden = !picture), (remove.disabled = busy));
     preview.replaceChildren(picture ? h('img', { src: picture, alt: '' }) : (Array.from(name.value.trim())[0] ?? 'O'));
   };
-  const apply = (profile: ChatOwnerProfile) => {
-    name.value = profile.name;
-    picture = profile.picture;
-    ready = true;
-  };
+  const apply = (profile: ChatOwnerProfile) => void ((name.value = profile.name), (picture = profile.picture), (ready = true));
   const load = async () => {
-    paint(true);
-    status.textContent = 'Loading profile…';
+    void (paint(true), (status.textContent = 'Loading profile…'));
     try {
       const res = await fetch(withToken(CHAT_PROFILE_PATH), { cache: 'no-store' });
       if (!res.ok) throw new Error();
-      apply((await res.json()) as ChatOwnerProfile);
-      status.textContent = '';
+      void (apply((await res.json()) as ChatOwnerProfile), (status.textContent = ''));
     } catch {
       status.replaceChildren('Could not load the profile. ', h('button.btn.sm', { type: 'button', onclick: () => void load() }, 'Retry'));
     } finally {
       paint(!ready);
     }
   };
-  name.addEventListener('input', () => paint(false));
-  remove.addEventListener('click', () => {
-    picture = undefined;
-    status.textContent = '';
-    paint(false);
-    choose.focus();
-  });
+  void (name.addEventListener('input', () => paint(false)), remove.addEventListener('click', () => void ((picture = undefined), (status.textContent = ''), paint(false), choose.focus())));
   picker.addEventListener('change', async () => {
     const file = picker.files?.[0];
     picker.value = '';
     if (!file) return;
-    paint(true);
-    status.textContent = '';
+    void (paint(true), (status.textContent = ''));
     try {
       picture = await thumbnail(file);
     } catch (error) {
@@ -82,23 +64,16 @@ export function chatProfileForm() {
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (save.disabled) return;
-    paint(true);
-    status.textContent = 'Saving…';
+    void (paint(true), (status.textContent = 'Saving…'));
     try {
-      const res = await fetch(withToken(CHAT_PROFILE_PATH), {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name: name.value, picture }),
-      });
+      const res = await fetch(withToken(CHAT_PROFILE_PATH), { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: name.value, picture }) });
       if (!res.ok) throw new Error();
-      apply((await res.json()) as ChatOwnerProfile);
-      status.textContent = 'Profile saved.';
+      void (apply((await res.json()) as ChatOwnerProfile), (status.textContent = 'Profile saved.'));
     } catch {
       status.textContent = 'Could not save the profile. Try again.';
     } finally {
       paint(false);
     }
   });
-  void load();
-  return form;
+  return void load(), form;
 }

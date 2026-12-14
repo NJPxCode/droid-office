@@ -1,91 +1,42 @@
 import type { WindowMode } from './settings.js';
-
-/** A worker waiting on the owner, as `GET /api/status` names it (src/server/office-status.ts). */
-export interface StatusWaiting {
-  id: string;
-  name: string;
-  status: 'needs_input' | 'done';
-  /** Empty for a building agent (the Orchestrator), which sits in Mission Control on every floor. */
-  floor: string;
-  floorName: string;
-  task?: string;
-  since: number;
-}
-
-/** What the office's `GET /api/status` answers (src/server/office-status.ts). */
-export interface OfficeStatus {
-  workers: number;
-  working: number;
-  needsInput: number;
-  done: number;
-  phones: number;
-  browsers: number;
-  floors: number;
-  waiting: StatusWaiting[];
-}
-
+export type StatusWaiting = { id: string; name: string; status: 'needs_input' | 'done'; floor: string; floorName: string; task?: string; since: number };
+export type OfficeStatus = { workers: number; working: number; needsInput: number; done: number; phones: number; browsers: number; floors: number; waiting: StatusWaiting[] };
 export type TrayOfficeState = 'starting' | 'running' | 'stopped';
-
-export interface TrayView {
-  state: TrayOfficeState;
-  /** Unset when the office didn't answer, or is older than the status route. */
-  status?: OfficeStatus;
-  /** The app's own window (3D office or companion page), included in the server's browser count. */
-  ownWindows: number;
-  /** What the app's window shows, or opens as. */
-  mode: WindowMode;
-  /** The app is showing an office it didn't start (a terminal's `npm start`), which quitting leaves running. */
-  external: boolean;
-  /** Whether the app can notify when a worker starts to wait on the owner. */
-  notify: boolean;
-  /** The app's version, for Check for Updates. */
-  version: string;
-}
-
+export type TrayView = { state: TrayOfficeState; status?: OfficeStatus; ownWindows: number; mode: WindowMode; external: boolean; notify: boolean; version: string };
 export type TrayAction = 'open' | 'switch' | 'restart' | 'updates' | 'notify' | 'quit' | 'quitStoppingWorkers';
-
-const MODE_NAME: Record<WindowMode, string> = { office: '3D Office', companion: 'Office Companion' };
-
-/** The menu item that changes the window to the other mode, named for where it goes. */
-export function switchLabel(mode: WindowMode): string {
-  return `Switch to ${MODE_NAME[mode === 'office' ? 'companion' : 'office']}`;
-}
-
-/** Which worker a click opens: the office goes to its floor and opens its terminal (see src/client/worker-link.ts). */
-export interface WorkerLink {
-  worker: string;
-  /** Empty for a building agent, which every floor opens. */
-  floor: string;
-  /** The companion opens the worker in Thread; the 3D office opens its terminal either way. */
-  view?: 'thread';
-}
-
+export type WorkerLink = { worker: string; floor: string; view?: 'thread' };
 export type TrayItem = { type: 'separator' } | { label: string; enabled: boolean; sublabel?: string; action?: TrayAction; checked?: boolean };
+const MODE_NAME: Record<WindowMode, string> = { office: '3D Office', companion: 'Office Companion' };
 const NAME_MAX = 60;
-
 const clip = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
 const plain = (v: unknown, max: number) => (typeof v === 'string' ? clip(v.replace(/\s+/g, ' ').trim(), max) : '');
 const natural = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0;
-
+const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+export const switchLabel = (mode: WindowMode) => `Switch to ${MODE_NAME[mode === 'office' ? 'companion' : 'office']}`;
+export const listCut = (status: OfficeStatus) => status.needsInput + status.done > status.waiting.length;
+export const trayTooltip = (v: TrayView) => ['Droid Office', ...statusLines(v)].join('\n');
+export const trayTitle = (v: TrayView) => {
+  const n = v.state === 'running' && v.status ? v.status.needsInput + v.status.done : 0;
+  return n ? String(n) : '';
+};
+export const shouldNotifyWaiting = (s: { enabled: boolean; supported: boolean; mode: WindowMode; windowOpen: boolean; windowFocused: boolean }) => s.enabled && s.supported && (!s.windowOpen || (s.mode === 'companion' && !s.windowFocused));
+export const waitingNotice = (w: StatusWaiting, floors: number) => ({
+  title: `${w.name} ${w.status === 'needs_input' ? 'needs input' : 'is done'}`,
+  body: [w.task, !w.floor ? 'Mission Control' : floors > 1 ? `${w.floorName} floor` : undefined].filter(Boolean).join('\n'),
+});
+export const workerHash = (link: WorkerLink) => `#${new URLSearchParams({ worker: link.worker, ...(link.floor ? { floor: link.floor } : {}), ...(link.view ? { view: link.view } : {}) }).toString()}`;
 function parseWaiting(raw: unknown): StatusWaiting | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const r = raw as Record<string, unknown>;
   const id = plain(r.id, 200);
-  const floor = plain(r.floor, 200);
   if (!id || (r.status !== 'needs_input' && r.status !== 'done') || !natural(r.since)) return undefined;
   const task = plain(r.task, NAME_MAX);
-  return { id, name: plain(r.name, NAME_MAX) || 'A worker', status: r.status, floor, floorName: plain(r.floorName, NAME_MAX), ...(task ? { task } : {}), since: r.since };
+  return { id, name: plain(r.name, NAME_MAX) || 'A worker', status: r.status, floor: plain(r.floor, 200), floorName: plain(r.floorName, NAME_MAX), ...(task ? { task } : {}), since: r.since };
 }
-
-/**
- * Reads what the office sent. The counts every office has sent since the menu bar icon came are required;
- * `done`, `floors` and `waiting` came later, so an older office that is already running still shows its counts.
- */
 export function parseStatus(raw: unknown): OfficeStatus | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const r = raw as Record<string, unknown>;
-  const keys = ['workers', 'working', 'needsInput', 'phones', 'browsers'] as const;
-  if (!keys.every((k) => natural(r[k]))) return undefined;
+  if (!(['workers', 'working', 'needsInput', 'phones', 'browsers'] as const).every((k) => natural(r[k]))) return undefined;
   const waiting = Array.isArray(r.waiting) ? r.waiting.slice(0, 50).flatMap((w) => parseWaiting(w) ?? []) : [];
   return {
     workers: r.workers as number,
@@ -98,15 +49,6 @@ export function parseStatus(raw: unknown): OfficeStatus | undefined {
     waiting,
   };
 }
-
-const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-
-/** How many workers wait on the owner: the number beside the menu bar icon and on the Dock icon. */
-function waitingCount(v: Pick<TrayView, 'state' | 'status'>): number {
-  return v.state === 'running' && v.status ? v.status.needsInput + v.status.done : 0;
-}
-
-/** The menu's first lines, which say what the office is doing. */
 export function statusLines(v: TrayView): string[] {
   if (v.state === 'starting') return ['The office is starting…'];
   if (v.state === 'stopped') return ['The office is stopped'];
@@ -123,21 +65,6 @@ export function statusLines(v: TrayView): string[] {
   if (v.external) lines.push('Started outside the app');
   return lines;
 }
-
-export function trayTooltip(v: TrayView): string {
-  return ['Droid Office', ...statusLines(v)].join('\n');
-}
-
-/** The text beside the menu bar icon: how many workers wait on the owner, or nothing. */
-export function trayTitle(v: TrayView): string {
-  const n = waitingCount(v);
-  return n ? String(n) : '';
-}
-
-function waitingLabel(w: StatusWaiting): string {
-  return `${w.name} ${w.status === 'needs_input' ? 'needs input' : 'is done'}`;
-}
-
 export function trayMenu(v: TrayView): TrayItem[] {
   const running = v.state === 'running';
   return [
@@ -155,52 +82,16 @@ export function trayMenu(v: TrayView): TrayItem[] {
     { label: 'Quit and Stop Workers…', enabled: running && !v.external, action: 'quitStoppingWorkers' },
   ];
 }
-
-/** The 3D page handles its own background notifications; the companion only needs them out of focus. */
-export function shouldNotifyWaiting(state: { enabled: boolean; supported: boolean; mode: WindowMode; windowOpen: boolean; windowFocused: boolean }): boolean {
-  if (!state.enabled || !state.supported) return false;
-  return !state.windowOpen || (state.mode === 'companion' && !state.windowFocused);
-}
-
-/** Where a waiting worker is: Mission Control for a building agent, else its floor once there is more than one. */
-function waitingWhere(w: StatusWaiting, floors: number): string | undefined {
-  if (!w.floor) return 'Mission Control';
-  return floors > 1 ? `${w.floorName} floor` : undefined;
-}
-
-/** The notification for a worker that started to wait: the same words as the office's own (src/client/notify.ts). */
-export function waitingNotice(w: StatusWaiting, floors: number): { title: string; body: string } {
-  return { title: waitingLabel(w), body: [w.task, waitingWhere(w, floors)].filter(Boolean).join('\n') };
-}
-
-/** The status names fewer waiting workers than there are: the rest are cut off by the server's cap. */
-export function listCut(status: OfficeStatus): boolean {
-  return status.needsInput + status.done > status.waiting.length;
-}
-
-/**
- * Which workers started to wait since the last status: the ones to notify about. The first status after the
- * office (re)starts names nobody, since those workers were already waiting before anyone could be told.
- */
 export class WaitingWatch {
   private seen: Map<string, number> | undefined;
-
   next(status: OfficeStatus | undefined): StatusWaiting[] {
     if (!status) return [];
     const before = this.seen;
     this.seen = new Map(status.waiting.map((w) => [w.id, w.since]));
-    // Past the server's cap a worker can drop out of the list while still waiting; keep it so it isn't new when it returns.
     if (before && listCut(status)) for (const [id, since] of before) if (!this.seen.has(id)) this.seen.set(id, since);
     return before ? status.waiting.filter((w) => before.get(w.id) !== w.since) : [];
   }
-
-  /** A different office, or none: its workers' waits start over. */
   reset() {
     this.seen = undefined;
   }
-}
-
-/** `#worker=<id>&floor=<id>[&view=thread]`: what the office page reads to open a worker's terminal (src/client/worker-link.ts). */
-export function workerHash(link: WorkerLink): string {
-  return `#${new URLSearchParams({ worker: link.worker, ...(link.floor ? { floor: link.floor } : {}), ...(link.view ? { view: link.view } : {}) }).toString()}`;
 }

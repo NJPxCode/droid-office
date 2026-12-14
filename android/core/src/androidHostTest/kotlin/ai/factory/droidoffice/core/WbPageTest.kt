@@ -1,5 +1,4 @@
 package ai.factory.droidoffice.core
-
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -11,21 +10,17 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.random.Random
-
 class WbPageTest {
     private val secret = WbPage.newSecret(Random(3))
     private val cap = "k" + "A".repeat(30)
     private val hash = "a".repeat(64)
-
     private fun route(path: String, scheme: String = "https", host: String = WbPage.HOST) = WbPage.route(scheme, host, path, secret)
-
     @Test
     fun aSecretIsNewForEveryPage() {
         assertEquals(32, secret.length)
         assertTrue(secret.all { it.isLetterOrDigit() })
         assertTrue(secret != WbPage.newSecret(Random(4)))
     }
-
     @Test
     fun requestsGoWhereTheyBelong() {
         assertEquals(WbRoute.Asset, route("/assets/whiteboard/index.html"))
@@ -44,7 +39,6 @@ class WbPageTest {
         assertEquals(WbRoute.Network, route("/card/$cap/index.html", host = "example.com"))
         assertEquals(WbRoute.Network, route("/assets/whiteboard/index.html", scheme = "http"))
     }
-
     @Test
     fun rangesAreReadAsRfc9110Says() {
         assertEquals(WbRangeAnswer.Whole, WbPage.range(null, 100))
@@ -60,14 +54,7 @@ class WbPageTest {
         assertEquals("bytes 10-19/100", WbByteRange(10, 19).contentRange(100))
         assertEquals(10, WbByteRange(10, 19).length)
     }
-
-    private val video = WbFetched(
-        200,
-        "video/mp4",
-        mapOf("content-security-policy" to "sandbox", "set-cookie" to "x=1", "cache-control" to "no-store"),
-        ByteArray(100) { it.toByte() },
-    )
-
+    private val video = WbFetched(200, "video/mp4", mapOf("content-security-policy" to "sandbox", "set-cookie" to "x=1", "cache-control" to "no-store"), ByteArray(100) { it.toByte() })
     @Test
     fun aRangeOfAWholeFileIsAnsweredHere() {
         val a = WbPage.answer(video, "bytes=10-19")
@@ -78,7 +65,6 @@ class WbPageTest {
         assertEquals("sandbox", a.headers["content-security-policy"])
         assertEquals("nosniff", a.headers["x-content-type-options"])
         assertNull(a.headers["set-cookie"])
-        // The WebView sets Content-Length and skips to the range's start in the stream it's given.
         assertNull(a.headers["content-length"])
         assertEquals(0, a.offset)
         assertEquals(20, a.length)
@@ -91,7 +77,6 @@ class WbPageTest {
         assertEquals(100, whole.length)
         assertEquals(416, WbPage.answer(video, "bytes=200-").code)
     }
-
     @Test
     fun theOfficesOtherAnswersPassThrough() {
         val html = WbPage.answer(WbFetched(200, "text/html; charset=utf-8", emptyMap(), "<p>".toByteArray()), null)
@@ -99,12 +84,10 @@ class WbPageTest {
         assertEquals("utf-8", html.charset)
         assertArrayEquals("<p>".toByteArray(), html.body.copyOfRange(html.offset, html.offset + html.length))
         assertEquals(404, WbPage.answer(WbFetched(404, "text/plain", emptyMap(), ByteArray(0)), "bytes=0-").code)
-        // A WebView can't be handed a redirect.
         assertEquals(502, WbPage.answer(WbFetched(302, null, emptyMap(), ByteArray(0)), null).code)
         assertEquals(502, WbPage.answer(null, null).code)
         assertEquals("application/octet-stream", WbPage.answer(WbFetched(200, null, emptyMap(), ByteArray(1)), null).mime)
     }
-
     @Test
     fun readsWhatThePageSays() {
         assertEquals(WbPageMsg.Ready, WbPage.decode("""{"t":"ready"}""", "c1"))
@@ -119,12 +102,9 @@ class WbPageTest {
         assertEquals(4L, ops.id)
         assertEquals("Saving the form", ops.what)
         assertEquals("submit", ops.action)
-        // Another card's operation, and one the page may not make, are dropped.
         assertEquals(listOf("state.set"), ops.ops.map { it["op"]!!.jsonPrimitive.content })
         assertEquals("c1", ops.ops.single()["card"]!!.jsonPrimitive.content)
-        // All dropped, it's still a batch the page waits on.
         assertEquals(WbPageMsg.Ops(5, emptyList(), "Saving it"), WbPage.decode("""{"t":"ops","id":5,"ops":[{"op":"card.rm","card":"c1"}]}""", "c1"))
-        // A data-wb-ping button's first press carries the button's words, for the snackbar.
         val press = WbPage.decode("""{"t":"ops","id":6,"action":"accept","ping":"Accept","ops":[{"op":"state.action","card":"c1","name":"accept","ping":{"text":"Go"}}]}""", "c1") as WbPageMsg.Ops
         assertEquals("Accept", press.ping)
         assertEquals("accept", press.action)
@@ -136,7 +116,6 @@ class WbPageTest {
         assertEquals(WbPageMsg.Thread("t1"), WbPage.decode("""{"t":"thread","id":"t1"}""", "c1"))
         assertEquals(WbPageMsg.Shortcut("m"), WbPage.decode("""{"t":"shortcut","key":"m"}""", "c1"))
     }
-
     @Test
     fun ignoresWhatItDoesntUnderstand() {
         for (bad in listOf(
@@ -152,18 +131,13 @@ class WbPageTest {
             """{"t":"comment","anchor":{"kind":"point","point":{"x":"1","y":2}}}""",
             """{"t":"sticky"}""",
             """{"t":"shortcut","key":"q"}""",
-        )) {
-            assertNull(bad, WbPage.decode(bad, "c1"))
-        }
+        )) { assertNull(bad, WbPage.decode(bad, "c1")) }
     }
-
-    /** The message inside `window.board&&board.receive(...)`. */
     private fun message(script: String): JsonObject {
         val prefix = "window.board&&board.receive("
         assertTrue(script.startsWith(prefix) && script.endsWith(")"))
         return Json.parseToJsonElement(script.removePrefix(prefix).removeSuffix(")")).jsonObject
     }
-
     @Test
     fun tellsThePageWhatItShows() {
         val card = Json.parseToJsonElement("""{"id":"c1","title":"a\"b\u2028c"}""").jsonObject

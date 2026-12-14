@@ -20,22 +20,7 @@ export default defineConfig({
     outDir: resolve(import.meta.dirname, 'dist/public'),
     emptyOutDir: true,
     chunkSizeWarningLimit: 2000,
-    rollupOptions: {
-      input: {
-        main: resolve(import.meta.dirname, 'src/client/index.html'),
-        dashboard: resolve(import.meta.dirname, 'src/client/dashboard.html'),
-      },
-    },
+    rollupOptions: { input: { main: resolve(import.meta.dirname, 'src/client/index.html'), dashboard: resolve(import.meta.dirname, 'src/client/dashboard.html') } },
   },
-  server: {
-    port: 5173,
-    proxy: {
-      // Not the string shorthand: that sets changeOrigin, so /api would see Host :4600 while /ws sees
-      // Vite's port, and the office's Origin check would turn the socket away.
-      '/api': { target: 'http://localhost:4600', changeOrigin: false },
-      '/ws': { target: 'ws://localhost:4600', ws: true },
-      // With the slash: a bare prefix would also send the client's own whiteboard-*.ts modules to the office.
-      '/whiteboard/': { target: 'http://localhost:4600', changeOrigin: false },
-    },
-  },
+  server: { port: 5173, proxy: { '/api': { target: 'http://localhost:4600', changeOrigin: false }, '/ws': { target: 'ws://localhost:4600', ws: true }, '/whiteboard/': { target: 'http://localhost:4600', changeOrigin: false } } },
 });

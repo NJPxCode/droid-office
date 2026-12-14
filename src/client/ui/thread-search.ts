@@ -1,25 +1,9 @@
 import { h } from './dom';
 import { icon } from './icons';
-
-/**
- * Factory's chat search (Cmd+F / Ctrl+F): a panel over the conversation's top-right corner that marks every
- * match and steps through them. Marks are CSS Custom Highlights, so a row the Thread paints again keeps no
- * stale markup and the transcript's DOM is never rewritten; ranges are found again after each paint.
- */
-export interface ThreadSearch {
-  element: HTMLElement;
-  open(): void;
-  close(): void;
-  readonly isOpen: boolean;
-  /** Finds the matches again after the transcript changed, keeping the current one where it can. */
-  refresh(): void;
-  dispose(): void;
-}
-
+export type ThreadSearch = { element: HTMLElement; open(): void; close(): void; readonly isOpen: boolean; refresh(): void; dispose(): void };
 const ALL = 'wt-search';
 const CURRENT = 'wt-search-current';
 const live = new Map<object, { ranges: Range[]; current?: Range }>();
-
 function publish() {
   if (typeof CSS === 'undefined' || !('highlights' in CSS) || typeof Highlight === 'undefined') return;
   const all: Range[] = [];
@@ -33,8 +17,6 @@ function publish() {
   if (current.length) CSS.highlights.set(CURRENT, new Highlight(...current));
   else CSS.highlights.delete(CURRENT);
 }
-
-/** Matches in visible text and folded replies (which navigation can open), in document order. */
 function findRanges(root: Element, query: string): Range[] {
   const needle = query.trim().toLowerCase();
   if (!needle) return [];
@@ -47,21 +29,15 @@ function findRanges(root: Element, query: string): Range[] {
     const parent = node.parentElement;
     if (!parent) continue;
     let shown = visible.get(parent);
-    if (shown === undefined) {
-      shown = !parent.closest('[data-search-skip]') && (parent.checkVisibility() || (parent.closest('details[data-search-fold]:not([open])')?.checkVisibility() ?? false));
-      visible.set(parent, shown);
-    }
+    if (shown === undefined) void ((shown = !parent.closest('[data-search-skip]') && (parent.checkVisibility() || (parent.closest('details[data-search-fold]:not([open])')?.checkVisibility() ?? false))), visible.set(parent, shown));
     if (!shown) continue;
     for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length)) {
       const range = document.createRange();
-      range.setStart(node, at);
-      range.setEnd(node, at + needle.length);
-      ranges.push(range);
+      void (range.setStart(node, at), range.setEnd(node, at + needle.length), ranges.push(range));
     }
   }
   return ranges;
 }
-
 export function mountThreadSearch(root: () => Element[], reveal: (range: Range) => void): ThreadSearch {
   const key = {};
   let ranges: Range[] = [];
@@ -77,21 +53,17 @@ export function mountThreadSearch(root: () => Element[], reveal: (range: Range) 
   next.classList.add('wt-search-next');
   const close = button('Close chat search', 'x', 12, () => api.close());
   const element = h('div.wt-search', { role: 'search', 'data-search-skip': '', 'aria-hidden': 'true' }, h('span.wt-search-icon', { 'aria-hidden': 'true' }, icon('search', 13)), input, prev, next, count, close);
-
   const paint = () => {
     const query = input.value.trim();
-    count.textContent = query ? `${ranges.length ? index + 1 : 0} / ${ranges.length} results` : '0 / 0 results';
-    prev.disabled = next.disabled = !ranges.length;
+    void ((count.textContent = query ? `${ranges.length ? index + 1 : 0} / ${ranges.length} results` : '0 / 0 results'), (prev.disabled = next.disabled = !ranges.length));
     if (open && ranges.length) live.set(key, { ranges, current: ranges[index] });
     else live.delete(key);
     publish();
   };
   const find = (keep: boolean) => {
     const previous = keep ? ranges[index] : undefined;
-    ranges = open ? root().flatMap((el) => findRanges(el, input.value)) : [];
-    index = 0;
+    void ((ranges = open ? root().flatMap((el) => findRanges(el, input.value)) : []), (index = 0));
     if (previous) {
-      // Keep the reader on the same match after a repaint: the first one at or after where it was.
       const at = ranges.findIndex((range) => {
         try {
           return range.compareBoundaryPoints(Range.START_TO_START, previous) >= 0;
@@ -105,58 +77,42 @@ export function mountThreadSearch(root: () => Element[], reveal: (range: Range) 
   };
   const step = (by: number) => {
     if (!ranges.length) return;
-    index = (index + by + ranges.length) % ranges.length;
-    paint();
-    reveal(ranges[index]);
+    void ((index = (index + by + ranges.length) % ranges.length), paint(), reveal(ranges[index]));
   };
-  input.addEventListener('input', () => {
-    clearTimeout(timer);
-    timer = window.setTimeout(() => {
-      find(false);
-      if (ranges.length) reveal(ranges[index]);
-    }, 80);
-  });
+  input.addEventListener(
+    'input',
+    () =>
+      void (clearTimeout(timer),
+      (timer = window.setTimeout(() => {
+        find(false);
+        if (ranges.length) reveal(ranges[index]);
+      }, 80))),
+  );
   input.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      step(event.shiftKey ? -1 : 1);
-    } else if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      api.close();
-    }
+    if (event.key === 'Enter') void (event.preventDefault(), step(event.shiftKey ? -1 : 1));
+    else if (event.key === 'Escape') void (event.preventDefault(), event.stopPropagation(), api.close());
   });
-
   const api: ThreadSearch = {
     element,
     get isOpen() {
       return open;
     },
     open() {
-      open = true;
-      element.classList.add('open');
-      element.setAttribute('aria-hidden', 'false');
+      void ((open = true), element.classList.add('open'), element.setAttribute('aria-hidden', 'false'));
       for (const el of [input, prev, next, close]) el.tabIndex = 0;
-      input.focus();
-      input.select();
-      find(false);
+      void (input.focus(), input.select(), find(false));
     },
     close() {
       if (!open) return;
-      open = false;
-      element.classList.remove('open');
-      element.setAttribute('aria-hidden', 'true');
+      void ((open = false), element.classList.remove('open'), element.setAttribute('aria-hidden', 'true'));
       for (const el of [input, prev, next, close]) el.tabIndex = -1;
-      ranges = [];
-      paint();
+      void ((ranges = []), paint());
     },
     refresh() {
       if (open && input.value.trim()) find(true);
     },
     dispose() {
-      clearTimeout(timer);
-      live.delete(key);
-      publish();
+      void (clearTimeout(timer), live.delete(key), publish());
     },
   };
   return api;

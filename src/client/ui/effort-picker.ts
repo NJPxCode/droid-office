@@ -1,38 +1,14 @@
 import { nearestStopIndex, pointerStepFraction, stopFraction, type EffortPickerOption } from '../../shared/effort-picker';
 import type { AgentEffort } from '../../shared/protocol';
 import { h } from './dom';
-
 export type { EffortPickerOption };
-
-export interface EffortPicker {
-  element: HTMLElement;
-  value(): AgentEffort | undefined;
-  /** Update the selectable stops and active value without dispatching a user `change` event. */
-  set(options: EffortPickerOption[], value: AgentEffort | undefined, disabled?: boolean, animate?: boolean): void;
-  disabled(): boolean;
-  focus(): void;
-}
-
-export interface EffortPickerConfig {
-  id: string;
-  label?: string;
-}
-
+export type EffortPicker = { element: HTMLElement; value(): AgentEffort | undefined; set(options: EffortPickerOption[], value: AgentEffort | undefined, disabled?: boolean, animate?: boolean): void; disabled(): boolean; focus(): void };
+export type EffortPickerConfig = { id: string; label?: string };
 const EASE_OUT = 'cubic-bezier(0.22, 1, 0.36, 1)';
 const GLIDE_MS = 340;
 const DRAG_THRESHOLD_PX = 4;
-
 const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
-
-function prefersReducedMotion(): boolean {
-  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
-
-/**
- * Discrete capsule-track effort slider inspired by a tactile stepped pill control:
- * clicking a stop, dragging along the track, or pressing arrow keys smoothly glides the
- * filled capsule, thumb, and readout up and down between effort levels.
- */
+const prefersReducedMotion = (): boolean => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 export function effortPicker(config: EffortPickerConfig): EffortPicker {
   const labelId = `${config.id}-label`;
   const labelEl = h(
@@ -46,7 +22,6 @@ export function effortPicker(config: EffortPickerConfig): EffortPicker {
     config.label ?? 'Effort',
   );
   const head = h('div.ep-head', {}, labelEl);
-
   const fill = h('div.ep-fill', { 'aria-hidden': 'true' });
   const stopsLayer = h('div.ep-stops', { 'aria-hidden': 'true' });
   const thumbHalo = h('span.ep-thumb-halo');
@@ -54,26 +29,8 @@ export function effortPicker(config: EffortPickerConfig): EffortPicker {
   const thumb = h('div.ep-thumb', { 'aria-hidden': 'true' }, thumbHalo, thumbCore);
   const valueText = h('span.ep-value-text', {}, 'Not set');
   const valueBox = h('div.ep-value', { 'aria-hidden': 'true' }, valueText);
-
-  const track = h(
-    'div.ep-track',
-    {
-      id: config.id,
-      role: 'slider',
-      tabindex: '0',
-      'aria-labelledby': labelId,
-      'aria-valuemin': '0',
-      'aria-valuemax': '0',
-      'aria-valuenow': '0',
-      'aria-valuetext': 'Not set',
-    },
-    fill,
-    stopsLayer,
-    thumb,
-  );
-
+  const track = h('div.ep-track', { id: config.id, role: 'slider', tabindex: '0', 'aria-labelledby': labelId, 'aria-valuemin': '0', 'aria-valuemax': '0', 'aria-valuenow': '0', 'aria-valuetext': 'Not set' }, fill, stopsLayer, thumb);
   const card = h('div.effort-card', { 'data-effort': 'default' }, head, h('div.ep-row', {}, track, valueBox));
-
   let options: EffortPickerOption[] = [];
   let stopEls: HTMLButtonElement[] = [];
   let activeIndex = 0;
@@ -82,9 +39,7 @@ export function effortPicker(config: EffortPickerConfig): EffortPicker {
   let thumbAnim: Animation | undefined;
   let haloAnim: Animation | undefined;
   let valueAnim: Animation | undefined;
-
   const fractionOf = (index: number, count = options.length) => stopFraction(index, count);
-
   const animateMotion = (direction: number) => {
     if (prefersReducedMotion()) return;
     if (typeof thumbCore.animate === 'function') {
@@ -114,55 +69,29 @@ export function effortPicker(config: EffortPickerConfig): EffortPicker {
       );
     }
   };
-
   const syncVisuals = (index: number, fraction: number, { animate = false, direction = 0 }: { animate?: boolean; direction?: number } = {}) => {
     const safeIndex = clamp(index, 0, Math.max(0, options.length - 1));
     const current = index < 0 ? undefined : options[safeIndex];
-    if (animate && !track.classList.contains('ep-ready')) {
-      track.classList.add('ep-ready');
-    }
-    track.style.setProperty('--ep-p', String(Math.round(fraction * 10_000) / 10_000));
-    card.dataset.effort = current?.value ?? 'default';
-    card.dataset.unset = String(!current);
-    card.dataset.step = String(safeIndex);
-    card.dataset.count = String(options.length);
-    track.setAttribute('aria-valuemax', String(Math.max(0, options.length - 1)));
-    track.setAttribute('aria-valuenow', String(safeIndex));
+    if (animate && !track.classList.contains('ep-ready')) track.classList.add('ep-ready');
+    void (track.style.setProperty('--ep-p', String(Math.round(fraction * 10_000) / 10_000)), (card.dataset.effort = current?.value ?? 'default'), (card.dataset.unset = String(!current)), (card.dataset.step = String(safeIndex)));
+    void ((card.dataset.count = String(options.length)), track.setAttribute('aria-valuemax', String(Math.max(0, options.length - 1))), track.setAttribute('aria-valuenow', String(safeIndex)));
     track.setAttribute('aria-valuetext', current?.label ?? 'Not set');
     if (valueText.textContent !== (current?.label ?? 'Not set')) valueText.textContent = current?.label ?? 'Not set';
-
     for (let i = 0; i < stopEls.length; i++) {
       const stop = stopEls[i];
-      stop.classList.toggle('passed', index >= 0 && i < safeIndex);
-      stop.classList.toggle('active', i === index);
-      stop.disabled = isDisabled;
+      void (stop.classList.toggle('passed', index >= 0 && i < safeIndex), stop.classList.toggle('active', i === index), (stop.disabled = isDisabled));
     }
-
     if (animate) animateMotion(direction);
   };
-
   const rebuildStops = () => {
     const count = options.length;
     stopEls = options.map((opt, idx) => {
       const p = fractionOf(idx, count);
-      const stop = h(
-        'button.ep-stop',
-        {
-          type: 'button',
-          tabindex: -1,
-          'data-effort': opt.value || 'default',
-          'data-index': String(idx),
-          title: opt.label,
-          'aria-hidden': 'true',
-        },
-        h('span.ep-dot'),
-      ) as HTMLButtonElement;
-      stop.style.setProperty('--stop-p', String(p));
-      return stop;
+      const stop = h('button.ep-stop', { type: 'button', tabindex: -1, 'data-effort': opt.value || 'default', 'data-index': String(idx), title: opt.label, 'aria-hidden': 'true' }, h('span.ep-dot')) as HTMLButtonElement;
+      return stop.style.setProperty('--stop-p', String(p)), stop;
     });
     stopsLayer.replaceChildren(...stopEls);
   };
-
   const commitIndex = (nextIndex: number, { animate = true, forceEmit = false }: { animate?: boolean; forceEmit?: boolean } = {}) => {
     const clamped = clamp(nextIndex, 0, Math.max(0, options.length - 1));
     const prevIndex = activeIndex;
@@ -171,25 +100,19 @@ export function effortPicker(config: EffortPickerConfig): EffortPicker {
     const nextValue = options[clamped]?.value ?? '';
     const direction = clamped - prevIndex;
     syncVisuals(clamped, fractionOf(clamped), { animate: animate && direction !== 0, direction });
-    if (forceEmit || nextValue !== prevValue) {
-      card.dispatchEvent(new Event('change', { bubbles: true }));
-    }
+    if (forceEmit || nextValue !== prevValue) card.dispatchEvent(new Event('change', { bubbles: true }));
   };
-
   const pointerFraction = (clientX: number): number => {
     const rect = track.getBoundingClientRect();
     return pointerStepFraction(clientX, rect.left, rect.width, rect.height);
   };
-
   const indexFromFraction = (f: number) => nearestStopIndex(f, options.length);
-
   let activePointerId: number | null = null;
   let startX = 0;
   let dragging = false;
   let dragStartValue: AgentEffort | '' = '';
   let pressedStopIndex: number | undefined;
   let handledPointerStop = false;
-
   const stopIndexFromTarget = (target: EventTarget | null): number | undefined => {
     if (!(target instanceof Element)) return undefined;
     const stop = target.closest<HTMLElement>('.ep-stop');
@@ -197,14 +120,9 @@ export function effortPicker(config: EffortPickerConfig): EffortPicker {
     const idx = Number(stop.dataset.index);
     return Number.isInteger(idx) ? idx : undefined;
   };
-
   track.addEventListener('pointerdown', (e: PointerEvent) => {
     if (isDisabled || options.length === 0 || e.button !== 0) return;
-    activePointerId = e.pointerId;
-    startX = e.clientX;
-    dragging = false;
-    dragStartValue = options[activeIndex]?.value ?? '';
-    pressedStopIndex = stopIndexFromTarget(e.target);
+    void ((activePointerId = e.pointerId), (startX = e.clientX), (dragging = false), (dragStartValue = options[activeIndex]?.value ?? ''), (pressedStopIndex = stopIndexFromTarget(e.target)));
     if (typeof track.setPointerCapture === 'function') {
       try {
         track.setPointerCapture(e.pointerId);
@@ -214,45 +132,29 @@ export function effortPicker(config: EffortPickerConfig): EffortPicker {
     }
     track.focus({ preventScroll: true });
   });
-
   track.addEventListener('pointermove', (e: PointerEvent) => {
     if (activePointerId !== e.pointerId || isDisabled || options.length <= 1) return;
-    if (!dragging && Math.abs(e.clientX - startX) >= DRAG_THRESHOLD_PX) {
-      dragging = true;
-      track.dataset.dragging = 'true';
-    }
+    if (!dragging && Math.abs(e.clientX - startX) >= DRAG_THRESHOLD_PX) void ((dragging = true), (track.dataset.dragging = 'true'));
     if (!dragging) return;
     const f = pointerFraction(e.clientX);
     const hovered = indexFromFraction(f);
     const prev = activeIndex;
-    activeIndex = hovered;
-    syncVisuals(hovered, f, { animate: false });
-    if (hovered !== prev) {
-      animateMotion(hovered - prev);
-      card.dispatchEvent(new Event('input', { bubbles: true }));
-    }
+    void ((activeIndex = hovered), syncVisuals(hovered, f, { animate: false }));
+    if (hovered !== prev) void (animateMotion(hovered - prev), card.dispatchEvent(new Event('input', { bubbles: true })));
   });
-
   const finishPointer = (e: PointerEvent, cancel = false) => {
     if (activePointerId !== e.pointerId) return;
     activePointerId = null;
     const downStop = pressedStopIndex;
     pressedStopIndex = undefined;
-    if (typeof track.hasPointerCapture === 'function' && track.hasPointerCapture(e.pointerId)) {
-      track.releasePointerCapture(e.pointerId);
-    }
+    if (typeof track.hasPointerCapture === 'function' && track.hasPointerCapture(e.pointerId)) track.releasePointerCapture(e.pointerId);
     if (cancel) {
-      delete track.dataset.dragging;
-      syncVisuals(activeIndex, fractionOf(activeIndex), { animate: false });
+      void (delete track.dataset.dragging, syncVisuals(activeIndex, fractionOf(activeIndex), { animate: false }));
       return;
     }
     const targetIdx = dragging ? indexFromFraction(pointerFraction(e.clientX)) : (downStop ?? indexFromFraction(pointerFraction(e.clientX)));
     if (dragging) {
-      dragging = false;
-      delete track.dataset.dragging;
-      // Flush layout before snapping `--ep-p` to the stop center so the transition glides cleanly from the drop point.
-      void track.offsetWidth;
-      track.classList.add('ep-ready');
+      void ((dragging = false), delete track.dataset.dragging, void track.offsetWidth, track.classList.add('ep-ready'));
       const prevValue = dragStartValue;
       activeIndex = targetIdx;
       const nextValue = options[targetIdx]?.value ?? '';
@@ -260,21 +162,14 @@ export function effortPicker(config: EffortPickerConfig): EffortPicker {
       if (nextValue !== prevValue) card.dispatchEvent(new Event('change', { bubbles: true }));
       return;
     }
-    handledPointerStop = true;
-    queueMicrotask(() => {
-      handledPointerStop = false;
-    });
-    commitIndex(targetIdx, { animate: true, forceEmit: true });
+    void ((handledPointerStop = true), queueMicrotask(() => void (handledPointerStop = false)), commitIndex(targetIdx, { animate: true, forceEmit: true }));
   };
-
-  track.addEventListener('pointerup', (e: PointerEvent) => finishPointer(e, false));
-  track.addEventListener('pointercancel', (e: PointerEvent) => finishPointer(e, true));
+  void (track.addEventListener('pointerup', (e: PointerEvent) => finishPointer(e, false)), track.addEventListener('pointercancel', (e: PointerEvent) => finishPointer(e, true)));
   stopsLayer.addEventListener('click', (e: MouseEvent) => {
     if (handledPointerStop || isDisabled || options.length === 0) return;
     const idx = stopIndexFromTarget(e.target);
     if (idx !== undefined) commitIndex(idx, { animate: true, forceEmit: true });
   });
-
   track.addEventListener('keydown', (e: KeyboardEvent) => {
     if (isDisabled || options.length === 0) return;
     let next: number | undefined;
@@ -283,10 +178,8 @@ export function effortPicker(config: EffortPickerConfig): EffortPicker {
     else if (e.key === 'Home') next = 0;
     else if (e.key === 'End') next = options.length - 1;
     if (next === undefined) return;
-    e.preventDefault();
-    commitIndex(next, { animate: true });
+    void (e.preventDefault(), commitIndex(next, { animate: true }));
   });
-
   return {
     element: card,
     value: () => options[activeIndex]?.value,
@@ -298,28 +191,19 @@ export function effortPicker(config: EffortPickerConfig): EffortPicker {
       const prevIndex = activeIndex;
       const prevCount = options.length;
       const prevFraction = fractionOf(prevIndex, prevCount);
-      options = [...nextOptions];
-      isDisabled = disabled || (options.length === 1 && value !== undefined);
-      card.classList.toggle('disabled', isDisabled);
-      track.setAttribute('aria-disabled', isDisabled ? 'true' : 'false');
-      track.tabIndex = isDisabled ? -1 : 0;
-
+      void ((options = [...nextOptions]), (isDisabled = disabled || (options.length === 1 && value !== undefined)), card.classList.toggle('disabled', isDisabled));
+      void (track.setAttribute('aria-disabled', isDisabled ? 'true' : 'false'), (track.tabIndex = isDisabled ? -1 : 0));
       const sameStops = stopEls.length === options.length && stopEls.every((el, i) => el.dataset.effort === (options[i].value || 'default'));
       if (!sameStops) rebuildStops();
-
       const nextIndex = options.findIndex((o) => o.value === value);
       activeIndex = nextIndex;
       const nextFraction = fractionOf(nextIndex);
       const shouldAnimate = animate && hasMounted && !isDisabled && Math.abs(nextFraction - prevFraction) > 1e-4;
       syncVisuals(nextIndex, nextFraction, { animate: shouldAnimate, direction: nextIndex - prevIndex });
-
       if (!hasMounted) {
         hasMounted = true;
-        if (typeof requestAnimationFrame === 'function') {
-          requestAnimationFrame(() => track.classList.add('ep-ready'));
-        } else {
-          track.classList.add('ep-ready');
-        }
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => track.classList.add('ep-ready'));
+        else track.classList.add('ep-ready');
       }
     },
   };

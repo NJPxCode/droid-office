@@ -1,8 +1,6 @@
 package ai.factory.droidoffice.core
-
 import org.junit.Assert.assertEquals
 import org.junit.Test
-
 class DirectInputTest {
     @Test
     fun sendsCommittedCharactersAndEnterImmediately() {
@@ -15,7 +13,6 @@ class DirectInputTest {
         assertEquals("one\rtwo", input.commit("one\ntwo"))
         assertEquals("", input.composing)
     }
-
     @Test
     fun composingLettersAreLiveAndCommittingDoesNotRepeatThem() {
         val input = DirectInput()
@@ -26,7 +23,6 @@ class DirectInputTest {
         assertEquals(" ", input.commit(" "))
         assertEquals("w", input.compose("w"))
     }
-
     @Test
     fun replacesOnlyTheChangedSuffixOfAComposingWord() {
         val input = DirectInput()
@@ -35,7 +31,6 @@ class DirectInputTest {
         assertEquals("\u007f", input.compose("th"))
         assertEquals("ere ", input.commit("there "))
     }
-
     @Test
     fun finishingOrLosingTheInputSessionDoesNotRetypeAnything() {
         val input = DirectInput()
@@ -46,7 +41,6 @@ class DirectInputTest {
         input.compose("x")
         assertEquals("\u007f", input.commit(""))
     }
-
     @Test
     fun deletesEvenWhenTheImeHasNoLocalText() {
         val input = DirectInput()
@@ -59,7 +53,6 @@ class DirectInputTest {
         assertEquals("ab", input.composing)
         assertEquals("", input.commit("ab"))
     }
-
     @Test
     fun revisionsAndDeletesDoNotSplitSurrogatePairs() {
         val input = DirectInput()

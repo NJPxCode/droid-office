@@ -5,31 +5,9 @@ import { autoLayoutKey } from '../dashboard-shortcuts';
 import { h } from '../ui/dom';
 import { icon } from '../ui/icons';
 import type { WorkerInfo } from '../../shared/protocol';
-
-interface LayoutMenuOptions {
-  workspace(): Workspace;
-  ordered(): WorkerInfo[];
-  keepSlot(id: string): boolean;
-  changed(): void;
-  changeLayout(mode: LayoutMode): void;
-  closeFloorSwitcher(): void;
-  nativeCompanion: boolean;
-}
-
+type LayoutMenuOptions = { workspace(): Workspace; ordered(): WorkerInfo[]; keepSlot(id: string): boolean; changed(): void; changeLayout(mode: LayoutMode): void; closeFloorSwitcher(): void; nativeCompanion: boolean };
 export function createLayoutMenu({ workspace, ordered, keepSlot, changed, changeLayout, closeFloorSwitcher, nativeCompanion }: LayoutMenuOptions) {
-  const autoButton = h(
-    'button.dash-layout.dash-layout-auto',
-    {
-      type: 'button',
-      role: 'radio',
-      'aria-label': 'Automatic layout',
-      onclick: () => {
-        autoLayout(workspace(), ordered(), keepSlot);
-        changed();
-      },
-    },
-    'Auto',
-  );
+  const autoButton = h('button.dash-layout.dash-layout-auto', { type: 'button', role: 'radio', 'aria-label': 'Automatic layout', onclick: () => void (autoLayout(workspace(), ordered(), keepSlot), changed()) }, 'Auto');
   const layoutButtons = LAYOUT_ORDER.map((mode, i) =>
     h(
       'button.dash-layout',
@@ -43,7 +21,6 @@ export function createLayoutMenu({ workspace, ordered, keepSlot, changed, change
   const bigger = h('button.btn.sm', { type: 'button', 'aria-label': 'Bigger terminal text', title: 'Bigger terminal text', onclick: () => zoom(1) }, 'A+');
   const zoomSize = h('span.dash-zoom-size');
   const zoomSeg = h('div.seg.dash-zoom', { role: 'group', 'aria-label': 'Terminal text size' }, smaller, zoomSize, bigger);
-  // The layouts and the terminal text size are set now and then, so they wait behind one button that names the layout.
   const layoutNow = h('span.dash-layout-now');
   const layoutName = h('span.dash-layout-name');
   const layoutTrigger = h(
@@ -58,17 +35,13 @@ export function createLayoutMenu({ workspace, ordered, keepSlot, changed, change
   const layoutMenu = h('div.dash-layout-menu', {}, layoutTrigger, layoutPop);
   function showLayouts(open: boolean, refocus = false) {
     if (open) closeFloorSwitcher();
-    layoutPop.hidden = !open;
-    layoutTrigger.setAttribute('aria-expanded', String(open));
-    layoutTrigger.classList.toggle('on', open);
+    void ((layoutPop.hidden = !open), layoutTrigger.setAttribute('aria-expanded', String(open)), layoutTrigger.classList.toggle('on', open));
     if (open) (layouts.querySelector<HTMLElement>('[aria-checked=true]') ?? autoButton).focus({ preventScroll: true });
     else if (refocus) layoutTrigger.focus({ preventScroll: true });
   }
   layoutMenu.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || layoutPop.hidden) return;
-    e.preventDefault();
-    e.stopPropagation();
-    showLayouts(false, true);
+    void (e.preventDefault(), e.stopPropagation(), showLayouts(false, true));
   });
   layoutMenu.addEventListener('focusout', (e) => {
     if (e.relatedTarget instanceof Node && !layoutMenu.contains(e.relatedTarget)) showLayouts(false);
@@ -78,32 +51,21 @@ export function createLayoutMenu({ workspace, ordered, keepSlot, changed, change
   });
   function paintZoom() {
     const px = termFontSize();
-    smaller.disabled = px <= TERM_FONT_MIN;
-    bigger.disabled = px >= TERM_FONT_MAX;
-    zoomSeg.title = `Terminal text ${px} px`;
-    zoomSize.textContent = `${px} px`;
+    void ((smaller.disabled = px <= TERM_FONT_MIN), (bigger.disabled = px >= TERM_FONT_MAX), (zoomSeg.title = `Terminal text ${px} px`), (zoomSize.textContent = `${px} px`));
   }
   function zoom(dir: 1 | -1) {
     setTermFontSize(stepTermFont(termFontSize(), dir));
   }
-  onTermFontSize(paintZoom);
-  paintZoom();
+  void (onTermFontSize(paintZoom), paintZoom());
   function update(ws: Workspace, focusName: string | undefined) {
     const count = SLOT_COUNT[ws.layout];
     const shown = visibleSlots(ws);
     const open = shown.filter(Boolean).length;
     layoutTrigger.title = `Pane layout (⌘ 1–9) · ${open} of ${count} open${focusName && count > 1 ? ` · focused on ${focusName}` : ''}`;
-    layoutButtons.forEach((b, i) => {
-      b.setAttribute('aria-checked', String(!ws.auto && LAYOUT_ORDER[i] === ws.layout));
-    });
-    autoButton.setAttribute('aria-checked', String(ws.auto));
+    void (layoutButtons.forEach((b, i) => void b.setAttribute('aria-checked', String(!ws.auto && LAYOUT_ORDER[i] === ws.layout))), autoButton.setAttribute('aria-checked', String(ws.auto)));
     const shownLayout = `${ws.auto ? 'Auto · ' : ''}${LAYOUT_LABEL[ws.layout]}`;
-    if (layoutName.textContent !== shownLayout || layoutNow.dataset.mode !== ws.layout) {
-      layoutName.textContent = shownLayout;
-      layoutTrigger.setAttribute('aria-label', `Layout: ${shownLayout}`);
-      layoutNow.dataset.mode = ws.layout;
-      layoutNow.replaceChildren(layoutGlyph(ws.layout));
-    }
+    if (layoutName.textContent !== shownLayout || layoutNow.dataset.mode !== ws.layout)
+      void ((layoutName.textContent = shownLayout), layoutTrigger.setAttribute('aria-label', `Layout: ${shownLayout}`), (layoutNow.dataset.mode = ws.layout), layoutNow.replaceChildren(layoutGlyph(ws.layout)));
     autoButton.title = `Auto (${autoLayoutKey(nativeCompanion)}): ${LAYOUT_LABEL[ws.layout].toLowerCase()}. Subagents expand the layout only below five main workers.`;
   }
   return {

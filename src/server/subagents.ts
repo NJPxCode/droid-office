@@ -5,14 +5,9 @@ import { SUBAGENT_DEFAULTS, SUBAGENT_MAX_PER_LEAD, SUBAGENT_MODEL_NOTE_MAX, SUBA
 import { isValidDroidModel } from './agents.js';
 import { oneLine } from './droid-models.js';
 import { agentChoiceProblem } from './prompts.js';
-
-/** Where Droid looks for the user's own skills, on every project. */
 export const FACTORY_SKILLS_DIR = path.join(homedir(), '.factory', 'skills');
-/** Legacy ownership marks: remove only the bundled skills the office wrote, never a user's skill. */
 export const SKILL_MARK = '<!-- Written by Droid Office (⚙️ Settings → Subagents & visits), which keeps this file up to date: edits here are overwritten. Turn the skill off there to remove it. -->';
 export const WHITEBOARD_SKILL_MARK = '<!-- Written by Droid Office (⚙️ Settings → Droid → Whiteboard skill), which keeps this file up to date: edits here are overwritten. Turn the skill off there to remove it. -->';
-
-/** One-time startup migration to the Office MCP. Missing files are normal; failures are warnings. */
 export function removeBundledSkills(skillsDir: string | undefined): string[] {
   const problems: string[] = [];
   if (!skillsDir) return problems;
@@ -32,8 +27,6 @@ export function removeBundledSkills(skillsDir: string | undefined): string[] {
   }
   return problems;
 }
-
-/** Settings as they came over the wire or off disk, made safe; anything missing or wrong is the default. */
 export function cleanSettings(raw: unknown, base: SubagentSettings = SUBAGENT_DEFAULTS): SubagentSettings {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const bool = (key: keyof SubagentSettings) => (typeof r[key] === 'boolean' ? (r[key] as boolean) : (base[key] as boolean));
@@ -62,8 +55,6 @@ export function cleanSettings(raw: unknown, base: SubagentSettings = SUBAGENT_DE
     ...(models?.length ? { models: models.map((m) => ({ ...m })) } : {}),
   };
 }
-
-/** The models leads may pick, made safe: well-shaped ids once each, notes on one short line. */
 function cleanModels(list: unknown[]): SubagentModel[] {
   const out: SubagentModel[] = [];
   const seen = new Set<string>();
@@ -77,53 +68,33 @@ function cleanModels(list: unknown[]): SubagentModel[] {
   }
   return out;
 }
-
-/**
- * How workers hire subagents (⚙️ Settings → Subagents & visits), for every floor, kept in
- * .droid-office/subagents.json.
- */
 export class Subagents {
   private saved: SubagentSettings & { by?: string; at?: number };
   private path: string;
-
   constructor(
     dataDir: string,
     private onState: (state: SubagentsState) => void,
   ) {
-    this.path = path.join(dataDir, 'subagents.json');
-    this.saved = this.restore();
+    void ((this.path = path.join(dataDir, 'subagents.json')), (this.saved = this.restore()));
   }
-
   get settings(): SubagentSettings {
     const { by: _by, at: _at, ...settings } = this.saved;
     return { ...settings, ...(settings.agent ? { agent: { ...settings.agent } } : {}), ...(settings.models ? { models: settings.models.map((m) => ({ ...m })) } : {}) };
   }
-
   state(): SubagentsState {
     return { ...this.settings, ...(this.saved.by ? { by: this.saved.by, at: this.saved.at } : {}) };
   }
-
-  /**
-   * Saves new settings (all of them: no `agent` is the office's default worker, no `models` is any
-   * model); returns why it can't, if it can't.
-   */
   set(raw: unknown, by: string): string | undefined {
     const { agent: _agent, models, ...rest } = this.settings;
     const sent = raw && typeof raw === 'object' ? (raw as Record<string, unknown>).models : undefined;
-    // A models value that is neither a list nor null is malformed: it keeps the saved list, so it
-    // can never widen what leads may pick.
     const malformed = sent !== undefined && sent !== null && !Array.isArray(sent);
     const next = cleanSettings(raw, malformed ? { ...rest, ...(models ? { models } : {}) } : rest);
     if (next.agent) {
       const why = agentChoiceProblem(next.agent);
       if (why) return why;
     }
-    this.saved = { ...next, by, at: Date.now() };
-    this.persist();
-    this.onState(this.state());
-    return undefined;
+    return (this.saved = { ...next, by, at: Date.now() }), this.persist(), this.onState(this.state()), undefined;
   }
-
   private restore(): SubagentSettings & { by?: string; at?: number } {
     let raw: Record<string, unknown>;
     try {
@@ -132,11 +103,9 @@ export class Subagents {
       return { ...SUBAGENT_DEFAULTS };
     }
     const settings = cleanSettings(raw);
-    // One the office can't start any more is forgotten.
     if (settings.agent && agentChoiceProblem(settings.agent)) delete settings.agent;
     return { ...settings, ...(typeof raw.by === 'string' ? { by: raw.by, at: typeof raw.at === 'number' ? raw.at : 0 } : {}) };
   }
-
   private persist() {
     try {
       writeFileSync(this.path, JSON.stringify(this.saved, null, 2), { mode: 0o600 });

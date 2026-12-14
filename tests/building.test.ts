@@ -6,7 +6,6 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Building, type FloorDef } from '../src/server/building.js';
 import { MAX_FLOORS, parseCloneUrl } from '../src/shared/floors.js';
-
 function office(t: { after(fn: () => void): void }) {
   const root = mkdtempSync(path.join(tmpdir(), 'droid-office-building-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -14,35 +13,27 @@ function office(t: { after(fn: () => void): void }) {
   mkdirSync(dataDir);
   const floor = (id: string, palette: number): FloorDef => {
     const dir = path.join(root, 'acme', id);
-    mkdirSync(dir, { recursive: true });
-    return { id, name: id, repo: `acme/${id}`, dir, palette, addedBy: 'Sam', addedAt: 1 };
+    return mkdirSync(dir, { recursive: true }), { id, name: id, repo: `acme/${id}`, dir, palette, addedBy: 'Sam', addedAt: 1 };
   };
   const defs = [floor('api', 0), floor('web', 1), floor('docs', 2)];
-  writeFileSync(path.join(dataDir, 'floors.json'), JSON.stringify(defs));
-  return { root, dataDir, defs };
+  return writeFileSync(path.join(dataDir, 'floors.json'), JSON.stringify(defs)), { root, dataDir, defs };
 }
-
 const saved = (dataDir: string) => (JSON.parse(readFileSync(path.join(dataDir, 'floors.json'), 'utf8')) as FloorDef[]).map((d) => d.id);
-
 test('reordering is persisted, preserves floor data, and survives restart and Home/local checks', (t) => {
   const { root, dataDir, defs } = office(t);
   const building = new Building(dataDir, root);
-  building.ensureHome(defs[0].dir);
-  building.ensureLocal(defs[1].dir, 'Sam');
-  assert.equal(building.reorder('api', null), undefined);
-  assert.deepEqual(saved(dataDir), ['web', 'docs', 'api']);
+  void (building.ensureHome(defs[0].dir), building.ensureLocal(defs[1].dir, 'Sam'), assert.equal(building.reorder('api', null), undefined), assert.deepEqual(saved(dataDir), ['web', 'docs', 'api']));
   assert.deepEqual(building.list(), [defs[1], defs[2], defs[0]]);
   const again = new Building(dataDir, root);
-  again.ensureHome(defs[0].dir);
-  again.ensureLocal(defs[1].dir, 'Sam');
+  void (again.ensureHome(defs[0].dir),
+  again.ensureLocal(defs[1].dir, 'Sam'),
   assert.deepEqual(
     again.list().map((f) => f.id),
     ['web', 'docs', 'api'],
-  );
-  assert.equal(again.reorder('api', 'web'), undefined);
+  ),
+  assert.equal(again.reorder('api', 'web'), undefined));
   assert.deepEqual(saved(dataDir), ['api', 'web', 'docs']);
 });
-
 test('invalid, stale and unpersistable moves leave the floor order unchanged', (t) => {
   const { root, dataDir } = office(t);
   const building = new Building(dataDir, root);
@@ -50,45 +41,33 @@ test('invalid, stale and unpersistable moves leave the floor order unchanged', (
     ['missing', null],
     ['api', 'gone'],
     ['@roof', 'web'],
-  ] as const) {
-    assert.ok(building.reorder(floor, before));
-    assert.deepEqual(saved(dataDir), ['api', 'web', 'docs']);
-  }
+  ] as const)
+    void (assert.ok(building.reorder(floor, before)), assert.deepEqual(saved(dataDir), ['api', 'web', 'docs']));
   const file = path.join(dataDir, 'floors.json');
-  renameSync(file, `${file}.saved`);
-  mkdirSync(file);
-  assert.match(building.reorder('api', null)!, /Couldn't save/);
-  rmSync(file, { recursive: true });
-  renameSync(`${file}.saved`, file);
-  assert.deepEqual(
+  void (renameSync(file, `${file}.saved`), mkdirSync(file), assert.match(building.reorder('api', null)!, /Couldn't save/), rmSync(file, { recursive: true }), renameSync(`${file}.saved`, file));
+  void (assert.deepEqual(
     building.list().map((f) => f.id),
     ['api', 'web', 'docs'],
-  );
-  assert.deepEqual(saved(dataDir), ['api', 'web', 'docs']);
+  ),
+  assert.deepEqual(saved(dataDir), ['api', 'web', 'docs']));
 });
-
 test('a floor comes off the building and stays off, with its checkout left where it was', (t) => {
   const { root, dataDir, defs } = office(t);
   const building = new Building(dataDir, root);
-
   const r = building.remove('web');
-  assert.equal(typeof r, 'object');
-  assert.equal((r as FloorDef).dir, defs[1].dir);
+  void (assert.equal(typeof r, 'object'),
+  assert.equal((r as FloorDef).dir, defs[1].dir),
   assert.deepEqual(
     building.list().map((d) => d.id),
     ['api', 'docs'],
-  );
-  assert.deepEqual(saved(dataDir), ['api', 'docs']);
-  assert.ok(existsSync(defs[1].dir), 'the checkout stays on disk');
-
-  // After a restart it's still gone.
+  ),
+  assert.deepEqual(saved(dataDir), ['api', 'docs']));
+  void (assert.ok(existsSync(defs[1].dir), 'the checkout stays on disk'),
   assert.deepEqual(
     new Building(dataDir, root).list().map((d) => d.id),
     ['api', 'docs'],
-  );
+  ));
 });
-
-/** A workspace folder with a few git checkouts in it, laid out the way people keep them. */
 function workspace(t: { after(fn: () => void): void }) {
   const root = mkdtempSync(path.join(tmpdir(), 'droid-office-workspace-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -97,59 +76,38 @@ function workspace(t: { after(fn: () => void): void }) {
   const work = path.join(root, 'repos');
   const checkout = (rel: string, origin?: string) => {
     const dir = path.join(work, rel);
-    mkdirSync(dir, { recursive: true });
-    execFileSync('git', ['init', '-q', dir]);
+    void (mkdirSync(dir, { recursive: true }), execFileSync('git', ['init', '-q', dir]));
     if (origin) execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', origin]);
     return dir;
   };
   const api = checkout('acme/api', 'git@github.com:acme/api.git');
   const notes = checkout('notes');
-  mkdirSync(path.join(work, 'node_modules', 'dep', '.git'), { recursive: true });
-  mkdirSync(path.join(work, '.hidden', 'repo', '.git'), { recursive: true });
+  void (mkdirSync(path.join(work, 'node_modules', 'dep', '.git'), { recursive: true }), mkdirSync(path.join(work, '.hidden', 'repo', '.git'), { recursive: true }));
   mkdirSync(path.join(api, 'vendor', 'nested', '.git'), { recursive: true });
   const outside = path.join(root, 'elsewhere', 'stray');
-  mkdirSync(outside, { recursive: true });
-  execFileSync('git', ['init', '-q', outside]);
+  void (mkdirSync(outside, { recursive: true }), execFileSync('git', ['init', '-q', outside]));
   const building = new Building(dataDir, work);
   return { root, work, dataDir, api, notes, outside, building };
 }
-
 test('a checkout can only be added once, and only from the workspace folder', (t) => {
   const { building, work, api, outside } = workspace(t);
-  assert.equal(typeof building.add(api, 'Sam'), 'object');
-  assert.match(building.add(api, 'Sam') as string, /already has a floor/);
-  assert.match(building.add(outside, 'Sam') as string, /isn't in the workspace folder/);
-  assert.match(building.add(path.join(work, 'missing'), 'Sam') as string, /doesn't exist/);
-  assert.match(building.add('acme/api', 'Sam') as string, /full path/);
-  assert.match(building.add('', 'Sam') as string, /Pick a project/);
+  void (assert.equal(typeof building.add(api, 'Sam'), 'object'), assert.match(building.add(api, 'Sam') as string, /already has a floor/));
+  void (assert.match(building.add(outside, 'Sam') as string, /isn't in the workspace folder/), assert.match(building.add(path.join(work, 'missing'), 'Sam') as string, /doesn't exist/));
+  void (assert.match(building.add('acme/api', 'Sam') as string, /full path/), assert.match(building.add('', 'Sam') as string, /Pick a project/));
   assert.match(building.add(path.join(work, '..', 'elsewhere', 'stray'), 'Sam') as string, /isn't in the workspace folder/);
 });
-
 test("the home folder is always a floor, added after the others, once, and can't be taken off", (t) => {
   const { root, dataDir } = office(t);
   const home = path.join(root, 'home');
   mkdirSync(home);
   const building = new Building(dataDir, root);
-
   const def = building.ensureHome(home);
-  assert.equal(def?.name, 'Home');
-  assert.equal(def?.dir, home);
+  void (assert.equal(def?.name, 'Home'), assert.equal(def?.dir, home), assert.deepEqual(saved(dataDir), ['api', 'web', 'docs', 'home']), assert.ok(building.isHome('home')), assert.ok(!building.isHome('api')));
+  void (assert.equal(building.ensureHome(home)?.id, 'home'), assert.deepEqual(saved(dataDir), ['api', 'web', 'docs', 'home']), assert.match(building.remove('home') as string, /always in the building/));
   assert.deepEqual(saved(dataDir), ['api', 'web', 'docs', 'home']);
-  assert.ok(building.isHome('home'));
-  assert.ok(!building.isHome('api'));
-  assert.equal(building.ensureHome(home)?.id, 'home');
-  assert.deepEqual(saved(dataDir), ['api', 'web', 'docs', 'home']);
-
-  assert.match(building.remove('home') as string, /always in the building/);
-  assert.deepEqual(saved(dataDir), ['api', 'web', 'docs', 'home']);
-
-  // It's still there at the next start, even if nothing else is.
   const again = new Building(dataDir, root);
-  assert.equal(again.ensureHome(home)?.id, 'home');
-  assert.equal(again.list().length, 4);
+  void (assert.equal(again.ensureHome(home)?.id, 'home'), assert.equal(again.list().length, 4));
 });
-
-/** One checkout, a symlink to it inside the workspace, another checkout, and a symlink that points outside. */
 function linked(t: { after(fn: () => void): void }) {
   const root = mkdtempSync(path.join(tmpdir(), 'droid-office-alias-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -157,72 +115,57 @@ function linked(t: { after(fn: () => void): void }) {
   mkdirSync(dataDir, { recursive: true });
   const work = path.join(root, 'repos');
   const real = path.join(work, 'acme', 'api');
-  mkdirSync(real, { recursive: true });
-  execFileSync('git', ['init', '-q', real]);
+  void (mkdirSync(real, { recursive: true }), execFileSync('git', ['init', '-q', real]));
   const alias = path.join(work, 'api-link');
   symlinkSync(real, alias);
   const other = path.join(work, 'acme', 'web');
-  mkdirSync(other, { recursive: true });
-  execFileSync('git', ['init', '-q', other]);
+  void (mkdirSync(other, { recursive: true }), execFileSync('git', ['init', '-q', other]));
   const outside = path.join(root, 'elsewhere', 'secret');
-  mkdirSync(outside, { recursive: true });
-  execFileSync('git', ['init', '-q', outside]);
+  void (mkdirSync(outside, { recursive: true }), execFileSync('git', ['init', '-q', outside]));
   const outsideLink = path.join(work, 'escape');
   symlinkSync(outside, outsideLink);
   const decor = path.join(real, '.droid-office', 'decor.json');
   mkdirSync(path.dirname(decor), { recursive: true });
   const pictures = '[{"id":"pic"}]';
-  writeFileSync(decor, pictures);
-  return { root, dataDir, work, real, alias, other, outsideLink, decor, pictures };
+  return writeFileSync(decor, pictures), { root, dataDir, work, real, alias, other, outsideLink, decor, pictures };
 }
-
 test('a symlink to a checkout that already has a floor is that floor, and the saved path stays', (t) => {
   const { dataDir, work, real, alias, decor, pictures } = linked(t);
   const building = new Building(dataDir, work);
   const first = building.add(real, 'Sam');
-  assert.equal(typeof first, 'object', String(first));
-  assert.equal((first as FloorDef).dir, real);
-  assert.match(building.add(alias, 'Sam') as string, /already has a floor/);
-  assert.deepEqual(
+  void (assert.equal(typeof first, 'object', String(first)), assert.equal((first as FloorDef).dir, real), assert.match(building.add(alias, 'Sam') as string, /already has a floor/));
+  void (assert.deepEqual(
     building.list().map((d) => d.dir),
     [real],
-  );
-  assert.equal(readFileSync(decor, 'utf8'), pictures, 'the checkout’s pictures are left alone');
+  ),
+  assert.equal(readFileSync(decor, 'utf8'), pictures, 'the checkout’s pictures are left alone'));
 });
-
 test('adding the real checkout after its symlink alias is the same floor, stored as the alias path', (t) => {
   const { dataDir, work, real, alias, decor, pictures } = linked(t);
   const building = new Building(dataDir, work);
   const first = building.add(alias, 'Sam');
-  assert.equal(typeof first, 'object', String(first));
-  assert.equal((first as FloorDef).dir, alias, 'the path as given is what is saved');
-  assert.match(building.add(real, 'Sam') as string, /already has a floor/);
-  assert.deepEqual(
+  void (assert.equal(typeof first, 'object', String(first)), assert.equal((first as FloorDef).dir, alias, 'the path as given is what is saved'), assert.match(building.add(real, 'Sam') as string, /already has a floor/));
+  void (assert.deepEqual(
     building.list().map((d) => d.dir),
     [alias],
-  );
-  assert.equal(readFileSync(decor, 'utf8'), pictures);
+  ),
+  assert.equal(readFileSync(decor, 'utf8'), pictures));
 });
-
 test('two different checkouts are still two floors', (t) => {
   const { dataDir, work, real, other } = linked(t);
   const building = new Building(dataDir, work);
-  assert.equal(typeof building.add(real, 'Sam'), 'object');
-  assert.equal(typeof building.add(other, 'Sam'), 'object');
+  void (assert.equal(typeof building.add(real, 'Sam'), 'object'),
+  assert.equal(typeof building.add(other, 'Sam'), 'object'),
   assert.deepEqual(
     building.list().map((d) => d.dir),
     [real, other],
-  );
+  ));
 });
-
 test('a symlink in the workspace folder that points outside it is still refused', (t) => {
   const { dataDir, work, outsideLink } = linked(t);
   const building = new Building(dataDir, work);
-  assert.match(building.add(outsideLink, 'Sam') as string, /isn't in the workspace folder/);
-  assert.equal(building.list().length, 0);
-  assert.equal(existsSync(path.join(dataDir, 'floors.json')), false);
+  void (assert.match(building.add(outsideLink, 'Sam') as string, /isn't in the workspace folder/), assert.equal(building.list().length, 0), assert.equal(existsSync(path.join(dataDir, 'floors.json')), false));
 });
-
 test('an alias already saved stays in floors.json and is not opened as a second floor', (t) => {
   const { dataDir, work, real, alias, other, decor, pictures } = linked(t);
   const file = path.join(dataDir, 'floors.json');
@@ -232,59 +175,50 @@ test('an alias already saved stays in floors.json and is not opened as a second 
   ];
   writeFileSync(file, JSON.stringify(defs));
   const before = readFileSync(file, 'utf8');
-
   const building = new Building(dataDir, work);
-  assert.deepEqual(
+  void (assert.deepEqual(
     building.list().map((d) => d.id),
     ['api'],
-  );
-  assert.equal(readFileSync(file, 'utf8'), before, 'loading does not rewrite the saved alias away');
-  assert.match(building.add(alias, 'Sam') as string, /already has a floor/);
-  assert.equal(readFileSync(file, 'utf8'), before);
-
-  // A restart still opens one floor and still keeps both saved paths.
+  ),
+  assert.equal(readFileSync(file, 'utf8'), before, 'loading does not rewrite the saved alias away'));
+  void (assert.match(building.add(alias, 'Sam') as string, /already has a floor/), assert.equal(readFileSync(file, 'utf8'), before));
   const restarted = new Building(dataDir, work);
-  assert.deepEqual(
+  void (assert.deepEqual(
     restarted.list().map((d) => d.id),
     ['api'],
-  );
-  assert.equal(readFileSync(file, 'utf8'), before);
-  assert.equal(typeof restarted.add(other, 'Sam'), 'object');
+  ),
+  assert.equal(readFileSync(file, 'utf8'), before),
+  assert.equal(typeof restarted.add(other, 'Sam'), 'object'));
   assert.deepEqual(
     restarted.list().map((d) => d.id),
     ['api', 'web'],
   );
   const onDisk = JSON.parse(readFileSync(file, 'utf8')) as FloorDef[];
-  assert.deepEqual(
+  void (assert.deepEqual(
     onDisk.map((d) => d.id),
     ['api', 'api-link', 'web'],
-  );
-  assert.equal(onDisk.find((d) => d.id === 'api')?.dir, real);
-  assert.equal(onDisk.find((d) => d.id === 'api-link')?.dir, alias);
-
-  assert.equal(typeof restarted.remove('api', 'Sam'), 'object');
+  ),
+  assert.equal(onDisk.find((d) => d.id === 'api')?.dir, real),
+  assert.equal(onDisk.find((d) => d.id === 'api-link')?.dir, alias));
+  void (assert.equal(typeof restarted.remove('api', 'Sam'), 'object'),
   assert.deepEqual(
     restarted.list().map((d) => d.id),
     ['web'],
-  );
-  assert.deepEqual(saved(dataDir), ['web']);
+  ),
+  assert.deepEqual(saved(dataDir), ['web']));
   assert.equal(readFileSync(decor, 'utf8'), pictures, 'taking the floor off does not touch the checkout');
-  // The server does not open a replacement. A restart must not find the alias and start one.
   const after = new Building(dataDir, work);
   assert.deepEqual(
     after.list().map((d) => d.id),
     ['web'],
   );
   const back = after.add(alias, 'Sam');
-  assert.equal(typeof back, 'object', String(back));
-  assert.equal((back as FloorDef).dir, alias);
-  assert.match(after.add(real, 'Sam') as string, /already has a floor/);
+  void (assert.equal(typeof back, 'object', String(back)), assert.equal((back as FloorDef).dir, alias), assert.match(after.add(real, 'Sam') as string, /already has a floor/));
   assert.deepEqual(
     after.list().map((d) => d.dir),
     [other, alias],
   );
 });
-
 test('parseCloneUrl recognizes GitHub and GitLab HTTPS, SSH, self-hosted and subpage URLs while rejecting bare names and local paths', () => {
   assert.deepEqual(parseCloneUrl('https://github.com/nikships/droid-office'), {
     forge: 'github',
@@ -295,39 +229,12 @@ test('parseCloneUrl recognizes GitHub and GitLab HTTPS, SSH, self-hosted and sub
     cloneUrl: 'https://github.com/nikships/droid-office.git',
     ssh: false,
   });
-  assert.deepEqual(parseCloneUrl('  https://www.github.com/acme/my.app.git  '), {
-    forge: 'github',
-    host: 'github.com',
-    repo: 'acme/my.app',
-    name: 'my.app',
-    path: 'acme/my.app',
-    cloneUrl: 'https://github.com/acme/my.app.git',
-    ssh: false,
-  });
+  assert.deepEqual(parseCloneUrl('  https://www.github.com/acme/my.app.git  '), { forge: 'github', host: 'github.com', repo: 'acme/my.app', name: 'my.app', path: 'acme/my.app', cloneUrl: 'https://github.com/acme/my.app.git', ssh: false });
   assert.equal(parseCloneUrl('https://github.com/acme/web/tree/main/src?tab=1#top')?.repo, 'acme/web');
   assert.equal(parseCloneUrl('https://user:ghp_secret@github.com/acme/private.git')?.cloneUrl, 'https://github.com/acme/private.git');
-  assert.equal(parseCloneUrl('github.com/acme/web')?.cloneUrl, 'https://github.com/acme/web.git');
-  assert.equal(parseCloneUrl('git://github.com/acme/web.git')?.cloneUrl, 'https://github.com/acme/web.git');
-  assert.deepEqual(parseCloneUrl('git@github.com:acme/web.git'), {
-    forge: 'github',
-    host: 'github.com',
-    repo: 'acme/web',
-    name: 'web',
-    path: 'acme/web',
-    cloneUrl: 'git@github.com:acme/web.git',
-    ssh: true,
-  });
-  assert.deepEqual(parseCloneUrl('ssh://git@github.com:22/acme/web'), {
-    forge: 'github',
-    host: 'github.com',
-    repo: 'acme/web',
-    name: 'web',
-    path: 'acme/web',
-    cloneUrl: 'git@github.com:acme/web.git',
-    ssh: true,
-  });
-
-  // GitLab: gitlab.com, nested subgroups, /-/ subpages, SSH, self-hosted instances & ports.
+  void (assert.equal(parseCloneUrl('github.com/acme/web')?.cloneUrl, 'https://github.com/acme/web.git'), assert.equal(parseCloneUrl('git://github.com/acme/web.git')?.cloneUrl, 'https://github.com/acme/web.git'));
+  assert.deepEqual(parseCloneUrl('git@github.com:acme/web.git'), { forge: 'github', host: 'github.com', repo: 'acme/web', name: 'web', path: 'acme/web', cloneUrl: 'git@github.com:acme/web.git', ssh: true });
+  assert.deepEqual(parseCloneUrl('ssh://git@github.com:22/acme/web'), { forge: 'github', host: 'github.com', repo: 'acme/web', name: 'web', path: 'acme/web', cloneUrl: 'git@github.com:acme/web.git', ssh: true });
   assert.deepEqual(parseCloneUrl('https://gitlab.com/acme/platform/api/-/merge_requests/12?view=inline#top'), {
     forge: 'gitlab',
     host: 'gitlab.com',
@@ -346,14 +253,12 @@ test('parseCloneUrl recognizes GitHub and GitLab HTTPS, SSH, self-hosted and sub
     cloneUrl: 'git@gitlab.com:acme/platform/api.git',
     ssh: true,
   });
-  assert.equal(parseCloneUrl('gitlab.com/acme/web')?.cloneUrl, 'https://gitlab.com/acme/web.git');
-  assert.equal(parseCloneUrl('https://www.gitlab.com/acme/web')?.repo, 'gitlab.com/acme/web');
+  void (assert.equal(parseCloneUrl('gitlab.com/acme/web')?.cloneUrl, 'https://gitlab.com/acme/web.git'), assert.equal(parseCloneUrl('https://www.gitlab.com/acme/web')?.repo, 'gitlab.com/acme/web'));
   assert.equal(parseCloneUrl('https://gitlab.acme.internal:8443/team/service')?.cloneUrl, 'https://gitlab.acme.internal:8443/team/service.git');
   assert.equal(parseCloneUrl('ssh://git@gitlab.acme.internal:2222/team/service.git')?.cloneUrl, 'ssh://git@gitlab.acme.internal:2222/team/service.git');
   assert.equal(parseCloneUrl('http://gitlab.local/team/app')?.cloneUrl, 'http://gitlab.local/team/app.git');
   assert.equal(parseCloneUrl('https://code.acme.com/team/app/-/issues/4')?.repo, 'code.acme.com/team/app');
   assert.equal(parseCloneUrl('https://code.acme.com/team/app', (h) => h === 'code.acme.com')?.repo, 'code.acme.com/team/app');
-
   for (const bad of [
     '',
     'acme/web',
@@ -369,11 +274,9 @@ test('parseCloneUrl recognizes GitHub and GitLab HTTPS, SSH, self-hosted and sub
     'github.com:acme/web',
     'git@gitlab.com:22/acme/web',
     'https://github.com/acme/web extra',
-  ]) {
+  ])
     assert.equal(parseCloneUrl(bad), undefined, `expected undefined for ${bad}`);
-  }
 });
-
 test('cloneAndAdd clones GitHub and GitLab URLs into the workspace folder, reuses matching checkouts, falls back to gh/glab, and protects conflicts', async (t) => {
   const root = mkdtempSync(path.join(tmpdir(), 'droid-office-clone-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -381,10 +284,7 @@ test('cloneAndAdd clones GitHub and GitLab URLs into the workspace folder, reuse
   const work = path.join(root, 'repos');
   const bin = path.join(root, 'bin');
   const logFile = path.join(root, 'clone.log');
-  mkdirSync(dataDir, { recursive: true });
-  mkdirSync(work, { recursive: true });
-  mkdirSync(bin, { recursive: true });
-
+  void (mkdirSync(dataDir, { recursive: true }), mkdirSync(work, { recursive: true }), mkdirSync(bin, { recursive: true }));
   const realGit = execFileSync('which', ['git'], { encoding: 'utf8' }).trim();
   const gitStub = path.join(bin, 'git');
   writeFileSync(
@@ -464,103 +364,50 @@ exit 1
 `,
     { mode: 0o755 },
   );
-
   const prevPath = process.env.PATH;
-  process.env.PATH = `${bin}${path.delimiter}${prevPath ?? ''}`;
-  t.after(() => {
-    process.env.PATH = prevPath;
-  });
-
+  void ((process.env.PATH = `${bin}${path.delimiter}${prevPath ?? ''}`), t.after(() => void (process.env.PATH = prevPath)));
   const building = new Building(dataDir, work);
-
-  // 1. Clones an HTTPS GitHub URL into projectsDir/<repo> and adds it as a floor.
   const cloned = await building.cloneAndAdd('https://github.com/acme/starter/tree/main', 'Sam');
-  assert.equal(typeof cloned, 'object', String(cloned));
-  assert.equal((cloned as FloorDef).dir, path.join(work, 'starter'));
-  assert.equal((cloned as FloorDef).repo, 'acme/starter');
-  assert.ok(existsSync(path.join(work, 'starter', '.git')));
-  assert.match(readFileSync(logFile, 'utf8'), /git:https:\/\/github\.com\/acme\/starter\.git:/);
-
-  // 2. Pasting the same URL again sees the existing floor without re-cloning.
+  void (assert.equal(typeof cloned, 'object', String(cloned)), assert.equal((cloned as FloorDef).dir, path.join(work, 'starter')), assert.equal((cloned as FloorDef).repo, 'acme/starter'));
+  void (assert.ok(existsSync(path.join(work, 'starter', '.git'))), assert.match(readFileSync(logFile, 'utf8'), /git:https:\/\/github\.com\/acme\/starter\.git:/));
   const dup = await building.cloneAndAdd('https://github.com/acme/starter', 'Sam');
   assert.match(String(dup), /already has a floor/);
-
-  // 3. Preserves SSH transport for git@github.com URLs.
   const sshCloned = await building.cloneAndAdd('git@github.com:acme/ssh-app.git', 'Sam');
-  assert.equal(typeof sshCloned, 'object', String(sshCloned));
-  assert.equal((sshCloned as FloorDef).dir, path.join(work, 'ssh-app'));
+  void (assert.equal(typeof sshCloned, 'object', String(sshCloned)), assert.equal((sshCloned as FloorDef).dir, path.join(work, 'ssh-app')));
   assert.match(readFileSync(logFile, 'utf8'), /git:git@github\.com:acme\/ssh-app\.git:/);
-
-  // 4. Clones a GitLab URL with subgroups and /-/ subpage into projectsDir/<project>.
   const glCloned = await building.cloneAndAdd('https://gitlab.com/acme/platform/billing/-/merge_requests/7', 'Sam');
-  assert.equal(typeof glCloned, 'object', String(glCloned));
-  assert.equal((glCloned as FloorDef).dir, path.join(work, 'billing'));
-  assert.equal((glCloned as FloorDef).repo, 'gitlab.com/acme/platform/billing');
+  void (assert.equal(typeof glCloned, 'object', String(glCloned)), assert.equal((glCloned as FloorDef).dir, path.join(work, 'billing')), assert.equal((glCloned as FloorDef).repo, 'gitlab.com/acme/platform/billing'));
   assert.match(readFileSync(logFile, 'utf8'), /git:https:\/\/gitlab\.com\/acme\/platform\/billing\.git:/);
-
-  // 5. Reuses an already-cloned checkout in projectsDir when its origin matches.
   const preExisting = path.join(work, 'existing');
-  mkdirSync(preExisting, { recursive: true });
-  execFileSync(realGit, ['init', '-q', '-b', 'main', preExisting]);
+  void (mkdirSync(preExisting, { recursive: true }), execFileSync(realGit, ['init', '-q', '-b', 'main', preExisting]));
   execFileSync(realGit, ['-C', preExisting, 'remote', 'add', 'origin', 'https://github.com/acme/existing.git']);
   const reused = await building.cloneAndAdd('https://github.com/acme/existing', 'Sam');
-  assert.equal(typeof reused, 'object', String(reused));
-  assert.equal((reused as FloorDef).dir, preExisting);
-  assert.doesNotMatch(readFileSync(logFile, 'utf8'), /acme\/existing/);
-
-  // 6. Refuses cleanly when a folder with the same name already holds a different repo or plain files.
+  void (assert.equal(typeof reused, 'object', String(reused)), assert.equal((reused as FloorDef).dir, preExisting), assert.doesNotMatch(readFileSync(logFile, 'utf8'), /acme\/existing/));
   const conflict = path.join(work, 'conflict');
-  mkdirSync(conflict, { recursive: true });
-  writeFileSync(path.join(conflict, 'keep.txt'), 'important');
+  void (mkdirSync(conflict, { recursive: true }), writeFileSync(path.join(conflict, 'keep.txt'), 'important'));
   const conflictErr = await building.cloneAndAdd('https://github.com/acme/conflict', 'Sam');
-  assert.match(String(conflictErr), /already exists/);
-  assert.equal(readFileSync(path.join(conflict, 'keep.txt'), 'utf8'), 'important');
-
-  // 7. Falls back to `gh repo clone` for GitHub and `glab repo clone` for GitLab on HTTPS auth failure.
+  void (assert.match(String(conflictErr), /already exists/), assert.equal(readFileSync(path.join(conflict, 'keep.txt'), 'utf8'), 'important'));
   const viaGh = await building.cloneAndAdd('https://github.com/acme/fail-auth', 'Sam');
-  assert.equal(typeof viaGh, 'object', String(viaGh));
-  assert.equal((viaGh as FloorDef).repo, 'acme/fail-auth');
-  assert.match(readFileSync(logFile, 'utf8'), /gh:acme\/fail-auth:/);
-
+  void (assert.equal(typeof viaGh, 'object', String(viaGh)), assert.equal((viaGh as FloorDef).repo, 'acme/fail-auth'), assert.match(readFileSync(logFile, 'utf8'), /gh:acme\/fail-auth:/));
   const viaGlab = await building.cloneAndAdd('https://gitlab.com/acme/gl-fail-auth', 'Sam');
-  assert.equal(typeof viaGlab, 'object', String(viaGlab));
-  assert.equal((viaGlab as FloorDef).repo, 'gitlab.com/acme/gl-fail-auth');
+  void (assert.equal(typeof viaGlab, 'object', String(viaGlab)), assert.equal((viaGlab as FloorDef).repo, 'gitlab.com/acme/gl-fail-auth'));
   assert.match(readFileSync(logFile, 'utf8'), /glab:https:\/\/gitlab\.com\/acme\/gl-fail-auth\.git:/);
-
-  // 8. Returns forge-specific friendly errors and cleans up partial state when cloning fails.
   const missingGh = await building.cloneAndAdd('https://github.com/acme/missing-repo', 'Sam');
-  assert.match(String(missingGh), /Couldn't find acme\/missing-repo on GitHub/);
-  assert.equal(existsSync(path.join(work, 'missing-repo')), false);
-
+  void (assert.match(String(missingGh), /Couldn't find acme\/missing-repo on GitHub/), assert.equal(existsSync(path.join(work, 'missing-repo')), false));
   const missingGl = await building.cloneAndAdd('https://gitlab.com/acme/missing-repo', 'Sam');
-  assert.match(String(missingGl), /Couldn't find gitlab\.com\/acme\/missing-repo on GitLab/);
-  assert.match(String(missingGl), /glab auth login/);
-  assert.equal(existsSync(path.join(work, 'missing-repo')), false);
-
-  // 9. Concurrent clones into the same directory reject the second request without racing.
+  void (assert.match(String(missingGl), /Couldn't find gitlab\.com\/acme\/missing-repo on GitLab/), assert.match(String(missingGl), /glab auth login/), assert.equal(existsSync(path.join(work, 'missing-repo')), false));
   const [firstSlow, secondSlow] = await Promise.all([building.cloneAndAdd('https://github.com/acme/slow-repo', 'Sam'), building.cloneAndAdd('https://github.com/acme/slow-repo', 'Sam')]);
-  assert.equal(typeof firstSlow, 'object', String(firstSlow));
-  assert.match(String(secondSlow), /Already cloning acme\/slow-repo/);
+  void (assert.equal(typeof firstSlow, 'object', String(firstSlow)), assert.match(String(secondSlow), /Already cloning acme\/slow-repo/));
 });
-
 test('cloneAndAdd rejects when the building is full without cloning onto disk', async (t) => {
   const root = mkdtempSync(path.join(tmpdir(), 'droid-office-clone-full-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const dataDir = path.join(root, '.droid-office');
   const work = path.join(root, 'repos');
-  mkdirSync(dataDir, { recursive: true });
-  mkdirSync(work, { recursive: true });
-  const fillers: FloorDef[] = Array.from({ length: MAX_FLOORS }, (_, i) => ({
-    id: `slot-${i}`,
-    name: `slot-${i}`,
-    dir: path.join(work, `slot-${i}`),
-    palette: 0,
-    addedBy: 'Sam',
-    addedAt: 1,
-  }));
+  void (mkdirSync(dataDir, { recursive: true }), mkdirSync(work, { recursive: true }));
+  const fillers: FloorDef[] = Array.from({ length: MAX_FLOORS }, (_, i) => ({ id: `slot-${i}`, name: `slot-${i}`, dir: path.join(work, `slot-${i}`), palette: 0, addedBy: 'Sam', addedAt: 1 }));
   writeFileSync(path.join(dataDir, 'floors.json'), JSON.stringify(fillers));
   const building = new Building(dataDir, work);
   const res = await building.cloneAndAdd('https://github.com/acme/one-too-many', 'Sam');
-  assert.match(String(res), /building is full/);
-  assert.equal(existsSync(path.join(work, 'one-too-many')), false);
+  void (assert.match(String(res), /building is full/), assert.equal(existsSync(path.join(work, 'one-too-many')), false));
 });

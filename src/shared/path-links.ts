@@ -1,19 +1,6 @@
 const ALPHA_NUM_RE = /[A-Za-z0-9]/;
-
-export interface WorkspacePathRef {
-  path: string;
-  displayPath?: string;
-  line?: number;
-  column?: number;
-  endLine?: number;
-}
-
-export interface WorkspacePathMatch extends WorkspacePathRef {
-  raw: string;
-  start: number;
-  end: number;
-}
-
+export type WorkspacePathRef = { path: string; displayPath?: string; line?: number; column?: number; endLine?: number };
+export type WorkspacePathMatch = WorkspacePathRef & { raw: string; start: number; end: number };
 const KNOWN_EXTENSIONS = new Set([
   'ts',
   'tsx',
@@ -99,9 +86,7 @@ const KNOWN_EXTENSIONS = new Set([
   'metal',
   'entitlements',
 ]);
-
 const KNOWN_EXTENSIONLESS_BASENAMES = new Set(['Dockerfile', 'Containerfile', 'Makefile', 'GNUmakefile', 'Procfile', 'Gemfile', 'Podfile', 'Fastfile', 'Brewfile', 'LICENSE', 'CODEOWNERS']);
-
 const KNOWN_ROOT_FILES = new Set([
   'README.md',
   'AGENTS.md',
@@ -136,13 +121,9 @@ const KNOWN_ROOT_FILES = new Set([
   'build.gradle.kts',
   'settings.gradle.kts',
 ]);
-
 const DOMAIN_TLD_RE = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+\.(?:com|org|net|io|ai|dev|app|co|gg|sh|rs|py|js|ts|edu|gov|mil|me|tv|xyz|info|biz|tech|cloud|site|online|page|link|so|to|fm|uk|de|fr|jp|ca|au|in|ch|nl|se|no|es|it|br|us|eu)(?::\d+)?$/i;
 const HOST_PORT_OR_IP_RE = /^(?:localhost(?::\d+)?|\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?)$/i;
-
-// Candidate token: optional ./ prefix, path characters, and optional :line(-endLine|:col) or #Lline(-LendLine).
 const PATH_CANDIDATE_RE = /(?:\.\/)?[A-Za-z0-9_.][A-Za-z0-9_./-]*[A-Za-z0-9_](?:(?::\d+(?:-\d+|:\d+)?)|(?:#L\d+(?:-L?\d+)?))?/g;
-
 function hasValidFileLeaf(base: string): boolean {
   if (!base || base === '.' || base === '..') return false;
   if (KNOWN_EXTENSIONLESS_BASENAMES.has(base) || KNOWN_ROOT_FILES.has(base)) return true;
@@ -152,12 +133,10 @@ function hasValidFileLeaf(base: string): boolean {
   const ext = base.slice(dot + 1).toLowerCase();
   return KNOWN_EXTENSIONS.has(ext);
 }
-
 function validateWorkspacePathCandidate(rawToken: string, allowBareRootFile: boolean): WorkspacePathRef | null {
   let work = rawToken;
   let line: number | undefined;
   let endLine: number | undefined;
-
   const hashMatch = /#L(\d+)(?:-L?(\d+))?$/i.exec(work);
   if (hashMatch) {
     line = Number(hashMatch[1]);
@@ -171,21 +150,14 @@ function validateWorkspacePathCandidate(rawToken: string, allowBareRootFile: boo
       work = work.slice(0, colonMatch.index);
     }
   }
-
   if (line !== undefined && (!Number.isFinite(line) || line < 1)) return null;
-
   const hadDotSlash = work.startsWith('./');
   const cleanPath = hadDotSlash ? work.slice(2) : work;
   if (!cleanPath || cleanPath.startsWith('/') || cleanPath.endsWith('/')) return null;
   if (cleanPath.includes('//')) return null;
-
   const parts = cleanPath.split('/');
-  for (const seg of parts) {
-    if (!seg || seg === '.' || seg === '..') return null;
-  }
-
+  for (const seg of parts) if (!seg || seg === '.' || seg === '..') return null;
   if (parts.length === 1) {
-    // Root-level file: require known repo root filename AND (:line or ./prefix or inline-code context).
     if (!KNOWN_ROOT_FILES.has(cleanPath)) return null;
     if (!hadDotSlash && line === undefined && !allowBareRootFile) return null;
   } else {
@@ -194,29 +166,19 @@ function validateWorkspacePathCandidate(rawToken: string, allowBareRootFile: boo
     const leaf = parts[parts.length - 1];
     if (!hasValidFileLeaf(leaf)) return null;
   }
-
   const ref: WorkspacePathRef = { path: cleanPath };
   if (line !== undefined) ref.line = line;
   if (endLine !== undefined && endLine >= (line ?? 1)) ref.endLine = endLine;
   return ref;
 }
-
-/**
- * Matches workspace-relative file paths (`src/foo/bar.ts`, `src/foo/bar.ts:42-51`, `README.md:12`)
- * in `text`, excluding URLs (`://`, `mailto:`), `@mentions`, domain names (`factory.ai`, `github.com`),
- * absolute paths, and `..` segments.
- */
 export function parseWorkspacePathRefs(text: string): WorkspacePathMatch[] {
   if (!text) return [];
   const matches: WorkspacePathMatch[] = [];
   PATH_CANDIDATE_RE.lastIndex = 0;
-
   for (let m = PATH_CANDIDATE_RE.exec(text); m; m = PATH_CANDIDATE_RE.exec(text)) {
     const start = m.index;
     const raw = m[0];
     const end = start + raw.length;
-
-    // Check preceding context to exclude URLs (://, mailto:), @mentions/@scopes, ~/home, or absolute /paths.
     if (start > 0) {
       const prev = text[start - 1];
       if (prev === '@' || prev === '/' || prev === '~' || prev === '$' || prev === '#' || ALPHA_NUM_RE.test(prev)) continue;
@@ -225,37 +187,20 @@ export function parseWorkspacePathRefs(text: string): WorkspacePathMatch[] {
         if (/[a-z][a-z0-9+.-]*:$/.test(beforeColon)) continue;
       }
     }
-
-    // Check trailing context so `github.com` inside `github.com:443` or URL query strings aren't split weirdly.
     if (end < text.length) {
       const next = text[end];
       if (next === '@' || ALPHA_NUM_RE.test(next)) continue;
       if (raw && text.slice(end, end + 3) === '://') continue;
     }
-
     const validated = validateWorkspacePathCandidate(raw, false);
     if (!validated) continue;
-
-    matches.push({
-      raw,
-      start,
-      end,
-      ...validated,
-    });
+    matches.push({ raw, start, end, ...validated });
   }
-
   return matches;
 }
-
 const CODE_PATH_MAX = 512;
 const CODE_PATH_CHARS_RE = /^[A-Za-z0-9._@+~ /-]+$/;
 export const CODE_PATH_LINE_RE = /:(\d+)(?::(\d+)|[-–](\d+))?$/;
-
-/**
- * Factory's test for an inline code span that names a file (`src/a.ts`, `README.md:12`,
- * `src/a.ts:4-9`, `src/a.ts:4:2`, `/abs/path/a.ts`), as the path and lines to open, or null.
- * Bare names count only for known repository root files, since there is no file search to find them.
- */
 export function codePathRef(text: string): WorkspacePathRef | null {
   const t = text.trim().replace(/\\/g, '/');
   if (!t || t.length > CODE_PATH_MAX || /[^\S ]/.test(t) || t.includes('  ') || /( \/)|(\/ )/.test(t) || t.includes('://')) return null;
@@ -281,28 +226,19 @@ export function codePathRef(text: string): WorkspacePathRef | null {
   if (line !== undefined && endLine !== undefined && endLine >= line) ref.endLine = endLine;
   return ref;
 }
-
 const PAIRS: Record<string, string> = { '(': ')', '[': ']', '{': '}' };
 const CLOSERS: Record<string, string> = { ')': '(', ']': '[', '}': '{' };
-
 function balanced(text: string, open: string, close: string): boolean {
   let depth = 0;
-  for (const ch of text) {
+  for (const ch of text)
     if (ch === open) depth++;
     else if (ch === close && --depth < 0) return false;
-  }
   return depth === 0;
 }
-
-/** Terminal tokens are only candidates. The host must confirm every file before it becomes a link. */
 export function terminalPathRef(raw: string): WorkspacePathRef | null {
   let text = raw.trim().replace(/[.,;!?]+$/, '');
-  while (text.length >= 2 && PAIRS[text[0]] === text[text.length - 1] && balanced(text.slice(1, -1), text[0], text[text.length - 1])) {
-    text = text.slice(1, -1);
-  }
-  if (text.length >= 2 && (text[0] === '"' || text[0] === "'" || text[0] === '`') && text.indexOf(text[0], 1) === text.length - 1) {
-    text = text.slice(1, -1);
-  }
+  while (text.length >= 2 && PAIRS[text[0]] === text[text.length - 1] && balanced(text.slice(1, -1), text[0], text[text.length - 1])) text = text.slice(1, -1);
+  if (text.length >= 2 && (text[0] === '"' || text[0] === "'" || text[0] === '`') && text.indexOf(text[0], 1) === text.length - 1) text = text.slice(1, -1);
   text = text.replace(/^[<{]+/, '').replace(/[>}]+$/, '');
   let line: number | undefined;
   let column: number | undefined;
@@ -320,7 +256,7 @@ export function terminalPathRef(raw: string): WorkspacePathRef | null {
     text = text.slice(0, colonSuffix.index);
   }
   text = text.replace(/:$/, '').replace(/^["'`]+|["'`]+$/g, '');
-  if (/^file:\/\//i.test(text)) {
+  if (/^file:\/\//i.test(text))
     try {
       const url = new URL(text);
       if (url.hostname && url.hostname !== 'localhost') return null;
@@ -328,7 +264,6 @@ export function terminalPathRef(raw: string): WorkspacePathRef | null {
     } catch {
       return null;
     }
-  }
   if (!text || text.length > 4096 || /[\0\r\n]/.test(text) || text.includes('://')) return null;
   if (text.startsWith('//') || /^[a-z][a-z0-9+.-]*:/i.test(text) || text.startsWith('@')) return null;
   if (line !== undefined && (!Number.isSafeInteger(line) || line < 1)) return null;
@@ -341,10 +276,8 @@ export function terminalPathRef(raw: string): WorkspacePathRef | null {
   if (endLine !== undefined) ref.endLine = endLine;
   return ref;
 }
-
 export function parseTerminalPathRefs(text: string): WorkspacePathMatch[] {
   const matches: WorkspacePathMatch[] = [];
-  // Quoted paths may contain spaces; unquoted tokens keep route brackets such as app/(auth)/[id]/page.tsx intact.
   const tokens = /"[^"\r\n]+"(?::\d+(?::\d+|-\d+)?)?|'[^'\r\n]+'(?::\d+(?::\d+|-\d+)?)?|`[^`\r\n]+`(?::\d+(?::\d+|-\d+)?)?|[^\s"'`<>]+/g;
   for (const match of text.matchAll(tokens)) {
     let start = match.index;
@@ -352,10 +285,7 @@ export function parseTerminalPathRefs(text: string): WorkspacePathMatch[] {
     if (/^["'`]/.test(match[0])) {
       while (start < end && /[.,;!?]/.test(text[end - 1])) end--;
       const quote = text[start];
-      if (end - start >= 2 && text[end - 1] === quote && text.indexOf(quote, start + 1) === end - 1) {
-        start++;
-        end--;
-      }
+      if (end - start >= 2 && text[end - 1] === quote && text.indexOf(quote, start + 1) === end - 1) void (start++, end--);
     } else {
       const mdLink = text.slice(start, end).indexOf('](');
       if (mdLink >= 0) start += mdLink + 2;
@@ -367,8 +297,7 @@ export function parseTerminalPathRefs(text: string): WorkspacePathMatch[] {
         const open = text[start];
         const close = PAIRS[open];
         if (close && end - start >= 2 && text[end - 1] === close && balanced(text.slice(start + 1, end - 1), open, close)) {
-          start++;
-          end--;
+          void (start++, end--);
           continue;
         }
         if (close && !balanced(text.slice(start, end), open, close)) {
@@ -383,7 +312,6 @@ export function parseTerminalPathRefs(text: string): WorkspacePathMatch[] {
         break;
       }
       const current = text.slice(start, end);
-      // ripgrep may put matching source immediately after the location, without whitespace.
       if (!current.includes('://')) {
         const rg = /^(.+?:\d+(?::\d+|-\d+)?)(?=:(?!\d))/.exec(current);
         if (rg) end = start + rg[1].length;

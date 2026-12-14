@@ -1,42 +1,19 @@
 package ai.factory.droidoffice.ui.offices
-
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
+import ai.factory.droidoffice.core.*
+import ai.factory.droidoffice.ui.LocalGraph
+import ai.factory.droidoffice.ui.components.*
+import ai.factory.droidoffice.ui.theme.Palette
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
+import androidx.compose.ui.*
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import ai.factory.droidoffice.core.FactoryLimits
-import ai.factory.droidoffice.core.SubscriptionProvider
-import ai.factory.droidoffice.core.Subscriptions
-import ai.factory.droidoffice.core.Tags
-import ai.factory.droidoffice.ui.LocalGraph
-import ai.factory.droidoffice.ui.components.Eyebrow
-import ai.factory.droidoffice.ui.components.panel
-import ai.factory.droidoffice.ui.components.tagged
-import ai.factory.droidoffice.ui.theme.Palette
 import kotlinx.coroutines.launch
-
-/** Factory does not depend on DroidProxy being supported or installed on the office's machine. */
-@Composable
-internal fun FactorySubscriptions(now: Long) {
+@Composable internal fun FactorySubscriptions(now: Long) {
     val connection = LocalGraph.current.connection
     val factory by connection.factory.collectAsStateWithLifecycle()
     val data by connection.data.collectAsStateWithLifecycle()
@@ -66,22 +43,14 @@ internal fun FactorySubscriptions(now: Long) {
             )
         } else {
             if (l.hasActiveSubscription == false) Text("Factory subscription is inactive", color = Palette.Warning, modifier = Modifier.tagged(Tags.Subscriptions.FACTORY_STATUS))
-            listOfNotNull(
-                l.limits.standard?.let { "standard" to it },
-                l.limits.core?.let { "core" to it },
-            ).forEach { (tier, windows) ->
-                val account = FactoryLimits.account(tier, windows, l.fetchedAt)
+            listOfNotNull(l.limits.standard?.let { "standard" to it }, l.limits.core?.let { "core" to it }).forEach { (tier, windows) -> val account = FactoryLimits.account(tier, windows, l.fetchedAt)
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
                     QuotaRing(SubscriptionProvider(key = Subscriptions.FACTORY_KEY, name = "Factory"), account, pickedTier == tier) { pickedTier = if (pickedTier == tier) null else tier }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Factory ${account.label}", style = MaterialTheme.typography.titleSmall)
-                        windows.named().zip(account.windows).forEach { (raw, window) ->
-                            Column(Modifier.tagged(Tags.Subscriptions.factoryWindow(tier, raw.first))) {
+                        windows.named().zip(account.windows).forEach { (raw, window) -> Column(Modifier.tagged(Tags.Subscriptions.factoryWindow(tier, raw.first))) {
                                 Text(window.line, style = MaterialTheme.typography.bodyMedium)
-                                Text(
-                                    window.reset(now) ?: if (raw.second.windowEnd == null && raw.second.secondsRemaining == null && raw.second.usedPercent == 0.0) "Window has not started" else "Awaiting updated reset time",
-                                    style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary,
-                                )
+                                Text(window.reset(now) ?: if (raw.second.windowEnd == null && raw.second.secondsRemaining == null && raw.second.usedPercent == 0.0) "Window has not started" else "Awaiting updated reset time", style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary)
                             }
                         }
                     }
@@ -91,16 +60,7 @@ internal fun FactorySubscriptions(now: Long) {
             Text("Overage preference: ${FactoryLimits.mode(l)}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.tagged(Tags.Subscriptions.FACTORY_MODE))
             if (l.canManageOverage) {
                 val enabled = !busy && l.error == null && connection.connected && officeId != null && link.phase == ai.factory.droidoffice.session.Phase.Connected
-                listOf("droidCore" to "Droid Core", "extraUsage" to "Extra Usage").forEach { (mode, label) ->
-                    Row(
-                        Modifier.fillMaxWidth().selectable(l.overagePreference == mode, enabled = enabled, role = Role.RadioButton) {
-                            if (l.overagePreference != mode) confirm = mode
-                        }.tagged(Tags.Subscriptions.overage(mode)).padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        RadioButton(selected = l.overagePreference == mode, onClick = null, enabled = enabled)
-                        Text(label, style = MaterialTheme.typography.bodyMedium)
-                    }
+                listOf("droidCore" to "Droid Core", "extraUsage" to "Extra Usage").forEach { (mode, label) -> Row(Modifier.fillMaxWidth().selectable(l.overagePreference == mode, enabled = enabled, role = Role.RadioButton) { if (l.overagePreference != mode) confirm = mode }.tagged(Tags.Subscriptions.overage(mode)).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { RadioButton(selected = l.overagePreference == mode, onClick = null, enabled = enabled); Text(label, style = MaterialTheme.typography.bodyMedium) }
                 }
             } else Text("Only a Factory billing administrator can change the overage preference", style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary)
         }
@@ -109,8 +69,7 @@ internal fun FactorySubscriptions(now: Long) {
         if (error == null) result?.let { Text(it, color = Palette.TextSecondary, modifier = Modifier.tagged(Tags.Subscriptions.FACTORY_RESULT)) }
         if (busy) Text("Saving overage preference…", style = MaterialTheme.typography.bodySmall)
     }
-    confirm?.let { preference ->
-        AlertDialog(
+    confirm?.let { preference -> AlertDialog(
             onDismissRequest = { confirm = null },
             modifier = Modifier.tagged(Tags.Subscriptions.OVERAGE_CONFIRM),
             containerColor = Palette.SurfaceRaised,
@@ -128,9 +87,7 @@ internal fun FactorySubscriptions(now: Long) {
                             val saved = targetOfficeId?.let { connection.factoryOverage(it, preference) }
                             if (saved?.isSuccess == true) result = "Overage preference saved. Waiting for refreshed Factory limits."
                             else error = saved?.exceptionOrNull()?.message ?: "Not connected to the office"
-                        } finally {
-                            busy = false
-                        }
+                        } finally { busy = false }
                     }
                 }, modifier = Modifier.tagged(Tags.Subscriptions.OVERAGE_SAVE)) { Text("Change preference") }
             },

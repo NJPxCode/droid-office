@@ -9,44 +9,21 @@ import { colorDot } from './kit';
 import { agentPicker, type AgentFields } from './models';
 import { pictureHint, repoPicker, sendHint, worktreeRow } from './prompt';
 import { promptExtras } from './prompt-box';
-
-// Send a prompt about an issue or PR to a worker: a new one at a free desk, or one already sitting
-// at a desk (it lands in their input box, queued if they're busy).
-
-export interface AskWorker {
-  id: string;
-  name: string;
-  color: string;
-  status: WorkerStatus;
-  cloud?: boolean;
-  ssh?: boolean;
-}
-
-export interface AskOptions {
+export type AskWorker = { id: string; name: string; color: string; status: WorkerStatus; cloud?: boolean; ssh?: boolean };
+export type AskOptions = {
   title: string;
-  /** Told to the worker before your text, so it knows what you mean. Shown, not editable. */
   context?: string;
-  /** A ready-made prompt to start from. */
   initial?: string;
   placeholder?: string;
-  /** The desk a new worker would take, when one is free. */
   newDesk?: string;
   workers: AskWorker[];
-  /** Offer the "own git worktree" option for a new worker. */
   worktreeOption: boolean;
-  /** Offer the model and effort pickers for a new worker. */
   modelOption?: boolean;
-  /** Other floors' projects a new worker in its own worktree can work in too (see WorkerInfo.repos). */
   repoOptions?: { id: string; name: string }[];
-  /** The floor this prompt is for, so slash commands and `@` workspace files resolve for a new worker. */
   floor?: string;
-  /** `to` is a worker id, or null for a new worker. */
   onSubmit(prompt: string, to: string | null, worktree: boolean, model?: string, effort?: AgentEffort, repos?: string[], images?: string[]): void;
-}
-
-// Shared with the hire prompt, so the choice sticks either way.
+};
 const WT_KEY = 'droid-office.worktree';
-
 export function openAsk(opts: AskOptions) {
   let to: string | null = opts.newDesk ? null : (opts.workers[0]?.id ?? null);
   const ta = h('textarea.input', { id: 'ask-prompt', rows: opts.initial ? 9 : 5, placeholder: opts.placeholder ?? 'What should the worker do?', 'aria-label': 'Prompt' }) as HTMLTextAreaElement;
@@ -61,24 +38,14 @@ export function openAsk(opts: AskOptions) {
     input: ta,
     scope: () => {
       const remote = targetIsRemote();
-      return {
-        floor: opts.floor,
-        workerId: to ?? undefined,
-        slash: !remote,
-        inlineOnly: Boolean(opts.context?.trim()),
-        mentions: !remote && Boolean(to || opts.floor),
-        pastes: true,
-      };
+      return { floor: opts.floor, workerId: to ?? undefined, slash: !remote, inlineOnly: Boolean(opts.context?.trim()), mentions: !remote && Boolean(to || opts.floor), pastes: true };
     },
     factoryConnected: () => store.factory.connection.connected && !store.factory.connection.rejected,
     preloadSlash: true,
     onChange: () => refusedNote.classList.add('hidden'),
   });
   ta.addEventListener('keydown', (e) => void assist.handleKeydown(e));
-  const syncInput = () => {
-    refusedNote.classList.add('hidden');
-    assist.onInput();
-  };
+  const syncInput = () => void (refusedNote.classList.add('hidden'), assist.onInput());
   ta.addEventListener('input', syncInput);
   const images = promptImages(ta);
   const picHint = pictureHint();
@@ -95,32 +62,22 @@ export function openAsk(opts: AskOptions) {
   const modelRow = models ? h('div.group-row.block', {}, models.element) : null;
   const newOpts = h('div.group.prompt-opts', { role: 'group', 'aria-label': 'New worker options' }, modelRow, wtRow, repos.element);
   const submit = h('button.btn.primary', { type: 'submit' });
-
   const choices = h('div.seg.ask-to', { role: 'group', 'aria-label': 'Send to' });
   const pick = (id: string | null) => {
     to = id;
     for (const b of choices.children) b.classList.toggle('on', (b as HTMLElement).dataset.to === (id ?? ''));
-    wtRow.classList.toggle('hidden', !!id || !opts.worktreeOption);
-    repos.element?.classList.toggle('hidden', !!id);
-    modelRow?.classList.toggle('hidden', !!id);
+    void (wtRow.classList.toggle('hidden', !!id || !opts.worktreeOption), repos.element?.classList.toggle('hidden', !!id), modelRow?.classList.toggle('hidden', !!id));
     newOpts.classList.toggle('hidden', !!id || (!models && !opts.worktreeOption));
     const ssh = Boolean(targetWorker()?.ssh);
-    picHint.classList.toggle('hidden', ssh);
-    images.element.classList.toggle('hidden', ssh);
-    images.setEnabled(!ssh);
+    void (picHint.classList.toggle('hidden', ssh), images.element.classList.toggle('hidden', ssh), images.setEnabled(!ssh));
     if (ssh && (images.ids().length || images.busy())) images.discard();
-    submit.textContent = id ? 'Send' : 'Hire & start';
-    submit.classList.toggle('accent', !id);
-    submit.classList.toggle('primary', !!id);
-    refusedNote.classList.add('hidden');
-    assist.syncScope();
+    void ((submit.textContent = id ? 'Send' : 'Hire & start'), submit.classList.toggle('accent', !id), submit.classList.toggle('primary', !!id), refusedNote.classList.add('hidden'), assist.syncScope());
   };
   if (opts.newDesk) choices.append(h('button.btn', { type: 'button', 'data-to': '', onclick: () => pick(null) }, `New worker · ${opts.newDesk}`));
   for (const w of opts.workers) {
     const dot = colorDot(w.color);
     choices.append(h('button.btn', { type: 'button', 'data-to': w.id, title: `Type it into ${w.name}'s prompt`, onclick: () => pick(w.id) }, dot, w.name, h('small', {}, STATUS_LABEL[w.status] ?? w.status)));
   }
-
   const cancel = h('button.btn.ghost', { type: 'button' }, 'Cancel');
   const form = h(
     'form.modal.ask',
@@ -137,22 +94,11 @@ export function openAsk(opts: AskOptions) {
     ),
     h('footer', {}, sendHint(false), cancel, submit),
   ) as HTMLFormElement;
-  form.noValidate = true;
-  pick(to);
-
+  void ((form.noValidate = true), pick(to));
   const releaseEsc = claimEscape(form, () => assist.dismissMenu());
   const offFactory = store.on('factory', () => assist.paintSlash());
-  const modal = openModal(form, {
-    onClose: () => {
-      images.discard();
-      releaseEsc();
-      offFactory();
-      assist.dispose();
-      extras.dispose();
-    },
-  });
-  images.dropZone(modal.backdrop, modal.el);
-  cancel.addEventListener('click', () => modal.close());
+  const modal = openModal(form, { onClose: () => void (images.discard(), releaseEsc(), offFactory(), assist.dispose(), extras.dispose()) });
+  void (images.dropZone(modal.backdrop, modal.el), cancel.addEventListener('click', () => modal.close()));
   let waiting = false;
   const send = () => {
     if (waiting) return;
@@ -171,24 +117,17 @@ export function openAsk(opts: AskOptions) {
     if (!target?.cloud && !target?.ssh) {
       const slashError = slashRefusal(fullPrompt, target?.name ?? (to ? 'this worker' : 'the new worker'), false, assist.slashList());
       if (slashError) {
-        refusedNote.textContent = slashError;
-        refusedNote.classList.remove('hidden');
+        void ((refusedNote.textContent = slashError), refusedNote.classList.remove('hidden'));
         return;
       }
     }
-    // A picture still going up is sent with the prompt once it's there.
     if (images.busy()) {
-      waiting = true;
-      void images.settled().then(() => {
-        waiting = false;
-        send();
-      });
+      void ((waiting = true), void images.settled().then(() => void ((waiting = false), send())));
       return;
     }
     const refused = !to && models?.cannotRun();
     if (refused) {
-      refusedNote.textContent = `${refused}. Pick another model.`;
-      refusedNote.classList.remove('hidden');
+      void ((refusedNote.textContent = `${refused}. Pick another model.`), refusedNote.classList.remove('hidden'));
       return;
     }
     const picked = target?.ssh ? [] : images.take();
@@ -203,19 +142,10 @@ export function openAsk(opts: AskOptions) {
     }
     opts.onSubmit(fullPrompt, to, !to && opts.worktreeOption && wtBox.checked, !to ? models?.model() : undefined, !to ? models?.effort() : undefined, !to && opts.worktreeOption && wtBox.checked ? repos.value() : undefined, picked);
   };
-  form.addEventListener('submit', (e) => {
-    e.preventDefault();
-    send();
-  });
+  form.addEventListener('submit', (e) => void (e.preventDefault(), send()));
   ta.addEventListener('keydown', (e) => {
     if (e.defaultPrevented) return;
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-      e.preventDefault();
-      send();
-    }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) void (e.preventDefault(), send());
   });
-  setTimeout(() => {
-    ta.focus();
-    ta.setSelectionRange(ta.value.length, ta.value.length);
-  }, 30);
+  setTimeout(() => void (ta.focus(), ta.setSelectionRange(ta.value.length, ta.value.length)), 30);
 }

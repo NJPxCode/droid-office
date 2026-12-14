@@ -5,46 +5,17 @@ import { h, openModal } from '../dom';
 import { field, toggle } from '../kit';
 import { MERGE_KEY, closeWaiters, mergeWaiters, pref, savePref } from './api';
 import { checksList, setNote } from './ui-helpers';
-
-interface MergePref {
-  method?: GhMergeMethod;
-  deleteBranch?: boolean;
-}
-
+type MergePref = { method?: GhMergeMethod; deleteBranch?: boolean };
 const METHOD_LABEL: Record<GhMergeMethod, string> = { squash: 'Squash and merge', merge: 'Create a merge commit', rebase: 'Rebase and merge' };
-/** GitLab merges the way the project is set up to; squashing is the one choice per merge request. */
 const GITLAB_METHOD_LABEL: Record<GhMergeMethod, string> = { squash: 'Squash and merge', merge: 'Merge', rebase: 'Rebase and merge' };
-
-export function methodLabel(m: GhMergeMethod): string {
-  return (store.project?.forge === 'gitlab' ? GITLAB_METHOD_LABEL : METHOD_LABEL)[m];
-}
-
-/** The merge dialog's remembered defaults. */
+export const methodLabel = (m: GhMergeMethod): string => (store.project?.forge === 'gitlab' ? GITLAB_METHOD_LABEL : METHOD_LABEL)[m];
 export function mergePref(methods: GhMergeMethod[]): { method: GhMergeMethod; deleteBranch: boolean } {
   const p = pref<MergePref>(MERGE_KEY, {});
   return { method: p.method && methods.includes(p.method) ? p.method : methods[0], deleteBranch: p.deleteBranch ?? true };
 }
-
-export interface MergeStatus {
-  icon: string;
-  text: string;
-
-  cls: 'ok' | 'warn' | 'bad' | 'muted';
-  /** False when merging can't work at all (draft, conflicts, already merged). */
-  can: boolean;
-  /** GitHub or GitLab could merge it on its own once the requirements pass. */
-  auto: boolean;
-}
-
-/** The MergeStatus tone as a note's. */
+export type MergeStatus = { icon: string; text: string; cls: 'ok' | 'warn' | 'bad' | 'muted'; can: boolean; auto: boolean };
 export const NOTE_TONE: Record<MergeStatus['cls'], 'good' | 'warn' | 'bad' | 'info'> = { ok: 'good', warn: 'warn', bad: 'bad', muted: 'info' };
-
-/** An open PR whose branch can't merge until someone resolves conflicts with the base. */
-export function conflicted(d: GhPullDetail) {
-  return d.state === 'OPEN' && !d.isDraft && (d.mergeable === 'CONFLICTING' || d.mergeStateStatus === 'DIRTY');
-}
-
-/** Whether a PR can merge, and what the merge box says. */
+export const conflicted = (d: GhPullDetail) => d.state === 'OPEN' && !d.isDraft && (d.mergeable === 'CONFLICTING' || d.mergeStateStatus === 'DIRTY');
 export function mergeStatus(d: GhPullDetail): MergeStatus {
   const failing = d.checks.filter((c) => c.state === 'fail').length;
   const pending = d.checks.filter((c) => c.state === 'pending').length;
@@ -73,45 +44,25 @@ export function mergeStatus(d: GhPullDetail): MergeStatus {
   if (d.mergeStateStatus === 'UNKNOWN' || d.mergeable === 'UNKNOWN') return { icon: '⏳', text: `${words().site} is still working out whether this can merge. Refresh in a moment.`, cls: 'muted', can: true, auto: false };
   return { icon: '✅', text: `Ready to merge: no conflicts with ${d.baseRefName}${d.checks.length ? ' and all checks passed' : ''}.`, cls: 'ok', can: true, auto: false };
 }
-
-// ---- Merge dialog -------------------------------------------------------------------------------
-
 export function openMerge(it: GhPull, d: GhPullDetail, net: Net, handToWorker: () => void, onMerged: () => void) {
   const st = mergeStatus(d);
   const methods = d.repo.methods;
   let { method, deleteBranch } = mergePref(methods);
   let busy = false;
-
   const methodPick = h('select.select', { id: 'merge-method' }, ...methods.map((m) => h('option', { value: m }, methodLabel(m)))) as HTMLSelectElement;
   methodPick.value = method;
   const go = h('button.btn.primary', { type: 'button' });
   const autoToggle = toggle({ label: 'Merge automatically once the requirements pass', id: 'merge-auto', checked: st.auto && st.cls !== 'ok', onChange: () => renderMethods() });
   autoToggle.title = words().cli === 'glab' ? 'GitLab auto-merge: it merges once its pipeline and merge checks pass' : 'gh pr merge --auto (the repo must allow auto-merge)';
   const auto = autoToggle.input;
-  const renderMethods = () => {
-    go.textContent = auto.checked ? 'Merge when ready' : methodLabel(method);
-  };
-  methodPick.addEventListener('change', () => {
-    method = methodPick.value as GhMergeMethod;
-    savePref(MERGE_KEY, { method, deleteBranch });
-    renderMethods();
-  });
-  const delToggle = toggle({
-    label: `Delete ${it.headRefName} after merging`,
-    id: 'merge-del',
-    checked: deleteBranch,
-    onChange: (on) => {
-      deleteBranch = on;
-      savePref(MERGE_KEY, { method, deleteBranch });
-    },
-  });
+  const renderMethods = () => void (go.textContent = auto.checked ? 'Merge when ready' : methodLabel(method));
+  methodPick.addEventListener('change', () => void ((method = methodPick.value as GhMergeMethod), savePref(MERGE_KEY, { method, deleteBranch }), renderMethods()));
+  const delToggle = toggle({ label: `Delete ${it.headRefName} after merging`, id: 'merge-del', checked: deleteBranch, onChange: (on) => void ((deleteBranch = on), savePref(MERGE_KEY, { method, deleteBranch })) });
   const result = h('div.note.hidden');
   const cancel = h('button.btn.ghost', { type: 'button' }, 'Cancel');
-  // Conflicts can't be merged from here, so fixing them is the main button.
   const worker = conflicted(d)
     ? h('button.btn.primary', { type: 'button', title: 'A new worker merges the base in, resolves the conflicts, then merges it the way picked above' }, 'New worker: fix conflicts & merge')
     : h('button.btn', { type: 'button', title: 'A worker fixes whatever is in the way, then merges' }, 'Hand to a worker');
-
   const el = h(
     'div.modal.gh-merge',
     { role: 'dialog', 'aria-label': `Merge ${words().pr} ${words().ref(it.number)}` },
@@ -130,45 +81,29 @@ export function openMerge(it: GhPull, d: GhPullDetail, net: Net, handToWorker: (
   );
   renderMethods();
   if (!st.can) go.disabled = true;
-
   const modal = openModal(el, { onClose: () => mergeWaiters.delete(it.number) });
-  cancel.addEventListener('click', () => modal.close());
-  worker.addEventListener('click', () => {
-    modal.close();
-    handToWorker();
-  });
+  void (cancel.addEventListener('click', () => modal.close()), worker.addEventListener('click', () => void (modal.close(), handToWorker())));
   go.addEventListener('click', () => {
     if (busy) return;
-    busy = true;
-    go.disabled = true;
-    setNote(result, 'info', h('span.spinner'), auto.checked && st.auto ? `Asking ${words().site} to merge it when ready…` : 'Merging…');
+    void ((busy = true), (go.disabled = true), setNote(result, 'info', h('span.spinner'), auto.checked && st.auto ? `Asking ${words().site} to merge it when ready…` : 'Merging…'));
     mergeWaiters.set(it.number, (msg) => {
-      mergeWaiters.delete(it.number);
-      busy = false;
+      void (mergeWaiters.delete(it.number), (busy = false));
       if (msg.error) {
-        go.disabled = false;
-        setNote(result, 'bad', msg.error);
+        void ((go.disabled = false), setNote(result, 'bad', msg.error));
         return;
       }
-      modal.close();
-      onMerged();
+      void (modal.close(), onMerged());
     });
     net.send({ t: 'gh.merge', number: it.number, method, deleteBranch, auto: auto.checked && st.auto });
   });
   setTimeout(() => (st.can ? go : cancel).focus(), 30);
 }
-
-// ---- Close dialog -------------------------------------------------------------------------------
-
 const REASON_LABEL: Record<GhCloseReason, string> = { completed: 'Completed', 'not planned': 'Not planned' };
-
-/** Closes an issue (as completed or not planned) or a PR without merging, with an optional comment. */
 export function openClose(kind: 'issue' | 'pull', it: GhIssue | GhPull, net: Net, onClosed: () => void) {
   const key = `${kind}:${it.number}`;
   const pull = kind === 'pull' ? (it as GhPull) : null;
   let reason: GhCloseReason = 'completed';
   let busy = false;
-
   const go = h('button.btn.danger', { type: 'button' });
   const reasons = h('div.seg', { role: 'radiogroup', 'aria-label': 'Why' });
   const renderReasons = () => {
@@ -186,9 +121,7 @@ export function openClose(kind: 'issue' | 'pull', it: GhIssue | GhPull, net: Net
   const cancel = h('button.btn.ghost', { type: 'button' }, 'Cancel');
   const noun = pull ? words().pull : 'issue';
   const ref = pull ? words().ref(it.number) : `#${it.number}`;
-  // GitLab doesn't record why an issue was closed.
   const askWhy = !pull && words().cli === 'gh';
-
   const el = h(
     'div.modal.sm.gh-merge',
     { role: 'dialog', 'aria-label': `Close ${noun} ${ref}` },
@@ -206,24 +139,18 @@ export function openClose(kind: 'issue' | 'pull', it: GhIssue | GhPull, net: Net
   );
   renderReasons();
   if (!pull && !askWhy) go.textContent = 'Close issue';
-
   const modal = openModal(el, { onClose: () => closeWaiters.delete(key) });
   cancel.addEventListener('click', () => modal.close());
   go.addEventListener('click', () => {
     if (busy) return;
-    busy = true;
-    go.disabled = true;
-    setNote(result, 'info', h('span.spinner'), `Closing the ${noun}…`);
+    void ((busy = true), (go.disabled = true), setNote(result, 'info', h('span.spinner'), `Closing the ${noun}…`));
     closeWaiters.set(key, (msg) => {
-      closeWaiters.delete(key);
-      busy = false;
+      void (closeWaiters.delete(key), (busy = false));
       if (msg.error) {
-        go.disabled = false;
-        setNote(result, 'bad', msg.error);
+        void ((go.disabled = false), setNote(result, 'bad', msg.error));
         return;
       }
-      modal.close();
-      onClosed();
+      void (modal.close(), onClosed());
     });
     net.send({ t: 'gh.close', kind, number: it.number, comment: comment.value.trim() || undefined, reason: pull ? undefined : reason, deleteBranch: !!delToggle?.input.checked });
   });

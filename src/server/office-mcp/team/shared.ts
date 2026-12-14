@@ -3,13 +3,11 @@ import { PROMPT_IMAGE_ID, PROMPT_IMAGES_MAX } from '../../../shared/drops.js';
 import type { TeamReply } from '../../team.js';
 import { enrichTeamReplyBody, mcpDeepLinkBase } from '../deep-links.js';
 import { officeError, officeResult, ownFloor, type OfficeMcpCaller, type OfficeMcpDeps } from '../index.js';
-
 export const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 export const changesState = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
 export const text = z.string().trim().min(1).max(20_000);
 export const worker = z.string().trim().min(1).max(200).describe('Subagent name or id.');
 export const attachImagesSchema = z.array(z.string().regex(PROMPT_IMAGE_ID)).max(PROMPT_IMAGES_MAX).optional().describe('Uploaded image ids from POST /office/images to attach for the subagent.');
-
 export function reply(result: TeamReply, describe: (body: Record<string, unknown>) => string) {
   if (result.status >= 400) {
     const error = officeError(
@@ -20,7 +18,6 @@ export function reply(result: TeamReply, describe: (body: Record<string, unknown
   }
   return officeResult(describe(result.body), result.body);
 }
-
 export function teamCommands(deps: OfficeMcpDeps) {
   const command = (caller: OfficeMcpCaller, args: { action: string; worker?: string; floor?: string; [key: string]: unknown }) =>
     caller.building && deps.remote ? deps.remote.team(caller.worker, args) : ownFloor(caller).team.handle(caller.worker, args);

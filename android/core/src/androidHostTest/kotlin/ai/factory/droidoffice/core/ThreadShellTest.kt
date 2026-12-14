@@ -1,15 +1,11 @@
 package ai.factory.droidoffice.core
-
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-
 class ThreadScrollTest {
-
 }
-
 class ThreadLiveTest {
     @Test
     fun liveUpdatesMustMatchTheWorkersCurrentSessionEvenWhenMissing() {
@@ -21,14 +17,12 @@ class ThreadLiveTest {
         assertFalse(state.receive("s1", live.copy(rev = 99), expectedSession = "s2"))
         assertEquals("s1", state.session)
         assertEquals(5L, state.live?.rev)
-        // New sessions can restart revisions on an older office; stale-session rejection is separate.
         assertTrue(state.receive("s2", live.copy(rev = 1), expectedSession = "s2"))
         assertFalse(state.receive("s1", live.copy(rev = 100), expectedSession = "s2"))
         assertFalse(state.receive("s2", live.copy(rev = 2), expectedSession = null))
         assertTrue(state.receive(null, live.copy(rev = 1), expectedSession = null))
         assertEquals(null, state.session)
     }
-
     @Test
     fun readsTheOfficesLiveTurn() {
         val json = """{"rev":4,"at":1000,"status":"pondering","working":"executing_tool","label":"Planning 8 actions","turnStartedAt":900,"phaseSince":950,
@@ -48,7 +42,6 @@ class ThreadLiveTest {
         assertEquals("spec", s.interactionMode)
         assertEquals("Opus 5.5", s.modelName)
     }
-
     @Test
     fun skipsWhatItCantReadAndKeepsTheNewestRev() {
         assertEquals(null, ThreadLive.of(OfficeJson.parseToJsonElement("""{"rev":1,"at":2,"status":"dancing"}""")))
@@ -59,11 +52,9 @@ class ThreadLiveTest {
         assertFalse(state.receive("s1", a.copy(rev = 5, status = ThreadLive.Status.Idle)))
         assertFalse(state.receive("s1", a.copy(rev = 4)))
         assertTrue(state.receive("s1", a.copy(rev = 6)))
-        // A new session starts its revs over.
         assertTrue(state.receive("s2", a.copy(rev = 1)))
         assertEquals("s2", state.session)
     }
-
     @Test
     fun entriesCarryTheirTimes() {
         val e = ThreadEntry.of(OfficeJson.parseToJsonElement("""{"id":"t1","seq":3,"role":"assistant","kind":"thinking","text":"x","at":1700000000000,"tookMs":4200,"child":"c1"}"""))!!

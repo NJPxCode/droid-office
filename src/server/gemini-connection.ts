@@ -1,26 +1,14 @@
 import { type GeminiConnectionState, isValidGeminiApiKey, type WakeFilterTelemetry } from '../shared/gemini-decisions.js';
 import type { ServerMsg } from '../shared/protocol.js';
 import { type FetchLike, type GeminiDecisionsStore, probeGeminiKey } from './gemini-decisions.js';
-
-interface GeminiConnectionOptions {
-  store: GeminiDecisionsStore;
-  broadcastGemini: (state: GeminiConnectionState) => void;
-  wakeTelemetry: () => WakeFilterTelemetry;
-  fetchImpl?: FetchLike;
-  now?: () => number;
-}
-/** Manages the Gemini Decisions key and publishes the connection and noise gate state. */
+type GeminiConnectionOptions = { store: GeminiDecisionsStore; broadcastGemini: (state: GeminiConnectionState) => void; wakeTelemetry: () => WakeFilterTelemetry; fetchImpl?: FetchLike; now?: () => number };
 export class GeminiConnection {
   private probeAbort?: AbortController;
   private checking = false;
-
   constructor(private readonly opts: GeminiConnectionOptions) {}
-
   private now(): number {
     return (this.opts.now ?? Date.now)();
   }
-
-  /** Current connection & telemetry snapshot safe for every client. */
   state(): GeminiConnectionState {
     return {
       connected: this.opts.store.connected(),
@@ -33,8 +21,6 @@ export class GeminiConnection {
       ...(this.opts.store.rejected() ? { rejected: this.opts.store.rejected() } : {}),
     };
   }
-
-  /** Connects and verifies a new Gemini API key. */
   async connect(rawKey: string, by: string, reply: (msg: Extract<ServerMsg, { t: 'gemini.setup' }>) => void): Promise<void> {
     const key = rawKey.trim();
     if (!key) {
@@ -47,40 +33,24 @@ export class GeminiConnection {
     }
     this.probeAbort?.abort();
     const abort = new AbortController();
-    this.probeAbort = abort;
-    this.checking = true;
-    this.opts.broadcastGemini(this.state());
-
-    const probe = await probeGeminiKey(key, {
-      fetchImpl: this.opts.fetchImpl,
-      signal: abort.signal,
-      now: this.opts.now,
-    });
+    void ((this.probeAbort = abort), (this.checking = true), this.opts.broadcastGemini(this.state()));
+    const probe = await probeGeminiKey(key, { fetchImpl: this.opts.fetchImpl, signal: abort.signal, now: this.opts.now });
     if (this.probeAbort !== abort) {
       reply({ t: 'gemini.setup', ok: false, error: 'Cancelled.' });
       return;
     }
-    this.probeAbort = undefined;
-    this.checking = false;
-
+    void ((this.probeAbort = undefined), (this.checking = false));
     if (!probe.ok) {
-      this.opts.broadcastGemini(this.state());
-      reply({ t: 'gemini.setup', ok: false, error: probe.error });
+      void (this.opts.broadcastGemini(this.state()), reply({ t: 'gemini.setup', ok: false, error: probe.error }));
       return;
     }
-
     const saveErr = this.opts.store.saveKey(key, by, this.now());
     if (saveErr) {
-      this.opts.broadcastGemini(this.state());
-      reply({ t: 'gemini.setup', ok: false, error: saveErr });
+      void (this.opts.broadcastGemini(this.state()), reply({ t: 'gemini.setup', ok: false, error: saveErr }));
       return;
     }
-
-    this.opts.broadcastGemini(this.state());
-    reply({ t: 'gemini.setup', ok: true, latencyMs: probe.latencyMs });
+    void (this.opts.broadcastGemini(this.state()), reply({ t: 'gemini.setup', ok: true, latencyMs: probe.latencyMs }));
   }
-
-  /** Re-verifies the stored Gemini API key ("Check again"). */
   async check(reply: (msg: Extract<ServerMsg, { t: 'gemini.setup' }>) => void): Promise<void> {
     const key = this.opts.store.apiKey();
     if (!key) {
@@ -89,53 +59,29 @@ export class GeminiConnection {
     }
     this.probeAbort?.abort();
     const abort = new AbortController();
-    this.probeAbort = abort;
-    this.checking = true;
-    this.opts.broadcastGemini(this.state());
-
-    const probe = await probeGeminiKey(key, {
-      fetchImpl: this.opts.fetchImpl,
-      signal: abort.signal,
-      now: this.opts.now,
-    });
+    void ((this.probeAbort = abort), (this.checking = true), this.opts.broadcastGemini(this.state()));
+    const probe = await probeGeminiKey(key, { fetchImpl: this.opts.fetchImpl, signal: abort.signal, now: this.opts.now });
     if (this.probeAbort !== abort) {
       reply({ t: 'gemini.setup', ok: false, error: 'Cancelled.' });
       return;
     }
-    this.probeAbort = undefined;
-    this.checking = false;
-
+    void ((this.probeAbort = undefined), (this.checking = false));
     if (!probe.ok) {
-      this.opts.store.markChecked(this.now(), probe.keyRejected ? probe.error : this.opts.store.rejected());
-      this.opts.broadcastGemini(this.state());
-      reply({ t: 'gemini.setup', ok: false, error: probe.error });
+      void (this.opts.store.markChecked(this.now(), probe.keyRejected ? probe.error : this.opts.store.rejected()), this.opts.broadcastGemini(this.state()), reply({ t: 'gemini.setup', ok: false, error: probe.error }));
       return;
     }
-
-    this.opts.store.markChecked(this.now(), undefined);
-    this.opts.broadcastGemini(this.state());
-    reply({ t: 'gemini.setup', ok: true, latencyMs: probe.latencyMs });
+    void (this.opts.store.markChecked(this.now(), undefined), this.opts.broadcastGemini(this.state()), reply({ t: 'gemini.setup', ok: true, latencyMs: probe.latencyMs }));
   }
-
   disconnect(): string | undefined {
-    this.probeAbort?.abort();
-    this.probeAbort = undefined;
-    this.checking = false;
+    void (this.probeAbort?.abort(), (this.probeAbort = undefined), (this.checking = false));
     const err = this.opts.store.disconnect();
-    if (err) return err;
-    this.opts.broadcastGemini(this.state());
-    return undefined;
+    return err ? err : (this.opts.broadcastGemini(this.state()), undefined);
   }
-
   setWakeFilterOn(on: boolean): string | undefined {
     const err = this.opts.store.setWakeFilterOn(on);
-    if (err) return err;
-    this.opts.broadcastGemini(this.state());
-    return undefined;
+    return err ? err : (this.opts.broadcastGemini(this.state()), undefined);
   }
-
   stop(): void {
-    this.probeAbort?.abort();
-    this.probeAbort = undefined;
+    void (this.probeAbort?.abort(), (this.probeAbort = undefined));
   }
 }

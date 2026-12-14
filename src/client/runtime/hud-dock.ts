@@ -38,8 +38,7 @@ import type { WorkerView } from './worker-scene';
 import type { createNavigation } from './navigation';
 import type { createOfficeWindows } from './office-windows';
 import type { createWorkerActions } from './worker-actions';
-
-export interface HudDockHost {
+export type HudDockHost = {
   store: typeof store;
   settings: Settings;
   net: Net;
@@ -58,9 +57,7 @@ export interface HudDockHost {
   showSettings(pane?: SettingsPane): void;
   switchFloor(floor: string): void;
   ride(floor: string): void;
-}
-
-/** Owns the top bar, menu action registry, tab title and waiting compass. */
+};
 export function createHudDock(host: HudDockHost) {
   const { store, settings, net, office, player, camera, mission, workerViews, hanger, navigation, plainFloor, floorGithubRepo, showSettings, switchFloor, ride } = host;
   const { builtFloors, standAt, standAtOrchestrator } = navigation;
@@ -70,70 +67,48 @@ export function createHudDock(host: HudDockHost) {
   function renderUpgrade() {
     const u = store.upgrade;
     const banner = $('upgrade-banner');
-    banner.classList.toggle('hidden', u.phase !== 'building');
-    banner.textContent = `🛠️ ${u.by ?? 'Someone'} is upgrading the office. It restarts on the new version in a minute or two.`;
+    void (banner.classList.toggle('hidden', u.phase !== 'building'), (banner.textContent = `🛠️ ${u.by ?? 'Someone'} is upgrading the office. It restarts on the new version in a minute or two.`));
   }
   store.on('upgrade', renderUpgrade);
-
   function renderProject() {
     const p = store.project;
     const floor = store.floors.find((f) => f.id === store.floor);
     const branch = store.floor === ROOF || !p ? undefined : (floor?.selectedBranch ?? (store.freshMain.on ? floor?.baseBranch : undefined) ?? (floor ?? p).branch);
     const branchLabel = branch === 'HEAD' ? 'Detached HEAD' : branch;
     const indicator = $('project-branch');
-    indicator.classList.toggle('hidden', !branchLabel);
-    indicator.textContent = branchLabel ? `⎇ ${branchLabel}` : '';
-    indicator.title = branchLabel ? `Floor branch: ${branchLabel}${floor?.branch && floor.branch !== branch ? ` · Checkout: ${floor.branch}` : ''}` : '';
-    indicator.setAttribute('aria-label', indicator.title);
+    void (indicator.classList.toggle('hidden', !branchLabel), (indicator.textContent = branchLabel ? `⎇ ${branchLabel}` : ''));
+    void ((indicator.title = branchLabel ? `Floor branch: ${branchLabel}${floor?.branch && floor.branch !== branch ? ` · Checkout: ${floor.branch}` : ''}` : ''), indicator.setAttribute('aria-label', indicator.title));
     renderTitle();
     if (store.floor === ROOF) {
       const n = builtFloors().length;
-      $('project-meta').classList.remove('lobby');
-      $('project-name').textContent = `🏙️ ${ROOF_NAME}`;
-      $('project-meta').textContent = `🛗 on top of ${n} floor${n === 1 ? '' : 's'} · the city all around`;
+      void ($('project-meta').classList.remove('lobby'), ($('project-name').textContent = `🏙️ ${ROOF_NAME}`), ($('project-meta').textContent = `🛗 on top of ${n} floor${n === 1 ? '' : 's'} · the city all around`));
       return;
     }
     if (!p) {
-      $('project-name').textContent = '🏢 Droid Office';
-      $('project-meta').textContent = store.floors.length ? '🛗 Take the elevator to a floor' : '🛗 No floors yet — add a project in the elevator';
-      // Where to go next, so it shows even with the floor details turned off.
-      $('project-meta').classList.add('lobby');
-      office.setProjectName(store.floors.length ? 'Pick a floor' : 'Lobby');
+      void (($('project-name').textContent = '🏢 Droid Office'), ($('project-meta').textContent = store.floors.length ? '🛗 Take the elevator to a floor' : '🛗 No floors yet — add a project in the elevator'));
+      void ($('project-meta').classList.add('lobby'), office.setProjectName(store.floors.length ? 'Pick a floor' : 'Lobby'));
       return;
     }
     const n = store.floors.findIndex((f) => f.id === store.floor);
-    $('project-meta').classList.remove('lobby');
-    $('project-name').textContent = `🏢 ${p.name}`;
+    void ($('project-meta').classList.remove('lobby'), ($('project-name').textContent = `🏢 ${p.name}`));
     $('project-meta').textContent = [n >= 0 && `🛗 floor ${n + 1} of ${store.floors.length}`, p.branch && `⎇ ${p.branch}`, p.dir, `agent: ${p.agentCmd.split(' ')[0].split(/[\\/]/).pop() ?? 'droid'}`].filter(Boolean).join(' · ');
     office.setProjectName(p.name);
   }
-  store.on('floors', renderProject);
-  store.on('project', renderProject);
-  store.on('freshMain', renderProject);
-
-  /** The tab title counts workers waiting on someone, on every floor, while this tab is in the background. Focusing it clears the count. */
+  void (store.on('floors', renderProject), store.on('project', renderProject), store.on('freshMain', renderProject));
   function renderTitle() {
     const name = store.project?.name;
     const elsewhere = store.floors.reduce((n, f) => n + (f.id === store.floor ? 0 : f.waiting), 0);
     const waiting = [...store.workers.values()].filter(waitingOnSomeone).length + elsewhere + missionWaiting(store.missionControl);
     document.title = officeTitle(name, waiting, document.hidden || !document.hasFocus());
   }
-  window.addEventListener('visibilitychange', renderTitle);
-  window.addEventListener('focus', renderTitle);
-  window.addEventListener('blur', renderTitle);
-
+  void (window.addEventListener('visibilitychange', renderTitle), window.addEventListener('focus', renderTitle), window.addEventListener('blur', renderTitle));
   const nextUp = new NextUp();
   const compass = new Compass($('compass'));
-  /** What the last press of N said, which the next press replaces. */
   let nextToast: HTMLElement | null = null;
-
-  /** Everyone who waits on you here: this floor's workers, and the Orchestrator, which is on every floor. */
   function waitingHere(): WorkerInfo[] {
     const o = orchestratorWaiting(store.missionControl);
     return o ? [...store.workers.values(), o] : [...store.workers.values()];
   }
-
-  /** N: to the worker that has waited longest on someone, and on each press after, the next. */
   function goToNextWaiting() {
     if (host.trip) return;
     const w = nextUp.next(waitingHere(), waitingBeside());
@@ -152,8 +127,6 @@ export function createHudDock(host: HudDockHost) {
     const of = waiting.length > 1 ? ` (${waiting.findIndex((x) => x.id === w.id) + 1} of ${waiting.length})` : '';
     nextToast = toast(`${w.status === 'needs_input' ? `🙋 ${w.name} needs input` : `✅ ${w.name} is done`}${of}. ${orchestrator ? 'O' : 'E'} opens its terminal`);
   }
-
-  /** The waiting worker you're standing at, if any: N skips it while anyone else is waiting. */
   function waitingBeside(): string | undefined {
     let best: string | undefined;
     let bestD = 2.5;
@@ -161,31 +134,25 @@ export function createHudDock(host: HudDockHost) {
       const v = workerViews.get(w.id);
       if (!v || !waitingOnSomeone(w)) continue;
       const d = v.model.root.getWorldPosition(workerPos).distanceTo(player.pos);
-      if (d < bestD) {
-        bestD = d;
-        best = w.id;
-      }
+      if (d < bestD) void ((bestD = d), (best = w.id));
     }
     const o = mission.orchestrator;
     if (o && orchestratorWaiting(store.missionControl) && o.model.root.getWorldPosition(workerPos).distanceTo(player.pos) < bestD) best = ORCHESTRATOR_ID;
     return best;
   }
-
   function renderWaiting() {
     const waiting = waitingInOrder(waitingHere());
     const el = $('waiting');
-    el.classList.toggle('hidden', !waiting.length);
+    void (el.classList.toggle('hidden', !waiting.length),
     el.classList.toggle(
       'all-done',
       waiting.every((w) => w.status === 'done'),
-    );
+    ));
     if (waiting.length) el.replaceChildren(h('span', {}, waitingLabel(waiting)), h('span.key', {}, 'N'));
   }
   $('waiting').addEventListener('click', () => goToNextWaiting());
-
   const bearings: Bearing[] = [];
   const heads: THREE.Vector3[] = [];
-  /** Arrows to the waiting workers you can't see from where you're looking. */
   function pointToWaiting(now: number) {
     bearings.length = 0;
     if (!host.trip && !modalOpen()) {
@@ -193,32 +160,25 @@ export function createHudDock(host: HudDockHost) {
         const v = workerViews.get(w.id);
         if (!v || !waitingOnSomeone(w)) continue;
         const at = v.model.root.getWorldPosition((heads[bearings.length] ??= new THREE.Vector3()));
-        at.y += 1.2;
-        bearings.push({ id: w.id, name: w.name, status: w.status, at });
+        void ((at.y += 1.2), bearings.push({ id: w.id, name: w.name, status: w.status, at }));
       }
       const o = orchestratorWaiting(store.missionControl);
       const v = o && mission.orchestrator;
       if (o && v) {
         const at = v.model.root.getWorldPosition((heads[bearings.length] ??= new THREE.Vector3()));
-        at.y += 1.4;
-        bearings.push({ id: o.id, name: o.name, status: o.status, at });
+        void ((at.y += 1.4), bearings.push({ id: o.id, name: o.name, status: o.status, at }));
       }
     }
     compass.update(camera, bearings, now);
   }
-
-  // Buttons must not keep focus, or Space (jump) would click them again.
   $('hud').addEventListener('click', (e) => {
     const btn = (e.target as HTMLElement).closest('button');
     if (btn) setTimeout(() => btn.blur(), 0);
   });
-  // The project in the corner is the floor you're on; click it for the list of floors to go to.
   $('project').addEventListener('click', () => {
     if (!store.floor) return showElevator();
     toggleFloorMenu($('project'), { net, go: switchFloor, elevator: showElevator, roof: () => ride(ROOF) });
   });
-
-  // ---- The HUD: a few buttons on the top bar, everything else in the ☰ menu ----------------------------
   const waitingNow = () => waitingInOrder(waitingHere());
   const hudActions: HudAction[] = [
     { id: 'issues', icon: '📌', label: 'Issues', section: 'Open', shown: () => !plainFloor(), count: () => store.issues.items.filter((i) => i.state === 'OPEN').length, run: () => openBoard('issues', net, boardActions()) },
@@ -294,7 +254,6 @@ export function createHudDock(host: HudDockHost) {
       icon: '👋',
       label: 'Welcome',
       section: 'Office',
-      // On the top bar while workers can't start: Droid is missing or signed out.
       status: droidMissing,
       chip: () => 'Set up Droid',
       tone: () => (droidMissing() ? 'primary' : undefined),
@@ -310,14 +269,12 @@ export function createHudDock(host: HudDockHost) {
       label: () => (store.upgrade.phase === 'building' ? 'Upgrading…' : store.upgrade.latest ? 'Update the office' : 'Upgrade the office'),
       section: 'Office',
       shown: () => store.upgrade.available,
-      // A new version, or one being built, gets a place on the top bar until it's in.
       status: () => !!store.upgrade.latest || store.upgrade.phase === 'building',
       chip: () => (store.upgrade.phase === 'building' ? 'Upgrading…' : 'Update'),
       tone: () => (store.upgrade.latest && store.upgrade.phase !== 'building' ? 'primary' : undefined),
       title: () => (store.upgrade.latest ? `New version: ${store.upgrade.latest.subject}` : 'Upgrade the office'),
       run: () => openUpgrade(net),
     },
-    // Up on the top bar while it works or waits on you.
     {
       id: 'orchestrator',
       icon: () => {
@@ -335,7 +292,6 @@ export function createHudDock(host: HudDockHost) {
       title: () => `Mission Control's Orchestrator: ${orchestratorLine(store.missionControl)} (M)`,
       run: orchestratorKey,
     },
-    // Up on the top bar while workers wait on someone (N does the same), next to the Workers button.
     {
       id: 'waiting',
       icon: () => (waitingNow().some((w) => w.status === 'needs_input') ? '🙋' : '✅'),
@@ -352,17 +308,14 @@ export function createHudDock(host: HudDockHost) {
     },
   ];
   const hud = mountHud(hudActions, settings, () => saveSettings(settings));
-
   function droidMissing(): boolean {
     const d = store.setup.droid;
     return d.busy !== 'checking' && (!d.path || d.signedIn === false);
   }
-  /** F: hang a picture on a wall of this floor. There are no walls for them up on the roof. */
   function startHanging() {
     if (navigation.upTop) return toast('No walls to hang pictures on up here — take the elevator down to a floor', 'warn');
     hanger.start();
   }
-
   return {
     ...hud,
     renderProject,

@@ -1,11 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readLiveScreen, readScreenStream, readScreenToolOutput, sameCommand, textSignature } from '../src/shared/thread-live.js';
-
-// Droid 1.12.1 at 120x40 (Haiku 5.5, low effort), captured from its terminal: the logo rows above the
-// conversation are trimmed.
 const screen = (text: string) => text.replace(/^\n/, '').split('\n');
-
 const EXECUTING = screen(`
                                  Skills (…)  MCPs (3) ✓  Connectors (1) ✓  AGENTS.md ✓
 
@@ -25,7 +21,6 @@ const EXECUTING = screen(`
 [⏱ 6s, context: 4%] ? for help                                                                             MCP ✗ | IDE ◌
 /private/tmp/byte-live-probe
 `);
-
 const STREAMING = screen(`
    Use the Execute tool to run exactly this command: for i in 1 2 3 4 5 6; do echo tick $i; sleep 1; done ; then reply
    with three short paragraphs about otters.
@@ -52,7 +47,6 @@ const STREAMING = screen(`
 [⏱ 11s, context: 4%] ? for help                                                                            MCP ✗ | IDE ◌
 /private/tmp/byte-live-probe
 `);
-
 const IDLE = screen(`
    Execute for i in 1 2 3 4 5 6; do echo tick $i; sleep 1; done
     ↳ tick 1
@@ -71,13 +65,9 @@ const IDLE = screen(`
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 [⏱ 11s, context: 5%] ? for help                                                                            MCP ✗ | IDE ◌
 `);
-
 test('a running command: the spinner, model and its output so far', () => {
   const live = readLiveScreen(EXECUTING);
-  assert.equal(live.label, 'Executing...');
-  assert.equal(live.working, 'executing_tool');
-  assert.equal(live.model, 'Haiku 5.5 (Low)');
-  assert.equal(live.transcript.at(-1), '    ↳ tick 5');
+  void (assert.equal(live.label, 'Executing...'), assert.equal(live.working, 'executing_tool'), assert.equal(live.model, 'Haiku 5.5 (Low)'), assert.equal(live.transcript.at(-1), '    ↳ tick 5'));
   const command = 'for i in 1 2 3 4 5 6; do echo tick $i; sleep 1; done';
   assert.deepEqual(
     readScreenToolOutput(live.transcript, 'Execute', (args) => sameCommand(args, command)),
@@ -88,31 +78,22 @@ test('a running command: the spinner, model and its output so far', () => {
     undefined,
   );
 });
-
 test('a message being written: its text so far, after the finished command', () => {
   const live = readLiveScreen(STREAMING);
   assert.equal(live.working, 'streaming_assistant_message');
   const stream = readScreenStream(live.transcript);
-  assert.equal(stream?.kind, 'text');
-  assert.match(stream?.text ?? '', /^Sea otters are among the few mammals that use tools\. They crack open shellfish by balancing a rock on their chest\nand smashing/);
+  void (assert.equal(stream?.kind, 'text'), assert.match(stream?.text ?? '', /^Sea otters are among the few mammals that use tools\. They crack open shellfish by balancing a rock on their chest\nand smashing/));
   assert.match(stream?.text ?? '', /\n\nOtters also keep warm without blubber\..* Because of this$/s);
   assert.deepEqual(readScreenToolOutput(live.transcript, 'Execute'), { output: 'tick 1\ntick 2\ntick 3\ntick 4', more: 2 });
 });
-
 test('an idle screen has no spinner, and the stream reads the last message', () => {
   const live = readLiveScreen(IDLE);
-  assert.equal(live.label, undefined);
-  assert.equal(live.working, undefined);
+  void (assert.equal(live.label, undefined), assert.equal(live.working, undefined));
   assert.equal(readScreenStream(live.transcript)?.text, 'Sea otters are among the few mammals that use tools.\n\nOtters are playful and social.');
 });
-
 test('a thought on screen reads as thinking', () => {
   const lines = ['⛬  Checking.', '', '   Thinking:', '   The user wants a list.', '   Five facts.', '', ' ⠙ Thinking...  (Press ESC to stop)', '', '╭────╮', '│ > │', '╰────╯'];
   const live = readLiveScreen(lines);
   assert.deepEqual(readScreenStream(live.transcript), { kind: 'thinking', text: 'The user wants a list.\nFive facts.' });
 });
-
-test('a screen without the input box is all transcript', () => {
-  assert.deepEqual(readLiveScreen(['a', 'b']).transcript, ['a', 'b']);
-  assert.equal(textSignature('**Sea** otters — 1 million!'), 'seaotters1million');
-});
+test('a screen without the input box is all transcript', () => void (assert.deepEqual(readLiveScreen(['a', 'b']).transcript, ['a', 'b']), assert.equal(textSignature('**Sea** otters — 1 million!'), 'seaotters1million')));

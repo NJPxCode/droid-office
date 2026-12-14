@@ -1,13 +1,9 @@
 package ai.factory.droidoffice.core
-
 import java.time.Instant
 import org.junit.Assert.*
 import org.junit.Test
-
 class SubscriptionsTest {
-    // Trimmed office wire state, with the same redacted account and usage windows as the web tests.
     private val state = """{"proxy":{"phase":"running","version":"1.8.180","latest":null,"path":null,"error":null},"providers":[{"key":"claude","name":"Claude","enabled":true,"connect":"browser","accounts":[{"id":"owner.json","label":"owner@example.com","expired":false,"disabled":false,"windows":[{"name":"5-hour","usedPercent":100,"resetsAt":1792966365000},{"name":"Weekly","usedPercent":16,"resetsAt":null}]}]}],"models":{"installed":26,"available":26,"stale":false},"availability":{},"checkedAt":null}"""
-
     @Test fun welcomeAndLiveMessagesKeepTheSameAccountUsage() {
         val welcome = Protocol.decode("""{"t":"welcome","subscriptions":$state}""") as ServerMsg.Welcome
         val update = Protocol.decode("""{"t":"subscriptions","state":$state}""") as ServerMsg.Subscriptions
@@ -20,7 +16,6 @@ class SubscriptionsTest {
         assertNull((Protocol.decode("""{"t":"welcome"}""") as ServerMsg.Welcome).subscriptions)
         assertNull(Subscriptions.parse(OfficeJson.parseToJsonElement("[]")))
     }
-
     @Test fun usageClampsRoundsAndExplainsFutureResets() {
         val now = Instant.parse("2026-10-25T20:12:45Z").toEpochMilli()
         assertEquals("5-hour: 0% left", SubscriptionWindow("5-hour", 100.0, now + 7_200_000).line)
@@ -30,7 +25,6 @@ class SubscriptionsTest {
         assertEquals(0, SubscriptionWindow(usedPercent = 120.0).left)
         assertEquals(100, SubscriptionWindow(usedPercent = -20.0).left)
     }
-
     @Test fun proxyLineMatchesTheWebCompanion() {
         fun line(phase: String, models: SubscriptionModels? = null) = Subscriptions.proxyLine(SubscriptionState(SubscriptionProxy(phase, "1.8.192"), models = models))
         assertEquals("Needs a Mac with Apple silicon", line("unsupported"))
@@ -42,7 +36,6 @@ class SubscriptionsTest {
         assertEquals("ChatGPT", Subscriptions.provider("codex"))
         assertEquals("future", Subscriptions.provider("future"))
     }
-
     @Test fun activeProvidersWithUsageComeFirstInStableOrder() {
         val usage = SubscriptionAccount(windows = listOf(SubscriptionWindow(name = "Weekly")))
         val providers = listOf(
@@ -62,7 +55,6 @@ class SubscriptionsTest {
         assertEquals(listOf("claude"), groups.off.map { it.key })
         assertEquals(listOf("kimi"), groups.unconnected.map { it.key })
     }
-
     @Test fun ringsNameEveryWindowAndTheDetailSaysWhenItResets() {
         val now = Instant.parse("2026-11-03T20:30:00Z").toEpochMilli()
         val chatgpt = SubscriptionProvider(key = "codex", accounts = listOf(SubscriptionAccount("codex.json", "owner@example.com", windows = listOf(SubscriptionWindow("5-hour", 19.0, now + 15_960_000), SubscriptionWindow("Weekly", 61.0, null)))))

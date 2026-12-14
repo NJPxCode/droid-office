@@ -30,19 +30,9 @@ import { setTeamKit, setWorkerModel } from '../world/character';
 import { setMagnumModel } from '../world/gun';
 import { setWandModel } from '../world/wand';
 import { installWorkbenches } from '../world/workbench';
-
-export interface PropModelsHost {
-  office: ReturnType<typeof buildOffice>;
-  readonly roof: Rooftop | null;
-}
-
-/** Legacy manifest entries that are not placed anywhere in the 3D scene. */
+export type PropModelsHost = { office: ReturnType<typeof buildOffice>; readonly roof: Rooftop | null };
 const UNUSED_MANIFEST_PROPS = new Set(['conveyor', 'pr-crate', 'robot-arm']);
-
-/** Props instantiated dynamically after initial scene construction (workers, laptops, sidearms, deferred rack cubes). */
 export const DYNAMIC_WARMUP_PROPS = ['droid-computer', 'droid-team-kit', 'droid-worker', 'macbook-base', 'macbook-lid', 'magnum', 'wand'] as const;
-
-/** Load and install model replacements only after the office scene has been constructed. */
 export function loadOfficeModels(host: PropModelsHost): Promise<void> {
   const { office } = host;
   return loadPropManifest()

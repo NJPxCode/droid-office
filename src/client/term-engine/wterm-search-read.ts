@@ -1,11 +1,6 @@
 import type { WTermAdapter } from './wterm';
-
 const open = new Set<WTermAdapter>();
-export function registerTerminalReader(adapter: WTermAdapter, signal: AbortSignal) {
-  open.add(adapter);
-  signal.addEventListener('abort', () => open.delete(adapter), { once: true });
-}
-
+export const registerTerminalReader = (adapter: WTermAdapter, signal: AbortSignal) => void void (open.add(adapter), signal.addEventListener('abort', () => open.delete(adapter), { once: true }));
 async function captureVisible() {
   const results = await Promise.allSettled(
     [...open].map(async (adapter) => {
@@ -19,15 +14,14 @@ async function captureVisible() {
   );
   return results.flatMap((r) => (r.status === 'fulfilled' && r.value ? [r.value] : []));
 }
-
-// A pane supports only one native text capture at a time. Keep the queue, not its text.
 let ready = Promise.resolve();
-/** Page-local read of already-open terminals. Never attach to or send input to a PTY. */
 export function readTerminal() {
   const result = ready.then(captureVisible);
-  ready = result.then(
-    () => {},
-    () => {},
+  return (
+    (ready = result.then(
+      () => {},
+      () => {},
+    )),
+    result
   );
-  return result;
 }

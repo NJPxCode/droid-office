@@ -6,11 +6,9 @@ import { h, openModal, toast } from '../ui/dom';
 import { icon, type IconName } from '../ui/icons';
 import { windowHeader } from '../ui/kit';
 import type { DashboardConnection, Gate } from './connection';
-
 export function createDashboardAccess(connection: DashboardConnection, paint: () => void, floorClosed: () => boolean, workerAbsent: () => boolean, pinnedWorkerName: () => string | undefined) {
   const { net, status, guestToken, arrivedWithLink, forgetAccess } = connection;
   let pairing = false;
-  /** How this page reached the office, which decides what pairing means here. */
   const where: OriginKind = originKind(location.hostname);
   const WHERE: Record<OriginKind, { icon: IconName; label: string; line: string }> = {
     local: { icon: 'monitor', label: 'This computer', line: 'You are on the computer that runs the office. It always opens here: there is nothing to pair.' },
@@ -21,7 +19,6 @@ export function createDashboardAccess(connection: DashboardConnection, paint: ()
     const ua = navigator.userAgent;
     const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Browser';
     const os = /Mac OS X/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : '';
-    // Each address pairs on its own, so the network tells two pairings of one browser apart in the list.
     const name = os ? `${browser} on ${os}` : browser;
     return where === 'local' ? name : `${name} · ${WHERE[where].label}`;
   }
@@ -29,7 +26,6 @@ export function createDashboardAccess(connection: DashboardConnection, paint: ()
   const bannerText = h('p.dash-banner-text');
   const bannerActions = h('div.dash-banner-actions');
   const banner = h('div.dash-banner', { hidden: true }, bannerIcon, bannerText, bannerActions);
-
   const authPanel = h('section.dash-gate', { hidden: true });
   let bannerKey = '';
   function paintBanner() {
@@ -44,60 +40,22 @@ export function createDashboardAccess(connection: DashboardConnection, paint: ()
       else if (guestToken) text = 'The office is offline or restarting. What you see may be out of date. Reconnecting…';
       else text = 'Disconnected from the office. What you see may be out of date, and nothing you type is queued. Reconnecting…';
       actionKind = 'reconnect';
-    } else if (workerAbsent() && pinnedLast) {
-      tone = 'info';
-      glyph = 'home';
-      text = `${pinnedLast} has left. This is the last of its work this link showed.`;
-    } else if (status.notice) {
-      tone = 'info';
-      text = status.notice;
-      actionKind = 'dismiss';
-    } else if (status.authorized && !connection.credential && !guestToken && where !== 'local') {
-      tone = 'accent';
-      glyph = 'key';
-      text = 'This browser is using the office’s link for this start. Pair it to keep access after the office restarts.';
-      actionKind = 'pair';
-    }
+    } else if (workerAbsent() && pinnedLast) void ((tone = 'info'), (glyph = 'home'), (text = `${pinnedLast} has left. This is the last of its work this link showed.`));
+    else if (status.notice) void ((tone = 'info'), (text = status.notice), (actionKind = 'dismiss'));
+    else if (status.authorized && !connection.credential && !guestToken && where !== 'local')
+      void ((tone = 'accent'), (glyph = 'key'), (text = 'This browser is using the office’s link for this start. Pair it to keep access after the office restarts.'), (actionKind = 'pair'));
     const key = `${tone}\0${glyph}\0${text}\0${actionKind}`;
     if (key === bannerKey) return;
     bannerKey = key;
     const actions: HTMLElement[] = [];
     if (actionKind === 'reconnect') actions.push(h('button.btn.sm', { type: 'button', onclick: () => void net.connect() }, icon('refresh', 14), 'Reconnect'));
-    else if (actionKind === 'dismiss') {
-      actions.push(
-        h(
-          'button.btn.ghost.sm',
-          {
-            type: 'button',
-            'aria-label': 'Dismiss',
-            onclick: () => {
-              status.notice = '';
-              paint();
-            },
-          },
-          '✕',
-        ),
-      );
-    } else if (actionKind === 'pair') actions.push(h('button.btn.accent.sm', { type: 'button', onclick: () => accessDialog() }, 'Pair this browser'));
-    banner.hidden = !text;
-    banner.dataset.tone = tone;
-    bannerIcon.replaceChildren(icon(glyph, 16));
-    bannerText.textContent = text;
-    bannerActions.replaceChildren(...actions);
+    else if (actionKind === 'dismiss') actions.push(h('button.btn.ghost.sm', { type: 'button', 'aria-label': 'Dismiss', onclick: () => void ((status.notice = ''), paint()) }, '✕'));
+    else if (actionKind === 'pair') actions.push(h('button.btn.accent.sm', { type: 'button', onclick: () => accessDialog() }, 'Pair this browser'));
+    void ((banner.hidden = !text), (banner.dataset.tone = tone), bannerIcon.replaceChildren(icon(glyph, 16)), (bannerText.textContent = text), bannerActions.replaceChildren(...actions));
   }
-
-  /** A share link's status screens: none names the office's address, paths or anything else about it. */
   function paintGuestGate() {
     const { gate, guestReason, abilities } = connection;
-    const retry = h(
-      'button.btn.primary',
-      {
-        type: 'button',
-        onclick: () => connection.retry(true),
-      },
-      icon('refresh', 14),
-      'Try again',
-    );
+    const retry = h('button.btn.primary', { type: 'button', onclick: () => connection.retry(true) }, icon('refresh', 14), 'Try again');
     let view: { gate: string; children: (HTMLElement | null)[] };
     if (floorClosed()) {
       const multi = (abilities.floors?.length ?? 0) > 1;
@@ -109,18 +67,15 @@ export function createDashboardAccess(connection: DashboardConnection, paint: ()
           h('p', {}, multi ? 'The shared view comes back by itself when one of the shared floors opens again.' : 'The shared view comes back by itself when the floor opens again.'),
         ],
       };
-    } else if (workerAbsent()) {
-      view = {
-        gate: 'left',
-        children: [h('div.dash-gate-icon', {}, icon('home', 28)), h('h2', {}, 'This worker has left'), h('p', {}, 'The worker this link shows was sent home or finished its work. There is nothing more to see here.')],
-      };
-    } else if (gate === 'ended') {
+    } else if (workerAbsent())
+      view = { gate: 'left', children: [h('div.dash-gate-icon', {}, icon('home', 28)), h('h2', {}, 'This worker has left'), h('p', {}, 'The worker this link shows was sent home or finished its work. There is nothing more to see here.')] };
+    else if (gate === 'ended') {
       const { title, text } = guestUnavailableView(guestReason);
       view = {
         gate: 'ended',
         children: [h('div.dash-gate-icon.warn', {}, icon(guestReason === 'disabled' ? 'power' : 'lock', 28)), h('h2', {}, title), h('p', {}, text), guestReason === 'disabled' ? h('div.row.dash-gate-actions', {}, retry) : null],
       };
-    } else if (gate === 'unreachable') {
+    } else if (gate === 'unreachable')
       view = {
         gate: 'unreachable',
         children: [
@@ -130,11 +85,9 @@ export function createDashboardAccess(connection: DashboardConnection, paint: ()
           h('div.row.dash-gate-actions', {}, retry),
         ],
       };
-    } else view = { gate: 'connecting', children: [h('div.spinner'), h('h2', {}, 'Opening the shared view…')] };
-    authPanel.dataset.gate = view.gate;
-    authPanel.replaceChildren(h('div.dash-gate-card', {}, ...view.children));
+    else view = { gate: 'connecting', children: [h('div.spinner'), h('h2', {}, 'Opening the shared view…')] };
+    void ((authPanel.dataset.gate = view.gate), authPanel.replaceChildren(h('div.dash-gate-card', {}, ...view.children)));
   }
-
   function paintGate() {
     const { gate, guestOrigin } = connection;
     if (guestToken || guestOrigin) return paintGuestGate();
@@ -149,15 +102,7 @@ export function createDashboardAccess(connection: DashboardConnection, paint: ()
     ).map((s, i) => h('li', {}, h('span.dash-step-no', {}, String(i + 1)), s));
     const whereChip = h('p.dash-where-chip', {}, icon(WHERE[where].icon, 14), h('span', {}, `${WHERE[where].label} · ${location.host}`));
     const forget = h('button.btn', { type: 'button', onclick: () => forgetAccess('Saved access forgotten. Open a fresh link from the office to pair again.') }, 'Forget saved access');
-    const retry = h(
-      'button.btn.primary',
-      {
-        type: 'button',
-        onclick: () => connection.retry(),
-      },
-      icon('refresh', 14),
-      'Try again',
-    );
+    const retry = h('button.btn.primary', { type: 'button', onclick: () => connection.retry() }, icon('refresh', 14), 'Try again');
     const views: Record<Gate, () => HTMLElement[]> = {
       connecting: () => [h('div.spinner'), h('h2', {}, 'Connecting to the office…')],
       unreachable: () => [
@@ -203,28 +148,20 @@ export function createDashboardAccess(connection: DashboardConnection, paint: ()
         h('p', {}, 'It’s turned off on the office’s computer, in ', h('b', {}, '⚙️ Settings → Phone & web → Web companion'), '. Paired browsers stay paired, and this page opens by itself once it’s back on.'),
         h('div.row.dash-gate-actions', {}, retry),
       ],
-      // A share link's own status screen (paintGuestGate); an owner's page never ends this way.
       ended: () => [h('div.spinner')],
     };
-    authPanel.dataset.gate = gate;
-    // No address while still connecting: the first answer may show this is a share link's origin.
-    authPanel.replaceChildren(h('div.dash-gate-card', {}, ...views[gate](), gate === 'connecting' ? null : whereChip));
+    void ((authPanel.dataset.gate = gate), authPanel.replaceChildren(h('div.dash-gate-card', {}, ...views[gate](), gate === 'connecting' ? null : whereChip)));
   }
   function accessDialog() {
     if (guestToken) return;
     const info = WHERE[where];
     const note = h('p.note', { role: 'status', hidden: true });
-    const fail = (text: string) => {
-      note.hidden = false;
-      note.className = 'note bad';
-      note.textContent = text;
-    };
+    const fail = (text: string) => void ((note.hidden = false), (note.className = 'note bad'), (note.textContent = text));
     const whereCard = h('div.dash-where', { 'data-where': where }, h('span.dash-where-icon', {}, icon(info.icon, 20)), h('div.dash-where-text', {}, h('b', {}, info.label), h('code', {}, location.host), h('p', {}, info.line)));
     const footer = h('footer');
     const body = h('div.body.stack', {}, whereCard);
     const el = h('div.modal', { role: 'dialog', 'aria-label': 'Browser access' }, windowHeader('Browser access', status.officeName), body, footer);
     const modal = openModal(el);
-
     const deviceName = h('input.input', { value: defaultBrowserName(), maxlength: 64, 'aria-label': 'Name this browser' });
     const pair = h('button.btn.accent', { type: 'button', disabled: pairing }, icon('key', 14), 'Pair this browser');
     body.append(
@@ -246,8 +183,7 @@ export function createDashboardAccess(connection: DashboardConnection, paint: ()
     footer.append(h('span.grow'), h('button.btn.ghost', { type: 'button', onclick: () => modal.close() }, 'Not now'), pair);
     const submit = () => {
       if (pairing || connection.credential) return;
-      pairing = true;
-      pair.disabled = true;
+      void ((pairing = true), (pair.disabled = true));
       void (async () => {
         try {
           const res = await fetch(withToken('/api/mobile/pair'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ device: deviceName.value, kind: 'browser' }), signal: AbortSignal.timeout(8000) });
@@ -265,21 +201,19 @@ export function createDashboardAccess(connection: DashboardConnection, paint: ()
             persisted ? 'Paired. Bookmark this page: it opens the office from now on.' : 'Paired for this page only: this browser blocks storage. Unpair it from the office’s Phone & web window so no unused pairing is left.',
             persisted ? 'info' : 'warn',
           );
-          void net.connect();
-          paint();
+          void (void net.connect(), paint());
         } catch (error) {
           fail((error as Error).message);
         } finally {
-          pairing = false;
-          pair.disabled = !!connection.credential;
+          void ((pairing = false), (pair.disabled = !!connection.credential));
         }
       })();
     };
-    pair.addEventListener('click', submit);
+    void (pair.addEventListener('click', submit),
     deviceName.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') submit();
-    });
-    deviceName.select();
+    }),
+    deviceName.select());
   }
   return { banner, authPanel, paintBanner, paintGate };
 }

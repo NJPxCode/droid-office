@@ -1,43 +1,22 @@
 package ai.factory.droidoffice.ui.worker
-
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import ai.factory.droidoffice.core.ClientMsg
-import ai.factory.droidoffice.core.Tags
-import ai.factory.droidoffice.core.WorkerActions
-import ai.factory.droidoffice.core.WorkerInfo
+import ai.factory.droidoffice.core.*
 import ai.factory.droidoffice.session.Phase
-import ai.factory.droidoffice.ui.LocalGraph
-import ai.factory.droidoffice.ui.LocalSnackbar
+import ai.factory.droidoffice.ui.*
 import ai.factory.droidoffice.ui.components.tagged
 import ai.factory.droidoffice.ui.theme.Palette
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.launch
-
-@Composable
-fun ForkWorkerDialog(worker: WorkerInfo, onDismiss: () -> Unit) {
+@Composable fun ForkWorkerDialog(worker: WorkerInfo, onDismiss: () -> Unit) {
     val graph = LocalGraph.current
     val connection = graph.connection
     val data by connection.data.collectAsStateWithLifecycle()
@@ -60,7 +39,6 @@ fun ForkWorkerDialog(worker: WorkerInfo, onDismiss: () -> Unit) {
         current == null -> "The source worker has left"
         else -> WorkerActions.forkRefusal(current)
     }
-
     AlertDialog(
         onDismissRequest = { if (!pending) onDismiss() },
         modifier = Modifier.tagged(Tags.Fork.DIALOG),
@@ -75,17 +53,8 @@ fun ForkWorkerDialog(worker: WorkerInfo, onDismiss: () -> Unit) {
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 Text("The twin counts toward your worker limit and takes the nearest free desk.", style = MaterialTheme.typography.bodySmall)
-                OutlinedTextField(
-                    value = prompt,
-                    onValueChange = { if (it.length <= 20_000) prompt = it },
-                    enabled = !pending,
-                    label = { Text("New direction (optional)") },
-                    supportingText = { Text("Leave blank to open the fork without starting a turn.") },
-                    modifier = Modifier.fillMaxWidth().tagged(Tags.Fork.PROMPT),
-                )
-                (refusal ?: error)?.let {
-                    Text(it, color = Palette.Warning, style = MaterialTheme.typography.bodySmall, modifier = Modifier.tagged(Tags.Fork.ERROR).semantics { liveRegion = LiveRegionMode.Polite })
-                }
+                OutlinedTextField(value = prompt, onValueChange = { if (it.length <= 20_000) prompt = it }, enabled = !pending, label = { Text("New direction (optional)") }, supportingText = { Text("Leave blank to open the fork without starting a turn.") }, modifier = Modifier.fillMaxWidth().tagged(Tags.Fork.PROMPT))
+                (refusal ?: error)?.let { Text(it, color = Palette.Warning, style = MaterialTheme.typography.bodySmall, modifier = Modifier.tagged(Tags.Fork.ERROR).semantics { liveRegion = LiveRegionMode.Polite }) }
             }
         },
         confirmButton = {
@@ -100,13 +69,8 @@ fun ForkWorkerDialog(worker: WorkerInfo, onDismiss: () -> Unit) {
                     error = null
                     scope.launch {
                         val id = Uuid.random().toString()
-                        val result = WorkerActions.confirm(onFinished = { pending = false }) {
-                            connection.actionConfirmed(id, ClientMsg.fork(worker.id, prompt, id, floor))
-                        }
-                        if (result?.ok == true) {
-                            onDismiss()
-                            graph.scope.launch { snackbar.showSnackbar("Fork created at the nearest free seat") }
-                        } else error = result?.error ?: "The fork could not be confirmed. Check the floor before trying again. Nothing will be resent automatically."
+                        val result = WorkerActions.confirm(onFinished = { pending = false }) { connection.actionConfirmed(id, ClientMsg.fork(worker.id, prompt, id, floor)) }
+                        if (result?.ok == true) { onDismiss(); graph.scope.launch { snackbar.showSnackbar("Fork created at the nearest free seat") } } else error = result?.error ?: "The fork could not be confirmed. Check the floor before trying again. Nothing will be resent automatically."
                     }
                 },
                 modifier = Modifier.tagged(Tags.Fork.CONFIRM),

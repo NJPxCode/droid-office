@@ -1,18 +1,13 @@
 package ai.factory.droidoffice.notify
-
 import ai.factory.droidoffice.AppGraph
 import ai.factory.droidoffice.core.*
-import ai.factory.droidoffice.session.Answered
-import ai.factory.droidoffice.session.OfficeData
-import ai.factory.droidoffice.session.Phase
+import ai.factory.droidoffice.session.*
 import ai.factory.droidoffice.ui.Incoming
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import platform.UserNotifications.*
 import platform.darwin.NSObject
-
 data class Banner(val workerId: String, val name: String, val color: String, val needsInput: Boolean, val detail: String?)
-
 class Alerts internal constructor(private val graph: AppGraph, private val incoming: MutableStateFlow<Incoming?>) : NSObject(), UNUserNotificationCenterDelegateProtocol {
     private val center = UNUserNotificationCenter.currentNotificationCenter()
     val banners = MutableSharedFlow<Banner>(extraBufferCapacity = 8)
@@ -21,21 +16,15 @@ class Alerts internal constructor(private val graph: AppGraph, private val incom
     private var last = emptyMap<String, WorkerInfo>()
     private var waiting = emptyMap<String, Int>()
     private val shown = mutableMapOf<String, Menu?>()
-
     init {
         center.delegate = this
         graph.scope.launch { graph.connection.data.collect(::diff) }
         graph.scope.launch { graph.connection.screens.collect {
             val d = graph.connection.data.value
             val office = d.officeId ?: return@collect
-            for ((id, before) in shown.toMap()) {
-                val worker = d.worker(id) ?: continue
-                val menu = graph.answers.current(id)
-                if (worker.state == WorkerStatus.NeedsInput && menu != before) post(office, worker, menu, quiet = true)
-            }
+            for ((id, before) in shown.toMap()) { val worker = d.worker(id) ?: continue; val menu = graph.answers.current(id); if (worker.state == WorkerStatus.NeedsInput && menu != before) post(office, worker, menu, quiet = true) }
         } }
     }
-
     private fun diff(data: OfficeData) {
         val office = data.officeId ?: return
         if (!data.synced) return
@@ -53,27 +42,17 @@ class Alerts internal constructor(private val graph: AppGraph, private val incom
             }
             (last.keys - everyone.keys).forEach(::cancel)
             if (!data.hasBuildingRoster && !graph.visibility.foreground.value && settings.notifyNeedsInput) for (f in data.floors) {
-                if (f.id != data.floorId && f.waiting > (waiting[f.id] ?: f.waiting)) deliver("floor:${f.id}", UNMutableNotificationContent().apply {
-                    setTitle("${f.name}: ${f.waiting} waiting on you"); setBody("A worker on another floor needs an answer")
-                    setUserInfo(mapOf("office" to office, "floor" to f.id)); setSound(UNNotificationSound.defaultSound())
-                })
+                if (f.id != data.floorId && f.waiting > (waiting[f.id] ?: f.waiting)) deliver("floor:${f.id}", UNMutableNotificationContent().apply { setTitle("${f.name}: ${f.waiting} waiting on you"); setBody("A worker on another floor needs an answer"); setUserInfo(mapOf("office" to office, "floor" to f.id)); setSound(UNNotificationSound.defaultSound()) })
             }
-        } else {
-            shown.keys.toList().forEach(::cancel)
-            baseline = key
-        }
+        } else { shown.keys.toList().forEach(::cancel); baseline = key }
         last = everyone
         waiting = data.floors.associate { it.id to it.waiting }
     }
-
     private fun deliver(id: String, content: UNMutableNotificationContent) = center.addNotificationRequest(UNNotificationRequest.requestWithIdentifier(id, content, null), null)
-
     private fun post(office: String, w: WorkerInfo, menu: Menu?, quiet: Boolean = false) {
         val info = mutableMapOf<Any?, String>("office" to office, "worker" to w.id)
         menu?.let { info["menu"] = OfficeJson.encodeToString(Menu.serializer(), it) }
-        val actions = if (menu?.multiSelect == true) emptyList() else menu?.choices.orEmpty().take(2).map { c ->
-            UNNotificationAction.actionWithIdentifier("choice:${c.number}", c.label, UNNotificationActionOptionAuthenticationRequired)
-        } + UNTextInputNotificationAction.actionWithIdentifier("reply", "Reply", UNNotificationActionOptionAuthenticationRequired, "Send", "Your reply")
+        val actions = if (menu?.multiSelect == true) emptyList() else menu?.choices.orEmpty().take(2).map { c -> UNNotificationAction.actionWithIdentifier("choice:${c.number}", c.label, UNNotificationActionOptionAuthenticationRequired) } + UNTextInputNotificationAction.actionWithIdentifier("reply", "Reply", UNNotificationActionOptionAuthenticationRequired, "Send", "Your reply")
         val category = "worker:${w.id}"
         categories[w.id] = UNNotificationCategory.categoryWithIdentifier(category, actions, emptyList<String>(), 0u)
         center.setNotificationCategories(categories.values.toSet())
@@ -85,13 +64,7 @@ class Alerts internal constructor(private val graph: AppGraph, private val incom
         })
         shown[w.id] = menu
     }
-
-    fun cancel(workerId: String) {
-        shown.remove(workerId)
-        categories.remove(workerId)
-        center.removeDeliveredNotificationsWithIdentifiers(listOf(workerId))
-    }
-
+    fun cancel(workerId: String) { shown.remove(workerId); categories.remove(workerId); center.removeDeliveredNotificationsWithIdentifiers(listOf(workerId)) }
     override fun userNotificationCenter(center: UNUserNotificationCenter, didReceiveNotificationResponse: UNNotificationResponse, withCompletionHandler: () -> Unit) {
         val response = didReceiveNotificationResponse
         val info = response.notification.request.content.userInfo
@@ -100,10 +73,7 @@ class Alerts internal constructor(private val graph: AppGraph, private val incom
         graph.scope.launch {
             try {
                 if (office == null) return@launch
-                if (response.actionIdentifier == UNNotificationDefaultActionIdentifier) {
-                    incoming.value = if (id != null) Incoming.Worker(office, id) else (info["floor"] as? String)?.let { Incoming.Floor(office, it) }
-                    return@launch
-                }
+                if (response.actionIdentifier == UNNotificationDefaultActionIdentifier) { incoming.value = if (id != null) Incoming.Worker(office, id) else (info["floor"] as? String)?.let { Incoming.Floor(office, it) }; return@launch }
                 if (id == null || graph.store.snapshot.first { it.loaded }.active?.id != office) return@launch
                 val menu = (info["menu"] as? String)?.let { OfficeJson.decodeFromString(Menu.serializer(), it) }
                 val text = (response as? UNTextInputNotificationResponse)?.userText?.trim().orEmpty()
@@ -119,9 +89,7 @@ class Alerts internal constructor(private val graph: AppGraph, private val incom
                         result == Answered.Sent
                     }
                 } == true } finally { graph.connection.release(tag) }
-                if (sent) cancel(id) else deliver(id, UNMutableNotificationContent().apply {
-                    setTitle("Reply not confirmed"); setBody("Open the worker to check its current question."); setUserInfo(info)
-                })
+                if (sent) cancel(id) else deliver(id, UNMutableNotificationContent().apply { setTitle("Reply not confirmed"); setBody("Open the worker to check its current question."); setUserInfo(info) })
             } finally { withCompletionHandler() }
         }
     }

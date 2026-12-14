@@ -1,5 +1,4 @@
 package ai.factory.droidoffice.core
-
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -11,7 +10,6 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-
 class ProtocolTest {
     @Test
     fun externalWorkersAreNotLocalTerminals() {
@@ -20,7 +18,6 @@ class ProtocolTest {
         assertFalse(local.worker.remote)
         assertTrue(remote.worker.remote)
     }
-
     @Test
     fun crewUpdatesDistinguishGeneratedLabelsFromLocalPreviews() {
         assertFalse((Protocol.decode(welcome) as ServerMsg.Welcome).labelsOn)
@@ -31,7 +28,6 @@ class ProtocolTest {
         assertFalse((Protocol.decode(local) as ServerMsg.WorkerUpdate).worker.task!!.generated)
         assertTrue((Protocol.decode(local.replace("\"name\":", "\"generated\":true,\"name\":")) as ServerMsg.WorkerUpdate).worker.task!!.generated)
     }
-
     @Test
     fun checkboxAnswersRequireAnExplicitWelcomeCapabilityNotAVersionGuess() {
         assertFalse((Protocol.decode(welcome) as ServerMsg.Welcome).workerAnswerMultiSelect)
@@ -40,7 +36,6 @@ class ProtocolTest {
         val unsupported = welcome.replace(""""pulls":""", """"workerAnswerMultiSelect":false,"pulls":""")
         assertFalse((Protocol.decode(unsupported) as ServerMsg.Welcome).workerAnswerMultiSelect)
     }
-
     @Test
     fun hiddenModelsArriveOnWelcomeAndLiveUpdatesWithOldOfficesShowingAll() {
         val initial = Protocol.decode(welcome) as ServerMsg.Welcome
@@ -57,7 +52,6 @@ class ProtocolTest {
         assertTrue(cleared.ids.isEmpty())
         assertFalse(cleared.hideNative)
     }
-
     @Test
     fun floorReorderingNamesOneFloorAndANullableInsertionPoint() {
         val before = Json.parseToJsonElement(ClientMsg.floorReorder("home", "droid-office")).jsonObject
@@ -67,7 +61,6 @@ class ProtocolTest {
         val last = Json.parseToJsonElement(ClientMsg.floorReorder("home", null)).jsonObject
         assertEquals(kotlinx.serialization.json.JsonNull, last["before"])
     }
-
     @Test
     fun readsThreadLiveChildSnapshotsAndRewindResults() {
         val live = Protocol.decode(
@@ -80,7 +73,6 @@ class ProtocolTest {
         assertEquals("tick", live.live.tools.single().output)
         assertEquals("spec", live.live.settings?.interactionMode)
         assertEquals("u1:text", live.live.rewind?.entryId)
-
         val child = Protocol.decode("""{"t":"thread.snapshot","workerId":"w1","request":"push","child":"s2","entries":[],"hasMore":false}""") as ServerMsg.ThreadSnapshot
         assertEquals("s2", child.child)
         val rewound = Protocol.decode("""{"t":"worker.rewound","workerId":"w1","entryId":"u1:text","ok":true,"sessionId":"s3","text":"Try again"}""") as ServerMsg.WorkerRewound
@@ -88,7 +80,6 @@ class ProtocolTest {
         assertEquals("s3", rewound.sessionId)
         assertEquals("Try again", rewound.text)
     }
-
     @Test
     fun writesChildWatchesQueueActionsAndRewinds() {
         val watch = Json.parseToJsonElement(ClientMsg.threadWatch("w1", true, "s2")).jsonObject
@@ -111,7 +102,6 @@ class ProtocolTest {
         assertEquals("worker.side", side.getValue("t").jsonPrimitive.content)
         assertEquals(true, side.getValue("close").jsonPrimitive.content.toBoolean())
     }
-
     @Test
     fun threadActionsNeedTheWelcomeCapabilityAndRewindsCarryNotes() {
         assertFalse((Protocol.decode(welcome) as ServerMsg.Welcome).threadActions)
@@ -121,7 +111,6 @@ class ProtocolTest {
         val live = Protocol.decode("""{"t":"thread.live","workerId":"w1","sessionId":"s1","live":{"rev":1,"at":1,"status":"idle","side":{"text":"Side answer"}}}""") as ServerMsg.ThreadLiveUpdate
         assertEquals("Side answer", live.live.side)
     }
-
     private val welcome = """
         {"t":"welcome","connection":"c1","arrival":{"floor":"home","via":"start"},"version":"0.9.120",
          "floors":[{"id":"home","name":"droid-office","dir":"/x","palette":0,"local":true,"home":true,"workers":2,"busy":1,"waiting":1,"lastVisitedAt":1763000000000,"lastWorkerAt":1762999000000,"hires":14}],
@@ -135,7 +124,6 @@ class ProtocolTest {
          "pulls":{"items":[{"number":7,"title":"t","state":"OPEN","isDraft":false,"url":"https://x/7","headRefName":"droid/atlas","checks":"pass"}],"loading":false},
          "pipelines":{"runs":[],"workflows":[],"fetchedAt":0,"loading":false}}
     """.trimIndent()
-
     @Test
     fun readsTheWelcome() {
         val m = Protocol.decode(welcome) as ServerMsg.Welcome
@@ -154,19 +142,14 @@ class ProtocolTest {
         assertTrue(bolt.state.asleep)
         assertEquals(7, m.view.pulls.items.single().number)
     }
-
     @Test
     fun readsWhichSubscriptionModelsCanRunFromTheWelcomeAndTheMessage() {
         assertTrue((Protocol.decode(welcome) as ServerMsg.Welcome).availability.isEmpty())
         val withSubs = welcome.replace(""""pulls":""", """"subscriptions":{"availability":{"custom:droidproxy:gpt-6.1-sol":{"state":"signed-out","provider":"codex"}}},"pulls":""")
-        assertEquals(
-            mapOf("custom:droidproxy:gpt-6.1-sol" to ModelAvailability.SignedOut("codex")),
-            (Protocol.decode(withSubs) as ServerMsg.Welcome).availability,
-        )
+        assertEquals(mapOf("custom:droidproxy:gpt-6.1-sol" to ModelAvailability.SignedOut("codex")), (Protocol.decode(withSubs) as ServerMsg.Welcome).availability)
         val msg = Protocol.decode("""{"t":"subscriptions","state":{"availability":{"custom:droidproxy:gpt-6.1-sol":{"state":"ok"}}}}""") as ServerMsg.Subscriptions
         assertEquals(mapOf("custom:droidproxy:gpt-6.1-sol" to ModelAvailability.Ok), msg.availability)
     }
-
     @Test
     fun readsACloudWorker() {
         val m = Protocol.decode(
@@ -178,7 +161,6 @@ class ProtocolTest {
         assertEquals("orb", m.worker.cloud?.computerName)
         assertEquals(WorkerStatus.Working, m.worker.state)
     }
-
     @Test
     fun readsAnSshWorker() {
         val w = (Protocol.decode(
@@ -191,7 +173,6 @@ class ProtocolTest {
         assertEquals("/srv/project", w.ssh?.cwd)
         assertEquals(true, w.ssh?.instance)
     }
-
     @Test
     fun knowsASubagentByItsLeadOrItsTeam() {
         fun decode(json: String) = (Protocol.decode("""{"t":"worker.update","worker":$json}""") as ServerMsg.WorkerUpdate).worker
@@ -200,7 +181,6 @@ class ProtocolTest {
         assertTrue(decode("""{"id":"w3","team":{"id":"w1","role":"member","accent":"#fff","emblem":"star","leadName":"Ada"}}""").isSubagent)
         assertFalse(decode("""{"id":"w4"}""").isSubagent)
     }
-
     @Test
     fun readsWhatAWorkerIsAskedFromItsHooks() {
         fun decode(json: String) = (Protocol.decode("""{"t":"worker.update","worker":$json}""") as ServerMsg.WorkerUpdate).worker
@@ -212,7 +192,6 @@ class ProtocolTest {
         assertTrue(p.sub)
         assertNull(decode("""{"id":"w1"}""").ask)
     }
-
     @Test
     fun readsATodoListsProgress() {
         fun decode(json: String) = (Protocol.decode("""{"t":"worker.update","worker":$json}""") as ServerMsg.WorkerUpdate).worker
@@ -220,13 +199,11 @@ class ProtocolTest {
         assertEquals(TodoProgress(3, 3, null), decode("""{"id":"w1","todos":{"done":3,"total":3}}""").todos)
         assertNull(decode("""{"id":"w1"}""").todos)
     }
-
     @Test
     fun anUnknownStatusIsUnknownNotACrash() {
         val m = Protocol.decode("""{"t":"worker.update","worker":{"id":"w9","status":"daydreaming"}}""") as ServerMsg.WorkerUpdate
         assertEquals(WorkerStatus.Unknown, m.worker.state)
     }
-
     @Test
     fun readsScreenFrames() {
         val m = Protocol.decode(
@@ -244,7 +221,6 @@ class ProtocolTest {
         assertEquals("界𠮷🇯🇵", m.lines.getValue(1).joinToString("") { it.text })
         assertEquals(setOf(0, 1, 2), m.lines.keys)
     }
-
     @Test
     fun readsTheTerminalStream() {
         assertEquals(
@@ -254,7 +230,6 @@ class ProtocolTest {
         assertEquals(ServerMsg.TermData("w1", TermEvent.Data("more")), Protocol.decode("""{"t":"term.data","workerId":"w1","data":"more"}"""))
         assertEquals(ServerMsg.TermGeometry("w1", TermEvent.Resize(TermSize(47, 42))), Protocol.decode("""{"t":"term.geometry","workerId":"w1","cols":47,"rows":42}"""))
     }
-
     @Test
     fun readsTheCheckpointAndItsContinuation() {
         val continuation = """{"state":"csi","sequence":"\u001b[38;","oversized":false,"stPending":false,"kittyLimit":0}"""
@@ -265,23 +240,16 @@ class ProtocolTest {
         assertEquals("ghostty-v1", message.event.format)
         assertEquals("YWJj", message.event.data)
         assertEquals("{}", message.event.graphics)
-        assertEquals(
-            OfficeJson.parseToJsonElement(continuation).jsonObject,
-            message.event.continuation,
-        )
+        assertEquals(OfficeJson.parseToJsonElement(continuation).jsonObject, message.event.continuation)
     }
-
     @Test
     fun skipsWhatItDoesntKnow() {
         assertEquals(ServerMsg.Ignored("future.update"), Protocol.decode("""{"t":"future.update","x":1}"""))
-        // An office from before the Pipelines board still sends its task queue.
         assertEquals(ServerMsg.Ignored("queue"), Protocol.decode("""{"t":"queue","state":{"tasks":[],"maxWorkers":3}}"""))
         assertNull(Protocol.decode("not json"))
         assertNull(Protocol.decode("""{"no":"type"}"""))
-        // A known type with a broken body is skipped, not thrown.
         assertEquals(ServerMsg.Ignored("worker.update"), Protocol.decode("""{"t":"worker.update","worker":"nope"}"""))
     }
-
     @Test
     fun readsThreadPagesAndSkipsEntriesItCantPlace() {
         val msg = Protocol.decode(
@@ -305,15 +273,12 @@ class ProtocolTest {
         assertNull(msg.entries[0].resultSeq)
         assertEquals(6L, msg.entries[2].seq)
         assertTrue(msg.entries[2].error)
-
         val failed = Protocol.decode("""{"t":"thread.snapshot","workerId":"w1","request":"ab-4","entries":[],"hasMore":false,"error":"No Droid session"}""") as ServerMsg.ThreadSnapshot
         assertEquals("No Droid session", failed.error)
         assertNull(failed.before)
         assertNull(failed.sessionId)
-        // Without the request it answers, a page can't be matched to anything.
         assertEquals(ServerMsg.Ignored("thread.snapshot"), Protocol.decode("""{"t":"thread.snapshot","workerId":"w1","entries":[]}"""))
     }
-
     @Test
     fun readsThePresentationAndOnlyRowsOfAVersionItKnows() {
         val msg = Protocol.decode(
@@ -345,14 +310,11 @@ class ProtocolTest {
         val run = a.blocks[1] as ThreadBlock.Tools
         assertEquals(ThreadArgumentsRef("Command", "command"), run.actions.single().arguments)
         assertNull(run.actions.single().detail)
-
-        // An office from before the presentation sends none; a newer one's rows aren't read.
         val old = Protocol.decode("""{"t":"thread.snapshot","workerId":"w1","request":"ab-6","entries":[],"hasMore":false}""") as ServerMsg.ThreadSnapshot
         assertNull(old.presentation)
         val newer = Protocol.decode("""{"t":"thread.snapshot","workerId":"w1","request":"ab-7","entries":[],"hasMore":false,"presentation":{"version":2,"rows":[{"kind":"message","id":"u1","from":1,"to":1,"role":"user","startsTurn":false}]}}""") as ServerMsg.ThreadSnapshot
         assertEquals(ThreadPresentation(2, emptyList()), newer.presentation)
     }
-
     @Test
     fun asksForThreadPages() {
         val latest = json(ClientMsg.threadRead("w1", "ab-1"))
@@ -362,30 +324,25 @@ class ProtocolTest {
         assertFalse(latest.containsKey("before"))
         assertEquals(12L, json(ClientMsg.threadRead("w1", "ab-2", 12)).getValue("before").jsonPrimitive.content.toLong())
     }
-
     @Test
     fun watchesThreadAndReadsPushedSnapshots() {
         val watchOn = json(ClientMsg.threadWatch("w1", true))
         assertEquals("thread.watch", watchOn.getValue("t").jsonPrimitive.content)
         assertEquals("w1", watchOn.getValue("workerId").jsonPrimitive.content)
         assertEquals("true", watchOn.getValue("on").jsonPrimitive.content)
-
         val watchOff = json(ClientMsg.threadWatch("w1", false))
         assertEquals("false", watchOff.getValue("on").jsonPrimitive.content)
-
         val pushed = Protocol.decode("""{"t":"thread.snapshot","workerId":"w1","request":"push","push":true,"entries":[],"hasMore":false}""") as ServerMsg.ThreadSnapshot
         assertTrue(pushed.push)
         val polled = Protocol.decode("""{"t":"thread.snapshot","workerId":"w1","request":"ab-1","entries":[],"hasMore":false,"rev":"r1","unchanged":true}""") as ServerMsg.ThreadSnapshot
         assertFalse(polled.push)
         assertEquals("r1", polled.rev)
         assertTrue(polled.unchanged)
-
         val readWithHave = json(ClientMsg.threadRead("w1", "ab-3", have = "r1"))
         assertEquals("r1", readWithHave.getValue("have").jsonPrimitive.content)
         assertFalse(json(ClientMsg.threadRead("w1", "ab-4", before = 10, have = "r1")).containsKey("have"))
         val watchWithState = json(ClientMsg.threadWatch("w1", true, have = "r1"))
         assertEquals("r1", watchWithState.getValue("have").jsonPrimitive.content)
-
         val pageDelta = Protocol.decode("""
             {"t":"thread.delta","workerId":"w1","request":"push","push":true,"baseRev":"r1","rev":"r2","sessionId":"s1","hasMore":true,
              "dropBeforeSeq":2,
@@ -400,16 +357,13 @@ class ProtocolTest {
         assertEquals("e3", pageDelta.addedEntries.single().id)
         assertEquals(2, pageDelta.rowsTail.size)
     }
-
     @Test
     fun readsToastsAndWorktrees() {
         assertEquals(ServerMsg.Toast("Nik sent Atlas home", "info", null), Protocol.decode("""{"t":"toast","text":"Nik sent Atlas home","level":"info"}"""))
         val wt = Protocol.decode("""{"t":"worker.worktree","workerId":"w1","state":{"exists":true,"dirty":2,"ahead":1,"unpushed":1}}""") as ServerMsg.Worktree
         assertEquals(2, wt.state.dirty)
     }
-
     private fun json(s: String) = Json.parseToJsonElement(s).jsonObject
-
     @Test
     fun readsTheFactoryStateFromTheWelcomeAndItsMessage() {
         assertNull((Protocol.decode(welcome) as ServerMsg.Welcome).factory)
@@ -419,7 +373,6 @@ class ProtocolTest {
         assertFalse(msg.state.connection.connected)
         assertTrue(Protocol.decode("""{"t":"factory"}""") is ServerMsg.Ignored)
     }
-
     @Test
     fun readsWhereACloudWorkerRuns() {
         val w = (Protocol.decode("""{"t":"worker.update","worker":{"id":"w4","kind":"cloud","cloud":{"computerId":"","computerName":"web-1a2b3c4d","environmentId":"e1","environmentName":"web","instance":true,"autonomy":"high","error":"Its session is gone"}}}""") as ServerMsg.WorkerUpdate).worker
@@ -427,12 +380,10 @@ class ProtocolTest {
         assertEquals("Its session is gone", w.cloud?.error)
         assertEquals("orb", CloudRef(computerName = "orb").where)
     }
-
     @Test
     fun interruptNamesTheWorker() {
         assertEquals(json("""{"t":"worker.interrupt","workerId":"w1"}"""), json(ClientMsg.interrupt("w1")))
     }
-
     @Test
     fun aShellHireLeavesOutTheModel() {
         val o = json(ClientMsg.spawn("auto", null, worktree = true, kind = "shell", model = "m", effort = "high"))
@@ -440,7 +391,6 @@ class ProtocolTest {
         assertEquals("auto", o["deskId"]!!.jsonPrimitive.content)
         assertFalse("model" in o || "effort" in o || "prompt" in o)
     }
-
     @Test
     fun anAgentHireCarriesItsTask() {
         val o = json(ClientMsg.spawn("desk-3", "fix it", worktree = false, kind = "agent", model = "m", effort = "high"))
@@ -448,7 +398,6 @@ class ProtocolTest {
         assertEquals("high", o["effort"]!!.jsonPrimitive.content)
         assertEquals("false", o["worktree"]!!.jsonPrimitive.content)
     }
-
     @Test
     fun anAgentInItsOwnWorktreeCarriesItsOtherProjects() {
         val o = json(ClientMsg.spawn("auto", "fix it", worktree = true, kind = "agent", model = "m", effort = null, repos = listOf("atlas", "sabre", "atlas")))
@@ -456,7 +405,6 @@ class ProtocolTest {
         assertFalse("repos" in json(ClientMsg.spawn("auto", "fix it", worktree = false, kind = "agent", model = "m", effort = null, repos = listOf("atlas"))))
         assertFalse("repos" in json(ClientMsg.spawn("auto", "fix it", worktree = true, kind = "agent", model = "m", effort = null)))
     }
-
     @Test
     fun aRemoteHireUsesItsSelectedInterfaceAndNoWorktree() {
         val remote = CloudHire(computerId = "c1", cwd = "~/proj")
@@ -471,31 +419,26 @@ class ProtocolTest {
         assertFailsWith<IllegalArgumentException> { ClientMsg.spawn("auto", "fix it", worktree = false, kind = "agent", model = "m", effort = null, cloud = null, ssh = true) }
         assertFailsWith<IllegalArgumentException> { ClientMsg.spawn("auto", "fix it", worktree = false, kind = "shell", model = null, effort = null, cloud = remote, ssh = true) }
     }
-
     @Test
     fun aPromptCarriesItsPictures() {
         assertFalse("images" in json(ClientMsg.prompt("w1", "hi")))
         val o: JsonObject = json(ClientMsg.prompt("w1", "", listOf("0123456789abcdef")))
         assertEquals("0123456789abcdef", o["images"]!!.jsonArray.single().jsonPrimitive.content)
     }
-
     @Test
     fun aQueuedPromptSaysSoAndAPlainOneLeavesItOut() {
         assertFalse("queue" in json(ClientMsg.prompt("w1", "hi")))
         assertEquals(json("""{"t":"worker.prompt","workerId":"w1","prompt":"later","queue":true}"""), json(ClientMsg.prompt("w1", "later", queue = true)))
     }
-
     @Test
     fun aResizeCarriesTheWorkersActualGridDimensions() {
         assertEquals(json("""{"t":"term.resize","workerId":"w1","cols":47,"rows":42}"""), json(ClientMsg.termResize("w1", 47, 42)))
     }
-
     @Test
     fun killSendsTheCleanupOnlyWhenChosen() {
         assertFalse("cleanup" in json(ClientMsg.kill("w1", null)))
         assertEquals("all", json(ClientMsg.kill("w1", "all"))["cleanup"]!!.jsonPrimitive.content)
     }
-
     @Test
     fun whiteboardMessagesGoToTheSync() {
         for (t in listOf("whiteboard", "whiteboard.rendered", "whiteboard.renderer")) {
@@ -508,13 +451,11 @@ class ProtocolTest {
         assertTrue(Protocol.decode("""{"t":"whiteboard.pinged","ok":true}""") is ServerMsg.Ignored)
         assertEquals("""{"t":"whiteboard.ping","worker":"w1","card":{"floor":"home","id":"draft"}}""", WbPinged.ping("w1", "home", "draft"))
     }
-
     @Test
     fun readsALostWorktree() {
         val m = Protocol.decode("""{"t":"worker.update","worker":{"id":"w1","status":"idle","lost":{"branch":"droid/atlas"}}}""") as ServerMsg.WorkerUpdate
         assertEquals("droid/atlas", m.worker.lost!!["branch"]!!.jsonPrimitive.content)
     }
-
     @Test
     fun readsBuildingRosterAndCrossFloorMessages() {
         assertNull((Protocol.decode(welcome) as ServerMsg.Welcome).building)
@@ -528,19 +469,15 @@ class ProtocolTest {
         assertEquals("Atlas", roster.workers.single().name)
         assertEquals("nikships/api", roster.workers.single().repos.single().repo)
         assertEquals(7, roster.pulls.single().number)
-
         val bw = Protocol.decode("""{"t":"building.worker","floor":"api","worker":{"id":"w9","name":"Nova","status":"working"}}""") as ServerMsg.BuildingWorker
         assertEquals("api", bw.floor)
         assertEquals("Nova", bw.worker.name)
-
         val br = Protocol.decode("""{"t":"building.remove","floor":"api","workerId":"w9"}""") as ServerMsg.BuildingRemove
         assertEquals("api", br.floor)
         assertEquals("w9", br.workerId)
-
         val bp = Protocol.decode("""{"t":"building.pulls","floor":"api","pulls":[{"number":12,"title":"PR","state":"MERGED","url":"https://x/12","headRefName":"feat/y"}]}""") as ServerMsg.BuildingPulls
         assertEquals("api", bp.floor)
         assertEquals(12, bp.pulls.single().number)
-
         assertTrue(Protocol.decode("""{"t":"building.worker","floor":"","worker":{"id":"w9"}}""") is ServerMsg.Ignored)
         assertTrue(Protocol.decode("""{"t":"building.remove","floor":"api","workerId":""}""") is ServerMsg.Ignored)
     }

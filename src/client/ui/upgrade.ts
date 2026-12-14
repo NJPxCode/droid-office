@@ -4,11 +4,8 @@ import { isAsleep } from '../../shared/status';
 import { store } from '../state';
 import { closeAllModals, h, openModal, timeAgo, type Modal } from './dom';
 import { reloadPage } from '../leave';
-
 const version = (v: VersionInfo) =>
   h('div.list.boxed', {}, h('div.list-row', {}, h('code.upgrade-sha', {}, v.sha), h('span.list-main', {}, h('span.list-title', { title: v.subject }, v.subject)), h('span.list-end.setting-meta', {}, timeAgo(v.date))));
-
-/** The upgrade panel: what's running, what's new upstream, and the button to upgrade. */
 export function openUpgrade(net: Net) {
   const body = h('div.body.stack.upgrade');
   const close = h('button.btn.close', { 'aria-label': 'Close' }, '✕');
@@ -21,24 +18,18 @@ export function openUpgrade(net: Net) {
     body,
     h('footer', {}, h('span.grow', {}), recheck, go),
   );
-
   const render = () => {
     const u = store.upgrade;
     body.replaceChildren();
     if (u.current) body.append(h('section.section', {}, h('div.eyebrow', {}, 'Running now'), version(u.current)));
     const busy = u.phase === 'building' || u.phase === 'restarting';
-    recheck.disabled = !!u.checking || busy;
-    go.disabled = !u.latest || !!u.checking || busy;
-
-    if (u.phase === 'building') {
+    void ((recheck.disabled = !!u.checking || busy), (go.disabled = !u.latest || !!u.checking || busy));
+    if (u.phase === 'building')
       body.append(h('p.note.info.upgrade-status', {}, h('span.spinner'), `Building ${u.latest?.sha ?? 'the new version'}${u.by ? ` (started by ${u.by})` : ''}. The office keeps working until it restarts, usually in a minute or two.`));
-    } else if (u.phase === 'failed' && u.error) {
-      body.append(h('pre.setting-error', {}, u.error));
-    }
+    else if (u.phase === 'failed' && u.error) body.append(h('pre.setting-error', {}, u.error));
     if (u.checking) body.append(h('p.note.info.upgrade-status', {}, h('span.spinner'), 'Checking GitHub for changes…'));
     else if (u.error && u.phase !== 'failed') body.append(h('p.note.bad', {}, u.error));
     else if (!u.latest && u.checkedAt) body.append(h('p.note.good', {}, `Up to date (checked ${timeAgo(u.checkedAt)})`));
-
     if (u.latest) {
       const n = u.behind ?? u.changes?.length ?? 0;
       const shown = u.changes?.length ?? 0;
@@ -64,52 +55,26 @@ export function openUpgrade(net: Net) {
       }
     }
   };
-
   const unsub = store.on('upgrade', render);
   const unsubWorkers = store.on('workers', render);
-  const modal = openModal(el, {
-    onClose: () => {
-      unsub();
-      unsubWorkers();
-    },
-  });
-  close.addEventListener('click', () => modal.close());
-  render();
-  net.send({ t: 'upgrade.check' });
+  const modal = openModal(el, { onClose: () => void (unsub(), unsubWorkers()) });
+  void (close.addEventListener('click', () => modal.close()), render(), net.send({ t: 'upgrade.check' }));
 }
-
-// --- Restart: a modal saying so, then a reload onto the new version ------------------------------
-
 let restartModal: Modal | null = null;
-/** The office said it's restarting: this page reloads when it's back, whether or not the window is still up. */
 let restartPending = false;
-
 export const restarting = () => restartPending;
 let restartBody: HTMLElement | null = null;
 let slowTimer: ReturnType<typeof setTimeout> | undefined;
-
 function restartDialog(title: string, ...content: (Node | string)[]) {
   if (!restartModal) {
-    closeAllModals();
-    restartBody = h('div.body.stack.restart-body');
+    void (closeAllModals(), (restartBody = h('div.body.stack.restart-body')));
     const el = h('div.modal.sm.restart', { role: 'alertdialog', 'aria-label': 'The office is upgrading' }, h('header', {}, h('h2', {})), restartBody);
-    // Closing it only hides it: the reload still comes once the office is back.
-    restartModal = openModal(el, {
-      backdropCloses: false,
-      onClose: () => {
-        restartModal = null;
-        restartBody = null;
-      },
-    });
+    restartModal = openModal(el, { backdropCloses: false, onClose: () => void ((restartModal = null), (restartBody = null)) });
   }
-  restartModal.el.querySelector('h2')!.textContent = title;
-  restartBody!.replaceChildren(...content);
+  void ((restartModal.el.querySelector('h2')!.textContent = title), restartBody!.replaceChildren(...content));
 }
-
-/** The server said it's about to restart into a new version. */
 export function showRestarting(u: UpgradeState, net: Net) {
-  net.expectRestart();
-  restartPending = true;
+  void (net.expectRestart(), (restartPending = true));
   restartDialog(
     'Upgrading the office',
     h('div.restart-art', {}, '🏗️'),
@@ -119,8 +84,6 @@ export function showRestarting(u: UpgradeState, net: Net) {
   clearTimeout(slowTimer);
   slowTimer = setTimeout(() => restartBody?.append(h('p.field-hint', {}, 'This is taking longer than usual. ', h('button.btn.sm', { type: 'button', onclick: () => reloadPage() }, 'Try reloading'))), 3 * 60_000);
 }
-
-/** Reconnected to a different version than this page was loaded from: load the new client. */
 export function showUpgraded(u: UpgradeState) {
   clearTimeout(slowTimer);
   const v = u.current;

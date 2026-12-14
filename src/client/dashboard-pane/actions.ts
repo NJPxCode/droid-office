@@ -29,7 +29,6 @@ export function createPaneActions(host: PaneHost, actions: HTMLElement, findBtn:
     const find = mode === 'terminal' ? [findBtn] : [];
     const btn = (label: string, glyph: IconName, ok: boolean, run: () => void, cls = '', tip = '') =>
       h('button.btn.icon.sm.ghost', { type: 'button', class: cls, title: tip || label, 'aria-label': label, disabled: !enabled || !ok, onclick: run }, icon(glyph, 14));
-    // A building agent has no desk to send it home from, no branch to open a PR for, and nothing to fork.
     if (w.id === ORCHESTRATOR_ID)
       return actions.replaceChildren(
         ...find,
@@ -63,26 +62,10 @@ export function createPaneActions(host: PaneHost, actions: HTMLElement, findBtn:
       ...pull,
       ...(local && !plain && host.changes ? [btn('Changes', 'diff', !w.lost, () => host.changes?.(w.id), 'dash-changes', w.lost ? 'Its worktree is missing' : 'Review what it changed')] : []),
       ...(fork !== 'none'
-        ? [
-            btn(
-              'Fork',
-              'fork',
-              !fork,
-              () => {
-                void import('../ui/fork-worker').then(({ openForkWorker }) => openForkWorker(host.net, w.id));
-              },
-              '',
-              fork ?? 'Fork this conversation and its files into an independent worker',
-            ),
-          ]
+        ? [btn('Fork', 'fork', !fork, () => void void import('../ui/fork-worker').then(({ openForkWorker }) => openForkWorker(host.net, w.id)), '', fork ?? 'Fork this conversation and its files into an independent worker')]
         : []),
       btn('Send home', 'home', true, () => host.sendHome(w), 'dash-home', 'Send it home'),
     );
   }
-  return {
-    paint: paintActions,
-    reset: () => {
-      actionsKey = '';
-    },
-  };
+  return { paint: paintActions, reset: () => void (actionsKey = '') };
 }

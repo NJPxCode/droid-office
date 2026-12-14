@@ -1,8 +1,6 @@
 package ai.factory.droidoffice.core
-
 import kotlin.test.Test
 import kotlin.test.assertEquals
-
 class WorktreeCleanupTest {
     @Test
     fun onlyTheShortcutSuggestsDeletingAfterASafeCheck() {
@@ -16,7 +14,6 @@ class WorktreeCleanupTest {
         assertEquals(keep, WorkerActions.cleanup(WorktreeState(unpushed = 1), null, suggestDelete = true))
         assertEquals(keep, WorkerActions.cleanup(WorktreeState(error = "timeout"), null, suggestDelete = true))
     }
-
     @Test
     fun earlyChoicesSurviveInspectionButTheShortcutRequiresASuccessfulCheckToDelete() {
         assertEquals(WorkerActions.Cleanup("keep", true), WorkerActions.cleanup(WorktreeState(), "keep", suggestDelete = true))

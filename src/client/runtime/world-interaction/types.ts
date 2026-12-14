@@ -14,8 +14,7 @@ import type { createWorkerScene } from '../worker-scene';
 import type { createNavigation } from '../navigation';
 import type { createOfficeWindows } from '../office-windows';
 import type { createWorkerActions } from '../worker-actions';
-
-export interface WorldInteractionHost {
+export type WorldInteractionHost = {
   store: typeof store;
   words: typeof words;
   net: Net;
@@ -53,16 +52,6 @@ export interface WorldInteractionHost {
   readonly trip: boolean;
   showJukebox(): void;
   renderWake(): void;
-}
-
-export interface AimedHit {
-  it: Interactable;
-  near: boolean;
-  hit: THREE.Intersection;
-}
-
-export interface Hint {
-  /** Changes whenever the hint needs redrawing. */
-  k: string;
-  parts: (HTMLElement | string)[];
-}
+};
+export type AimedHit = { it: Interactable; near: boolean; hit: THREE.Intersection };
+export type Hint = { k: string; parts: (HTMLElement | string)[] };

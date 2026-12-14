@@ -2,32 +2,23 @@ import * as THREE from 'three';
 import type { SkyState, Weather } from '../../../shared/protocol';
 import type { NightParts } from '../outside';
 import { BUILDING_BOUNDS, skyUniforms } from './shaders';
-
 export const DEG = Math.PI / 180;
 export const lerp = THREE.MathUtils.lerp;
 export const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 export const rand = (a: number, b: number) => a + Math.random() * (b - a);
-/** Eases `x` toward `to`, most of the way in `secs`. */
 export const ease = (x: number, to: number, dt: number, secs: number) => x + (to - x) * (1 - Math.exp(-dt / secs));
-
 const LABEL: Record<Weather, string> = { clear: 'Clear', cloudy: 'Cloudy', rain: 'Rain', storm: 'Thunderstorm', snow: 'Snow', fog: 'Fog' };
 const ICON: Record<Weather, string> = { clear: '☀️', cloudy: '☁️', rain: '🌧️', storm: '⛈️', snow: '🌨️', fog: '🌫️' };
-
-/** "🌙 Clear · 9:41 PM office time · Berlin, Germany, 11 °C", for Settings. */
 export function describeSky(s: SkyState, now = Date.now()): string {
   const icon = s.weather === 'clear' ? '🌙' : ICON[s.weather];
   const time = new Date(now + s.utcOffset * 60_000).toLocaleTimeString([], { timeZone: 'UTC', hour: 'numeric', minute: '2-digit' });
   const where = s.city ? ` · ${s.city}${s.temp !== undefined ? `, ${s.temp} °C` : ''}` : '';
   return `${icon} ${LABEL[s.weather]} · ${time} office time${where}`;
 }
-
-/** Cyberpunk night: a violet-black sky, a magenta haze over the town, and hardly any light in the building. */
 export const SKY_COLORS = {
   dusk: new THREE.Color('#ffb48c'),
-  // Midnight over the factory: near-black with the least cool cast, not purple.
   night: new THREE.Color('#07080b'),
   greyNight: new THREE.Color('#0f1013'),
-  // Lit from below by the town, so it still reads as fog at night.
   fogNight: new THREE.Color('#1d1e22'),
   flash: new THREE.Color('#e4e9ff'),
   moon: new THREE.Color('#9aa4c4'),
@@ -35,84 +26,49 @@ export const SKY_COLORS = {
   hemiGroundNight: new THREE.Color('#161616'),
   ambientNight: new THREE.Color('#56586a'),
   white: new THREE.Color('#ffffff'),
-  // The faint fill in the office, and in the garage: graphite, so the room keeps its own colors.
   officeNight: new THREE.Color('#383a46'),
   garage: new THREE.Color('#3a3c42'),
   cloudGrey: new THREE.Color('#a3abb6'),
-  /** What a laptop screen throws on the desk around it. */
   screen: new THREE.Color('#ee6018'),
 };
-
-/** How dim the night is: the moon's, the sky's and the room fill's light, against a clear day's (FULL_DAY). */
 export const NIGHT = { moon: 0.18, hemi: 0.3, ambient: 0.1, office: 1.6, garage: 1.4 } as const;
-/** The moon's, the sky's and the room fill's light on a clear night with no lightning: what the bounce light is baked under. */
 export const CLEAR_NIGHT = { moon: NIGHT.moon, hemi: NIGHT.hemi, ambient: NIGHT.ambient } as const;
-/** Where the moon hangs, all night: low in the south-south-west, in sight through the south windows. */
 export const MOON_AT = { el: 35 * DEG, az: 200 * DEG } as const;
-/** How lit your hands are inside (see Sky.lightAt): the room is dim, so they are too. */
 export const INDOOR_HANDS = 0.4;
-/** How strong the sun and the sky's light are on a clear day: what "fully lit" means for your hands and the rain. */
 export const FULL_DAY = 1.5 + 0.5 + 0.6 * 2.2;
-
-/** The way to (el, az) from the middle of the sky. */
 export const skyward = (el: number, az: number, out: THREE.Vector3) => out.set(Math.cos(el) * Math.sin(az), Math.sin(el), -Math.cos(el) * Math.cos(az));
-
-/** Is (x, z) under the building, where no rain or snow falls? */
 export const shelteredBounds = (x: number, z: number) => x > BUILDING_BOUNDS.minX - 0.05 && x < BUILDING_BOUNDS.maxX + 0.05 && z > BUILDING_BOUNDS.minZ - 0.05 && z < BUILDING_BOUNDS.maxZ + 0.05;
-
-/** Temporarily pins `skyOffice` to the neutral clear-night room fill and hides dynamic screen glows while Remastered GI probes bake, so cached GI never bakes light from occupied desks. */
 export function withBaselineOfficeFill(overhead: number, fn: () => void): void {
   const savedOffice = skyUniforms.skyOffice.value.clone();
   const savedScreenCount = skyUniforms.skyScreenCount.value;
-  skyUniforms.skyOffice.value.copy(SKY_COLORS.officeNight).multiplyScalar(NIGHT.office * clamp01(overhead));
-  skyUniforms.skyScreenCount.value = 0;
+  void (skyUniforms.skyOffice.value.copy(SKY_COLORS.officeNight).multiplyScalar(NIGHT.office * clamp01(overhead)), (skyUniforms.skyScreenCount.value = 0));
   try {
     fn();
   } finally {
-    skyUniforms.skyOffice.value.copy(savedOffice);
-    skyUniforms.skyScreenCount.value = savedScreenCount;
+    void (skyUniforms.skyOffice.value.copy(savedOffice), (skyUniforms.skyScreenCount.value = savedScreenCount));
   }
 }
-
-/** A pale moon with darker seas on it. */
 function moonTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 128;
+  void ((c.width = 256), (c.height = 128));
   const g = c.getContext('2d')!;
-  g.fillStyle = '#ffffff';
-  g.fillRect(0, 0, 256, 128);
+  void ((g.fillStyle = '#ffffff'), g.fillRect(0, 0, 256, 128));
   for (let i = 0; i < 26; i++) {
-    g.fillStyle = `rgba(120, 110, 130, ${0.12 + Math.random() * 0.2})`;
-    g.beginPath();
-    g.ellipse(Math.random() * 256, 20 + Math.random() * 88, 6 + Math.random() * 18, 5 + Math.random() * 12, Math.random() * 3, 0, Math.PI * 2);
-    g.fill();
+    void ((g.fillStyle = `rgba(120, 110, 130, ${0.12 + Math.random() * 0.2})`), g.beginPath());
+    void (g.ellipse(Math.random() * 256, 20 + Math.random() * 88, 6 + Math.random() * 18, 5 + Math.random() * 12, Math.random() * 3, 0, Math.PI * 2), g.fill());
   }
   const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
+  return (t.colorSpace = THREE.SRGBColorSpace), t;
 }
-
-/** Soft round blob, for halos and snowflakes. */
 export function blobTexture(inner: number): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = c.height = 64;
   const g = c.getContext('2d')!;
   const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-  grad.addColorStop(0, 'rgba(255,255,255,1)');
-  grad.addColorStop(inner, 'rgba(255,255,255,0.35)');
-  grad.addColorStop(1, 'rgba(255,255,255,0)');
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 64, 64);
+  void (grad.addColorStop(0, 'rgba(255,255,255,1)'), grad.addColorStop(inner, 'rgba(255,255,255,0.35)'), grad.addColorStop(1, 'rgba(255,255,255,0)'), (g.fillStyle = grad), g.fillRect(0, 0, 64, 64));
   return new THREE.CanvasTexture(c);
 }
-
-/** Stars and moon riding with the camera, so they look infinitely far off. */
-export function buildCelestialDome(): {
-  dome: THREE.Group;
-  stars: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
-  moonDisc: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
-} {
+export function buildCelestialDome(): { dome: THREE.Group; stars: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>; moonDisc: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial> } {
   const dome = new THREE.Group();
   const starPos: number[] = [];
   for (let i = 0; i < 700; i++) {
@@ -125,13 +81,8 @@ export function buildCelestialDome(): {
   starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPos, 3));
   const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ color: '#ffffff', size: 1.6, sizeAttenuation: false, transparent: true, opacity: 0, depthWrite: false, fog: false }));
   const moonDisc = new THREE.Mesh(new THREE.SphereGeometry(3.2, 24, 16), new THREE.MeshBasicMaterial({ color: '#f2f1ea', transparent: true, fog: false, depthWrite: false }));
-  moonDisc.material.userData.outlineParameters = { visible: false };
-  moonDisc.material.map = moonTexture();
-  dome.add(stars, moonDisc);
-  return { dome, stars, moonDisc };
+  return (moonDisc.material.userData.outlineParameters = { visible: false }), (moonDisc.material.map = moonTexture()), dome.add(stars, moonDisc), { dome, stars, moonDisc };
 }
-
-/** Halos round the bulbs at night, one set of points per size (and per floor or street). */
 export function buildLampHalos(night: NightParts, scene: THREE.Scene, groundHalos: THREE.Group): THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>[] {
   const halos: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>[] = [];
   const halo = blobTexture(0.25);
@@ -146,12 +97,9 @@ export function buildLampHalos(night: NightParts, scene: THREE.Scene, groundHalo
   }
   for (const { size, ground, pos, col } of bySize.values()) {
     const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    void (geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)), geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)));
     const p = new THREE.Points(geo, new THREE.PointsMaterial({ size, map: halo, vertexColors: true, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
-    p.visible = false;
-    halos.push(p);
-    (ground ? groundHalos : scene).add(p);
+    void ((p.visible = false), halos.push(p), (ground ? groundHalos : scene).add(p));
   }
   return halos;
 }

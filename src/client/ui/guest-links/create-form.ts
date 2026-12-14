@@ -6,8 +6,7 @@ import { icon } from '../icons';
 import { choices, disclosure, field } from '../kit';
 import { call, type Fail } from './api';
 import { createFloorMultiSelect } from './floor-picker';
-
-export interface ShareCreateFormDeps {
+export type ShareCreateFormDeps = {
   floorId?: string;
   getState: () => ShareState | undefined;
   isBusy: () => boolean;
@@ -16,8 +15,7 @@ export interface ShareCreateFormDeps {
   finalFail: (r: Fail) => boolean;
   onState: (state: ShareState) => void;
   onReload: () => void;
-}
-
+};
 export function createShareForm(deps: ShareCreateFormDeps) {
   const { floorId } = deps;
   const labelInput = h('input.input', { type: 'text', maxlength: GUEST_LABEL_MAX, placeholder: 'Alex', autocomplete: 'off', spellcheck: 'false' });
@@ -46,15 +44,7 @@ export function createShareForm(deps: ShareCreateFormDeps) {
   const floorsError = h('p.field-error.hidden', { role: 'alert' });
   let floorPicked = false;
   let floorsPicked = false;
-  const floorPicker = createFloorMultiSelect({
-    ariaLabel: 'Floors',
-    onChange: () => {
-      floorsPicked = true;
-      floorsError.textContent = '';
-      floorsError.classList.add('hidden');
-      paintOptionsMeta();
-    },
-  });
+  const floorPicker = createFloorMultiSelect({ ariaLabel: 'Floors', onChange: () => void ((floorsPicked = true), (floorsError.textContent = ''), floorsError.classList.add('hidden'), paintOptionsMeta()) });
   const floorsField = field('Floors', floorPicker.el);
   floorsField.append(floorsError);
   const workerError = h('p.field-error.hidden', { role: 'alert' });
@@ -77,14 +67,10 @@ export function createShareForm(deps: ShareCreateFormDeps) {
     createError,
     h('div.row.share-form-actions', {}, createBtn),
   );
-
-  // The secret link lives in this window's DOM only while it shows it: never in storage or logs.
   const created = h('section.share-created.hidden', { 'aria-label': 'New share link', tabindex: '-1' });
   const limitedNote = h('p.note.info.hidden', {}, LIMITED_TEXT);
   const section = h('section.section', {}, h('div.eyebrow', {}, !floorId && h('span.no', {}, '01'), floorId ? 'Invite someone' : 'Create a share link'), limitedNote, created, form);
-
   const preset = () => (presetPicker?.value() ?? access.value) as GuestPreset;
-
   const paintOptionsMeta = () => {
     if (!options) return;
     const scope = guestScope(preset());
@@ -92,7 +78,6 @@ export function createShareForm(deps: ShareCreateFormDeps) {
     const target = scope === 'worker' ? workerSelect.selectedOptions[0]?.text : scope === 'floor' ? floorPickerSummary(floorPicker.selected(), targets).text : 'All floors';
     options.meta.textContent = `${GUEST_PRESET_INFO[preset()].write ? 'Work & chat' : 'View & chat'} · ${target || 'Choose a target'} · ${expirySelect.selectedOptions[0].text}`;
   };
-
   const paintTargets = () => {
     const targets = deps.getState()?.targets ?? [];
     const scope = guestScope(preset());
@@ -103,7 +88,6 @@ export function createShareForm(deps: ShareCreateFormDeps) {
     const keepFloor = floorSelect.value || floorId;
     floorSelect.replaceChildren(...(targets.length ? targets.map((f) => h('option', { value: f.id, title: f.name }, f.name)) : [h('option', { value: '' }, 'No open floors')]));
     if (keepFloor && (floorId || targets.some((f) => f.id === keepFloor))) floorSelect.value = keepFloor;
-    // One worker needs a floor that has some: until the owner picks a floor, start on the first that does.
     if (scope === 'worker' && !floorId && !floorPicked && !targets.find((f) => f.id === floorSelect.value)?.workers.length) {
       const staffed = targets.find((f) => f.workers.length);
       if (staffed) floorSelect.value = staffed.id;
@@ -114,65 +98,33 @@ export function createShareForm(deps: ShareCreateFormDeps) {
     const workers = floor?.workers ?? [];
     workerSelect.replaceChildren(...(workers.length ? workers.map((w) => h('option', { value: w.id, title: w.name }, w.name)) : [h('option', { value: '' }, floor ? `No workers on ${floor.name}` : 'No workers')]));
     if (workers.some((w) => w.id === keepWorker)) workerSelect.value = keepWorker;
-    workerSelect.disabled = !workers.length;
-    // Kit layouts set display, which beats the hidden attribute, so hide with the class.
-    floorsField.classList.toggle('hidden', scope !== 'floor');
-    floorField.classList.toggle('hidden', scope !== 'worker');
-    workerField.classList.toggle('hidden', scope !== 'worker');
-    targetRow.classList.toggle('hidden', scope === 'office');
+    void ((workerSelect.disabled = !workers.length), floorsField.classList.toggle('hidden', scope !== 'floor'), floorField.classList.toggle('hidden', scope !== 'worker'));
+    void (workerField.classList.toggle('hidden', scope !== 'worker'), targetRow.classList.toggle('hidden', scope === 'office'));
     if (scope !== 'floor') floorPicker.close();
     paintOptionsMeta();
   };
-  floorSelect.addEventListener('change', () => {
-    floorPicked = true;
-    paintTargets();
-  });
-  if (options) {
-    workerSelect.addEventListener('change', paintTargets);
-    expirySelect.addEventListener('change', paintTargets);
-  }
-
+  floorSelect.addEventListener('change', () => void ((floorPicked = true), paintTargets()));
+  if (options) void (workerSelect.addEventListener('change', paintTargets), expirySelect.addEventListener('change', paintTargets));
   const clearErrors = () => {
-    for (const e of [labelError, floorError, floorsError, workerError, createError]) {
-      e.textContent = '';
-      e.classList.add('hidden');
-    }
+    for (const e of [labelError, floorError, floorsError, workerError, createError]) void ((e.textContent = ''), e.classList.add('hidden'));
     labelInput.removeAttribute('aria-invalid');
   };
-  const showError = (e: HTMLElement, text: string) => {
-    e.textContent = text;
-    e.classList.remove('hidden');
-  };
-
-  const hideCreated = () => {
-    delete created.dataset.link;
-    created.replaceChildren();
-    created.classList.add('hidden');
-    form.classList.remove('hidden');
-  };
-
+  const showError = (e: HTMLElement, text: string) => void ((e.textContent = text), e.classList.remove('hidden'));
+  const hideCreated = () => void (delete created.dataset.link, created.replaceChildren(), created.classList.add('hidden'), form.classList.remove('hidden'));
   const showCreated = (res: GuestLinkCreated) => {
     created.dataset.link = res.link.id;
     const url = h('input.input.share-url', { type: 'text', readonly: true, 'aria-label': 'Share link', spellcheck: 'false' }) as HTMLInputElement;
-    url.value = res.url;
-    url.addEventListener('focus', () => url.select());
+    void ((url.value = res.url), url.addEventListener('focus', () => url.select()));
     const copyLabel = h('span', {}, 'Copy link');
     const copyBtn = h('button.btn.primary', { type: 'button' }, icon('copy', 14), copyLabel);
     copyBtn.addEventListener('click', async () => {
       const ok = await copy(url.value);
-      copyLabel.textContent = ok ? 'Copied' : 'Copy failed';
-      copyBtn.classList.toggle('done', ok);
+      void ((copyLabel.textContent = ok ? 'Copied' : 'Copy failed'), copyBtn.classList.toggle('done', ok));
       if (!ok) url.select();
-      setTimeout(() => {
-        copyLabel.textContent = 'Copy link';
-        copyBtn.classList.remove('done');
-      }, 1600);
+      setTimeout(() => void ((copyLabel.textContent = 'Copy link'), copyBtn.classList.remove('done')), 1600);
     });
     const done = h('button.btn.ghost', { type: 'button' }, floorId ? 'Invite another person' : 'Done');
-    done.addEventListener('click', () => {
-      hideCreated();
-      labelInput.focus();
-    });
+    done.addEventListener('click', () => void (hideCreated(), labelInput.focus()));
     const exp = expiryView(res.link);
     created.replaceChildren(
       h('div.share-created-title', {}, h('span.share-created-icon', { 'aria-hidden': 'true' }, icon('check', 16)), h('b', { title: res.link.label }, `“${res.link.label}” is ready`)),
@@ -180,26 +132,16 @@ export function createShareForm(deps: ShareCreateFormDeps) {
       h('p.note.warn', {}, h('b', {}, 'Copy it now: this link won’t be shown again.'), ` Anyone who has it gets ${scopeText(res.link)} (${exp.text.toLowerCase()}), with no sign-in. Send it only to the person it’s for.`),
       h('div.row.share-created-actions', {}, done),
     );
-    created.classList.remove('hidden');
-    form.classList.add('hidden');
-    copyBtn.focus();
+    void (created.classList.remove('hidden'), form.classList.add('hidden'), copyBtn.focus());
   };
-
   const paint = (state: ShareState) => {
-    // A limited page gets one plain line instead of a form it could never submit.
     const limited = limitedPage(state);
     limitedNote.classList.toggle('hidden', !limited);
     if (limited || !state.on || (created.dataset.link && !state.links.some((l) => l.id === created.dataset.link && !linkEnded(l)))) hideCreated();
-    section.classList.toggle('hidden', !!floorId && !limited && !state.on);
-    form.classList.toggle('hidden', limited || !created.classList.contains('hidden'));
+    void (section.classList.toggle('hidden', !!floorId && !limited && !state.on), form.classList.toggle('hidden', limited || !created.classList.contains('hidden')));
     const why = createBlocked(state);
-    blocked.textContent = why ?? '';
-    blocked.classList.toggle('hidden', !why);
-    createBtn.disabled = deps.isBusy() || !!why;
-    form.classList.toggle('off', !!why);
-    paintTargets();
+    void ((blocked.textContent = why ?? ''), blocked.classList.toggle('hidden', !why), (createBtn.disabled = deps.isBusy() || !!why), form.classList.toggle('off', !!why), paintTargets());
   };
-
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const last = deps.getState();
@@ -218,53 +160,37 @@ export function createShareForm(deps: ShareCreateFormDeps) {
     };
     const check = checkDraft(draft, last.targets);
     if (!check.ok) {
-      if (check.field === 'label') {
-        showError(labelError, check.error);
-        labelInput.setAttribute('aria-invalid', 'true');
-        labelInput.focus();
-      } else if (check.field === 'floor') {
+      if (check.field === 'label') void (showError(labelError, check.error), labelInput.setAttribute('aria-invalid', 'true'), labelInput.focus());
+      else if (check.field === 'floor') {
         if (options) options.open = true;
-        if (guestScope(currentPreset) === 'floor') {
-          showError(floorsError, check.error);
-          floorPicker.trigger.focus();
-        } else {
-          showError(floorError, check.error);
-          floorSelect.focus();
-        }
+        if (guestScope(currentPreset) === 'floor') void (showError(floorsError, check.error), floorPicker.trigger.focus());
+        else void (showError(floorError, check.error), floorSelect.focus());
       } else if (check.field === 'worker') {
         if (options) options.open = true;
-        showError(workerError, check.error);
-        workerSelect.focus();
+        void (showError(workerError, check.error), workerSelect.focus());
       } else showError(createError, check.error);
       return;
     }
-    deps.setBusy(true);
-    createBtn.disabled = true;
+    void (deps.setBusy(true), (createBtn.disabled = true));
     const r = await call<GuestLinkCreated>('POST', '/api/guest-links', check.body);
     deps.setBusy(false);
     if (deps.isDisposed()) return;
     if (!r.ok) {
-      if (!deps.finalFail(r)) {
-        showError(createError, r.error);
-        deps.onReload();
-      }
+      if (!deps.finalFail(r)) void (showError(createError, r.error), deps.onReload());
       createBtn.disabled = false;
       return;
     }
-    labelInput.value = '';
-    deps.onState(r.data.state);
-    showCreated(r.data);
+    void ((labelInput.value = ''), deps.onState(r.data.state), showCreated(r.data));
   });
-
-  paintTargets();
-  return {
-    section,
-    focusName: () => labelInput.focus(),
-    paint,
-    dispose() {
-      floorPicker.dispose();
-      // Drop the one-time link with the window.
-      created.replaceChildren();
-    },
-  };
+  return (
+    paintTargets(),
+    {
+      section,
+      focusName: () => labelInput.focus(),
+      paint,
+      dispose() {
+        void (floorPicker.dispose(), created.replaceChildren());
+      },
+    }
+  );
 }

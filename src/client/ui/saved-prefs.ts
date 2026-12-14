@@ -1,28 +1,10 @@
-// A view's choices saved in this browser: one JSON object under one localStorage key, with every
-// change told to whoever listens, in this tab and (through the `storage` event) in the others.
-
-/** The values each choice can take; anything else saved for it falls back to its default. */
 export type PrefOptions<T> = { [K in keyof T]: readonly T[K][] };
-
-export interface SavedPrefs<T> {
-  /** The saved choices, with anything unknown or invalid back at its value in `base` (the defaults). Accepts the parsed JSON as is, or a partial of it. */
-  normalize(raw: unknown, base?: Readonly<T>): T;
-  isDefault(prefs: T): boolean;
-  /** The saved choices, else the defaults. */
-  get(): T;
-  /** Changes some of the choices. Anything invalid in `patch` is ignored. */
-  set(patch: Partial<T>): void;
-  reset(): void;
-  /** Hears every change of the choices, from here or another tab; returns the unlisten. */
-  on(fn: (prefs: T) => void): () => void;
-}
-
+export type SavedPrefs<T> = { normalize(raw: unknown, base?: Readonly<T>): T; isDefault(prefs: T): boolean; get(): T; set(patch: Partial<T>): void; reset(): void; on(fn: (prefs: T) => void): () => void };
 export function savedPrefs<T extends object>(storageKey: string, defaults: Readonly<T>, options: PrefOptions<T>): SavedPrefs<T> {
   const keys = Object.keys(options) as (keyof T)[];
   const listeners = new Set<(prefs: T) => void>();
   let current: T | undefined;
   let watching = false;
-
   const normalize = (raw: unknown, base: Readonly<T> = defaults): T => {
     const src: Partial<Record<keyof T, unknown>> = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
     const prefs = { ...base } as T;
@@ -34,7 +16,6 @@ export function savedPrefs<T extends object>(storageKey: string, defaults: Reado
   };
   const same = (a: T, b: Readonly<T>) => keys.every((key) => a[key] === b[key]);
   const isDefault = (prefs: T) => same(prefs, defaults);
-
   const read = (): T => {
     try {
       const saved = localStorage.getItem(storageKey);
@@ -58,7 +39,6 @@ export function savedPrefs<T extends object>(storageKey: string, defaults: Reado
     }
     announce(next);
   };
-  /** Another tab saved a change: apply it here too. */
   const watchStorage = () => {
     if (watching) return;
     watching = true;
@@ -72,7 +52,6 @@ export function savedPrefs<T extends object>(storageKey: string, defaults: Reado
       // no window here
     }
   };
-
   return {
     normalize,
     isDefault,
@@ -85,11 +64,7 @@ export function savedPrefs<T extends object>(storageKey: string, defaults: Reado
       if (!isDefault(get())) save({ ...defaults } as T);
     },
     on(fn) {
-      watchStorage();
-      listeners.add(fn);
-      return () => {
-        listeners.delete(fn);
-      };
+      return watchStorage(), listeners.add(fn), () => void listeners.delete(fn);
     },
   };
 }

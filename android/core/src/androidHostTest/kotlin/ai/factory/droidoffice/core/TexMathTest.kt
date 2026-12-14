@@ -1,14 +1,11 @@
 package ai.factory.droidoffice.core
-
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-
 class TexMathTest {
     @Test
     fun currencyShellVariablesUrlsAndCodeNeverOpenMath() {
-        // The cases tests/thread-rich-markdown.test.ts holds the web Thread to.
         val samples = listOf(
             "The plan costs \$100 per month.",
             "Expect between \$50 - \$100 or \$50-\$100 for cloud compute.",
@@ -25,7 +22,6 @@ class TexMathTest {
             assertEquals(s, s, found.text)
         }
     }
-
     @Test
     fun inlineAndDisplayMathAreFound() {
         val src = listOf("Given \$x_1^2 + y_1^2 = r^2\$ and cost \$100, compute:", "", "\$\$", "\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}", "\$\$").joinToString("\n")
@@ -38,21 +34,18 @@ class TexMathTest {
         assertEquals(true, display.display)
         assertTrue(display.tex.startsWith("\\sum_{i=1}^{n}"))
         assertTrue("\$100" in found.text)
-        // A display equation on its own line becomes its own paragraph.
         assertTrue("\n\n${display.placeholder}\n\n" in found.text)
         val prose = "Area \$\\pi r^2\$ and \$\$E=mc^2\$\$ inline."
         val inProse = TexMath.extract(prose)
         assertEquals(2, inProse.segments.size)
         assertEquals(prose, TexMath.restore(inProse.text, inProse.segments))
     }
-
     @Test
     fun placeholdersNeverCollideWithTheText() {
         val found = TexMath.extract("WTMATHSEG is a word, and \$a+b\$ is math")
         assertEquals(1, found.segments.size)
         assertTrue(found.segments[0].placeholder.startsWith("WTMATHSEG1X"))
     }
-
     @Test
     fun simpleTexLaysOutAsRuns() {
         val runs = TexMath.inline("x_1^2 + \\alpha \\leq \\frac{a}{b}")!!
@@ -67,7 +60,6 @@ class TexMathTest {
         assertEquals("E = mc2", TexMath.inline("E = mc^2")!!.joinToString("") { it.text })
         assertEquals("rate in s", TexMath.inline("\\text{rate in s}")!!.joinToString("") { it.text })
     }
-
     @Test
     fun texBeyondSimpleLayoutShowsAsWritten() {
         assertNull(TexMath.inline("\\begin{pmatrix} a & b \\end{pmatrix}"))

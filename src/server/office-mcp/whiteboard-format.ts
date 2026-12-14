@@ -1,12 +1,7 @@
 import type { Anchor, Author, PieceRef, Tombstone } from '../../shared/whiteboard.js';
 import { formatImageLines, type OfficeImageRef } from '../office-images.js';
 import type { CardOut, ReadOut } from '../whiteboard-agent.js';
-
-/** Board authors must not be able to inject terminal control characters into readable output. */
-export function printable(value: unknown): string {
-  return String(value).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '');
-}
-
+export const printable = (value: unknown): string => String(value).replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '');
 function ago(at: number, now: number): string {
   const seconds = Math.max(0, Math.round((now - at) / 1000));
   if (seconds < 60) return `${seconds}s ago`;
@@ -15,7 +10,6 @@ function ago(at: number, now: number): string {
   const hours = Math.round(minutes / 60);
   return hours < 48 ? `${hours}h ago` : `${Math.round(hours / 24)}d ago`;
 }
-
 const who = (author: Author) => (author.kind === 'worker' ? author.name : 'the owner');
 const quote = (value: string, max = 80) => {
   const one = value.replace(/\s+/g, ' ').trim();
@@ -26,13 +20,11 @@ const indent = (text: string, by: string) =>
     .split('\n')
     .map((line) => by + line)
     .join('\n');
-
 function anchorText(anchor: Anchor): string {
   if (anchor.kind === 'point') return `at ${anchor.point.x},${anchor.point.y}`;
   const element = anchor.wbId ? `[data-wb-id="${anchor.wbId}"]` : anchor.selector;
   return `on ${element}${anchor.quote ? ` ${quote(anchor.quote, 40)}` : ''}${anchor.offset && (anchor.offset.x || anchor.offset.y) ? ` +${anchor.offset.x},${anchor.offset.y}` : ''}`;
 }
-
 function pieceText(piece: PieceRef): string {
   switch (piece.kind) {
     case 'title':
@@ -50,7 +42,6 @@ function pieceText(piece: PieceRef): string {
       return `${piece.kind} ${piece.id}`;
   }
 }
-
 function changesText(changes: PieceRef[]): string[] {
   const groups = new Map<string, string[]>();
   for (const piece of changes) {
@@ -63,21 +54,11 @@ function changesText(changes: PieceRef[]): string[] {
   }
   return [...groups].map(([key, fields]) => (key === 'state' ? `state ${fields.join(', ')}` : fields.length ? `${key} (${fields.join(', ')})` : key));
 }
-
 function removedText(tombstone: Tombstone, now: number): string {
   const what = tombstone.kind === 'state' ? `state ${JSON.parse(tombstone.id).join('.')}` : tombstone.kind === 'message' ? `comment ${tombstone.parent}/${tombstone.id}` : `${tombstone.kind} ${tombstone.id}`;
   return `${what} removed by ${who(tombstone.author)} ${ago(tombstone.at, now)}`;
 }
-
-interface FormatOptions {
-  now: number;
-  full: boolean;
-  onlyChanged?: boolean;
-  peek?: boolean;
-  pngs?: Map<string, string>;
-  images?: Map<string, OfficeImageRef[]>;
-}
-
+type FormatOptions = { now: number; full: boolean; onlyChanged?: boolean; peek?: boolean; pngs?: Map<string, string>; images?: Map<string, OfficeImageRef[]> };
 function formatCard(card: CardOut, { now, full, pngs, images }: FormatOptions): string {
   const lines: string[] = [];
   const mark = (changed: boolean) => (changed ? '  ← CHANGED' : '');
@@ -136,7 +117,6 @@ function formatCard(card: CardOut, { now, full, pngs, images }: FormatOptions): 
   if (cardImgs?.length) lines.push(...formatImageLines(cardImgs, '  '));
   return lines.join('\n');
 }
-
 export function formatRead(out: ReadOut, options: FormatOptions): string {
   const selection = out.selection.kind === 'card' ? `card ${out.selection.id}` : 'the grid';
   const changed = out.cards.filter((card) => card.changed).length;
@@ -148,8 +128,6 @@ export function formatRead(out: ReadOut, options: FormatOptions): string {
   for (const card of out.cards) lines.push('', formatCard(card, options));
   if (out.removed.length) lines.push('', 'Removed:', ...out.removed.map((tombstone) => `  ${removedText(tombstone, options.now)}`));
   if (out.unknown.length) lines.push('', `No such card: ${out.unknown.join(', ')}`);
-  if (!out.cards.length && !out.removed.length && !out.unknown.length) {
-    lines.push('', options.onlyChanged && out.totalCards > 0 ? 'No cards changed for you since your last read.' : 'The board is empty. Create a card with whiteboard_card.');
-  }
+  if (!out.cards.length && !out.removed.length && !out.unknown.length) lines.push('', options.onlyChanged && out.totalCards > 0 ? 'No cards changed for you since your last read.' : 'The board is empty. Create a card with whiteboard_card.');
   return lines.join('\n');
 }

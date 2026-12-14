@@ -1,10 +1,7 @@
 package ai.factory.droidoffice.core
-
 import org.junit.Assert.*
 import org.junit.Test
-
 class EffortDialTest {
-
     @Test fun droidProxyModelsAreMarkedByTheirGateway() {
         assertTrue(ModelBrand.viaDroidProxy("custom:droidproxy:opus-5-5"))
         assertTrue(ModelBrand.viaDroidProxy("custom:droidproxy-2:gpt-6"))

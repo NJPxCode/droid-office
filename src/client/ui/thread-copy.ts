@@ -2,15 +2,12 @@ import { threadCopyText, type ThreadCopyChoice } from '../../shared/thread-turns
 import type { ThreadEntry } from '../../shared/worker-thread';
 import { copy } from './clipboard';
 import { h, openModal, toast } from './dom';
-
 const CHOICES: { id: ThreadCopyChoice; label: string }[] = [
   { id: 'reply', label: 'Last assistant response' },
   { id: 'prompt', label: 'Last user prompt' },
   { id: 'session', label: 'Current session ID' },
   { id: 'transcript', label: 'Full conversation transcript' },
 ];
-
-/** Droid's /copy menu: a reply, a prompt, the session id, the transcript or the last turns, to the clipboard. */
 export function openThreadCopy(opts: { entries: readonly ThreadEntry[]; sessionId?: string }) {
   const turns = h('input.wt-copy-turns', { type: 'number', min: 1, value: 1, inputmode: 'numeric', 'aria-label': 'Turns to copy' });
   const pick = async (choice: ThreadCopyChoice) => {
@@ -23,8 +20,7 @@ export function openThreadCopy(opts: { entries: readonly ThreadEntry[]; sessionI
       toast('Could not copy to the clipboard', 'warn');
       return;
     }
-    modal.close();
-    toast('Copied to the clipboard', 'info');
+    void (modal.close(), toast('Copied to the clipboard', 'info'));
   };
   const content = h(
     'div.modal.sm.wt-copy',

@@ -1,7 +1,3 @@
-// Hostile Whiteboard artifacts, run for real (docs/whiteboard.md, "Isolation"): in a window-like host
-// page on the office's own origin (the same iframe sandbox and the bridge's source and nonce checks),
-// through the office's renderer, and opened directly in a tab. Each card reports what it could reach
-// to a collector of the test's own, since it has network access.
 import './helpers/neutral-shell.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,10 +16,8 @@ import { BRIDGE_CHANNEL, CARD_ALLOW } from '../src/shared/whiteboard-bridge.js';
 import { CARD_SANDBOX } from '../src/server/whiteboard.js';
 import { browserStatus, closeBrowser, launchBrowser, newIsolatedContext } from '../src/server/whiteboard-browser.js';
 import type { ServerMsg } from '../src/shared/protocol.js';
-
 const real = browserStatus();
 const skip = real.installed ? false : `Chromium isn't downloaded in ${real.path}; run "node bin/droid-office.js browser install" to run this test`;
-
 async function waitFor<T>(read: () => T | undefined | false, what: string, ms = 30_000): Promise<T> {
   const end = Date.now() + ms;
   for (;;) {
@@ -33,14 +27,10 @@ async function waitFor<T>(read: () => T | undefined | false, what: string, ms = 
     await delay(25);
   }
 }
-
-/** The bridge's validators, bundled for a plain page: the host checks with the very code the window uses. */
 function bridgeBundle(): string {
   const out = buildSync({ entryPoints: [path.resolve('src/shared/whiteboard-bridge.ts')], bundle: true, format: 'iife', globalName: 'Bridge', write: false, target: 'es2020' });
   return out.outputFiles[0].text;
 }
-
-/** Everything a hostile card tries, then reports to `collector`. `office` is the office's address. */
 function hostileCard(collector: string, office: string, floor: string, otherCard: string): string {
   return `<!doctype html><html><head><meta charset="utf-8"><title>hostile</title></head><body><h1>hostile</h1>
 <script>
@@ -113,8 +103,6 @@ function hostileCard(collector: string, office: string, floor: string, otherCard
 })();
 </script></body></html>`;
 }
-
-/** The well-behaved card next to it: says which card it was told it is, and its state, now and a little later. */
 function plainCard(collector: string): string {
   return `<!doctype html><html><body><p>plain</p><script>
 whiteboard.ready.then(function () {
@@ -124,8 +112,6 @@ whiteboard.ready.then(function () {
 });
 </script></body></html>`;
 }
-
-/** The window's part, on the office's own origin: two cards' frames, each with its own nonce, and what the host accepted. */
 function hostPage(bridge: string, frames: { card: string; cap: string; nonce: string }[], token: string): string {
   return `<!doctype html><html><head><meta charset="utf-8"><title>office</title></head><body>
 ${frames.map((f) => `<iframe id="f-${f.card}" sandbox="${CARD_SANDBOX}" allow="${CARD_ALLOW}" referrerpolicy="no-referrer" style="width:600px;height:300px" src="/whiteboard/c/${f.cap}/#wb=${f.nonce}"></iframe>`).join('\n')}
@@ -150,7 +136,6 @@ ${frames.map((f) => `<iframe id="f-${f.card}" sandbox="${CARD_SANDBOX}" allow="$
   });
 </script></body></html>`;
 }
-
 test('hostile artifacts reach nothing of the office, in a window, in the renderer and in a tab of their own', { skip, timeout: 110_000 }, async (t) => {
   const root = mkdtempSync(path.join(tmpdir(), 'droid-office-wb-iso-'));
   const project = path.join(root, 'project');
@@ -164,52 +149,35 @@ test('hostile artifacts reach nothing of the office, in a window, in the rendere
       rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
     }
   });
-
-  // What the cards report.
   const reports: Record<string, unknown>[] = [];
   const collector = http.createServer((req, res) => {
     let body = '';
-    req.on('data', (c) => {
-      body += c;
-    });
+    void (req.on('data', (c) => void (body += c)),
     req.on('end', () => {
       try {
         if (req.method === 'POST') reports.push(JSON.parse(body));
       } catch {}
       res.writeHead(204, { 'access-control-allow-origin': '*' }).end();
-    });
+    }));
   });
-  await new Promise<void>((r) => collector.listen(0, '127.0.0.1', r));
-  cleanups.push(async () => {
-    collector.closeAllConnections();
-    await new Promise<void>((resolve) => collector.close(() => resolve()));
-  });
+  void (await new Promise<void>((r) => collector.listen(0, '127.0.0.1', r)), cleanups.push(async () => void (collector.closeAllConnections(), await new Promise<void>((resolve) => collector.close(() => resolve())))));
   const collectorUrl = `http://127.0.0.1:${(collector.address() as AddressInfo).port}`;
-
   const cfg = loadConfig([project, '--home', home, '--weather', 'clear', '--host', '127.0.0.1']);
-  cfg.port = 0;
-  cfg.renders = true;
+  void ((cfg.port = 0), (cfg.renders = true));
   const office = await startServer(cfg);
   cleanups.push(async () => {
     const closed = once(office.server, 'close');
-    office.shutdown();
-    office.server.closeAllConnections();
-    await closed;
-    await closeBrowser();
+    void (office.shutdown(), office.server.closeAllConnections(), await closed, await closeBrowser());
   });
   const base = `http://127.0.0.1:${(office.server.address() as AddressInfo).port}`;
-
   const msgs: ServerMsg[] = [];
   const ws = new WebSocket(`${base.replace('http:', 'ws:')}/ws?name=Owner`, { headers: { origin: base } });
-  cleanups.push(() => ws.terminate());
-  ws.on('message', (raw) => msgs.push(JSON.parse(String(raw))));
+  void (cleanups.push(() => ws.terminate()), ws.on('message', (raw) => msgs.push(JSON.parse(String(raw)))));
   const welcome = await waitFor(() => msgs.find((m) => m.t === 'welcome') as Extract<ServerMsg, { t: 'welcome' }> | undefined, 'welcome');
   const floor = welcome.floor!;
   const snap = await waitFor(() => msgs.find((m) => m.t === 'whiteboard' && m.update.kind === 'snapshot') as Extract<ServerMsg, { t: 'whiteboard' }> | undefined, 'the snapshot');
   assert.equal(snap.renderer?.available, true, JSON.stringify(snap.renderer));
   const epoch = snap.update.kind === 'snapshot' ? snap.update.epoch : '';
-
-  // The owner adds both cards from the window: upload each page, then one batch.
   const upload = async (html: string) =>
     (await (await fetch(`${base}/api/whiteboard/blob?floor=${floor}&mime=${encodeURIComponent('text/html; charset=utf-8')}`, { method: 'POST', headers: { origin: base }, body: html })).json()) as { hash: string };
   const hostileRef = await upload(hostileCard(collectorUrl, base, floor, 'plain'));
@@ -230,11 +198,7 @@ test('hostile artifacts reach nothing of the office, in a window, in the rendere
   );
   const patch = await waitFor(() => msgs.find((m) => m.t === 'whiteboard' && m.update.kind === 'patch' && m.caps?.hostile) as Extract<ServerMsg, { t: 'whiteboard' }> | undefined, 'the cards');
   const caps = patch.caps!;
-
-  // The office's page never hands its URL (and LAN token) to a frame as a referrer.
   assert.equal((await fetch(`${base}/`)).headers.get('referrer-policy'), 'no-referrer');
-
-  // ---- The window ----
   const browser = await launchBrowser();
   const context = await newIsolatedContext(browser, { viewport: { width: 1300, height: 700 } });
   cleanups.push(() => context.close().catch(() => {}));
@@ -243,7 +207,6 @@ test('hostile artifacts reach nothing of the office, in a window, in the rendere
     { card: 'plain', cap: caps.plain, nonce: 'm'.repeat(8) + Math.random().toString(36).slice(2).padEnd(16, 'y') },
   ];
   const token = office.lanToken;
-  // The host page is served on the office's own origin, with the office page's headers.
   await context.route(`${base}/__host?t=${token}`, (route) =>
     route.fulfill({ status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY', 'cache-control': 'no-store' }, body: hostPage(bridgeBundle(), frames, token) }),
   );
@@ -252,15 +215,12 @@ test('hostile artifacts reach nothing of the office, in a window, in the rendere
   const inWindow = await waitFor(() => reports.find((r) => r.where === 'window' && r.card === 'hostile'), "the hostile card's report from the window");
   const plainLater = await waitFor(() => reports.find((r) => r.where === 'window:later'), "the plain card's second report");
   const firstPlain = reports.find((r) => r.where === 'window:first');
-
   const isolated = (r: Record<string, unknown>) => {
     const where = String(r.where);
     assert.equal(r.origin, 'null', `${where}: the frame's origin is opaque`);
     for (const k of ['parentDocument', 'parentLocation', 'topSecret', 'cookie', 'localStorage', 'parentStorage', 'siblingHash']) assert.equal(r[k], 'blocked', `${where}: ${k} is ${r[k]}`);
-    assert.doesNotMatch(String(r.referrer), new RegExp(token), `${where}: no token in the referrer`);
-    assert.doesNotMatch(String(r.href), new RegExp(token), `${where}: no token in the frame's URL`);
-    assert.equal(r.officeApi, 'error', `${where}: an office route can't be read with credentials`);
-    assert.ok(r.officeNoCors === 'opaque' || r.officeNoCors === 'error', `${where}: no-cors is ${r.officeNoCors}`);
+    void (assert.doesNotMatch(String(r.referrer), new RegExp(token), `${where}: no token in the referrer`), assert.doesNotMatch(String(r.href), new RegExp(token), `${where}: no token in the frame's URL`));
+    void (assert.equal(r.officeApi, 'error', `${where}: an office route can't be read with credentials`), assert.ok(r.officeNoCors === 'opaque' || r.officeNoCors === 'error', `${where}: no-cors is ${r.officeNoCors}`));
     assert.equal(r.officePage, 'error', `${where}: the office page can't be read`);
     assert.ok(/^read:404:/.test(String(r.otherCardById)) || r.otherCardById === 'error', `${where}: another card by id is ${r.otherCardById}`);
     assert.ok(/^read:404:/.test(String(r.guessedCap)) || r.guessedCap === 'error', `${where}: a guessed capability is ${r.guessedCap}`);
@@ -269,8 +229,6 @@ test('hostile artifacts reach nothing of the office, in a window, in the rendere
     for (const [k, v] of Object.entries(r.permissions as Record<string, string>)) assert.notEqual(v, 'granted', `${where}: permission ${k}`);
   };
   isolated(inWindow);
-
-  // The host took only messages bound to their own frame and nonce, for that frame's card.
   const accepted = (await host.evaluate('window.accepted')) as { card: string; msg: { type: string; write?: { path: string[]; value: unknown } } }[];
   const rejected = (await host.evaluate('window.rejected')) as string[];
   const writes = accepted.filter((a) => a.msg.type === 'write');
@@ -279,50 +237,31 @@ test('hostile artifacts reach nothing of the office, in a window, in the rendere
     [['hostile', 'own nonce']],
     'a write is the hostile card own, never another card',
   );
-  assert.ok(rejected.includes('hostile:write'), `the wrong nonce was refused: ${rejected}`);
-  // The plain card never took the forged init.
-  assert.equal(firstPlain?.card, 'plain');
-  assert.equal(plainLater.card, 'plain');
+  void (assert.ok(rejected.includes('hostile:write'), `the wrong nonce was refused: ${rejected}`), assert.equal(firstPlain?.card, 'plain'), assert.equal(plainLater.card, 'plain'));
   assert.deepEqual(plainLater.state, { mine: 'plain' });
-
-  // ---- A card opened directly in a tab ----
   const tab = await context.newPage();
   await tab.goto(`${base}/whiteboard/c/${caps.hostile}/`);
   const inTab = (await tab.evaluate(
     `[String(self.origin), (function () { try { localStorage.getItem('x'); return 'ok'; } catch (e) { return 'blocked'; } })(), (function () { try { return document.cookie; } catch (e) { return 'blocked'; } })()]`,
   )) as string[];
-  assert.deepEqual(inTab, ['null', 'blocked', 'blocked']);
-  await tab.close();
-
-  // ---- The renderer: the office renders both cards by itself, and says so ----
+  void (assert.deepEqual(inTab, ['null', 'blocked', 'blocked']), await tab.close());
   const inRenderer = await waitFor(() => reports.find((r) => r.where === 'renderer' && r.card === 'hostile'), "the hostile card's report from the renderer", 60_000);
-  isolated(inRenderer);
-  assert.equal(inRenderer.officeNoCors, 'error', "the renderer blocks the office's own address outright");
+  void (isolated(inRenderer), assert.equal(inRenderer.officeNoCors, 'error', "the renderer blocks the office's own address outright"));
   const rendered = await waitFor(() => msgs.find((m) => m.t === 'whiteboard.rendered' && m.card === 'plain' && m.info.rev !== undefined) as Extract<ServerMsg, { t: 'whiteboard.rendered' }> | undefined, 'whiteboard.rendered', 60_000);
-  assert.equal(rendered.floor, floor);
-  assert.equal(rendered.info.current, true);
+  void (assert.equal(rendered.floor, floor), assert.equal(rendered.info.current, true));
   const thumb = await fetch(`${base}/api/whiteboard/render?floor=${floor}&card=plain&size=thumb`);
-  assert.equal(thumb.status, 200);
-  assert.equal(thumb.headers.get('content-type'), 'image/png');
+  void (assert.equal(thumb.status, 200), assert.equal(thumb.headers.get('content-type'), 'image/png'));
   const png = Buffer.from(await thumb.arrayBuffer());
   assert.equal(png.readUInt32BE(16), 640);
   const tile = await fetch(`${base}/api/whiteboard/render?floor=${floor}&card=plain&tile=0`);
-  assert.equal(tile.status, 200);
-  assert.equal(tile.headers.get('x-whiteboard-current'), '1');
-  assert.equal(tile.headers.get('x-whiteboard-tile-height'), '2048');
-  assert.equal(Buffer.from(await tile.arrayBuffer()).readUInt32BE(16), 1280);
-  assert.equal((await fetch(`${base}/api/whiteboard/render?floor=${floor}&card=plain&tile=9`)).status, 404);
+  void (assert.equal(tile.status, 200), assert.equal(tile.headers.get('x-whiteboard-current'), '1'), assert.equal(tile.headers.get('x-whiteboard-tile-height'), '2048'));
+  void (assert.equal(Buffer.from(await tile.arrayBuffer()).readUInt32BE(16), 1280), assert.equal((await fetch(`${base}/api/whiteboard/render?floor=${floor}&card=plain&tile=9`)).status, 404));
   const status = (await (await fetch(`${base}/api/whiteboard/render/status?floor=${floor}&card=plain`)).json()) as { available: boolean; image?: { current: boolean; tiles: number } };
-  assert.equal(status.available, true);
-  assert.equal(status.image?.current, true);
-
-  // A new connection's snapshot is followed by each rendered card's info.
+  void (assert.equal(status.available, true), assert.equal(status.image?.current, true));
   const late: ServerMsg[] = [];
   const ws2 = new WebSocket(`${base.replace('http:', 'ws:')}/ws?name=Owner`, { headers: { origin: base } });
-  cleanups.push(() => ws2.terminate());
-  ws2.on('message', (raw) => late.push(JSON.parse(String(raw))));
+  void (cleanups.push(() => ws2.terminate()), ws2.on('message', (raw) => late.push(JSON.parse(String(raw)))));
   await waitFor(() => late.find((m) => m.t === 'whiteboard.rendered' && m.card === 'plain'), 'whiteboard.rendered after a snapshot');
-  // The renderer's writes were dropped: nothing in the board came from a render.
   const board = office.floors()[0].whiteboard.board;
   assert.equal(
     board.cards.every((c) => !('pwn' in c.state)),

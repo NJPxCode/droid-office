@@ -1,6 +1,3 @@
-// Written by tools/tray-icon.py from build/icon.png; run it again rather than editing this file.
-
-/** The menu bar icon, base64 PNGs at 18 pt: orange for a running office, dimmed orange for one that isn't. */
 export const TRAY_ICON = {
   running: {
     x1: 'iVBORw0KGgoAAAANSUhEUgAAABIAAAASCAYAAABWzo5XAAAB2ElEQVR42q3UW2jOcRzH8ZdnY2QOK6dwN4urFVdKSiERcoELaahxoZgiwi4US6KQWKKcmnLBnXaxG0k5RMJqWpRQS1ZTNBs7uPk867Hr/etX3+f7f77v3+d7+jNGzzjoaagt/i5gCMexGJvjn4kdWIl2HI5/GKouvlVeAi3kxSKcim8bZmAjfmEVpuV/EzCQi0dAZbH/RM0JVOEW9kTZD3ShExPRVxI7WAQN5hQwF3WYhV14GMgaVOIrWvAdzXhTqugSJuNbAodjP0ZDVB5KYGOAO/EE91BfBNVhCnoD6MOV1KoR81GN1aOaUom1RQe04jzm4HSK/BTzAr2Jk1gW+x0uowk1pamdxZl05npOLS5gKSahO7d/SBenY32yGAG9ioJ1+IStGYMuVKA/6R3Ay5KROYIVeFQEVeB3Cv0lRb6K2Tk/cSfpl+M27uJZYCOgdizAQdxAT/ydSacpsOXYnQ6ey1CWlabWmpkpL05qWt6Nj0n9KNpwLcE16XShFLQ/M7I3ijpi1+d9c0DVAW/BhmKhR69IB/ZhfGQXcD+zsilrcQzvM+m9qe3A6BUpBNKPhZiKB5Hfhu0Bw5J8OQYS+9/2D+Fv7OdZkxdZ3K74W/AZr3PxoLF+/gHepn/VgUUEGwAAAABJRU5ErkJggg==',

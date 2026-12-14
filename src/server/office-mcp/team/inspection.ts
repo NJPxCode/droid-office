@@ -28,21 +28,10 @@ import {
 } from '../team-events.js';
 import { eventText, memberText } from './presentation.js';
 import { changesState, readOnly, reply, teamCommands, text, worker } from './shared.js';
-
 async function status(
   deps: OfficeMcpDeps,
   caller: OfficeMcpCaller,
-  args: {
-    worker?: string;
-    floor?: string;
-    lines?: number;
-    detail?: DetailLevel;
-    include?: StatusIncludeGroup[];
-    sections?: StatusSection[];
-    verbose?: boolean;
-    since?: string;
-    kinds?: (typeof EVENT_FILTERS)[number][];
-  },
+  args: { worker?: string; floor?: string; lines?: number; detail?: DetailLevel; include?: StatusIncludeGroup[]; sections?: StatusSection[]; verbose?: boolean; since?: string; kinds?: (typeof EVENT_FILTERS)[number][] },
 ) {
   const own = caller.floor?.id ?? '';
   const cursor = args.since === undefined ? undefined : parseCursor(args.since, caller.floor?.id);
@@ -73,19 +62,13 @@ async function status(
   const floorWorkers = visibleOtherWorkers?.length ? visibleOtherWorkers.map((o) => compactFloorWorker(o, own || undefined, compactOpts)) : undefined;
   const news = sections.has('news') ? events.map((e) => compactEvent(e, e.floor ?? own, compactOpts)) : undefined;
   const position = cursorOf(typeof latest === 'number' ? { [own]: latest } : latest);
-  const structured = {
-    ...(workers !== undefined ? { workers } : {}),
-    ...(floorWorkers?.length ? { floorWorkers } : {}),
-    ...(news !== undefined ? { news } : {}),
-    cursor: position,
-  };
+  const structured = { ...(workers !== undefined ? { workers } : {}), ...(floorWorkers?.length ? { floorWorkers } : {}), ...(news !== undefined ? { news } : {}), cursor: position };
   if (full) {
     const blocks: string[] = [];
     if (sections.has('workers')) blocks.push(...(team.length ? team.map((m) => memberText(m, imageOrigin)) : ['You have no subagents.']));
     if (visibleOtherWorkers?.length) blocks.push(formatOtherFloorWorkers(visibleOtherWorkers, true).join('\n'));
     if (sections.has('news')) blocks.push(events.length ? `News since your last status call:\n${events.map((e) => eventText(e, imageOrigin)).join('\n\n')}` : 'No unread team news.');
-    blocks.push(`Cursor: ${position}`);
-    return officeResult(blocks.join('\n\n'), structured);
+    return blocks.push(`Cursor: ${position}`), officeResult(blocks.join('\n\n'), structured);
   }
   return officeResult(
     [
@@ -97,7 +80,6 @@ async function status(
     structured,
   );
 }
-
 export function registerStatus(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
   const statusOptions = {
     detail: z.enum(DETAIL_LEVELS).optional().describe('compact (default) or full (includes all field groups and full report/event text).'),
@@ -121,13 +103,9 @@ export function registerStatus(server: OfficeMcpServer, deps: OfficeMcpDeps): vo
       annotations: readOnly,
     },
     officeAccess.team,
-    async (args, caller) => {
-      if (args.floor && !caller.building) return officeError('Floor workers manage only their own floor');
-      return status(deps, caller, args);
-    },
+    async (args, caller) => (args.floor && !caller.building ? officeError('Floor workers manage only their own floor') : status(deps, caller, args)),
   );
 }
-
 export function registerInspection(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
   const { command } = teamCommands(deps);
   server.tool(
@@ -199,7 +177,6 @@ export function registerInspection(server: OfficeMcpServer, deps: OfficeMcpDeps)
     },
   );
 }
-
 export function registerAlias(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
   const { command, replyFor } = teamCommands(deps);
   server.tool(

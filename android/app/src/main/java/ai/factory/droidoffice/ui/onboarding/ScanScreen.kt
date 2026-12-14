@@ -1,186 +1,74 @@
 package ai.factory.droidoffice.ui.onboarding
-
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import ai.factory.droidoffice.core.*
+import ai.factory.droidoffice.ui.components.*
+import ai.factory.droidoffice.ui.theme.*
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.geometry.*
+import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import ai.factory.droidoffice.core.InviteParse
-import ai.factory.droidoffice.core.Pairing
-import ai.factory.droidoffice.core.PairingInvite
-import ai.factory.droidoffice.core.Tags
-import ai.factory.droidoffice.ui.components.Eyebrow
-import ai.factory.droidoffice.ui.components.PrimaryButton
-import ai.factory.droidoffice.ui.components.SecondaryButton
-import ai.factory.droidoffice.ui.components.dotGrid
-import ai.factory.droidoffice.ui.components.panel
-import ai.factory.droidoffice.ui.components.tagged
-import ai.factory.droidoffice.ui.theme.OfficeIcons
-import ai.factory.droidoffice.ui.theme.Palette
 import kotlinx.coroutines.delay
-
 internal class CameraAccess(val granted: Boolean, val denied: Boolean, val ask: () -> Unit, val settings: () -> Unit, val available: Boolean = true)
-
-/** The camera, looking for the office's pairing QR code; a pasted link works as well. */
-@Composable
-fun ScanScreen(onBack: () -> Unit, onInvite: (PairingInvite) -> Unit) {
+@Composable fun ScanScreen(onBack: () -> Unit, onInvite: (PairingInvite) -> Unit) {
     val access = rememberCameraAccess()
     var showPaste by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { if (access.available && !access.granted && !access.denied) access.ask() }
-
     Box(Modifier.fillMaxSize().tagged(Tags.Screen.SCAN).background(Color.Black)) {
-        if (access.available && access.granted) {
-            Scanner(onInvite)
-        } else {
-            NoCamera(
-                access = access,
-                onPaste = { showPaste = true },
-            )
-        }
-
-        Row(
-            Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack, modifier = Modifier.tagged(Tags.Scan.BACK), colors = IconButtonDefaults.iconButtonColors(containerColor = Color(0x66000000), contentColor = Color.White)) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
-            }
+        if (access.available && access.granted) { Scanner(onInvite) } else { NoCamera(access = access, onPaste = { showPaste = true }) }
+        Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack, modifier = Modifier.tagged(Tags.Scan.BACK), colors = IconButtonDefaults.iconButtonColors(containerColor = Color(0x66000000), contentColor = Color.White)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
             Spacer(Modifier.weight(1f))
-            if (access.available && access.granted) {
-                IconButton(onClick = { showPaste = true }, modifier = Modifier.tagged(Tags.Scan.PASTE), colors = IconButtonDefaults.iconButtonColors(containerColor = Color(0x66000000), contentColor = Color.White)) {
-                    Icon(OfficeIcons.Paste, "Paste a join link")
-                }
-            }
+            if (access.available && access.granted) { IconButton(onClick = { showPaste = true }, modifier = Modifier.tagged(Tags.Scan.PASTE), colors = IconButtonDefaults.iconButtonColors(containerColor = Color(0x66000000), contentColor = Color.White)) { Icon(OfficeIcons.Paste, "Paste a join link") } }
         }
     }
     if (showPaste) PasteSheet(onDismiss = { showPaste = false }, onInvite = { showPaste = false; onInvite(it) })
 }
-
-@Composable
-private fun Scanner(onInvite: (PairingInvite) -> Unit) {
+@Composable private fun Scanner(onInvite: (PairingInvite) -> Unit) {
     val haptics = LocalHapticFeedback.current
     var hasTorch by remember { mutableStateOf(false) }
     var torch by remember { mutableStateOf(false) }
     var hint by remember { mutableStateOf<String?>(null) }
     var found by remember { mutableStateOf<PairingInvite?>(null) }
-
     LaunchedEffect(found) {
         val invite = found ?: return@LaunchedEffect
         haptics.performHapticFeedback(HapticFeedbackType.Confirm)
         delay(420)
         onInvite(invite)
     }
-    LaunchedEffect(hint) {
-        if (hint != null) {
-            delay(2_500)
-            hint = null
-        }
-    }
-
+    LaunchedEffect(hint) { if (hint != null) { delay(2_500); hint = null } }
     Box(Modifier.fillMaxSize()) {
-        CameraPreview(torch, onTorchAvailable = { hasTorch = it }) { raw ->
-            if (found == null) when (val result = Pairing.parse(raw)) {
+        CameraPreview(torch, onTorchAvailable = { hasTorch = it }) { raw -> if (found == null) when (val result = Pairing.parse(raw)) {
                 is InviteParse.Ok -> found = result.invite
                 is InviteParse.Invalid -> hint = "That QR code isn't an office's pairing code"
             }
         }
         Frame(locked = found != null)
-        Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 24.dp, vertical = 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            AnimatedVisibility(hint != null, enter = fadeIn(), exit = fadeOut()) {
-                Text(
-                    hint.orEmpty(),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Palette.Warning,
-                    modifier = Modifier.padding(bottom = 12.dp).background(Color(0xCC000000), RoundedCornerShape(8.dp)).padding(horizontal = 12.dp, vertical = 7.dp),
-                )
-            }
-            Column(
-                Modifier.widthIn(max = 480.dp).fillMaxWidth().tagged(Tags.Scan.STATUS).panel(RoundedCornerShape(14.dp), Color(0xE60A0A0A)).padding(16.dp),
-            ) {
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 24.dp, vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            AnimatedVisibility(hint != null, enter = fadeIn(), exit = fadeOut()) { Text(hint.orEmpty(), style = MaterialTheme.typography.labelMedium, color = Palette.Warning, modifier = Modifier.padding(bottom = 12.dp).background(Color(0xCC000000), RoundedCornerShape(8.dp)).padding(horizontal = 12.dp, vertical = 7.dp)) }
+            Column(Modifier.widthIn(max = 480.dp).fillMaxWidth().tagged(Tags.Scan.STATUS).panel(RoundedCornerShape(14.dp), Color(0xE60A0A0A)).padding(16.dp)) {
                 Eyebrow(if (found != null) "Found it" else "Pair with an office", color = if (found != null) Palette.Success else Palette.Accent)
                 Spacer(Modifier.height(4.dp))
-                Text(
-                    found?.let { "Joining ${it.name}…" } ?: "Point at the QR code",
-                    style = MaterialTheme.typography.titleLarge,
-                )
+                Text(found?.let { "Joining ${it.name}…" } ?: "Point at the QR code", style = MaterialTheme.typography.titleLarge)
                 Spacer(Modifier.height(2.dp))
-                Text(
-                    "The office shows it in its terminal when it starts, and under Settings → Phone & web.",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                if (hasTorch) {
-                    Spacer(Modifier.height(12.dp))
-                    SecondaryButton(
-                        if (torch) "Light off" else "Light on",
-                        { torch = !torch },
-                        Modifier.fillMaxWidth().height(44.dp).tagged(Tags.Scan.TORCH),
-                        icon = OfficeIcons.Bolt,
-                    )
-                }
+                Text("The office shows it in its terminal when it starts, and under Settings → Phone & web.", style = MaterialTheme.typography.bodySmall)
+                if (hasTorch) { Spacer(Modifier.height(12.dp)); SecondaryButton(if (torch) "Light off" else "Light on", { torch = !torch }, Modifier.fillMaxWidth().height(44.dp).tagged(Tags.Scan.TORCH), icon = OfficeIcons.Bolt) }
             }
         }
     }
 }
-
-/** A dimmed surround with a clear rounded square, orange corners and a sweeping scan line. */
-@Composable
-private fun Frame(locked: Boolean) {
+@Composable private fun Frame(locked: Boolean) {
     val t = rememberInfiniteTransition(label = "scan")
     val sweep by t.animateFloat(0f, 1f, infiniteRepeatable(tween(1800, easing = LinearEasing), RepeatMode.Reverse), label = "sweep")
     val color = if (locked) Palette.Success else Palette.Accent
@@ -191,44 +79,27 @@ private fun Frame(locked: Boolean) {
         val r = 22.dp.toPx()
         drawRect(Color(0xA6000000))
         drawRoundRect(Color.Transparent, Offset(left, top), Size(side, side), CornerRadius(r), blendMode = BlendMode.Clear)
-
         val arm = side * 0.16f
         val stroke = Stroke(4.dp.toPx(), cap = StrokeCap.Round)
         val box = Rect(left, top, left + side, top + side)
         val corners = Path().apply {
-            // Each corner: down the side, round the bend, along the edge.
             moveTo(box.left, box.top + arm); lineTo(box.left, box.top + r); quadraticTo(box.left, box.top, box.left + r, box.top); lineTo(box.left + arm, box.top)
             moveTo(box.right - arm, box.top); lineTo(box.right - r, box.top); quadraticTo(box.right, box.top, box.right, box.top + r); lineTo(box.right, box.top + arm)
             moveTo(box.right, box.bottom - arm); lineTo(box.right, box.bottom - r); quadraticTo(box.right, box.bottom, box.right - r, box.bottom); lineTo(box.right - arm, box.bottom)
             moveTo(box.left + arm, box.bottom); lineTo(box.left + r, box.bottom); quadraticTo(box.left, box.bottom, box.left, box.bottom - r); lineTo(box.left, box.bottom - arm)
         }
         drawPath(corners, color, style = stroke)
-
         if (!locked) {
             val y = top + side * (0.08f + 0.84f * sweep)
-            drawRect(
-                Brush.verticalGradient(listOf(Color.Transparent, color.copy(alpha = 0.28f), Color.Transparent), startY = y - 24.dp.toPx(), endY = y + 24.dp.toPx()),
-                Offset(left + 12.dp.toPx(), y - 24.dp.toPx()),
-                Size(side - 24.dp.toPx(), 48.dp.toPx()),
-            )
+            drawRect(Brush.verticalGradient(listOf(Color.Transparent, color.copy(alpha = 0.28f), Color.Transparent), startY = y - 24.dp.toPx(), endY = y + 24.dp.toPx()), Offset(left + 12.dp.toPx(), y - 24.dp.toPx()), Size(side - 24.dp.toPx(), 48.dp.toPx()))
             drawLine(color.copy(alpha = 0.9f), Offset(left + 16.dp.toPx(), y), Offset(left + side - 16.dp.toPx(), y), 1.5.dp.toPx())
-        } else {
-            drawRoundRect(color.copy(alpha = 0.16f), Offset(left, top), Size(side, side), CornerRadius(r))
-        }
+        } else { drawRoundRect(color.copy(alpha = 0.16f), Offset(left, top), Size(side, side), CornerRadius(r)) }
     }
 }
-
-@Composable
-private fun NoCamera(access: CameraAccess, onPaste: () -> Unit) {
+@Composable private fun NoCamera(access: CameraAccess, onPaste: () -> Unit) {
     Box(Modifier.fillMaxSize().background(Palette.Screen).dotGrid(), contentAlignment = Alignment.Center) {
-        Column(
-            Modifier.widthIn(max = 480.dp).fillMaxWidth().padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Box(Modifier.size(64.dp).background(Palette.AccentMuted, CircleShape), contentAlignment = Alignment.Center) {
-                Icon(OfficeIcons.Scan, null, Modifier.size(28.dp), tint = Palette.Accent)
-            }
+        Column(Modifier.widthIn(max = 480.dp).fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.size(64.dp).background(Palette.AccentMuted, CircleShape), contentAlignment = Alignment.Center) { Icon(OfficeIcons.Scan, null, Modifier.size(28.dp), tint = Palette.Accent) }
             Text("The camera reads the office's code", style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
             Text(
                 if (!access.available) "This device has no camera. Paste the join link from your office instead."

@@ -3,15 +3,8 @@ import test from 'node:test';
 import { buildSync } from 'esbuild';
 import { browserStatus, closeBrowser, launchBrowser, newIsolatedContext } from '../src/server/whiteboard-browser.js';
 import { applyOps, emptyBoard, OWNER_AUTHOR } from '../src/shared/whiteboard.js';
-
 const browser = browserStatus();
-
-interface CompanionRun {
-  present(id: string, card?: string): void;
-  load(busy: boolean): Promise<void>;
-  receipts: unknown[];
-}
-
+type CompanionRun = { present(id: string, card?: string): void; load(busy: boolean): Promise<void>; receipts: unknown[] };
 test('companion acknowledges actual Board placement without changing keyboard focus', { skip: !browser.installed && `Chromium is not installed in ${browser.path}` }, async (t) => {
   t.after(closeBrowser);
   const ctx = await newIsolatedContext(await launchBrowser());
@@ -72,12 +65,7 @@ test('companion acknowledges actual Board placement without changing keyboard fo
     const run = win.mount(snapshot);
     run.present('first');
     const beforeMount = run.receipts.length;
-    await run.load(false);
-    run.present('repeat');
-    run.present('missing', 'absent');
-    await run.load(true);
-    run.present('blocked');
-    return { beforeMount, receipts: run.receipts, focused: document.activeElement?.id };
+    return await run.load(false), run.present('repeat'), run.present('missing', 'absent'), await run.load(true), run.present('blocked'), { beforeMount, receipts: run.receipts, focused: document.activeElement?.id };
   }, board.board);
   assert.equal(result.beforeMount, 0);
   assert.deepEqual(result.receipts, [
@@ -86,30 +74,20 @@ test('companion acknowledges actual Board placement without changing keyboard fo
     { t: 'whiteboard.receipt', receipt: 'missing', placement: 'unknown' },
     { t: 'whiteboard.receipt', receipt: 'blocked', placement: 'notice' },
   ]);
-  assert.equal(result.focused, 'composer');
-  assert.equal(await page.locator('.wb.inline.wb-on-card').count(), 1);
-  assert.equal(await page.locator('.dash-present-notice').isVisible(), true);
-
-  await page.clock.install({ time: 0 });
-  await page.clock.pauseAt(1_000);
+  void (assert.equal(result.focused, 'composer'), assert.equal(await page.locator('.wb.inline.wb-on-card').count(), 1), assert.equal(await page.locator('.dash-present-notice').isVisible(), true));
+  void (await page.clock.install({ time: 0 }), await page.clock.pauseAt(1_000));
   const slow = await page.evaluateHandle((snapshot) => {
     const win = window as typeof window & { mount(board: typeof snapshot): CompanionRun };
     const run = win.mount(snapshot);
-    run.present('slow');
-    return run;
+    return run.present('slow'), run;
   }, board.board);
   await page.clock.fastForward(1_000);
   const deferred = [{ t: 'whiteboard.receipt', receipt: 'slow', placement: 'deferred' }];
-  assert.deepEqual(await slow.evaluate((run) => run.receipts), deferred);
-  await slow.evaluate((run) => run.load(true));
-  assert.deepEqual(await slow.evaluate((run) => run.receipts), deferred);
-  assert.equal(await page.locator('.dash-pane').last().locator('.wb-grid').count(), 1);
-  assert.equal(await page.locator('.dash-present-notice').last().isVisible(), true);
+  void (assert.deepEqual(await slow.evaluate((run) => run.receipts), deferred), await slow.evaluate((run) => run.load(true)), assert.deepEqual(await slow.evaluate((run) => run.receipts), deferred));
+  void (assert.equal(await page.locator('.dash-pane').last().locator('.wb-grid').count(), 1), assert.equal(await page.locator('.dash-present-notice').last().isVisible(), true));
   await slow.evaluate((run) => run.load(false));
   const tile = page.locator('.dash-pane').last().locator('button.wb-tile');
-  await tile.focus();
-  assert.equal(await tile.evaluate((el) => el === document.activeElement), true);
-  await slow.evaluate((run) => run.present('grid'));
+  void (await tile.focus(), assert.equal(await tile.evaluate((el) => el === document.activeElement), true), await slow.evaluate((run) => run.present('grid')));
   assert.deepEqual(await slow.evaluate((run) => run.receipts.at(-1)), { t: 'whiteboard.receipt', receipt: 'grid', placement: 'notice' });
   assert.equal(await tile.evaluate((el) => el === document.activeElement), true);
 });

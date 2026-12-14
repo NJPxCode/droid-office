@@ -7,71 +7,49 @@ import { withoutGlyph } from '../world/glyph';
 import { loadSettings, store } from '../state';
 import { withToken } from '../token';
 import { h } from './dom';
-import { effortDial } from './effort-dial';
+import { effortDial } from './svg/dom';
 import { EFFORT_LABEL } from './effort-label';
 import { effortPicker } from './effort-picker';
 import { modelLogo } from './model-logo';
 import { modelPicker, type NoneOption } from './model-picker';
 import { availabilityOf, multiplierLabel, type PickerModel } from './model-search';
-
 export { EFFORT_LABEL };
-
-/** A Droid model the office can offer, from droid's own model list (GET /api/agents/droid/models). */
-export interface DroidModelOption {
+export type DroidModelOption = {
   id: string;
   displayName: string;
-  /** A BYOK model from the user's own Droid settings. */
   custom?: boolean;
-  /** Replaced or deprecated, but droid still runs it. */
   legacy?: boolean;
-  /** What this model runs when nobody picks an effort. */
   defaultReasoningEffort?: AgentEffort;
-  /** The efforts the model takes, when droid says (empty: none the office can pin); the fixed list otherwise. */
   supportedReasoningEfforts?: AgentEffort[];
   labelReasoningEfforts?: LabelEffort[];
   provider?: string;
-  /** Droid's credit multiplier: what a token costs against the base rate. */
   tokenMultiplier?: number;
   noImages?: boolean;
   promo?: string;
-}
-
+};
 export { multiplierLabel };
-
 const PROVIDER_LABEL: Record<string, string> = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google', xai: 'xAI', factory: 'Other' };
 const titleCase = (word: string) => word.replace(/^./, (c) => c.toUpperCase());
-
-/** The gateway a BYOK model id goes through: "custom:droidproxy:gpt-6" is DroidProxy, "custom:openrouter:x" OpenRouter. */
 function gatewayOf(id: string): string {
   const seg = /^custom:([^:]+):/.exec(id)?.[1];
-  if (!seg) return 'Your models';
-  if (/^droidproxy/i.test(seg)) return 'DroidProxy';
-  if (/^openrouter$/i.test(seg)) return 'OpenRouter';
-  return titleCase(seg.replace(/-\d+$/, ''));
+  return !seg ? 'Your models' : /^droidproxy/i.test(seg) ? 'DroidProxy' : /^openrouter$/i.test(seg) ? 'OpenRouter' : titleCase(seg.replace(/-\d+$/, ''));
 }
-
 function effortRange(efforts: AgentEffort[]): string {
   if (!efforts.length) return 'no effort setting';
   const first = EFFORT_LABEL[efforts[0]];
-  if (efforts.length === 1) return `${first} effort only`;
-  return `effort ${first} to ${EFFORT_LABEL[efforts[efforts.length - 1]]}`;
+  return efforts.length === 1 ? `${first} effort only` : `effort ${first} to ${EFFORT_LABEL[efforts[efforts.length - 1]]}`;
 }
-
 function effortsLine(m: DroidModelOption): string {
   if (!m.supportedReasoningEfforts) return '';
   const range = effortRange(m.supportedReasoningEfforts);
   return m.defaultReasoningEffort ? `${range}, default ${EFFORT_LABEL[m.defaultReasoningEffort]}` : range;
 }
-
-/** Where a model sits in the picker: your own under their gateway, Factory's legacy ones together, the rest under their provider. */
 function groupAndScope(m: DroidModelOption, gateway: string | undefined, provider: string | undefined): { group: string; scope: string } {
   if (gateway) return { group: gateway, scope: 'Yours' };
   if (m.legacy) return { group: 'Legacy', scope: 'Legacy' };
   const group = provider ?? 'Other';
   return { group, scope: group };
 }
-
-/** A catalogue model as the picker lists it: your own under the gateway that serves them, Factory's under their provider. */
 export function pickerModel(m: DroidModelOption): PickerModel {
   const provider = m.provider ? (PROVIDER_LABEL[m.provider] ?? titleCase(m.provider)) : undefined;
   const gateway = m.custom ? gatewayOf(m.id) : undefined;
@@ -90,53 +68,24 @@ export function pickerModel(m: DroidModelOption): PickerModel {
     detail: [m.custom ? 'your own key' : provider, effortsLine(m)].filter(Boolean).join(' · '),
   };
 }
-
-/** A model the catalogue does not list (a remembered pick, a lost list) so the choice is not silently dropped. */
-function unlisted(id: string): PickerModel {
-  return { id, ...(id.startsWith('custom:') ? { custom: true } : {}), name: withoutGlyph(droidDisplayName(id)), scope: 'Not listed', group: 'Not listed', unavailable: true };
-}
-
+const unlisted = (id: string): PickerModel => ({ id, ...(id.startsWith('custom:') ? { custom: true } : {}), name: withoutGlyph(droidDisplayName(id)), scope: 'Not listed', group: 'Not listed', unavailable: true });
 const SETTINGS_DEFAULT: NoneOption = { label: 'Default', note: 'Droid settings' };
 const LOADING_HINT = 'Loading Droid models…';
 const OVERRIDE_HINT = 'Overrides the office default for this worker; pinned in its Droid settings overlay.';
-
-/** The picker's top row: Default, naming the model droid runs when none is picked. */
 function defaultOption(runs: string | undefined, models: DroidModelOption[]): NoneOption {
   if (!runs) return { ...SETTINGS_DEFAULT, detail: 'Droid’s own default model' };
   const m = models.find((x) => x.id === runs);
   const shown = m ? pickerModel(m) : undefined;
   const name = shown?.name ?? withoutGlyph(droidDisplayName(runs));
-  return {
-    label: 'Default',
-    note: name,
-    model: runs,
-    ...(shown?.cost !== undefined ? { cost: shown.cost } : {}),
-    detail: `Runs ${name}, as set in the office and Droid settings`,
-  };
+  return { label: 'Default', note: name, model: runs, ...(shown?.cost !== undefined ? { cost: shown.cost } : {}), detail: `Runs ${name}, as set in the office and Droid settings` };
 }
-
 const MODEL_MAX = 256;
-
-/** The catalogue of Droid models, as /api/agents/droid/models answers it. */
-export interface Catalogue {
-  models: DroidModelOption[];
-  defaultModel?: string;
-  defaultReasoningEffort?: AgentEffort;
-}
-
+export type Catalogue = { models: DroidModelOption[]; defaultModel?: string; defaultReasoningEffort?: AgentEffort };
 let catalogue: Catalogue | null = null;
 let catalogueAt = 0;
 let request: Promise<Catalogue> | null = null;
-
-function asEffort(value: unknown): AgentEffort | undefined {
-  return AGENT_EFFORTS.includes(value as AgentEffort) ? (value as AgentEffort) : undefined;
-}
-
-function asEfforts(value: unknown): AgentEffort[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  return [...new Set(value.map(asEffort).filter((e): e is AgentEffort => !!e))];
-}
-
+const asEffort = (value: unknown): AgentEffort | undefined => (AGENT_EFFORTS.includes(value as AgentEffort) ? (value as AgentEffort) : undefined);
+const asEfforts = (value: unknown): AgentEffort[] | undefined => (!Array.isArray(value) ? undefined : [...new Set(value.map(asEffort).filter((e): e is AgentEffort => !!e))]);
 function fetchCatalogue(): Promise<Catalogue> {
   if (catalogue && Date.now() - catalogueAt < 60_000) return Promise.resolve(catalogue);
   if (request) return request;
@@ -171,33 +120,14 @@ function fetchCatalogue(): Promise<Catalogue> {
         ...(typeof body.defaultModel === 'string' && body.defaultModel ? { defaultModel: body.defaultModel } : {}),
         ...(body.defaultReasoningEffort ? { defaultReasoningEffort: asEffort(body.defaultReasoningEffort) } : {}),
       };
-      catalogueAt = Date.now();
-      return catalogue;
+      return (catalogueAt = Date.now()), catalogue;
     })
-    .finally(() => {
-      request = null;
-    });
+    .finally(() => void (request = null));
   return request;
 }
-
-/** Every model droid lists, with its default, cached for a minute. */
-export function droidCatalogue(): Promise<Catalogue> {
-  return fetchCatalogue();
-}
-
-/** Droid's own models (Factory's, not the owner's BYOK ones), for a session on a Factory computer. */
-export function factoryModels(): Promise<DroidModelOption[]> {
-  return fetchCatalogue().then((c) => c.models.filter((m) => !m.custom && !m.legacy));
-}
-
-// Any droidproxy provider segment ("custom:droidproxy:…", "custom:droidproxy-2:…") is a DroidProxy model.
+export const droidCatalogue = (): Promise<Catalogue> => fetchCatalogue();
+export const factoryModels = (): Promise<DroidModelOption[]> => fetchCatalogue().then((c) => c.models.filter((m) => !m.custom && !m.legacy));
 const DROIDPROXY_SEGMENT = /(?:^|:)droidproxy[\w.-]*:/i;
-
-/**
- * A Droid model id as the office shows it: its display name when the catalogue has loaded, else the id
- * tidied up ("custom:droidproxy:opus-5-5" is "DroidProxy: Opus 5.5"). The "DroidProxy" stays in so
- * cards and lists can draw it as the Factory pinwheel (see world/glyph.ts).
- */
 export function droidDisplayName(id: string): string {
   const known = catalogue?.models.find((m) => m.id === id)?.displayName;
   if (known) return known;
@@ -211,24 +141,14 @@ export function droidDisplayName(id: string): string {
     .replace(/\bGpt\b/g, 'GPT');
   return proxy ? `DroidProxy: ${name}` : name;
 }
-
-/** A short badge for the task card / sidebar: "Opus 5.5", "Opus 5.5 · High", or nothing chosen. */
 export function modelBadge(model: string | undefined, effort: AgentEffort | undefined): string | undefined {
   const parts = [model ? droidDisplayName(model) : undefined, effort ? EFFORT_LABEL[effort] : undefined].filter((v): v is string => !!v);
   return parts.length ? parts.join(' · ') : undefined;
 }
-
-/** The words a model badge stands for, for its tooltip and screen readers: "DroidProxy: Opus 5.5 · High effort". */
 export function modelBadgeLabel(model: string | undefined, effort: AgentEffort | undefined): string | undefined {
   const parts = [model ? droidDisplayName(model) : undefined, effort ? `${EFFORT_LABEL[effort]} effort` : undefined].filter((v): v is string => !!v);
   return parts.length ? parts.join(' · ') : undefined;
 }
-
-/**
- * A badge's logo, drawn from the catalogue's name and provider. The dashboard never opens a picker, so its
- * badges can be built before anything has loaded the catalogue; they ask for it and redraw the logo once it
- * arrives, so a model whose id names no family still shows its provider's mark.
- */
 function badgeLogo(model: string): HTMLElement {
   const box = h('span.model-badge-logo');
   const paint = () => {
@@ -242,12 +162,6 @@ function badgeLogo(model: string): HTMLElement {
   if (!catalogue) fetchCatalogue().then(paint, () => undefined);
   return box;
 }
-
-/**
- * A model badge for DOM surfaces: the model's logo (with the pinwheel on it when DroidProxy serves the
- * model), its name and the effort dial. `words` adds the effort's name after the dial where there is room.
- * Canvas labels keep the plain-text modelBadge above.
- */
 export function modelBadgeNode(model: string | undefined, effort: AgentEffort | undefined, { words = false } = {}): HTMLElement | undefined {
   const label = modelBadgeLabel(model, effort);
   if (!label) return undefined;
@@ -261,16 +175,12 @@ export function modelBadgeNode(model: string | undefined, effort: AgentEffort | 
     effort && words ? h('span.model-badge-effort', { 'aria-hidden': 'true' }, EFFORT_LABEL[effort]) : null,
   );
 }
-
-/** Remembers the last model/effort chosen at a picker's key (a desk, or a fixed key). */
 const choiceKey = (kind: 'model' | 'effort', key: string) => `droid-office.droid-${kind}.${key}`;
-
 function rememberedAllowed(id: string): boolean {
   const known = catalogue?.models.find((m) => m.id === id);
   const custom = known ? Boolean(known.custom) : id.startsWith('custom:');
   return !isModelHidden({ id, custom }, store.hiddenModels, store.hideNativeModels);
 }
-
 function rememberedModel(key: string): string | undefined {
   if (key.startsWith('desk:') && !loadSettings().rememberDeskModels) return undefined;
   try {
@@ -281,7 +191,6 @@ function rememberedModel(key: string): string | undefined {
   }
   return undefined;
 }
-
 function rememberedEffort(key: string): AgentEffort | undefined {
   if (key.startsWith('desk:') && !loadSettings().rememberDeskModels) return undefined;
   try {
@@ -292,53 +201,18 @@ function rememberedEffort(key: string): AgentEffort | undefined {
   }
   return undefined;
 }
-
-/**
- * What a picker remembered at `key` starts on, for hiring without showing one (an issue card
- * dropped on a desk): that key's model and effort.
- */
 export function rememberedChoice(key: string): AgentChoice {
   const model = rememberedModel(key);
   const effort = rememberedEffort(key);
   return { ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
 }
-
-/** The office's default worker as set in Settings, on Droid's own default model when nobody set one. */
 export function officeChoice(): AgentChoice {
   const picked = store.prompts.agent;
   return { ...(picked?.model ? { model: picked.model } : {}), ...(picked?.effort ? { effort: picked.effort } : {}) };
 }
-
-export interface AgentFields {
-  element: HTMLElement;
-  model(): string | undefined;
-  effort(): AgentEffort | undefined;
-  /** Puts the fields on this model and effort. */
-  set(choice: AgentChoice): void;
-  choice(): AgentChoice;
-  /** Why a worker on the picked model (or the one Default runs) can't run now; undefined when it can. */
-  cannotRun(): string | undefined;
-}
-
-/**
- * The model and effort a new worker runs on, from the Droid catalogue. `key` scopes what gets
- * remembered between hires — a desk id for the hire dialog, or a fixed key like "hire" when no
- * desk is picked — so a desk that always got Opus offers Opus again next time, without one hire
- * changing another's.
- */
-export function agentPicker(id: string, key = id): AgentFields {
-  return buildFields(id, key, rememberedModel(key), rememberedEffort(key), officeChoice);
-}
-
-/** The same fields, started on `initial` and remembering nothing: the office's default worker in Settings. */
-export function agentFields(id: string, initial: AgentChoice): AgentFields {
-  return buildFields(id, undefined, initial.model, initial.effort, () => ({}));
-}
-
-/**
- * `fallback` is what "Default" runs besides Droid's own settings. A hire with no model picked gets
- * the office's default worker from the server, so its picker has to name that one, not Droid's.
- */
+export type AgentFields = { element: HTMLElement; model(): string | undefined; effort(): AgentEffort | undefined; set(choice: AgentChoice): void; choice(): AgentChoice; cannotRun(): string | undefined };
+export const agentPicker = (id: string, key = id): AgentFields => buildFields(id, key, rememberedModel(key), rememberedEffort(key), officeChoice);
+export const agentFields = (id: string, initial: AgentChoice): AgentFields => buildFields(id, undefined, initial.model, initial.effort, () => ({}));
 function buildFields(id: string, key: string | undefined, initialModel: string | undefined, initialEffort: AgentEffort | undefined, fallback: () => AgentChoice): AgentFields {
   const picker = modelPicker({ id, label: 'Droid model', models: initialModel ? [unlisted(initialModel)] : [], value: initialModel, none: SETTINGS_DEFAULT });
   const effort = effortPicker({ id: `${id}-effort`, label: 'Effort' });
@@ -354,16 +228,11 @@ function buildFields(id: string, key: string | undefined, initialModel: string |
       // storage blocked
     }
   };
-  /** The model the fields are on, as the user last picked it while the catalogue loads. */
   let wantedModel = initialModel;
   let wantedEffort = initialEffort;
   let hydrated = false;
-
-  /** The model "Default" runs: the office's default worker, else Droid's own default. */
   const defaultModel = () => fallback().model ?? catalogue?.defaultModel;
-  /** The model picked, or the one droid runs on "Default". */
   const pickedModel = () => catalogue?.models.find((x) => x.id === (picker.value() || defaultModel()));
-  /** Only the efforts the picked model takes, with its resolved default selected. */
   const applyEfforts = (animate = true) => {
     const m = pickedModel();
     const inherited = picker.value() ? undefined : fallback();
@@ -372,7 +241,6 @@ function buildFields(id: string, key: string | undefined, initialModel: string |
     const built = buildEffortOptions(m?.supportedReasoningEfforts, EFFORT_LABEL);
     effort.set(built.options, selectEffort(built.options, wantedEffort, runs), built.disabled, animate);
   };
-
   const fill = () => {
     const selected = wantedModel;
     hint.textContent = catalogue ? OVERRIDE_HINT : LOADING_HINT;
@@ -381,43 +249,22 @@ function buildFields(id: string, key: string | undefined, initialModel: string |
         const resolved = models.find((m) => m.id === selected);
         const hidden = key !== undefined && !!selected && isModelHidden({ id: selected, custom: resolved ? Boolean(resolved.custom) : selected.startsWith('custom:') }, store.hiddenModels, store.hideNativeModels);
         const keep = !selected || hidden ? undefined : selected;
-        // A remembered id the catalogue no longer lists is still offered unless hidden, so the choice isn't silently dropped.
         const listed = models.map(pickerModel);
-        picker.setModels(keep && !resolved ? [unlisted(keep), ...listed] : listed, defaultOption(defaultModel(), models));
-        picker.set(keep ?? '');
-        hint.textContent = models.length ? OVERRIDE_HINT : 'No Droid models found in the office settings — the worker runs the global default.';
-        applyEfforts(hydrated);
-        hydrated = true;
+        void (picker.setModels(keep && !resolved ? [unlisted(keep), ...listed] : listed, defaultOption(defaultModel(), models)), picker.set(keep ?? ''));
+        void ((hint.textContent = models.length ? OVERRIDE_HINT : 'No Droid models found in the office settings — the worker runs the global default.'), applyEfforts(hydrated), (hydrated = true));
       })
       .catch(() => {
-        picker.setModels(selected ? [unlisted(selected)] : [], SETTINGS_DEFAULT);
-        picker.set(selected ?? '');
-        hint.textContent = 'Model list unavailable; the worker runs the global default.';
-        applyEfforts(hydrated);
+        void (picker.setModels(selected ? [unlisted(selected)] : [], SETTINGS_DEFAULT), picker.set(selected ?? ''), (hint.textContent = 'Model list unavailable; the worker runs the global default.'), applyEfforts(hydrated));
         hydrated = true;
       });
   };
-  picker.element.addEventListener('change', () => {
-    wantedModel = picker.value() || undefined;
-    remember('model', picker.value());
-    applyEfforts(true);
-  });
-  picker.element.addEventListener('click', fill);
-  effort.element.addEventListener('change', () => {
-    wantedEffort = selectedEffort();
-    remember('effort', wantedEffort ?? '');
-  });
-  applyEfforts(false);
-  fill();
+  void (picker.element.addEventListener('change', () => void ((wantedModel = picker.value() || undefined), remember('model', picker.value()), applyEfforts(true))), picker.element.addEventListener('click', fill));
+  void (effort.element.addEventListener('change', () => void ((wantedEffort = selectedEffort()), remember('effort', wantedEffort ?? ''))), applyEfforts(false), fill());
   return {
     element: h('div.model-choice', {}, h('div.model-field', {}, h('label.model-label', { for: id }, 'Model'), picker.element), h('div.effort-field', {}, effort.element), hint),
     model: () => picker.value() || undefined,
     effort: selectedEffort,
-    set: (choice) => {
-      wantedModel = choice.model;
-      wantedEffort = choice.effort;
-      fill();
-    },
+    set: (choice) => void ((wantedModel = choice.model), (wantedEffort = choice.effort), fill()),
     choice: () => ({ ...(picker.value() ? { model: picker.value() } : {}), ...(selectedEffort() ? { effort: selectedEffort() } : {}) }),
     cannotRun: () => {
       const id = picker.value() || defaultModel();

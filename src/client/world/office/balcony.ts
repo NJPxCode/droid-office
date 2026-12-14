@@ -4,8 +4,6 @@ import { bulb, type NightParts } from '../outside';
 import { mergeByMaterial, mesh, roundedBox, toon } from '../toon';
 import { box, floorTexture, glassPane, PALETTE, seatable } from './materials';
 import type { Collider, Interactable } from './types';
-
-/** A sagging string of party bulbs from `a` to `b`, in `bulbs` (one per color); they light up at night. */
 function stringLights(a: THREE.Vector3, b: THREE.Vector3, sag: number, bulbs: [string, THREE.Material][], night: NightParts): THREE.Group {
   const mid = a.clone().add(b).multiplyScalar(0.5);
   mid.y -= sag * 2;
@@ -16,32 +14,20 @@ function stringLights(a: THREE.Vector3, b: THREE.Vector3, sag: number, bulbs: [s
   for (let i = 1; i < n; i++) {
     const p = curve.getPoint(i / n);
     const [color, mat] = bulbs[i % bulbs.length];
-    g.add(mesh(new THREE.SphereGeometry(0.055, 8, 6), mat, p.x, p.y - 0.06, p.z));
-    night.halos.push({ at: new THREE.Vector3(p.x, p.y - 0.06, p.z), size: 0.55, color });
+    void (g.add(mesh(new THREE.SphereGeometry(0.055, 8, 6), mat, p.x, p.y - 0.06, p.z)), night.halos.push({ at: new THREE.Vector3(p.x, p.y - 0.06, p.z), size: 0.55, color }));
   }
   return mergeByMaterial(g);
 }
-
-/**
- * The balcony off the south wall, over the garage entrance: a deck with a glass railing on its
- * three open sides, string lights, a bench under the window and a bistro table.
- */
 export function buildBalcony(group: THREE.Group, colliders: Collider[], interactables: Interactable[], night: NightParts) {
   const { minX, maxX, minZ, maxZ } = BALCONY;
   const w = maxX - minX;
   const d = maxZ - minZ;
   const cx = (minX + maxX) / 2;
   const cz = (minZ + maxZ) / 2;
-  // Everything that doesn't move and isn't textured goes in here, merged at the end.
   const parts = new THREE.Group();
   parts.add(mesh(box(w, SLAB - 0.01, d), toon(PALETTE.steel), cx, -SLAB / 2 - 0.005, cz));
   const deck = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshToonMaterial({ map: floorTexture(w, d), color: '#e6e6e6', gradientMap: (toon('#fff') as THREE.MeshToonMaterial).gradientMap }));
-  deck.rotation.x = -Math.PI / 2;
-  deck.position.set(cx, 0.002, cz);
-  group.add(deck);
-  colliders.push({ minX, maxX, minZ, maxZ, bottom: -SLAB, top: 0 });
-
-  // The railing: posts, a steel top rail and glass between, on the three open sides.
+  void ((deck.rotation.x = -Math.PI / 2), deck.position.set(cx, 0.002, cz), group.add(deck), colliders.push({ minX, maxX, minZ, maxZ, bottom: -SLAB, top: 0 }));
   const railH = 1.05;
   const ink = toon(PALETTE.deskLeg);
   const wood = toon(PALETTE.wood);
@@ -65,66 +51,38 @@ export function buildBalcony(group: THREE.Group, colliders: Collider[], interact
     for (let i = 0; i < n; i++) {
       const t = (i + 0.5) / n;
       const pane = glassPane(len / n - 0.1, railH - 0.2);
-      pane.position.set(x0 + (x1 - x0) * t, (railH - 0.2) / 2 + 0.08, z0 + (z1 - z0) * t);
-      pane.rotation.y = alongX ? 0 : Math.PI / 2;
-      parts.add(pane);
+      void (pane.position.set(x0 + (x1 - x0) * t, (railH - 0.2) / 2 + 0.08, z0 + (z1 - z0) * t), (pane.rotation.y = alongX ? 0 : Math.PI / 2), parts.add(pane));
     }
     colliders.push({ minX: Math.min(x0, x1) - 0.05, maxX: Math.max(x0, x1) + 0.05, minZ: Math.min(z0, z1) - 0.05, maxZ: Math.max(z0, z1) + 0.05, bottom: -SLAB, top: 99 });
   }
-
-  // Lamp poles on the outer corners, with string lights to them from the wall and between them.
   const poleH = 2.7;
   const sw = new THREE.Vector3(minX + inset, poleH, maxZ - inset);
   const se = new THREE.Vector3(maxX - inset, poleH, maxZ - inset);
   for (const p of [sw, se]) parts.add(mesh(new THREE.CylinderGeometry(0.035, 0.035, poleH - railH, 6), ink, p.x, (poleH + railH) / 2, p.z));
-  // Warm white festoon bulbs, with an orange one every so often.
   const bulbs = ['#ffd9a0', '#ffd9a0', '#ffd9a0', '#ef6f2e'].map((c): [string, THREE.Material] => [c, bulb(night, c, 0.4)]);
-  parts.add(stringLights(sw, se, 0.35, bulbs, night));
-  parts.add(stringLights(sw, new THREE.Vector3(-6.5, 3.5, minZ + 0.02), 0.3, bulbs, night));
+  void (parts.add(stringLights(sw, se, 0.35, bulbs, night)), parts.add(stringLights(sw, new THREE.Vector3(-6.5, 3.5, minZ + 0.02), 0.3, bulbs, night)));
   parts.add(stringLights(new THREE.Vector3(-6.5, 3.5, minZ + 0.02), se, 0.35, bulbs, night));
-  // At night they light the deck, the table and whoever's out there.
   for (const x of [cx - 3.2, cx + 3.2]) night.lamps.push({ x, y: 2.4, z: cz, reach: 5.5, color: '#ffc9a6', power: 2.4 });
-
-  // A bench under the window, and a bistro table with two stools.
   const bench = new THREE.Group();
-  bench.name = 'balcony-bench';
-  bench.add(mesh(roundedBox(2, 0.08, 0.46, 0.05), wood, 0, 0.45, 0));
-  bench.add(mesh(box(2, 0.32, 0.06), wood, 0, 0.78, -0.2));
+  void ((bench.name = 'balcony-bench'), bench.add(mesh(roundedBox(2, 0.08, 0.46, 0.05), wood, 0, 0.45, 0)), bench.add(mesh(box(2, 0.32, 0.06), wood, 0, 0.78, -0.2)));
   for (const sx of [-0.85, 0.85]) bench.add(mesh(box(0.06, 0.45, 0.4), ink, sx, 0.22, 0));
-  bench.position.set(-9, 0, minZ + 0.3);
-  // Somewhere to sit, so not merged with the rest: its own meshes carry what E is about when you look at it.
-  group.add(bench);
-  colliders.push({ minX: -10, maxX: -8, minZ, maxZ: minZ + 0.55, top: 0.49 });
-  seatable(bench, 'bench', 1.6, interactables);
+  void (bench.position.set(-9, 0, minZ + 0.3), group.add(bench), colliders.push({ minX: -10, maxX: -8, minZ, maxZ: minZ + 0.55, top: 0.49 }), seatable(bench, 'bench', 1.6, interactables));
   const tx = 0.2;
   const tz = cz + 0.2;
   const table = new THREE.Group();
-  table.name = 'balcony-table';
-  table.add(mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.04, 20), toon('#727272'), 0, 0.74, 0));
-  table.add(mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.7, 8), ink, 0, 0.37, 0));
-  table.add(mesh(new THREE.CylinderGeometry(0.25, 0.28, 0.04, 16), ink, 0, 0.02, 0));
-  table.position.set(tx, 0, tz);
-  group.add(table);
+  void ((table.name = 'balcony-table'), table.add(mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.04, 20), toon('#727272'), 0, 0.74, 0)), table.add(mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.7, 8), ink, 0, 0.37, 0)));
+  void (table.add(mesh(new THREE.CylinderGeometry(0.25, 0.28, 0.04, 16), ink, 0, 0.02, 0)), table.position.set(tx, 0, tz), group.add(table));
   colliders.push({ minX: tx - 0.4, maxX: tx + 0.4, minZ: tz - 0.4, maxZ: tz + 0.4, top: 0.77 });
   for (const sx of [-1, 1]) {
     const x = tx + sx * 0.8;
     const stool = new THREE.Group();
     const seatColor = PALETTE.chairs[sx < 0 ? 0 : 3];
-    stool.name = sx < 0 ? 'balcony-stool-1' : 'balcony-stool-2';
-    stool.userData.seatColor = seatColor;
-    stool.add(mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.06, 16), toon(seatColor), 0, 0.46, 0));
-    stool.add(mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.44, 6), ink, 0, 0.22, 0));
-    stool.add(mesh(new THREE.CylinderGeometry(0.16, 0.18, 0.03, 12), ink, 0, 0.015, 0));
-    stool.position.set(x, 0, tz);
-    group.add(stool);
-    colliders.push({ minX: x - 0.2, maxX: x + 0.2, minZ: tz - 0.2, maxZ: tz + 0.2, top: 0.49 });
-    seatable(stool, sx < 0 ? 'stool-1' : 'stool-2', 0.9, interactables);
+    void ((stool.name = sx < 0 ? 'balcony-stool-1' : 'balcony-stool-2'), (stool.userData.seatColor = seatColor), stool.add(mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.06, 16), toon(seatColor), 0, 0.46, 0)));
+    void (stool.add(mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.44, 6), ink, 0, 0.22, 0)), stool.add(mesh(new THREE.CylinderGeometry(0.16, 0.18, 0.03, 12), ink, 0, 0.015, 0)), stool.position.set(x, 0, tz));
+    void (group.add(stool), colliders.push({ minX: x - 0.2, maxX: x + 0.2, minZ: tz - 0.2, maxZ: tz + 0.2, top: 0.49 }), seatable(stool, sx < 0 ? 'stool-1' : 'stool-2', 0.9, interactables));
   }
-
   group.add(mergeByMaterial(parts));
 }
-
-/** The bottom floor's balcony stands on posts down to the street, at its outer corners (the ones above it hang off their walls). */
 export function buildBalconyPosts(group: THREE.Group, colliders: Collider[]) {
   const { minX, maxX, maxZ } = BALCONY;
   const postH = -SLAB - STREET_Y;

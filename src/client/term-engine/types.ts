@@ -1,6 +1,5 @@
 import type { TERM_THEME } from '../term-theme';
-
-export interface ClientTerminalOptions {
+export type ClientTerminalOptions = {
   cursorBlink?: boolean;
   cursorStyle?: 'block' | 'underline' | 'bar';
   disableStdin?: boolean;
@@ -11,14 +10,7 @@ export interface ClientTerminalOptions {
   lineHeight?: number;
   scrollSensitivity?: number;
   macOptionIsMeta?: boolean;
-  /** `webgl` paints live tail frames on the GPU; wterm returns to DOM text for selection, Find, history and images. Read when the terminal opens. */
   renderer?: 'dom' | 'webgl';
-}
-
-/** A line to scroll to once the terminal has loaded: a search hit (see search.ts). */
-export interface TerminalFind {
-  /** What was searched for, as a searchKey. */
-  needle: string;
-  /** How many rows from the bottom of the worker's terminal the line was. */
-  fromEnd: number;
-}
+};
+export type TerminalFind = { needle: string; fromEnd: number };
+export type WtermSearchOptions = { externalLauncher?: boolean; onOpenChange?: (open: boolean) => void };

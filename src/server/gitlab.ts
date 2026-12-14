@@ -3,18 +3,13 @@ import { gitlabParts } from '../shared/floors.js';
 import type { GhCheck, GhCloseReason, GhComment, GhIssue, GhIssueDetail, GhLabel, GhMergeMethod, GhPull, GhPullDetail, GhRepoInfo, GhReviewComment } from '../shared/protocol.js';
 import { BoardList } from './board-list.js';
 import type { Board, BoardListener, PullRef } from './forge.js';
-
-/** Turns glab's stderr into something a person standing at the board can act on. */
 function friendly(raw: string): string {
   if (/not a git repository/i.test(raw)) return "This folder isn't a git repository";
   if (/401|unauthorized|auth login|not logged in|no token/i.test(raw)) return "glab isn't logged in on the server — run `glab auth login`";
-  if (/404|not found/i.test(raw)) return "glab can't find this project on GitLab (check the remote and access)";
-  return raw;
+  return /404|not found/i.test(raw) ? "glab can't find this project on GitLab (check the remote and access)" : raw;
 }
-
-export function glab(args: string[], cwd: string, timeout = 30_000): Promise<string> {
-  return new Promise((resolve, reject) => {
-    // No prompts or pagers: the office runs glab without a terminal.
+export const glab = (args: string[], cwd: string, timeout = 30_000): Promise<string> =>
+  new Promise((resolve, reject) => {
     const env = { ...process.env, GLAB_NO_PROMPT: '1', NO_PROMPT: '1', GLAB_PAGER: 'cat', PAGER: 'cat', NO_COLOR: '1' };
     execFile('glab', args, { cwd, env, maxBuffer: 32 * 1024 * 1024, timeout }, (err, stdout, stderr) => {
       if (err) {
@@ -23,25 +18,19 @@ export function glab(args: string[], cwd: string, timeout = 30_000): Promise<str
       } else resolve(stdout);
     });
   });
-}
-
 let hosts: string[] | undefined;
-
-/** The GitLab instances glab is signed in to (gitlab.com unless it says otherwise). */
 function gitlabHosts(): string[] {
   if (hosts) return hosts;
   try {
     const out = execFileSync('glab', ['auth', 'status'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 10_000, env: { ...process.env, NO_COLOR: '1' } });
     hosts = parseHosts(out);
   } catch (err) {
-    // glab exits non-zero when any instance's token is bad, but still lists them all.
     const e = err as { stdout?: string; stderr?: string };
     hosts = parseHosts(`${e.stdout ?? ''}\n${e.stderr ?? ''}`);
   }
   if (!hosts.length) hosts = ['gitlab.com'];
   return hosts;
 }
-
 function parseHosts(out: string): string[] {
   return out
     .split('\n')
@@ -49,61 +38,27 @@ function parseHosts(out: string): string[] {
     .filter((l, i, all) => /^[a-z0-9.-]+\.[a-z]{2,}(?::\d+)?$/i.test(l) && all.indexOf(l) === i)
     .map((l) => l.toLowerCase());
 }
-
-/** A host a checkout's remote points at is GitLab when glab is signed in to it or it's named so. */
 export function isGitlabHost(host: string): boolean {
   const h = host.toLowerCase();
   return h === 'gitlab.com' || /(^|\.)gitlab\./.test(h) || gitlabHosts().includes(h);
 }
-
-/** Calls GitLab's REST API on `host` (the path is under /api/v4). */
-export function gitlabApi(host: string, cwd: string, path: string, args: string[] = [], timeout?: number): Promise<string> {
-  return glab(['api', '--hostname', host, ...args, path], cwd, timeout);
-}
-
+export const gitlabApi = (host: string, cwd: string, path: string, args: string[] = [], timeout?: number): Promise<string> => glab(['api', '--hostname', host, ...args, path], cwd, timeout);
 const PROJECT_Q = `project(fullPath: $path)`;
-
 const ISSUE_FIELDS = 'iid title state webUrl createdAt updatedAt description userNotesCount author { username } labels { nodes { title color } } assignees { nodes { username } }';
 const MR_FIELDS =
   'iid title state draft webUrl createdAt updatedAt description sourceBranch targetBranch diffHeadSha author { username } labels { nodes { title color } } approvedBy { nodes { username } } approvalsLeft reviewers { nodes { mergeRequestInteraction { reviewState } } } diffStatsSummary { additions deletions } headPipeline { status }';
-
 type Node = Record<string, any>;
-
-function colorOf(c: unknown): string {
-  return typeof c === 'string' && /^#[0-9a-f]{3,8}$/i.test(c) ? c : '#888888';
-}
-
-function labelsOf(raw: any): GhLabel[] {
-  return (raw?.nodes ?? []).map((l: any) => ({ name: String(l.title), color: colorOf(l.color) }));
-}
-
-function issueState(s: string): string {
-  return s === 'closed' ? 'CLOSED' : 'OPEN';
-}
-
-function mrState(s: string): string {
-  if (s === 'merged') return 'MERGED';
-  if (s === 'closed') return 'CLOSED';
-  return 'OPEN';
-}
-
-/** What the reviews add up to, in GitHub's words (the boards sort PRs into columns by it). */
+const colorOf = (c: unknown): string => (typeof c === 'string' && /^#[0-9a-f]{3,8}$/i.test(c) ? c : '#888888');
+const labelsOf = (raw: any): GhLabel[] => (raw?.nodes ?? []).map((l: any) => ({ name: String(l.title), color: colorOf(l.color) }));
+const issueState = (s: string): string => (s === 'closed' ? 'CLOSED' : 'OPEN');
+const mrState = (s: string): string => (s === 'merged' ? 'MERGED' : s === 'closed' ? 'CLOSED' : 'OPEN');
 function reviewDecision(mr: Node): string {
   const states: string[] = (mr.reviewers?.nodes ?? []).map((r: any) => r.mergeRequestInteraction?.reviewState ?? '');
-  if (states.includes('REQUESTED_CHANGES')) return 'CHANGES_REQUESTED';
-  if ((mr.approvedBy?.nodes ?? []).length && !(mr.approvalsLeft > 0)) return 'APPROVED';
-  if (mr.approvalsLeft > 0) return 'REVIEW_REQUIRED';
-  return '';
+  return states.includes('REQUESTED_CHANGES') ? 'CHANGES_REQUESTED' : (mr.approvedBy?.nodes ?? []).length && !(mr.approvalsLeft > 0) ? 'APPROVED' : mr.approvalsLeft > 0 ? 'REVIEW_REQUIRED' : '';
 }
-
 function pipelineChecks(status: string | undefined): GhPull['checks'] {
-  if (!status) return 'none';
-  if (status === 'SUCCESS') return 'pass';
-  if (status === 'FAILED' || status === 'CANCELED' || status === 'CANCELING') return 'fail';
-  if (status === 'SKIPPED') return 'none';
-  return 'pending';
+  return !status ? 'none' : status === 'SUCCESS' ? 'pass' : status === 'FAILED' || status === 'CANCELED' || status === 'CANCELING' ? 'fail' : status === 'SKIPPED' ? 'none' : 'pending';
 }
-
 function jobCheck(job: any, host: string): GhCheck {
   const s = String(job.status ?? '');
   let state: GhCheck['state'] = 'pending';
@@ -114,29 +69,16 @@ function jobCheck(job: any, host: string): GhCheck {
   const stage = job.stage?.name;
   return { name: stage ? `${stage} / ${job.name}` : String(job.name), state, url: job.webPath ? `https://${host}${job.webPath}` : undefined };
 }
-
 const CLOSING = /\b(?:clos(?:e[sd]?|ing)|fix(?:e[sd]|ing)?|resolv(?:e[sd]?|ing)|implement(?:s|ed|ing)?)\b:?((?:[\s,]+(?:and\s+)?(?:#\d+|https?:\/\/\S+?\/-\/(?:issues|work_items)\/\d+))+)/gi;
-
-/**
- * Issues a merge request closes, from its description, the way GitLab reads it: "Closes #12",
- * "Fixes #3 and #4", or a full link to an issue of this project.
- */
 export function closesOf(body: string, projectUrl: string): number[] {
   const out = new Set<number>();
   const base = projectUrl.toLowerCase().replace(/\/+$/, '');
-  for (const m of body.matchAll(CLOSING)) {
-    for (const ref of m[1].matchAll(/#(\d+)|(https?:\/\/\S+?)\/-\/(?:issues|work_items)\/(\d+)/gi)) {
+  for (const m of body.matchAll(CLOSING))
+    for (const ref of m[1].matchAll(/#(\d+)|(https?:\/\/\S+?)\/-\/(?:issues|work_items)\/(\d+)/gi))
       if (ref[1]) out.add(Number(ref[1]));
       else if (ref[2].toLowerCase() === base) out.add(Number(ref[3]));
-    }
-  }
   return [...out].filter((n) => Number.isInteger(n) && n > 0);
 }
-
-/**
- * Where an MR stands, in GitHub's mergeable/mergeStateStatus words (which the PR window reads),
- * plus what's blocking it in plain words when GitHub's words don't cover it.
- */
 export function mergeState(detailed: string, conflicts: boolean): { mergeable: string; mergeStateStatus: string; blocked?: string } {
   if (conflicts || detailed === 'CONFLICT') return { mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY' };
   switch (detailed) {
@@ -174,21 +116,10 @@ export function mergeState(detailed: string, conflicts: boolean): { mergeable: s
     case 'NOT_OPEN':
       return { mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN' };
     default:
-      // UNCHECKED, CHECKING, PREPARING, APPROVALS_SYNCING: GitLab is still working it out.
       return { mergeable: 'UNKNOWN', mergeStateStatus: 'UNKNOWN' };
   }
 }
-
-interface RestNote {
-  id: number;
-  body?: string;
-  system?: boolean;
-  created_at?: string;
-  author?: { username?: string };
-  position?: { new_path?: string; old_path?: string; new_line?: number | null; old_line?: number | null } | null;
-}
-
-/** Discussions on a merge request, split the way the PR window shows them. */
+type RestNote = { id: number; body?: string; system?: boolean; created_at?: string; author?: { username?: string }; position?: { new_path?: string; old_path?: string; new_line?: number | null; old_line?: number | null } | null };
 export function splitDiscussions(discussions: { notes?: RestNote[] }[], itemUrl: string): { comments: GhComment[]; reviews: GhComment[]; reviewComments: GhReviewComment[] } {
   const comments: GhComment[] = [];
   const reviews: GhComment[] = [];
@@ -201,7 +132,6 @@ export function splitDiscussions(discussions: { notes?: RestNote[] }[], itemUrl:
       const createdAt = n.created_at ?? '';
       const url = `${itemUrl}#note_${n.id}`;
       if (n.system) {
-        // Approvals and change requests only show up as system notes.
         const body = String(n.body ?? '');
         const state = /^approved this merge request/i.test(body) ? 'APPROVED' : /^requested changes/i.test(body) ? 'CHANGES_REQUESTED' : undefined;
         if (state) reviews.push({ id: String(n.id), author, body: '', createdAt, url, state });
@@ -225,8 +155,6 @@ export function splitDiscussions(discussions: { notes?: RestNote[] }[], itemUrl:
   }
   return { comments, reviews, reviewComments };
 }
-
-/** Parses glab api --paginate output: one JSON array per page, back to back. */
 function pages<T>(out: string): T[] {
   const trimmed = out.trim();
   if (!trimmed) return [];
@@ -237,13 +165,6 @@ function pages<T>(out: string): T[] {
     return JSON.parse(`[${trimmed.replace(/\]\s*\[/g, '],[')}]`).flat();
   }
 }
-
-/**
- * A floor's boards for a GitLab project, through the office machine's `glab` login: issues, merge
- * requests (shown on the PR board), their detail, diffs and comments, merging and closing. Lists
- * come from GitLab's GraphQL API, one request per state; everything that changes something goes
- * through the REST API or glab's own commands.
- */
 export class GitLab implements Board {
   readonly forge = 'gitlab' as const;
   private lists: BoardList;
@@ -251,59 +172,40 @@ export class GitLab implements Board {
   private login?: Promise<string>;
   private host: string;
   private path: string;
-  /** The project's id in REST paths (the URL-encoded full path works everywhere an id does). */
   private id: string;
   private projectUrl: string;
-
   constructor(
     private dir: string,
-    /** host/group/…/project */
     repo: string,
     onIssues: BoardListener<GhIssue>,
     onPulls: BoardListener<GhPull>,
   ) {
     const { host, path } = gitlabParts(repo);
-    this.host = host;
-    this.path = path;
-    this.id = encodeURIComponent(path);
-    this.projectUrl = `https://${host}/${path}`;
+    void ((this.host = host), (this.path = path), (this.id = encodeURIComponent(path)), (this.projectUrl = `https://${host}/${path}`));
     this.lists = new BoardList(
-      {
-        listIssues: () => this.fetchIssues(),
-        listPulls: () => this.fetchPulls(),
-        listLabels: () => this.fetchLabels(),
-        applyLabels: (kind, n, add, remove) => this.changeLabels(kind, n, add, remove),
-      },
+      { listIssues: () => this.fetchIssues(), listPulls: () => this.fetchPulls(), listLabels: () => this.fetchLabels(), applyLabels: (kind, n, add, remove) => this.changeLabels(kind, n, add, remove) },
       onIssues,
       onPulls,
     );
   }
-
   get issues() {
     return this.lists.issues;
   }
-
   get pulls() {
     return this.lists.pulls;
   }
-
-  /** Its own 90s look. Floor never calls this: the floor's timer calls refresh. */
   start() {
     this.lists.start();
   }
-
   stop() {
     this.lists.stop();
   }
-
   refresh() {
     return this.lists.refresh();
   }
-
   private api(path: string, args: string[] = [], timeout?: number): Promise<string> {
     return gitlabApi(this.host, this.dir, path, args, timeout);
   }
-
   private async gql(query: string, vars: Record<string, string | number | undefined>): Promise<any> {
     const args = ['-f', `query=${query}`];
     for (const [k, v] of Object.entries(vars)) {
@@ -315,8 +217,6 @@ export class GitLab implements Board {
     if (!res.data?.project) throw new Error("glab can't find this project on GitLab (check the remote and access)");
     return res.data.project;
   }
-
-  /** Up to `limit` issues or MRs in one state, newest first, a page of 100 at a time. */
   private async list(kind: 'issues' | 'mergeRequests', state: string, sort: string, limit: number): Promise<Node[]> {
     const fields = kind === 'issues' ? ISSUE_FIELDS : MR_FIELDS;
     const stateType = kind === 'issues' ? 'IssuableState' : 'MergeRequestState';
@@ -332,34 +232,24 @@ export class GitLab implements Board {
     }
     return out;
   }
-
-  /** How the project lets merge requests merge. Asked once (again after a failure). */
   repoInfo(): Promise<GhRepoInfo> {
     return this.projectInfo();
   }
-
   private projectInfo(): Promise<GhRepoInfo & { squashAlways: boolean }> {
     this.info ??= this.api(`projects/${this.id}`).then((out) => {
       const p = JSON.parse(out);
       const squash = String(p.squash_option ?? 'default_off');
-      // The project picks how merges land (merge commit, semi-linear or fast-forward); squashing is the only choice per MR.
       const methods: GhMergeMethod[] = squash === 'always' ? ['squash'] : squash === 'never' ? ['merge'] : squash === 'default_on' ? ['squash', 'merge'] : ['merge', 'squash'];
       return { nameWithOwner: String(p.path_with_namespace ?? this.path), methods, squashAlways: squash === 'always' };
     });
-    this.info.catch(() => (this.info = undefined));
-    return this.info;
+    return this.info.catch(() => (this.info = undefined)), this.info;
   }
-
   viewer(): Promise<string> {
-    this.login ??= this.api('user').then((out) => String(JSON.parse(out).username ?? ''));
-    this.login.catch(() => (this.login = undefined));
-    return this.login.catch(() => '');
+    return (this.login ??= this.api('user').then((out) => String(JSON.parse(out).username ?? ''))), this.login.catch(() => (this.login = undefined)), this.login.catch(() => '');
   }
-
   private itemUrl(kind: 'issue' | 'pull', n: number) {
     return `${this.projectUrl}/-/${kind === 'issue' ? 'issues' : 'merge_requests'}/${n}`;
   }
-
   async pullDetail(n: number): Promise<GhPullDetail> {
     const query = `query($path: ID!, $iid: String!) { ${PROJECT_Q} { mergeRequest(iid: $iid) { iid description state draft sourceBranch targetBranch detailedMergeStatus conflicts commitCount approvalsLeft approvedBy { nodes { username } } reviewers { nodes { mergeRequestInteraction { reviewState } } } headPipeline { jobs(first: 100, retried: false) { nodes { name status allowFailure webPath stage { name } } } } } } }`;
     const [project, discussions, repo, viewer] = await Promise.all([
@@ -390,11 +280,9 @@ export class GitLab implements Board {
       viewer,
     };
   }
-
   pullDiff(n: number): Promise<string> {
     return glab(['mr', 'diff', String(n), '--repo', this.projectUrl, '--raw'], this.dir, 60_000);
   }
-
   async issueDetail(n: number): Promise<GhIssueDetail> {
     const [issue, notes, viewer] = await Promise.all([
       this.api(`projects/${this.id}/issues/${n}`).then((out) => JSON.parse(out)),
@@ -410,53 +298,41 @@ export class GitLab implements Board {
       viewer,
     };
   }
-
   private notesPath(kind: 'issue' | 'pull', n: number) {
     return `projects/${this.id}/${kind === 'issue' ? 'issues' : 'merge_requests'}/${n}/notes`;
   }
-
   async comment(kind: 'issue' | 'pull', n: number, body: string): Promise<{ comment?: GhComment; error?: string }> {
     let comment: GhComment;
     try {
-      // -f sends the body as a plain string, never reading an @file.
       const note = JSON.parse(await this.api(this.notesPath(kind, n), ['--method', 'POST', '-f', `body=${body}`])) as RestNote;
       comment = { id: String(note.id), author: note.author?.username ?? '', body: String(note.body ?? ''), createdAt: note.created_at ?? '', url: `${this.itemUrl(kind, n)}#note_${note.id}` };
     } catch (err) {
       return { error: (err as Error).message };
     }
-    void this.lists.refreshOne(kind);
-    return { comment };
+    return void this.lists.refreshOne(kind), { comment };
   }
-
   async merge(n: number, method: GhMergeMethod, deleteBranch: boolean, auto: boolean): Promise<string | undefined> {
     try {
       const info = await this.projectInfo();
       const args = ['--method', 'PUT', '-F', `squash=${method === 'squash' || info.squashAlways}`, '-F', `should_remove_source_branch=${deleteBranch}`];
-      // auto_merge is today's name; merge_when_pipeline_succeeds is what older instances know.
       if (auto) args.push('-F', 'auto_merge=true', '-F', 'merge_when_pipeline_succeeds=true');
       await this.api(`projects/${this.id}/merge_requests/${n}/merge`, args, 90_000);
     } catch (err) {
       return (err as Error).message;
     }
-    void this.lists.refreshOne('pull');
-    return undefined;
+    return void this.lists.refreshOne('pull'), undefined;
   }
-
   async close(kind: 'issue' | 'pull', n: number, opts: { comment?: string; reason?: GhCloseReason; deleteBranch?: boolean }): Promise<string | undefined> {
     try {
       const path = `projects/${this.id}/${kind === 'issue' ? 'issues' : 'merge_requests'}/${n}`;
       if (opts.comment) await this.api(this.notesPath(kind, n), ['--method', 'POST', '-f', `body=${opts.comment}`]);
       const closed = JSON.parse(await this.api(path, ['--method', 'PUT', '-f', 'state_event=close'])) as { source_branch?: string };
-      if (kind === 'pull' && opts.deleteBranch && closed.source_branch) {
-        await this.api(`projects/${this.id}/repository/branches/${encodeURIComponent(closed.source_branch)}`, ['--method', 'DELETE']);
-      }
+      if (kind === 'pull' && opts.deleteBranch && closed.source_branch) await this.api(`projects/${this.id}/repository/branches/${encodeURIComponent(closed.source_branch)}`, ['--method', 'DELETE']);
     } catch (err) {
       return (err as Error).message;
     }
-    this.lists.closed(kind, n);
-    return undefined;
+    return this.lists.closed(kind, n), undefined;
   }
-
   async claim(issue: number): Promise<string | undefined> {
     try {
       const me = await this.viewer();
@@ -465,26 +341,14 @@ export class GitLab implements Board {
     } catch (err) {
       return (err as Error).message;
     }
-    void this.lists.refreshOne('issue');
-    return undefined;
+    return void this.lists.refreshOne('issue'), undefined;
   }
-
-  /** Every label the project can use (its group's too), for the label picker. Asked again after a minute (or a failure). */
   repoLabels(): Promise<GhLabel[]> {
     return this.lists.repoLabels();
   }
-
-  /**
-   * Puts labels on an issue or MR and takes others off, as whoever glab is signed in as. Returns the
-   * labels it has now, or why they didn't change.
-   */
   setLabels(kind: 'issue' | 'pull', n: number, add: string[], remove: string[]): Promise<{ labels?: GhLabel[]; error?: string }> {
-    // A comma would split the list GitLab takes, and a name can't hold one. Nothing changed, so the board is not looked at again.
-    if ([...add, ...remove].some((l) => l.includes(','))) return Promise.resolve({ error: "GitLab label names can't contain a comma" });
-    return this.lists.setLabels(kind, n, add, remove);
+    return [...add, ...remove].some((l) => l.includes(',')) ? Promise.resolve({ error: "GitLab label names can't contain a comma" }) : this.lists.setLabels(kind, n, add, remove);
   }
-
-  /** Puts labels on and takes others off. Names can't hold a comma, so the comma-separated lists are safe. */
   private async changeLabels(kind: 'issue' | 'pull', n: number, add: string[], remove: string[]): Promise<GhLabel[]> {
     const args = ['--method', 'PUT'];
     if (add.length) args.push('-f', `add_labels=${add.join(',')}`);
@@ -493,13 +357,11 @@ export class GitLab implements Board {
     const known = new Map((await this.repoLabels().catch(() => [] as GhLabel[])).map((l) => [l.name, l.color]));
     return (saved.labels ?? []).map((name) => ({ name: String(name), color: known.get(name) ?? '#888888' }));
   }
-
   private fetchLabels(): Promise<GhLabel[]> {
     return this.api(`projects/${this.id}/labels?per_page=100`, ['--paginate'], 60_000).then((out) =>
       pages<{ name?: string; color?: string; description?: string | null }>(out).map((l) => ({ name: String(l.name), color: colorOf(l.color), description: l.description || undefined })),
     );
   }
-
   async createPull(cwd: string, head: string, base: string | undefined, title: string, body: string): Promise<PullRef> {
     const args = ['mr', 'create', '--repo', this.projectUrl, '--head', this.projectUrl, '--source-branch', head, '--title', title, `--description=${body}`, '--yes'];
     if (base) args.push('--target-branch', base);
@@ -509,22 +371,18 @@ export class GitLab implements Board {
     if (!number) throw new Error(`glab did not return a merge request URL (${out.trim().slice(0, 120)})`);
     return { number, url };
   }
-
   async findOpenPull(branch: string, cwd: string): Promise<PullRef | undefined> {
     const out = await glab(['mr', 'list', '--repo', this.projectUrl, '--source-branch', branch, '--output', 'json', '--per-page', '1'], cwd);
     const found = (JSON.parse(out || '[]') as { iid: number; web_url: string }[])[0];
     return found ? { number: Number(found.iid), url: found.web_url } : undefined;
   }
-
   async pullBody(ref: PullRef, cwd: string): Promise<string> {
     const out = await glab(['mr', 'view', String(ref.number), '--repo', this.projectUrl, '--output', 'json'], cwd);
     return String((JSON.parse(out || '{}') as { description?: string }).description ?? '').trim();
   }
-
   async setPullBody(ref: PullRef, cwd: string, body: string): Promise<void> {
     await glab(['mr', 'update', String(ref.number), '--repo', this.projectUrl, '--description', body], cwd);
   }
-
   private async fetchIssues(): Promise<GhIssue[]> {
     const [open, closed] = await Promise.all([this.list('issues', 'opened', 'CREATED_DESC', 300), this.list('issues', 'closed', 'UPDATED_DESC', 40)]);
     return [...open, ...closed].map((i) => ({
@@ -541,7 +399,6 @@ export class GitLab implements Board {
       comments: Number(i.userNotesCount ?? 0),
     }));
   }
-
   private async fetchPulls(): Promise<GhPull[]> {
     const [open, merged, closed] = await Promise.all([this.list('mergeRequests', 'opened', 'CREATED_DESC', 150), this.list('mergeRequests', 'merged', 'MERGED_AT_DESC', 30), this.list('mergeRequests', 'closed', 'UPDATED_DESC', 40)]);
     return [...open, ...merged, ...closed].map((p) => {

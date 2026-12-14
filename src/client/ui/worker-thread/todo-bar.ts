@@ -5,18 +5,8 @@ import { todosFinished } from '../../../shared/todos';
 import type { ThreadEntry } from '../../../shared/worker-thread';
 import { h } from '../dom';
 import { icon } from '../icons';
-
-export interface TodoBarDeps {
-  worker: () => WorkerInfo;
-  entries: () => readonly ThreadEntry[];
-}
-
-export interface TodoBarController {
-  element: HTMLElement;
-  paint(): void;
-}
-
-/** Sticky Todo / Plan Progress Bar pinned above the composer while a plan is active. */
+export type TodoBarDeps = { worker: () => WorkerInfo; entries: () => readonly ThreadEntry[] };
+export type TodoBarController = { element: HTMLElement; paint(): void };
 export function mountTodoBar(deps: TodoBarDeps): TodoBarController {
   let planExpanded = false;
   let planPaintKey = '';
@@ -33,8 +23,7 @@ export function mountTodoBar(deps: TodoBarDeps): TodoBarController {
       'aria-expanded': 'false',
       onclick: () => {
         if (planHeadBtn.disabled) return;
-        planExpanded = !planExpanded;
-        paint();
+        void ((planExpanded = !planExpanded), paint());
       },
     },
     planCountEl,
@@ -43,25 +32,14 @@ export function mountTodoBar(deps: TodoBarDeps): TodoBarController {
     planChevronEl,
   );
   const planBar = h('div.wt-plan-bar', { hidden: true }, planHeadBtn, planStepsEl);
-
   const currentPlan = (): ActivePlan | undefined => {
     const worker = deps.worker();
     const busy = isBusy(worker.status);
     const fromEntries = latestThreadPlan(deps.entries(), busy);
     if (fromEntries) return fromEntries;
-    if (worker.todos && !todosFinished(worker.todos)) {
-      return {
-        steps: [],
-        done: worker.todos.done,
-        total: worker.todos.total,
-        ...(worker.todos.current ? { current: worker.todos.current } : {}),
-        allDone: false,
-        stale: false,
-      };
-    }
+    if (worker.todos && !todosFinished(worker.todos)) return { steps: [], done: worker.todos.done, total: worker.todos.total, ...(worker.todos.current ? { current: worker.todos.current } : {}), allDone: false, stale: false };
     return undefined;
   };
-
   const paint = () => {
     const worker = deps.worker();
     const plan = worker.lost ? undefined : currentPlan();
@@ -70,27 +48,15 @@ export function mountTodoBar(deps: TodoBarDeps): TodoBarController {
     const expanded = visible && hasSteps && planExpanded;
     const key = JSON.stringify([visible, expanded, plan]);
     if (key === planPaintKey) return;
-    planPaintKey = key;
-
-    planBar.hidden = !visible;
+    void ((planPaintKey = key), (planBar.hidden = !visible));
     if (!visible || !plan) return;
-
-    planBar.classList.toggle('is-open', expanded);
-    planBar.classList.toggle('is-done', plan.allDone);
-    planHeadBtn.disabled = !hasSteps;
-    planHeadBtn.setAttribute('aria-expanded', String(expanded));
-    planChevronEl.hidden = !hasSteps;
-
-    planCountEl.textContent = `${plan.done}/${plan.total} completed`;
+    void (planBar.classList.toggle('is-open', expanded), planBar.classList.toggle('is-done', plan.allDone), (planHeadBtn.disabled = !hasSteps), planHeadBtn.setAttribute('aria-expanded', String(expanded)));
+    void ((planChevronEl.hidden = !hasSteps), (planCountEl.textContent = `${plan.done}/${plan.total} completed`));
     const summaryText = plan.allDone ? 'All steps completed' : (plan.current ?? `${Math.max(0, plan.total - plan.done)} remaining`);
-    planCurrentEl.textContent = summaryText;
-    planCurrentEl.title = summaryText;
-
+    void ((planCurrentEl.textContent = summaryText), (planCurrentEl.title = summaryText));
     const pct = plan.total > 0 ? Math.min(100, Math.max(0, (plan.done / plan.total) * 100)) : 0;
-    planFillEl.style.setProperty('--pct', `${pct.toFixed(1)}%`);
-
-    planStepsEl.hidden = !expanded;
-    if (expanded) {
+    void (planFillEl.style.setProperty('--pct', `${pct.toFixed(1)}%`), (planStepsEl.hidden = !expanded));
+    if (expanded)
       planStepsEl.replaceChildren(
         ...plan.steps.map((step) => {
           const stateCls = step.done ? 'is-done' : step.active ? 'is-active' : 'is-pending';
@@ -98,8 +64,6 @@ export function mountTodoBar(deps: TodoBarDeps): TodoBarController {
           return h(`li.wt-plan-step.${stateCls}` as `li.${string}`, {}, h('span.wt-plan-glyph', { 'aria-hidden': 'true' }, glyph), h('span.wt-plan-step-text', {}, step.text));
         }),
       );
-    }
   };
-
   return { element: planBar, paint };
 }

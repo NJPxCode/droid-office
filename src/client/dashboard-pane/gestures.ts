@@ -1,18 +1,9 @@
 import type { PaneHost, PaneMode } from './types';
-/** What a sidebar row carries when it's dragged onto a pane. */
 export const WORKER_MIME = 'application/x-droid-worker';
-/** What a pane's number carries when it's dragged onto another pane. */
 const SLOT_MIME = 'application/x-droid-slot';
 export function bindPaneGestures(host: PaneHost, el: HTMLElement, badge: HTMLElement, pinned: boolean, slot: () => number, currentMode: () => PaneMode | '', focusContent: () => void) {
   let focusComposerOnClick = false;
-  el.addEventListener(
-    'pointerdown',
-    (e) => {
-      focusComposerOnClick = e.button === 0 && currentMode() === 'thread' && !el.classList.contains('focused');
-      host.focus(slot());
-    },
-    true,
-  );
+  el.addEventListener('pointerdown', (e) => void ((focusComposerOnClick = e.button === 0 && currentMode() === 'thread' && !el.classList.contains('focused')), host.focus(slot())), true);
   el.addEventListener('click', (e) => {
     const focusComposer = focusComposerOnClick;
     focusComposerOnClick = false;
@@ -30,16 +21,14 @@ export function bindPaneGestures(host: PaneHost, el: HTMLElement, badge: HTMLEle
   const accepts = (e: DragEvent) => !!e.dataTransfer && (e.dataTransfer.types.includes(WORKER_MIME) || e.dataTransfer.types.includes(SLOT_MIME));
   el.addEventListener('dragover', (e) => {
     if (pinned || !accepts(e) || !host.live()) return;
-    e.preventDefault();
-    el.classList.add('drop-over');
+    void (e.preventDefault(), el.classList.add('drop-over'));
   });
   el.addEventListener('dragleave', (e) => {
     if (!el.contains(e.relatedTarget as Node | null)) el.classList.remove('drop-over');
   });
   el.addEventListener('drop', (e) => {
     if (pinned || !accepts(e)) return;
-    e.preventDefault();
-    el.classList.remove('drop-over');
+    void (e.preventDefault(), el.classList.remove('drop-over'));
     const wid = e.dataTransfer?.getData(WORKER_MIME);
     const from = e.dataTransfer?.getData(SLOT_MIME);
     if (wid) host.assign(slot(), wid);

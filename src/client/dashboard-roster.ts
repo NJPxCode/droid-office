@@ -11,8 +11,6 @@ import { doingLine, workerKind } from './worker-words';
 import { h, STATUS_LABEL } from './ui/dom';
 import { icon } from './ui/icons';
 import { modelBadgeLabel, modelBadgeNode } from './ui/models';
-
-/** Keep nodes in place on status ticks: focus, drags and entry animations must survive updates. */
 export function reconcileChildren(parent: HTMLElement, children: HTMLElement[]) {
   const keep = new Set(children);
   for (const child of Array.from(parent.children)) if (!keep.has(child as HTMLElement)) child.remove();
@@ -20,8 +18,6 @@ export function reconcileChildren(parent: HTMLElement, children: HTMLElement[]) 
     if (parent.children[index] !== child) parent.insertBefore(child, parent.children[index] ?? null);
   });
 }
-
-/** A worker's todo list as a bar and "3/5", with the item in progress as its tooltip. */
 export function todoMeter(p: TodoProgress): HTMLElement {
   const line = todoLine(p);
   return h(
@@ -31,36 +27,13 @@ export function todoMeter(p: TodoProgress): HTMLElement {
     h('span.dash-todo-count', { 'aria-hidden': 'true' }, todoCount(p)),
   );
 }
-
-/** A row's meta line: the model badge (or what kind of worker it is) and how long it has worked. */
 function metaLine(engine: HTMLElement | string | undefined, duration: string): (HTMLElement | string)[] {
   const parts = [engine, duration].filter((p): p is HTMLElement | string => !!p);
   return parts.flatMap((p, i) => (i ? [h('span.dash-row-meta-sep', { 'aria-hidden': 'true' }, '·'), p] : [p]));
 }
-
-interface RosterState {
-  floor: string;
-  workers: WorkerInfo[];
-  focused: string;
-  live: boolean;
-  /** A floor switch is in flight: its last floor still shows, so an empty one keeps its own words. */
-  switching?: boolean;
-  pane(id: string): number;
-  /** Mission Control lists a building agent's subagents itself, so the roster leaves them out. */
-  mission?: MissionControlState;
-}
-interface Row {
-  wrap: HTMLElement;
-  open: HTMLButtonElement;
-  split: HTMLButtonElement;
-  key: string;
-}
-interface Group {
-  el: HTMLElement;
-  toggle: HTMLButtonElement;
-  children: HTMLElement;
-}
-
+type RosterState = { floor: string; workers: WorkerInfo[]; focused: string; live: boolean; switching?: boolean; pane(id: string): number; mission?: MissionControlState };
+type Row = { wrap: HTMLElement; open: HTMLButtonElement; split: HTMLButtonElement; key: string };
+type Group = { el: HTMLElement; toggle: HTMLButtonElement; children: HTMLElement };
 export function createWorkerRoster(el: HTMLElement, open: (id: string) => void, split: (id: string) => void, context?: (id: string, event: MouseEvent | KeyboardEvent, anchor: HTMLElement) => void) {
   const rows = new Map<string, Row>();
   const groups = new Map<string, Group>();
@@ -72,17 +45,10 @@ export function createWorkerRoster(el: HTMLElement, open: (id: string) => void, 
   let wasLive = false;
   let known = new Set<string>();
   let visible: WorkerInfo[] = [];
-
   function update(next: RosterState) {
     const focused = document.activeElement instanceof HTMLElement && el.contains(document.activeElement) ? document.activeElement : undefined;
     const sameFloor = floor === next.floor;
-    if (!sameFloor) {
-      rows.clear();
-      groups.clear();
-      collapsed.clear();
-      known.clear();
-      floor = next.floor;
-    }
+    if (!sameFloor) void (rows.clear(), groups.clear(), collapsed.clear(), known.clear(), (floor = next.floor));
     const animate = sameFloor && wasLive && next.live && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const arrivals: HTMLElement[] = [];
     state = next;
@@ -104,7 +70,6 @@ export function createWorkerRoster(el: HTMLElement, open: (id: string) => void, 
     const seen = new Set<string>();
     const groupIds = new Set<string>();
     visible = [];
-
     function row(w: WorkerInfo, parent?: WorkerInfo, hasChildren = false) {
       seen.add(w.id);
       let r = rows.get(w.id);
@@ -117,21 +82,15 @@ export function createWorkerRoster(el: HTMLElement, open: (id: string) => void, 
         const beside = h('button.btn.icon.sm.ghost.dash-row-split', { type: 'button', title: 'Open in a new pane', 'aria-label': `Open ${w.name} in a new pane`, onclick: () => split(w.id) }, icon('paneAdd', 13)) as HTMLButtonElement;
         r = { wrap: h('div.dash-row', {}, button, beside), open: button, split: beside, key: '' };
         if (context) {
-          button.setAttribute('aria-haspopup', 'menu');
-          r.wrap.addEventListener('contextmenu', (event) => context(w.id, event, button));
+          void (button.setAttribute('aria-haspopup', 'menu'), r.wrap.addEventListener('contextmenu', (event) => context(w.id, event, button)));
           r.wrap.addEventListener('keydown', (event) => {
             if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) context(w.id, event, button);
           });
         }
         rows.set(w.id, r);
       }
-      r.wrap.classList.toggle('dash-subworker', !!parent);
-      r.wrap.classList.toggle('on', w.id === next.focused);
-      r.wrap.classList.toggle('attn', needsOwnerInput(w));
-      r.wrap.classList.toggle('asleep', isAsleep(w.status));
-      r.open.setAttribute('aria-current', String(w.id === next.focused));
-      r.open.disabled = !next.live;
-      r.split.disabled = !next.live;
+      void (r.wrap.classList.toggle('dash-subworker', !!parent), r.wrap.classList.toggle('on', w.id === next.focused), r.wrap.classList.toggle('attn', needsOwnerInput(w)));
+      void (r.wrap.classList.toggle('asleep', isAsleep(w.status)), r.open.setAttribute('aria-current', String(w.id === next.focused)), (r.open.disabled = !next.live), (r.split.disabled = !next.live));
       const worked = workedFor(w.workedMs, w.workingSince, Date.now());
       const model = w.activeModel ?? w.model;
       const effort = w.activeEffort ?? w.effort;
@@ -168,7 +127,6 @@ export function createWorkerRoster(el: HTMLElement, open: (id: string) => void, 
       }
       return r.wrap;
     }
-
     for (const team of teams) {
       const { lead, children } = team;
       const root = row(lead, undefined, children.length > 0);
@@ -191,19 +149,16 @@ export function createWorkerRoster(el: HTMLElement, open: (id: string) => void, 
             if (state) update(state);
           },
         }) as HTMLButtonElement;
-        group = { el: h('section.dash-worker-team'), toggle, children: list };
-        groups.set(lead.id, group);
+        void ((group = { el: h('section.dash-worker-team'), toggle, children: list }), groups.set(lead.id, group));
       }
-      group.el.setAttribute('aria-label', `${lead.name}'s team`);
-      group.children.setAttribute('aria-label', `${lead.name} subworkers`);
+      void (group.el.setAttribute('aria-label', `${lead.name}'s team`), group.children.setAttribute('aria-label', `${lead.name} subworkers`));
       group.el.classList.toggle(
         'has-focus',
         [lead, ...children].some((w) => w.id === next.focused),
       );
       const expanded = !collapsed.has(lead.id);
       const activity = teamCounts(children);
-      group.toggle.setAttribute('aria-expanded', String(expanded));
-      group.toggle.setAttribute('aria-label', `${expanded ? 'Collapse' : 'Expand'} ${lead.name}'s ${children.length} subworkers`);
+      void (group.toggle.setAttribute('aria-expanded', String(expanded)), group.toggle.setAttribute('aria-label', `${expanded ? 'Collapse' : 'Expand'} ${lead.name}'s ${children.length} subworkers`));
       group.toggle.replaceChildren(
         h('span.dash-team-chevron', { 'aria-hidden': 'true' }, icon('chevron', 12)),
         h('span', {}, `${children.length} subworker${children.length === 1 ? '' : 's'}`),
@@ -218,21 +173,12 @@ export function createWorkerRoster(el: HTMLElement, open: (id: string) => void, 
         }
         return child;
       });
-      reconcileChildren(group.children, childRows);
-      reconcileChildren(group.el, [root, group.toggle, group.children]);
-      content.push(group.el);
+      void (reconcileChildren(group.children, childRows), reconcileChildren(group.el, [root, group.toggle, group.children]), content.push(group.el));
       if (animate && !known.has(lead.id)) arrivals.push(root);
     }
     for (const id of rows.keys()) if (!seen.has(id)) rows.delete(id);
-    for (const id of groups.keys())
-      if (!groupIds.has(id)) {
-        groups.delete(id);
-        collapsed.delete(id);
-      }
-    if (!listed.length) {
-      empty.textContent = next.live || next.switching ? 'No workers yet.' : 'Waiting for the office…';
-      content.push(empty);
-    }
+    for (const id of groups.keys()) if (!groupIds.has(id)) void (groups.delete(id), collapsed.delete(id));
+    if (!listed.length) void ((empty.textContent = next.live || next.switching ? 'No workers yet.' : 'Waiting for the office…'), content.push(empty));
     reconcileChildren(el, content);
     if (focused?.isConnected && document.activeElement !== focused) focused.focus({ preventScroll: true });
     arrivals.forEach((node, i) =>
@@ -244,10 +190,8 @@ export function createWorkerRoster(el: HTMLElement, open: (id: string) => void, 
         { duration: 220, delay: Math.min(i * 30, 120), easing: 'cubic-bezier(.23, 1, .32, 1)', fill: 'backwards' },
       ),
     );
-    known = new Set(listed.map((w) => w.id));
-    wasLive = next.live;
+    void ((known = new Set(listed.map((w) => w.id))), (wasLive = next.live));
   }
-
   return {
     update,
     visible: () => visible,

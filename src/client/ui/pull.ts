@@ -8,15 +8,7 @@ import { TAB_KEY, fixAndMergePrompt, fixConflictsPrompt, getJson, getText, issue
 import { conflicted, mergePref, openClose, openMerge, type MergeStatus } from './pull/merge-status';
 import { actionGroups, avatar, commentBox, commentCard, errorBox, labelChip, nodes, sideSection, spinnerRow, stateOf } from './pull/ui-helpers';
 import { createPullFilesPane, labelButton, openLabels, renderPullAside, renderPullConversation } from './pull/views';
-
-// The windows behind the board cards. A PR opens on its conversation (description, comments,
-// reviews, line comments, checks) with a Files tab for the diff, where you tick files off as
-// reviewed; from here you comment, label, merge or close it, or hand it to a worker to review, fix up and merge.
-
 export { labelChip, openLabels, routePullMessage, type MergeStatus };
-
-// ---- The PR window ------------------------------------------------------------------------------
-
 export function openPull(first: GhPull, net: Net, actions: BoardActions) {
   let it = first;
   const itemUrl = it.url;
@@ -25,8 +17,6 @@ export function openPull(first: GhPull, net: Net, actions: BoardActions) {
   let files: DiffFile[] | null = null;
   let diffError = '';
   let tab: 'conversation' | 'files' = pref<string>(TAB_KEY, '') === 'files' ? 'files' : 'conversation';
-
-  // --- Frame
   const pill = h('span.pill');
   const title = h('h3.gh-title');
   const reload = h('button.btn', { type: 'button', title: `Reload from ${words().site}` }, 'Reload');
@@ -36,26 +26,13 @@ export function openPull(first: GhPull, net: Net, actions: BoardActions) {
   const tabConv = h('button.tab', { type: 'button', role: 'tab' });
   const tabFiles = h('button.tab', { type: 'button', role: 'tab' });
   const conv = h('div.gh-conv');
-  // The comment box stays put while the conversation above it is redrawn, so a load finishing
-  // doesn't take the focus (or the text) away from someone typing.
   const thread = h('div.gh-items');
   const comment = commentBox('pull', it.number, itemUrl, net, (c) => {
     if (!detail) return loadAll();
-    detail.comments.push(c);
-    renderConv();
-    renderFrame();
+    void (detail.comments.push(c), renderConv(), renderFrame());
   });
   conv.append(h('div.gh-detail', {}, h('div.gh-col', {}, thread, comment.el), aside));
-
-  const filesPane = createPullFilesPane({
-    itemUrl,
-    getFiles: () => files,
-    getDetail: () => detail,
-    getDiffError: () => diffError,
-    reload: loadAll,
-    onReviewedChange: () => renderFrame(),
-  });
-
+  const filesPane = createPullFilesPane({ itemUrl, getFiles: () => files, getDetail: () => detail, getDiffError: () => diffError, reload: loadAll, onReviewedChange: () => renderFrame() });
   const footBtns = h('div.gh-actions');
   const el = h(
     'div.modal.full.gh-window',
@@ -66,20 +43,15 @@ export function openPull(first: GhPull, net: Net, actions: BoardActions) {
     h('div.gh-body', {}, conv, filesPane.el),
     h('footer', {}, h('a.grow.gh-open', { href: it.url, target: '_blank', rel: 'noopener noreferrer' }, `Open on ${words().site} ↗`), footBtns),
   );
-
   const handToWorker = () => {
     const p = mergePref(detail?.repo.methods ?? ['squash', 'merge', 'rebase']);
     const w = words();
     if (detail && conflicted(detail)) actions.assign(fixConflictsPrompt(it, p.method, p.deleteBranch), `Fix conflicts & merge ${w.pr} ${w.ref(it.number)}`);
     else actions.assign(fixAndMergePrompt(it, p.method, p.deleteBranch), `Fix up & merge ${w.pr} ${w.ref(it.number)}`);
   };
-
   const renderFrame = () => {
     const [word, cls] = stateOf(it);
-    pill.className = `pill ${cls}`;
-    pill.textContent = word;
-    title.replaceChildren(h('span.gh-ref', {}, words().ref(it.number)), ' ', it.title);
-    title.title = it.title;
+    void ((pill.className = `pill ${cls}`), (pill.textContent = word), title.replaceChildren(h('span.gh-ref', {}, words().ref(it.number)), ' ', it.title), (title.title = it.title));
     const commits = detail ? `${detail.commits} commit${detail.commits === 1 ? '' : 's'}` : 'its commits';
     meta.replaceChildren(
       ...nodes(
@@ -96,13 +68,8 @@ export function openPull(first: GhPull, net: Net, actions: BoardActions) {
     const done = filesPane.reviewedCount();
     tabConv.replaceChildren(...nodes('Conversation', detail ? h('span.n', {}, String(detail.comments.length + detail.reviews.length + detail.reviewComments.filter((c) => !c.replyTo).length)) : null));
     tabFiles.replaceChildren(...nodes('Files changed', files ? h('span.n', {}, String(files.length)) : null, files?.length ? h('span.gh-progress', { class: done === files.length ? 'all' : '' }, `✓ ${done}/${files.length}`) : null));
-    tabConv.classList.toggle('on', tab === 'conversation');
-    tabFiles.classList.toggle('on', tab === 'files');
-    tabConv.setAttribute('aria-selected', String(tab === 'conversation'));
-    tabFiles.setAttribute('aria-selected', String(tab === 'files'));
-    conv.classList.toggle('hidden', tab !== 'conversation');
-    filesPane.el.classList.toggle('hidden', tab !== 'files');
-
+    void (tabConv.classList.toggle('on', tab === 'conversation'), tabFiles.classList.toggle('on', tab === 'files'), tabConv.setAttribute('aria-selected', String(tab === 'conversation')));
+    void (tabFiles.setAttribute('aria-selected', String(tab === 'files')), conv.classList.toggle('hidden', tab !== 'conversation'), filesPane.el.classList.toggle('hidden', tab !== 'files'));
     const isOpen = it.state === 'OPEN';
     const conflicts = !!detail && conflicted(detail);
     const fw = words();
@@ -126,42 +93,24 @@ export function openPull(first: GhPull, net: Net, actions: BoardActions) {
       ),
     );
   };
-
-  // --- Conversation
-  const showInDiff = (c: GhReviewComment) => {
-    setTab('files');
-    requestAnimationFrame(() => filesPane.revealLine(c.path, c.side, c.line));
-  };
-
+  const showInDiff = (c: GhReviewComment) => void (setTab('files'), requestAnimationFrame(() => filesPane.revealLine(c.path, c.side, c.line)));
   const renderConv = () => renderPullConversation({ thread, it, itemUrl, detail, detailError, net, loadAll, handToWorker, showInDiff });
-
   el.addEventListener('keydown', (e) => {
     if (tab === 'files') filesPane.handleKeydown(e);
   });
-
   const setTab = (t: typeof tab) => {
-    tab = t;
-    savePref(TAB_KEY, t);
-    renderFrame();
+    void ((tab = t), savePref(TAB_KEY, t), renderFrame());
     if (t === 'files') filesPane.focusMain();
   };
-  tabConv.addEventListener('click', () => setTab('conversation'));
-  tabFiles.addEventListener('click', () => setTab('files'));
-
-  // --- Loading
+  void (tabConv.addEventListener('click', () => setTab('conversation')), tabFiles.addEventListener('click', () => setTab('files')));
   let generation = 0;
   function loadAll() {
     const g = ++generation;
-    detailError = '';
-    diffError = '';
-    renderConv();
+    void ((detailError = ''), (diffError = ''), renderConv());
     getJson<GhPullDetail>(`/api/gh/pull?number=${it.number}`)
       .then((d) => {
         if (g !== generation) return;
-        detail = d;
-        comment.setViewer(d.viewer);
-        it = { ...it, state: d.state, isDraft: d.isDraft, reviewDecision: d.reviewDecision };
-        // Line comments go into the diff, so draw it again with them.
+        void ((detail = d), comment.setViewer(d.viewer), (it = { ...it, state: d.state, isDraft: d.isDraft, reviewDecision: d.reviewDecision }));
         if (files) filesPane.setup();
       })
       .catch((err) => g === generation && (detailError = (err as Error).message))
@@ -175,33 +124,15 @@ export function openPull(first: GhPull, net: Net, actions: BoardActions) {
       .finally(() => g === generation && (filesPane.setup(), renderFrame()));
     renderFrame();
   }
-  reload.addEventListener('click', () => {
-    net.send({ t: 'gh.refresh' });
-    loadAll();
-  });
-
+  reload.addEventListener('click', () => void (net.send({ t: 'gh.refresh' }), loadAll()));
   const unsub = store.on('pulls', () => {
     const fresh = store.pulls.items.find((p) => p.number === it.number);
     if (!fresh) return;
-    it = detail ? { ...fresh, state: fresh.state === 'OPEN' ? detail.state : fresh.state } : fresh;
-    renderFrame();
+    void ((it = detail ? { ...fresh, state: fresh.state === 'OPEN' ? detail.state : fresh.state } : fresh), renderFrame());
   });
-  const modal: Modal = openModal(el, {
-    doing: `🔀 reading ${words().pr} ${words().ref(it.number)}`,
-    onClose: () => {
-      unsub();
-      comment.dispose();
-    },
-  });
-  close.addEventListener('click', () => modal.close());
-  renderFrame();
-  filesPane.setup();
-  loadAll();
-  setTimeout(() => el.focus({ preventScroll: true }), 30);
+  const modal: Modal = openModal(el, { doing: `🔀 reading ${words().pr} ${words().ref(it.number)}`, onClose: () => void (unsub(), comment.dispose()) });
+  void (close.addEventListener('click', () => modal.close()), renderFrame(), filesPane.setup(), loadAll(), setTimeout(() => el.focus({ preventScroll: true }), 30));
 }
-
-// ---- The issue window -----------------------------------------------------------------------------
-
 export function openIssue(first: GhIssue, net: Net, actions: BoardActions) {
   let it = first;
   const itemUrl = it.url;
@@ -213,10 +144,8 @@ export function openIssue(first: GhIssue, net: Net, actions: BoardActions) {
   const thread = h('div.gh-items');
   const comment = commentBox('issue', it.number, itemUrl, net, (c) => {
     if (!detail) return load();
-    detail.comments.push(c);
-    render();
+    void (detail.comments.push(c), render());
   });
-  // The footer stays put and renderFrame only shows and hides its buttons.
   const closeIssue = h('button.btn.danger', { type: 'button', title: `Close this issue on ${words().site}`, onclick: () => openClose('issue', it, net, load) }, 'Close issue…');
   const pickUp = h('button.btn', { type: 'button', title: 'Carry its card to an empty desk or a worker, and press E there', onclick: () => actions.pickUp(it) }, 'Pick it up');
   const info = h('div.gh-side-info');
@@ -262,10 +191,7 @@ export function openIssue(first: GhIssue, net: Net, actions: BoardActions) {
         ),
       ),
     );
-    pill.className = `pill ${isOpen ? 'done' : 'offline'}`;
-    pill.textContent = isOpen ? 'open' : 'closed';
-    closeIssue.classList.toggle('hidden', !isOpen);
-    pickUp.classList.toggle('hidden', !isOpen);
+    void ((pill.className = `pill ${isOpen ? 'done' : 'offline'}`), (pill.textContent = isOpen ? 'open' : 'closed'), closeIssue.classList.toggle('hidden', !isOpen), pickUp.classList.toggle('hidden', !isOpen));
   };
   const render = () => {
     thread.replaceChildren(commentCard({ id: 'body', author: it.author, body: detail?.body ?? it.body, createdAt: it.createdAt, url: it.url }, itemUrl, 'opened this'));
@@ -277,14 +203,11 @@ export function openIssue(first: GhIssue, net: Net, actions: BoardActions) {
   let generation = 0;
   function load() {
     const g = ++generation;
-    error = '';
-    render();
+    void ((error = ''), render());
     getJson<GhIssueDetail>(`/api/gh/issue?number=${it.number}`)
       .then((d) => {
         if (g !== generation) return;
-        detail = d;
-        it = { ...it, state: d.state };
-        comment.setViewer(d.viewer);
+        void ((detail = d), (it = { ...it, state: d.state }), comment.setViewer(d.viewer));
       })
       .catch((err) => g === generation && (error = (err as Error).message))
       .finally(() => g === generation && (renderFrame(), render()));
@@ -293,19 +216,9 @@ export function openIssue(first: GhIssue, net: Net, actions: BoardActions) {
     store.on('issues', () => {
       const fresh = store.issues.items.find((i) => i.number === it.number);
       if (!fresh) return;
-      // The board can lag behind a close made from here.
-      it = detail ? { ...fresh, state: fresh.state === 'OPEN' ? detail.state : fresh.state } : fresh;
-      renderFrame();
+      void ((it = detail ? { ...fresh, state: fresh.state === 'OPEN' ? detail.state : fresh.state } : fresh), renderFrame());
     }),
   ];
-  const modal = openModal(el, {
-    doing: `📋 reading issue #${it.number}`,
-    onClose: () => {
-      comment.dispose();
-      unsubs.forEach((u) => u());
-    },
-  });
-  close.addEventListener('click', () => modal.close());
-  renderFrame();
-  load();
+  const modal = openModal(el, { doing: `📋 reading issue #${it.number}`, onClose: () => void (comment.dispose(), unsubs.forEach((u) => u())) });
+  void (close.addEventListener('click', () => modal.close()), renderFrame(), load());
 }

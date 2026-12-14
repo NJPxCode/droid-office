@@ -4,21 +4,9 @@ import { holdPicture, imageUrl, loadPicture, type Picture } from '../world/galle
 import { h, openModal, timeAgo } from './dom';
 import { colorDot } from './kit';
 import { PICTURE_ACCEPT, droppedLink, pictureFile, uploadPicture } from './picture-file';
-
-/** What to say when what was dropped or pasted holds files but none is a picture. */
 const notPicture = (f: File) => `“${f.name || 'That file'}” isn't a picture. Choose an image: PNG, JPEG, HEIC, GIF, WebP, TIFF, SVG, RAW and more all work.`;
 import { confirmDialog } from './prompt';
-
-export interface HangChoice {
-  picture: Picture;
-  title: string;
-  frame: number;
-  /** The frame's width / height. */
-  shape: number;
-  /** The picture's longest side, in meters. */
-  size: number;
-}
-
+export type HangChoice = { picture: Picture; title: string; frame: number; shape: number; size: number };
 const FRAME_KEY = 'droid-office.frame';
 function lastFrame(): number {
   try {
@@ -28,34 +16,24 @@ function lastFrame(): number {
     return 0;
   }
 }
-
 const TIP = 'Any format works: PNG, JPEG, HEIC, GIF, WebP, TIFF, SVG, RAW and more.';
 const LINK_TIP = 'Or paste a link to an image online. Right-click any picture on the web and choose “Copy image address”.';
-
-/** The SHAPES entry a frame of this width / height is, given the image's own (Original); -1 for none. */
 function shapeIndex(shape: number, aspect: number): number {
   const near = (a: number, b: number) => Math.abs(a / b - 1) < 0.02;
-  if (near(shape, aspect)) return 0;
-  return SHAPES.findIndex((s) => s.ratio > 0 && near(shape, s.ratio));
+  return near(shape, aspect) ? 0 : SHAPES.findIndex((s) => s.ratio > 0 && near(shape, s.ratio));
 }
-
 const PASTE_KEY = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘V' : 'Ctrl+V';
 const meters = (n: number) => `${n < 1 ? n.toFixed(2) : n.toFixed(1)} m`;
-
-/** Pick an image, a title, a frame, a shape and a size. Editing a picture (`initial`) fills them in. */
 export function openHangDialog(opts: { initial?: Decoration; size?: number; onDone(choice: HangChoice): void }) {
   const init = opts.initial;
   const fromComputer = !!init && !!uploadName(init.url);
   const urlIn = h('input.input', { id: 'hang-url', type: 'text', placeholder: 'https://…/picture.png', 'aria-label': 'Image link', spellcheck: 'false', autocomplete: 'off' }) as HTMLInputElement;
   const titleIn = h('input.input', { id: 'hang-title', type: 'text', maxlength: 80, placeholder: 'Optional', 'aria-label': 'Title', autocomplete: 'off' }) as HTMLInputElement;
   const fileIn = h('input', { type: 'file', accept: PICTURE_ACCEPT, hidden: true, 'aria-hidden': 'true', tabindex: -1, id: 'hang-file' }) as HTMLInputElement;
-  urlIn.value = init && !fromComputer ? init.url : '';
-  titleIn.value = init?.title ?? '';
+  void ((urlIn.value = init && !fromComputer ? init.url : ''), (titleIn.value = init?.title ?? ''));
   let frame = init?.frame ?? lastFrame();
-  /** Index into SHAPES (-1 for none of them); settled once an edited picture's image loads. */
   let shapeI = 0;
   let shapeKnown = !init;
-  /** An edited picture keeps its exact shape until its shape or image is changed. */
   let keepShape = !!init;
   let size = init ? Math.max(init.w, init.h) : (opts.size ?? 1.2);
   const choose = h('button.btn.primary', { type: 'button', id: 'hang-choose' }, 'Choose from your computer…');
@@ -89,40 +67,30 @@ export function openHangDialog(opts: { initial?: Decoration; size?: number; onDo
     ),
     h('footer', {}, h('span.grow', {}, init ? '' : 'Then aim at a wall and click.'), cancel, submit),
   ) as HTMLFormElement;
-
   let pic: Picture | null = null;
-  /** Where the picture came from, said under it. */
   let from = '';
   let release = () => {};
   let seq = 0;
   let loading = false;
-  /** Enter was pressed before the image loaded: go on as soon as it does. */
   let submitWhenLoaded = false;
-
   const shape = () => (keepShape && init ? init.w / init.h : SHAPES[shapeI]?.ratio || pic?.aspect || 4 / 3);
-
   const paintStage = () => {
     if (!pic) {
       stage.classList.remove('has-picture');
       stage.replaceChildren(h('div.hang-empty', {}, h('span.hang-empty-icon', { 'aria-hidden': 'true' }, '🖼️'), h('b', {}, 'Drop a picture here'), h('small', {}, `or paste one with ${PASTE_KEY}`), choose));
       return;
     }
-    stage.classList.add('has-picture');
-    stage.style.setProperty('--frame', FRAMES[frame].color);
-    // Shapes past 5:1 are clamped on the wall too (pictureSize).
-    stage.style.setProperty('--shape', String(Math.min(5, Math.max(0.2, shape()))));
+    void (stage.classList.add('has-picture'), stage.style.setProperty('--frame', FRAMES[frame].color), stage.style.setProperty('--shape', String(Math.min(5, Math.max(0.2, shape())))));
     const img = h('img', { src: pic.src, alt: 'Preview' });
     stage.replaceChildren(
       h('div.hang-frame', {}, img),
       h('div.hang-meta', {}, h('span.grow', { title: from }, from ? `${from} · ${pic.width} × ${pic.height} px` : `${pic.width} × ${pic.height} px`), h('button.btn.sm', { type: 'button', onclick: () => fileIn.click() }, 'Choose another…')),
     );
   };
-
   const paintSizeHint = () => {
     const { w, h: ht } = pictureSize(size, shape());
     sizeHint.textContent = `About ${meters(w)} wide and ${meters(ht)} tall on the wall. Scroll while you aim to fine-tune it.`;
   };
-
   const paintFrames = () => {
     frames.replaceChildren(
       ...FRAMES.map((f, i) => h('button.btn', { type: 'button', role: 'radio', 'aria-checked': String(i === frame), class: i === frame ? 'on' : '', onclick: () => ((frame = i), paintFrames(), paintStage()) }, colorDot(f.color), f.name)),
@@ -147,62 +115,31 @@ export function openHangDialog(opts: { initial?: Decoration; size?: number; onDo
       }),
     );
   };
-  paintFrames();
-  paintShapes();
-  paintSizes();
-  paintSizeHint();
-  paintStage();
-
-  const setStatus = (text: string, kind: '' | 'loading' | 'error' = '') => {
-    status.className = kind === 'error' ? 'field-error' : 'field-hint';
-    status.hidden = !text;
-    status.replaceChildren(kind === 'loading' ? h('span.spinner') : '', text);
-  };
-
-  /** Forgets the picture shown, for a new one to take its place. */
+  void (paintFrames(), paintShapes(), paintSizes(), paintSizeHint(), paintStage());
+  const setStatus = (text: string, kind: '' | 'loading' | 'error' = '') =>
+    void ((status.className = kind === 'error' ? 'field-error' : 'field-hint'), (status.hidden = !text), status.replaceChildren(kind === 'loading' ? h('span.spinner') : '', text));
   const reset = () => {
     const my = ++seq;
-    loading = false;
-    pic = null;
-    submit.disabled = true;
-    release();
-    release = () => {};
-    paintStage();
-    return my;
+    return (loading = false), (pic = null), (submit.disabled = true), release(), (release = () => {}), paintStage(), my;
   };
-
-  /** Shows the picture at `url` (a link, or one the office keeps) once it loads. */
   const show = async (my: number, url: string, label: string) => {
-    release = holdPicture(url);
-    loading = true;
+    void ((release = holdPicture(url)), (loading = true));
     try {
       const p = await loadPicture(url);
       if (my !== seq) return;
-      loading = false;
-      pic = p;
-      from = label;
-      if (!shapeKnown && init) {
-        shapeI = shapeIndex(init.w / init.h, p.aspect);
-        shapeKnown = true;
-      }
+      void ((loading = false), (pic = p), (from = label));
+      if (!shapeKnown && init) void ((shapeI = shapeIndex(init.w / init.h, p.aspect)), (shapeKnown = true));
       if (keepShape && init && url !== init.url) {
         keepShape = false;
         if (shapeI < 0) shapeI = 0;
       }
-      paintShapes();
-      paintStage();
-      paintSizeHint();
-      setStatus('');
-      submit.disabled = false;
+      void (paintShapes(), paintStage(), paintSizeHint(), setStatus(''), (submit.disabled = false));
       if (submitWhenLoaded) finish();
     } catch (err) {
       if (my !== seq) return;
-      loading = false;
-      submitWhenLoaded = false;
-      setStatus((err as Error).message, 'error');
+      void ((loading = false), (submitWhenLoaded = false), setStatus((err as Error).message, 'error'));
     }
   };
-
   const load = async () => {
     const my = reset();
     const raw = urlIn.value.trim();
@@ -218,56 +155,37 @@ export function openHangDialog(opts: { initial?: Decoration; size?: number; onDo
     }
     await show(my, checked.url, host ? `From ${host}` : 'From the web');
   };
-
   const useFile = async (file: File) => {
-    clearTimeout(timer);
-    submitWhenLoaded = false;
-    urlIn.value = '';
-    // The picture already chosen stays until this one is ready, so a file that won't open loses nothing.
+    void (clearTimeout(timer), (submitWhenLoaded = false), (urlIn.value = ''));
     const my = ++seq;
-    submit.disabled = true;
-    setStatus(`Getting “${file.name || 'your picture'}” ready…`, 'loading');
+    void ((submit.disabled = true), setStatus(`Getting “${file.name || 'your picture'}” ready…`, 'loading'));
     let url: string;
     try {
       url = await uploadPicture(file);
     } catch (err) {
       if (my !== seq) return;
-      submit.disabled = !pic;
-      setStatus(`${(err as Error).message}${pic ? ' The picture you had is still here.' : ''}`, 'error');
+      void ((submit.disabled = !pic), setStatus(`${(err as Error).message}${pic ? ' The picture you had is still here.' : ''}`, 'error'));
       return;
     }
     if (my !== seq) return;
     await show(reset(), url, file.name || 'From your computer');
   };
-
-  choose.addEventListener('click', () => fileIn.click());
+  void (choose.addEventListener('click', () => fileIn.click()),
   fileIn.addEventListener('change', () => {
     const file = fileIn.files?.[0];
-    // Cleared so choosing the same file again still counts as a change.
     fileIn.value = '';
     if (file) void useFile(file);
-  });
-
+  }));
   let timer = 0;
-  urlIn.addEventListener('input', () => {
-    submitWhenLoaded = false;
-    clearTimeout(timer);
-    timer = window.setTimeout(() => void load(), 350);
-  });
-  // With the button disabled, Enter wouldn't submit the form at all.
-  for (const input of [urlIn, titleIn]) {
+  urlIn.addEventListener('input', () => void ((submitWhenLoaded = false), clearTimeout(timer), (timer = window.setTimeout(() => void load(), 350))));
+  for (const input of [urlIn, titleIn])
     input.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter' || e.isComposing || pic) return;
       e.preventDefault();
       if (!urlIn.value.trim()) return;
       submitWhenLoaded = true;
-      if (!loading) {
-        clearTimeout(timer);
-        void load();
-      }
+      if (!loading) void (clearTimeout(timer), void load());
     });
-  }
-  // A picture pasted anywhere in the window (a screenshot, or an image copied in the Finder or a browser).
   form.addEventListener('paste', (e) => {
     const files = e.clipboardData?.files;
     if (!files?.length) return;
@@ -276,17 +194,7 @@ export function openHangDialog(opts: { initial?: Decoration; size?: number; onDo
     if (file) void useFile(file);
     else setStatus(notPicture(files[0]), 'error');
   });
-
-  const modal = openModal(form, {
-    doing: '🖼️ hanging a picture',
-    onClose: () => {
-      seq++;
-      clearTimeout(timer);
-      release();
-    },
-  });
-  // Drops anywhere over the window and around it: a file let go of outside the form would otherwise
-  // open in the page (or the Mac app) in place of the office.
+  const modal = openModal(form, { doing: '🖼️ hanging a picture', onClose: () => void (seq++, clearTimeout(timer), release()) });
   const dragging = (e: DragEvent) => !!e.dataTransfer && [...e.dataTransfer.types].some((t) => t === 'Files' || t === 'text/uri-list');
   modal.backdrop.addEventListener('dragover', (e) => {
     if (!dragging(e)) return;
@@ -299,8 +207,7 @@ export function openHangDialog(opts: { initial?: Decoration; size?: number; onDo
   });
   modal.backdrop.addEventListener('drop', (e) => {
     if (!dragging(e)) return;
-    e.preventDefault();
-    form.classList.remove('dropping');
+    void (e.preventDefault(), form.classList.remove('dropping'));
     const files = e.dataTransfer?.files;
     if (files?.length) {
       const file = pictureFile(e.dataTransfer);
@@ -310,11 +217,9 @@ export function openHangDialog(opts: { initial?: Decoration; size?: number; onDo
     }
     const link = droppedLink(e.dataTransfer);
     if (!link) return;
-    urlIn.value = link;
-    void load();
+    void ((urlIn.value = link), void load());
   });
-  close.addEventListener('click', () => modal.close());
-  cancel.addEventListener('click', () => modal.close());
+  void (close.addEventListener('click', () => modal.close()), cancel.addEventListener('click', () => modal.close()));
   const finish = () => {
     if (!pic) return;
     try {
@@ -323,20 +228,13 @@ export function openHangDialog(opts: { initial?: Decoration; size?: number; onDo
       // storage blocked
     }
     const choice = { picture: pic, title: titleIn.value.trim(), frame, shape: shape(), size };
-    modal.close();
-    opts.onDone(choice);
+    void (modal.close(), opts.onDone(choice));
   };
-  form.addEventListener('submit', (e) => {
-    e.preventDefault();
-    finish();
-  });
-  if (fromComputer && init) {
-    setStatus('Loading the picture…', 'loading');
-    void show(reset(), init.url, 'From your computer');
-  } else if (urlIn.value) void load();
+  form.addEventListener('submit', (e) => void (e.preventDefault(), finish()));
+  if (fromComputer && init) void (setStatus('Loading the picture…', 'loading'), void show(reset(), init.url, 'From your computer'));
+  else if (urlIn.value) void load();
   setTimeout(() => (init ? titleIn : choose).focus(), 30);
 }
-/** A closer look at a picture on the wall, with who hung it and ways to move, edit or take it down. */
 export function openPicture(d: Decoration, actions: { move(): void; edit(): void; remove(): void }) {
   const release = holdPicture(d.url);
   const stage = h('div.picture-stage', {}, h('span.spinner'));
@@ -357,29 +255,10 @@ export function openPicture(d: Decoration, actions: { move(): void; edit(): void
     h('div.body', {}, stage),
     h('footer', {}, h('div.grow', {}, takeDown), link, edit, move),
   );
-  // Someone else took it down while you were looking.
   const unsub = store.on('decor', () => {
     if (!store.decor.some((x) => x.id === d.id)) modal.close();
   });
-  const modal = openModal(el, {
-    onClose: () => {
-      unsub();
-      release();
-    },
-  });
-  close.addEventListener('click', () => modal.close());
-  move.addEventListener('click', () => {
-    modal.close();
-    actions.move();
-  });
-  edit.addEventListener('click', () => {
-    modal.close();
-    actions.edit();
-  });
-  takeDown.addEventListener('click', () =>
-    confirmDialog('Take this picture down?', 'It comes off the wall for everyone.', 'Take down', () => {
-      modal.close();
-      actions.remove();
-    }),
-  );
+  const modal = openModal(el, { onClose: () => void (unsub(), release()) });
+  void (close.addEventListener('click', () => modal.close()), move.addEventListener('click', () => void (modal.close(), actions.move())), edit.addEventListener('click', () => void (modal.close(), actions.edit())));
+  takeDown.addEventListener('click', () => confirmDialog('Take this picture down?', 'It comes off the wall for everyone.', 'Take down', () => void (modal.close(), actions.remove())));
 }

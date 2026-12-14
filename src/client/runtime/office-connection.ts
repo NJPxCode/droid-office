@@ -25,8 +25,7 @@ import type { createNavigation } from './navigation';
 import type { createWorkerActions } from './worker-actions';
 import type { createWorldInteraction } from './world-interaction';
 import type { createHudDock } from './hud-dock';
-
-export interface OfficeConnectionHost {
+export type OfficeConnectionHost = {
   net: Net;
   store: typeof store;
   sound: OfficeSound;
@@ -39,9 +38,7 @@ export interface OfficeConnectionHost {
   hud: Pick<ReturnType<typeof createHudDock>, 'renderProject' | 'refresh'>;
   automation(): OfficeAutomation;
   renderWake(): void;
-}
-
-/** Routes socket messages and owns the first welcome and reconnect state. */
+};
 export function mountOfficeConnection(host: OfficeConnectionHost) {
   const { net, store, sound, player, floorTravel, navigation, world, renderWake } = host;
   const { takenAway, setPlace, arrive, noticeWaiting } = floorTravel;
@@ -50,16 +47,9 @@ export function mountOfficeConnection(host: OfficeConnectionHost) {
   const { anyWorker, workerViews, departures, casualties, visitors, shotWorkers, sentHome } = host.workerScene;
   const { setCarrying, gongRang } = world;
   let firstWelcome = true;
-  /** The server version this page was loaded with. */
   let bootVersion = '';
   let upgradePhase = '';
-
-  connectWhiteboard((msg) => net.send(msg));
-  net.onStatus((up) => {
-    $('conn').classList.toggle('hidden', up);
-    store.whiteboard.status(up);
-  });
-  /** WebSocket messages that only update DOM windows, RPC callbacks, or other floors' state, never the 3D scene. */
+  void (connectWhiteboard((msg) => net.send(msg)), net.onStatus((up) => void ($('conn').classList.toggle('hidden', up), store.whiteboard.status(up))));
   const NO_SCENE_WAKE = new Set<ServerMsg['t']>([
     'term.data',
     'term.snapshot',
@@ -101,68 +91,39 @@ export function mountOfficeConnection(host: OfficeConnectionHost) {
     'prompts',
     'setup',
   ]);
-
-  // Decoded Kitty images arrive after the WebSocket handler, but still need a prompt draw.
   store.on('screens', (workerId) => {
     if (!navigation.upTop && workerId && (workerId === OFFICE_SHELL_ID || workerViews.has(workerId))) renderWake();
   });
-
   net.onMessage((msg) => {
-    // The floor you asked to come back to (see Net.connect), to tell if the office put you somewhere else.
     const wasOn = msg.t === 'welcome' ? (store.floor ?? lastFloor()) : null;
-    if (msg.t === 'welcome' || msg.t === 'floor.enter') {
-      departures.clear();
-      casualties.clear();
-      visitors.clear();
-    }
+    if (msg.t === 'welcome' || msg.t === 'floor.enter') void (departures.clear(), casualties.clear(), visitors.clear());
     if (msg.t === 'worker.remove') (msg.shot ? shotWorkers : sentHome).add(msg.workerId);
-    store.apply(msg);
-    sentHome.clear();
-    shotWorkers.clear();
-    routeTerminalMessage(msg);
-    routeChangesMessage(msg);
-    routePullMessage(msg);
-    routePipelinesMessage(msg);
-    routeJiraMessage(msg);
-    routeElevatorMessage(msg);
-    routeFolderMessage(msg);
-    routeFloorMenuMessage(msg);
-    routeWhiteboardMessage(msg);
+    void (store.apply(msg), sentHome.clear(), shotWorkers.clear(), routeTerminalMessage(msg), routeChangesMessage(msg), routePullMessage(msg), routePipelinesMessage(msg), routeJiraMessage(msg), routeElevatorMessage(msg));
+    void (routeFolderMessage(msg), routeFloorMenuMessage(msg), routeWhiteboardMessage(msg));
     switch (msg.t) {
       case 'worker.open':
         openWorkerTerminal(msg.workerId);
         break;
       case 'welcome': {
-        // A few pings, to line this page's clock up with the office's for the jukebox.
         for (let i = 0; i < 5; i++) setTimeout(() => net.send({ t: 'ping', at: performance.now() }), 200 + i * 500);
         if (firstWelcome) {
-          firstWelcome = false;
-          // Where the office put you: back in the spot you left (if there's still room there), or in the elevator car.
-          setPlace();
-          syncStack();
+          void ((firstWelcome = false), setPlace(), syncStack());
           const spot = standSpot(
             msg.arrival,
             (x, y, z) => player.blockedAt(x, z, y),
             builtFloors().findIndex((f) => f.id === msg.arrival.floor),
           );
-          if (spot) {
-            placeAt(spot);
-            arrive('back');
-          } else {
-            placeInCar(msg.arrival.at);
-            arrive();
-          }
+          if (spot) void (placeAt(spot), arrive('back'));
+          else void (placeInCar(msg.arrival.at), arrive());
           const notice = removedFloorNotice(msg.arrival, wasOn, lastSpot(), store.floor);
           if (notice) toast(notice, 'warn');
         } else if (store.floor && store.floor !== wasOn) {
-          // Back after the office restarted, but not on your floor: it went while the office was down.
           takenAway();
           if (world.carrying) setCarrying(null);
           arrive();
           const notice = removedFloorNotice(msg.arrival, wasOn, lastSpot(), store.floor);
           if (notice) toast(notice, 'warn');
         } else if (!store.floor) arrive();
-        // After a reconnect the server has forgotten which terminal we had open.
         const openId = openTerminalFor();
         const following = changesLogFor();
         if (openId === OFFICE_SHELL_ID) net.send({ t: 'shell.attach' });
@@ -173,30 +134,20 @@ export function mountOfficeConnection(host: OfficeConnectionHost) {
         const watching = openChangesFor();
         if (watching && store.workers.has(watching.workerId)) net.send({ t: 'changes.watch', ...watching });
         if (following && following !== openId && store.workers.has(following)) net.send({ t: 'worker.attach', workerId: following });
-        host.hud.renderProject();
-        host.hud.refresh();
-        // Back from a restart on another version: this page's code is stale, so load the new one.
+        void (host.hud.renderProject(), host.hud.refresh());
         if (!bootVersion) bootVersion = msg.version;
         else if (msg.version !== bootVersion || restarting()) showUpgraded(msg.upgrade);
-        upgradePhase = msg.upgrade.phase;
-        followWorkerLink();
+        void ((upgradePhase = msg.upgrade.phase), followWorkerLink());
         break;
       }
       case 'floor.enter':
-        // A trip of yours keeps the shell window: it is this floor's shell now. Being taken away closes it.
         if (floorTravel.trip && openTerminalFor() === OFFICE_SHELL_ID) net.send({ t: 'shell.attach' });
-        // Not a trip of yours: the floor you were on was taken off the building, and the elevator took you away.
         if (!floorTravel.trip) takenAway();
         if (floorTravel.trip?.how === 'switch' && msg.arrival.at) {
           const at = msg.arrival.at;
-          player.pos.set(at.x, at.y, at.z);
-          player.vy = 0;
+          void (player.pos.set(at.x, at.y, at.z), (player.vy = 0));
         }
-        // The card belongs to the board downstairs (or up): the office already put it back there.
-        if (world.carrying) {
-          toast(`📌 #${world.carrying.issue} stayed behind on the other floor's board`);
-          setCarrying(null);
-        }
+        if (world.carrying) void (toast(`📌 #${world.carrying.issue} stayed behind on the other floor's board`), setCarrying(null));
         arrive();
         followWorkerLink();
         break;
@@ -210,20 +161,12 @@ export function mountOfficeConnection(host: OfficeConnectionHost) {
         if (msg.level === 'error') sound.ding('error');
         const el = toast(msg.text, msg.level);
         const id = msg.workerId;
-        // About a worker on this floor or a building agent (a subagent hired, a report back): a click opens its terminal.
-        if (id && anyWorker(id)) {
-          el.classList.add('link');
-          el.title = 'Open its terminal';
-          el.addEventListener('click', () => openWorkerTerminal(id));
-        }
+        if (id && anyWorker(id)) void (el.classList.add('link'), (el.title = 'Open its terminal'), el.addEventListener('click', () => openWorkerTerminal(id)));
         break;
       }
       case 'upgrade':
         if (msg.state.phase === 'restarting') showRestarting(msg.state, net);
-        if (msg.state.phase === 'failed' && upgradePhase === 'building') {
-          toast(`The upgrade failed, so the office stays on ${msg.state.current?.sha ?? 'this version'}`, 'error');
-          sound.ding('error');
-        }
+        if (msg.state.phase === 'failed' && upgradePhase === 'building') void (toast(`The upgrade failed, so the office stays on ${msg.state.current?.sha ?? 'this version'}`, 'error'), sound.ding('error'));
         upgradePhase = msg.state.phase;
         break;
       case 'gong':
@@ -238,12 +181,8 @@ export function mountOfficeConnection(host: OfficeConnectionHost) {
         break;
       }
     }
-    // The terminal canvas updates on its own. Everything that changes the 3D picture draws promptly.
-    if (msg.t !== 'screen' && !NO_SCENE_WAKE.has(msg.t)) {
-      renderWake();
-    }
+    if (msg.t !== 'screen' && !NO_SCENE_WAKE.has(msg.t)) renderWake();
   });
-
   return {
     get firstWelcome() {
       return firstWelcome;

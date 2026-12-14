@@ -6,10 +6,7 @@ import { officeAccess, officeError, officeResult, ownFloor, type OfficeMcpDeps, 
 import { floorArg } from '../team-events.js';
 import { memberText } from './presentation.js';
 import { attachImagesSchema, changesState, reply, teamCommands, text, worker } from './shared.js';
-
-/** `main` and `origin/main` are one base: hiring fetches origin and resolves both to the branch `main`. */
 const sameBase = (a: string, b: string) => a.replace(/^origin\//, '') === b.replace(/^origin\//, '');
-
 function integrationReply(result: TeamReply) {
   if (result.status < 400 || !result.body.status) return reply(result, (body) => String(body.summary));
   const body = result.body;
@@ -17,7 +14,6 @@ function integrationReply(result: TeamReply) {
   const code = (body.conflicts as unknown[] | undefined)?.length ? 'merge_conflict' : body.status === 'blocked' ? 'integration_blocked' : 'integration_failed';
   return { ...officeResult(`${body.summary}\n${hint}`, { ...body, code, hint }), isError: true };
 }
-
 export function registerIntegration(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
   const { command } = teamCommands(deps);
   server.tool(
@@ -35,10 +31,7 @@ export function registerIntegration(server: OfficeMcpServer, deps: OfficeMcpDeps
       annotations: changesState,
     },
     officeAccess.team,
-    async (args, caller) => {
-      if (args.floor && !caller.building) return officeError('Floor workers manage only their own floor');
-      return integrationReply(await command(caller, { action: 'merge', ...args }));
-    },
+    async (args, caller) => (args.floor && !caller.building ? officeError('Floor workers manage only their own floor') : integrationReply(await command(caller, { action: 'merge', ...args }))),
   );
   server.tool(
     {
@@ -54,13 +47,9 @@ export function registerIntegration(server: OfficeMcpServer, deps: OfficeMcpDeps
       annotations: { ...changesState, openWorldHint: true },
     },
     officeAccess.team,
-    async (args, caller) => {
-      if (args.floor && !caller.building) return officeError('Floor workers manage only their own floor');
-      return integrationReply(await command(caller, { action: 'pr', ...args }));
-    },
+    async (args, caller) => (args.floor && !caller.building ? officeError('Floor workers manage only their own floor') : integrationReply(await command(caller, { action: 'pr', ...args }))),
   );
 }
-
 export function registerHire(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
   const { command, replyFor } = teamCommands(deps);
   server.tool(
@@ -103,13 +92,9 @@ export function registerHire(server: OfficeMcpServer, deps: OfficeMcpDeps): void
       const title = task?.title ?? args.title;
       const ticket = task?.brief ?? brief;
       if (args.floor && !caller.building) return officeError('Floor workers manage only their own floor');
-      if (caller.building && !args.floor && !task?.repo) {
-        return officeError('A building agent names the floor to hire on: pass floor with the open floor’s id, name or path from office_floors, or set task.repo.');
-      }
+      if (caller.building && !args.floor && !task?.repo) return officeError('A building agent names the floor to hire on: pass floor with the open floor’s id, name or path from office_floors, or set task.repo.');
       if (!title || !ticket) return officeError('team_hire needs title and brief, either at the top level or in task.');
-      if (task && args.from && task.baseBranch && !sameBase(args.from, task.baseBranch)) {
-        return officeError(`from (${args.from}) and task.baseBranch (${task.baseBranch}) name different bases. They set the same thing, so give only one.`);
-      }
+      if (task && args.from && task.baseBranch && !sameBase(args.from, task.baseBranch)) return officeError(`from (${args.from}) and task.baseBranch (${task.baseBranch}) name different bases. They set the same thing, so give only one.`);
       if (task && args.worktree === false && (task.baseBranch || task.branch))
         return officeError('A structured task with baseBranch or branch requires a fresh worktree: leave worktree out, or omit baseBranch and branch for read-only work in the checkout.');
       if (task?.repo !== undefined && !caller.building && path.resolve(task.repo) !== path.resolve(ownFloor(caller).dir)) return officeError('task.repo must name your floor repository.');
@@ -134,7 +119,6 @@ export function registerHire(server: OfficeMcpServer, deps: OfficeMcpDeps): void
     },
   );
 }
-
 export function registerReview(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
   const { command, replyFor } = teamCommands(deps);
   server.tool(

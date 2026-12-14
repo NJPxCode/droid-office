@@ -1,30 +1,18 @@
-// Deterministically builds or verifies the vendored @wterm/dom package under
-// vendor/wterm-dom/ from an upstream @wterm/dom build (see UPSTREAM_COMMIT) plus
-// the proven #310 directional scrollback overscan and GPU tail patches
-// (Apache-2.0 licensed).
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-
 const root = fileURLToPath(new URL('../', import.meta.url));
 export const UPSTREAM_DIR = path.join(root, 'node_modules/@wterm/dom');
 export const VENDOR_DIR = path.join(root, 'vendor/wterm-dom');
-/** Upstream main after v0.6.1. Its package.json still reports 0.6.1. */
 export const UPSTREAM_COMMIT = '22ec25e74e2a3985864801df238f4033de572113';
 const UPSTREAM_VERSION = '0.6.1';
-
 function replaceExact(source, label, find, replacement) {
   const first = source.indexOf(find);
-  if (first === -1) {
-    throw new Error(`vendor-wterm-dom: expected anchor not found for ${label}`);
-  }
-  if (source.indexOf(find, first + 1) !== -1) {
-    throw new Error(`vendor-wterm-dom: expected unique anchor for ${label}`);
-  }
+  if (first === -1) throw new Error(`vendor-wterm-dom: expected anchor not found for ${label}`);
+  if (source.indexOf(find, first + 1) !== -1) throw new Error(`vendor-wterm-dom: expected unique anchor for ${label}`);
   return source.slice(0, first) + replacement + source.slice(first + find.length);
 }
-
 export function patchRendererJs(source) {
   let out = source;
   out = replaceExact(
@@ -69,7 +57,6 @@ export function patchRendererJs(source) {
             ? Math.max(start, Math.min(scrollbackCount, firstVisible + visibleRows + overscanAfter))
             : scrollbackCount;`,
   );
-
   out = replaceExact(
     out,
     'renderer.js overscan margin guard',
@@ -97,7 +84,6 @@ export function patchRendererJs(source) {
             last >= Math.min(scrollbackCount, firstVisible + visibleRows + marginAfter))
             return;`,
   );
-
   out = replaceExact(
     out,
     'renderer.js syncScrollback records the bottom spacer rows',
@@ -109,7 +95,6 @@ export function patchRendererJs(source) {
             this._scrollbackBottomSpacer.style.height = \`\${this._scrollbackBottomRows * rowHeight}px\`;
         }`,
   );
-
   out = replaceExact(
     out,
     'renderer.js _gpuFrame keeps the scroll extent current',
@@ -122,7 +107,6 @@ export function patchRendererJs(source) {
             return false;
         }`,
   );
-
   out = replaceExact(
     out,
     'renderer.js _stretchGpuScrollback',
@@ -144,10 +128,8 @@ export function patchRendererJs(source) {
     }
     _placeGpuCanvas() {`,
   );
-
   return out;
 }
-
 export function patchRendererDts(source) {
   return replaceExact(
     source,
@@ -160,10 +142,8 @@ export function patchRendererDts(source) {
     marginAfter?: number;`,
   );
 }
-
 export function patchWtermJs(source) {
   let out = source;
-
   out = replaceExact(
     out,
     'wterm.js scroll overscan fields',
@@ -180,7 +160,6 @@ export function patchWtermJs(source) {
         this._tailRunwayRenderOnly = false;
         this._lastOutputAt = 0;`,
   );
-
   out = replaceExact(
     out,
     'wterm.js _onCoreUpdate runway reset',
@@ -190,7 +169,6 @@ export function patchWtermJs(source) {
             this.renderer?.beforeMutation(this.bridge);
             this._historySelection.invalidate();`,
   );
-
   out = replaceExact(
     out,
     'wterm.js _onScroll velocity tracking',
@@ -251,7 +229,6 @@ export function patchWtermJs(source) {
             this._scheduleRender();
         };`,
   );
-
   out = replaceExact(
     out,
     'wterm.js write() runway reset',
@@ -263,7 +240,6 @@ export function patchWtermJs(source) {
         this.renderer?.beforeMutation(this.bridge);
         if (this.debug)`,
   );
-
   out = replaceExact(
     out,
     'wterm.js overscan helpers before _isScrolledToBottom',
@@ -338,7 +314,6 @@ export function patchWtermJs(source) {
     }
     _isScrolledToBottom() {`,
   );
-
   out = replaceExact(
     out,
     'wterm.js _renderFrame directional overscan',
@@ -370,7 +345,6 @@ export function patchWtermJs(source) {
             marginAfter: overscan.marginAfter,
         });`,
   );
-
   out = replaceExact(
     out,
     'wterm.js _setScrollTop records the landed offset',
@@ -384,7 +358,6 @@ export function patchWtermJs(source) {
         this._programmaticScrollTop = this.element.scrollTop;
     }`,
   );
-
   out = replaceExact(
     out,
     'wterm.js _doRender supersedes the runway repaint',
@@ -396,7 +369,6 @@ export function patchWtermJs(source) {
         // runway repaint and can mount new rows, so it follows the tail as usual.
         this._tailRunwayRenderOnly = false;`,
   );
-
   out = replaceExact(
     out,
     'wterm.js _readRender skipFollowScroll',
@@ -408,7 +380,6 @@ export function patchWtermJs(source) {
             restoreScroll: this._pendingResizeScrollTop !== null || discardedDelta > 0,
         };`,
   );
-
   out = replaceExact(
     out,
     'wterm.js _scrollRender skipFollowScroll',
@@ -424,7 +395,6 @@ export function patchWtermJs(source) {
             this._setScrollTop(frame.maxScrollTop, frame);
         }`,
   );
-
   out = replaceExact(
     out,
     'wterm.js destroy() timer cleanup',
@@ -441,10 +411,8 @@ export function patchWtermJs(source) {
             clearTimeout(this._tailRunwayTimer);
         this._tailRunwayTimer = null;`,
   );
-
   return out;
 }
-
 const PATCHES_MD = `# Vendored \`@wterm/dom\`
 
 - **Upstream source**: \`https://github.com/vercel-labs/wterm\` commit \`${UPSTREAM_COMMIT}\` (\`main\` on 2026-12-05, after \`v0.6.1\`), directory \`packages/@wterm/dom\`. Its \`package.json\` still reports \`0.6.1\` and it runs on the published \`@wterm/core@0.6.1\`, whose only later change is its source maps.
@@ -488,10 +456,8 @@ To wire this vendored package into the root build (web, Electron, and Android \`
 2. Refresh \`package-lock.json\` with \`npm install --package-lock-only\` (or \`npm install\`).
 3. Verify fresh install and parity with \`npm ci && node tools/vendor-wterm-dom.mjs --check && npm run build\`.
 `;
-
 function buildPackageJson(upstreamPkgText) {
   const pkg = JSON.parse(upstreamPkgText);
-  // A source checkout depends on its workspace core; the vendored build runs on the published one.
   const dependencies = Object.fromEntries(Object.entries(pkg.dependencies ?? {}).map(([name, range]) => [name, String(range).startsWith('workspace:') ? UPSTREAM_VERSION : range]));
   return `${JSON.stringify(
     {
@@ -512,84 +478,55 @@ function buildPackageJson(upstreamPkgText) {
     2,
   )}\n`;
 }
-
 function collectFiles(dir, base = dir) {
   const result = new Map();
   for (const name of readdirSync(dir).sort()) {
     const full = path.join(dir, name);
     const st = statSync(full);
-    if (st.isDirectory()) {
-      for (const [k, v] of collectFiles(full, base)) result.set(k, v);
-    } else {
-      result.set(path.relative(base, full), readFileSync(full));
-    }
+    if (st.isDirectory()) for (const [k, v] of collectFiles(full, base)) result.set(k, v);
+    else result.set(path.relative(base, full), readFileSync(full));
   }
   return result;
 }
-
-function sha256(buf) {
-  return createHash('sha256').update(buf).digest('hex');
-}
-
+const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
 export function generateExpectedFiles(upstreamDir = UPSTREAM_DIR) {
   const pkgText = readFileSync(path.join(upstreamDir, 'package.json'), 'utf8');
   const pkg = JSON.parse(pkgText);
-  if (pkg.name !== '@wterm/dom' || pkg.version !== UPSTREAM_VERSION) {
-    throw new Error(`vendor-wterm-dom: expected @wterm/dom@${UPSTREAM_VERSION} in ${upstreamDir}, found ${pkg.name}@${pkg.version}`);
-  }
-  // npm tarballs carry the license; a source checkout keeps it at the repository root.
+  if (pkg.name !== '@wterm/dom' || pkg.version !== UPSTREAM_VERSION) throw new Error(`vendor-wterm-dom: expected @wterm/dom@${UPSTREAM_VERSION} in ${upstreamDir}, found ${pkg.name}@${pkg.version}`);
   const license = [path.join(upstreamDir, 'LICENSE'), path.join(upstreamDir, '../../../LICENSE')].find((file) => existsSync(file));
   if (!license) throw new Error(`vendor-wterm-dom: no LICENSE in or above ${upstreamDir}`);
-
   const files = new Map();
   files.set('.gitignore', Buffer.from('# Override root .gitignore `dist` so the vendored package is tracked in git.\n!dist/\n!dist/**\n', 'utf8'));
   files.set('LICENSE', readFileSync(license));
-  files.set('PATCHES.md', Buffer.from(PATCHES_MD, 'utf8'));
-  files.set('package.json', Buffer.from(buildPackageJson(pkgText), 'utf8'));
+  void (files.set('PATCHES.md', Buffer.from(PATCHES_MD, 'utf8')), files.set('package.json', Buffer.from(buildPackageJson(pkgText), 'utf8')));
   files.set('src/terminal.css', readFileSync(path.join(upstreamDir, 'src/terminal.css')));
-
   const distFiles = collectFiles(path.join(upstreamDir, 'dist'));
   for (const [rel, buf] of distFiles) {
     let outBuf = buf;
-    if (rel === 'renderer.js') {
-      outBuf = Buffer.from(patchRendererJs(buf.toString('utf8')), 'utf8');
-    } else if (rel === 'renderer.d.ts') {
-      outBuf = Buffer.from(patchRendererDts(buf.toString('utf8')), 'utf8');
-    } else if (rel === 'wterm.js') {
-      outBuf = Buffer.from(patchWtermJs(buf.toString('utf8')), 'utf8');
-    }
+    if (rel === 'renderer.js') outBuf = Buffer.from(patchRendererJs(buf.toString('utf8')), 'utf8');
+    else if (rel === 'renderer.d.ts') outBuf = Buffer.from(patchRendererDts(buf.toString('utf8')), 'utf8');
+    else if (rel === 'wterm.js') outBuf = Buffer.from(patchWtermJs(buf.toString('utf8')), 'utf8');
     files.set(path.join('dist', rel), outBuf);
   }
   return files;
 }
-
 export function writeVendorPackage(targetDir = VENDOR_DIR, upstreamDir = UPSTREAM_DIR) {
   const expected = generateExpectedFiles(upstreamDir);
   if (existsSync(targetDir)) rmSync(targetDir, { recursive: true, force: true });
   mkdirSync(targetDir, { recursive: true });
   for (const [rel, buf] of expected) {
     const dest = path.join(targetDir, rel);
-    mkdirSync(path.dirname(dest), { recursive: true });
-    writeFileSync(dest, buf);
+    void (mkdirSync(path.dirname(dest), { recursive: true }), writeFileSync(dest, buf));
   }
   return expected.size;
 }
-
-export function isSelfSymlink(upstreamDir = UPSTREAM_DIR, targetDir = VENDOR_DIR) {
-  if (!existsSync(upstreamDir) || !existsSync(targetDir)) return false;
-  return realpathSync(upstreamDir) === realpathSync(targetDir);
-}
-
+export const isSelfSymlink = (upstreamDir = UPSTREAM_DIR, targetDir = VENDOR_DIR) => (!existsSync(upstreamDir) || !existsSync(targetDir) ? false : realpathSync(upstreamDir) === realpathSync(targetDir));
 export function checkVendorPackage(targetDir = VENDOR_DIR, upstreamDir = UPSTREAM_DIR) {
-  if (!existsSync(targetDir)) {
-    return { ok: false, diffs: [`missing directory: ${targetDir}`] };
-  }
+  if (!existsSync(targetDir)) return { ok: false, diffs: [`missing directory: ${targetDir}`] };
   const diffs = [];
-  for (const required of ['LICENSE', 'PATCHES.md', 'package.json', 'src/terminal.css', 'dist/index.js', 'dist/renderer.js', 'dist/renderer.d.ts', 'dist/wterm.js']) {
+  for (const required of ['LICENSE', 'PATCHES.md', 'package.json', 'src/terminal.css', 'dist/index.js', 'dist/renderer.js', 'dist/renderer.d.ts', 'dist/wterm.js'])
     if (!existsSync(path.join(targetDir, required))) diffs.push(`missing: ${required}`);
-  }
   if (diffs.length > 0) return { ok: false, diffs };
-
   if (!isSelfSymlink(upstreamDir, targetDir)) {
     const expected = generateExpectedFiles(upstreamDir);
     const actual = collectFiles(targetDir);
@@ -598,14 +535,9 @@ export function checkVendorPackage(targetDir = VENDOR_DIR, upstreamDir = UPSTREA
       if (!cur) diffs.push(`missing: ${rel}`);
       else if (sha256(cur) !== sha256(buf)) diffs.push(`mismatch: ${rel}`);
     }
-    for (const rel of actual.keys()) {
-      if (!expected.has(rel)) diffs.push(`unexpected: ${rel}`);
-    }
+    for (const rel of actual.keys()) if (!expected.has(rel)) diffs.push(`unexpected: ${rel}`);
     return { ok: diffs.length === 0, diffs, mode: 'upstream-parity' };
   }
-
-  // After root package.json points @wterm/dom at file:vendor/wterm-dom, node_modules/@wterm/dom
-  // resolves to vendor/wterm-dom itself; verify required patch markers and metadata directly.
   const rendererJs = readFileSync(path.join(targetDir, 'dist/renderer.js'), 'utf8');
   const wtermJs = readFileSync(path.join(targetDir, 'dist/wterm.js'), 'utf8');
   if (!rendererJs.includes('viewport?.overscanBefore')) diffs.push('dist/renderer.js missing overscanBefore patch');
@@ -615,23 +547,16 @@ export function checkVendorPackage(targetDir = VENDOR_DIR, upstreamDir = UPSTREA
   if (!readFileSync(path.join(targetDir, 'LICENSE'), 'utf8').includes('Apache License')) diffs.push('LICENSE missing Apache License text');
   return { ok: diffs.length === 0, diffs, mode: 'self-check' };
 }
-
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const check = process.argv.includes('--check');
   const upstreamArg = process.argv.find((a) => a.startsWith('--upstream='));
   const upstreamDir = upstreamArg ? path.resolve(upstreamArg.slice('--upstream='.length)) : UPSTREAM_DIR;
   if (check) {
     const result = checkVendorPackage(VENDOR_DIR, upstreamDir);
-    if (!result.ok) {
-      console.error(`vendor/wterm-dom is out of date:\n${result.diffs.map((d) => `  - ${d}`).join('\n')}`);
-      process.exit(1);
-    }
+    if (!result.ok) void (console.error(`vendor/wterm-dom is out of date:\n${result.diffs.map((d) => `  - ${d}`).join('\n')}`), process.exit(1));
     console.log(`vendor/wterm-dom verified (${result.mode}).`);
   } else {
-    if (isSelfSymlink(upstreamDir, VENDOR_DIR)) {
-      console.error('vendor-wterm-dom: node_modules/@wterm/dom already links to vendor/wterm-dom; pass --upstream=<unpatched-@wterm/dom-dir> to regenerate.');
-      process.exit(1);
-    }
+    if (isSelfSymlink(upstreamDir, VENDOR_DIR)) void (console.error('vendor-wterm-dom: node_modules/@wterm/dom already links to vendor/wterm-dom; pass --upstream=<unpatched-@wterm/dom-dir> to regenerate.'), process.exit(1));
     const count = writeVendorPackage(VENDOR_DIR, upstreamDir);
     console.log(`Generated vendor/wterm-dom (${count} files).`);
   }

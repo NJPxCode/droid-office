@@ -6,11 +6,6 @@ import type { PinnedCard } from '../whiteboard.js';
 import { FRAME_FONTS, FRAME_HEIGHT_OF_PAGE, FRAME_QUIET_FOR, FRAME_TWO_FRAMES, FRAME_WATCH, answer, harnessPage } from './harness.js';
 import { canvasPlan, drawn, drawsFor, locate } from './marks.js';
 import { DOM_QUIET_MS, FRAME_HEIGHT, HARNESS_HOST, HARNESS_ORIGIN, LONG_REQUEST_MS, NET_QUIET_MS, THUMB_SOURCE, THUMB_WIDTH, TIMEOUT, sleep, within, type Capture, type CaptureOptions, type Draw, type HarnessWindow } from './types.js';
-
-/**
- * Renders a pinned card in a fresh isolated context of `browser`. Every pin it serves from is the
- * caller's; the context is closed whatever happens, including when `o.signal` aborts it.
- */
 export async function capture(browser: Browser, pin: PinnedCard, o: CaptureOptions): Promise<Capture> {
   const canvas = pin.card.kind === 'canvas' || !pin.card.content;
   const plan = canvas ? canvasPlan(pin.card) : undefined;
@@ -21,44 +16,36 @@ export async function capture(browser: Browser, pin: PinnedCard, o: CaptureOptio
   try {
     const nonce = randomBytes(18).toString('base64url');
     const net = watchNetwork(context);
-    // Chromium treats the routed harness as a public page, so without this a card couldn't reach
-    // the owner's localhost or LAN as it can in the window (the office's page is local itself).
-    // The office's own addresses stay blocked below.
-    await context.grantPermissions(['local-network-access'], { origin: HARNESS_ORIGIN });
+    void (await context.grantPermissions(['local-network-access'], { origin: HARNESS_ORIGIN }),
     await context.route(
       (u) => u.host === HARNESS_HOST,
       (route) => answer(route, pin, harnessPage(pin, nonce, plan)),
-    );
+    ));
     if (o.blocked) {
       const blocked = o.blocked;
-      await context.route(
+      void (await context.route(
         (u) => u.host !== HARNESS_HOST && blocked(u),
         (route) => route.abort('blockedbyclient'),
-      );
+      ),
       await context.routeWebSocket(
         (u) => blocked(u),
         (ws) => ws.close(),
-      );
+      ));
     }
     const page = await context.newPage();
-    // allow-popups lets a card open windows; a render has no use for them.
-    context.on('page', (p) => {
+    void (context.on('page', (p) => {
       if (p !== page) void p.close().catch(() => {});
-    });
-    aborted(o.signal);
-    await page.goto(`${HARNESS_ORIGIN}/`, { waitUntil: 'domcontentloaded', timeout: o.settleMs + 5000 });
+    }),
+    aborted(o.signal),
+    await page.goto(`${HARNESS_ORIGIN}/`, { waitUntil: 'domcontentloaded', timeout: o.settleMs + 5000 }));
     let marks: Draw[];
     let verdicts: Capture['verdicts'] = [];
     let height: number;
-    if (plan) {
-      marks = plan.marks;
-      height = plan.h;
-    } else {
+    if (plan) void ((marks = plan.marks), (height = plan.h));
+    else {
       const settled = await settle(page, net, o);
       const located = settled.sdk ? await locate(page, pin.card, nonce) : undefined;
-      verdicts = located ? [...located.values()].filter((p) => p.element).map((p) => ({ id: p.id, detached: p.detached })) : [];
-      height = await growFrame(page, o, settled.height);
-      marks = drawsFor(pin.card, located);
+      void ((verdicts = located ? [...located.values()].filter((p) => p.element).map((p) => ({ id: p.id, detached: p.detached })) : []), (height = await growFrame(page, o, settled.height)), (marks = drawsFor(pin.card, located)));
     }
     aborted(o.signal);
     const scale = plan?.scale ?? 1;
@@ -98,19 +85,16 @@ export async function capture(browser: Browser, pin: PinnedCard, o: CaptureOptio
       verdicts,
     };
   } finally {
-    o.signal.removeEventListener('abort', close);
+    void (o.signal.removeEventListener('abort', close),
     await within(
       context.close().catch(() => {}),
       5000,
-    );
+    ));
   }
 }
-
 function aborted(signal: AbortSignal) {
   if (signal.aborted) throw new Error('the render was stopped');
 }
-
-/** A small PNG of the top of the page: THUMB_SOURCE scaled to THUMB_WIDTH, drawn by the harness's own canvas. */
 async function thumbnail(page: Page, width: number, tileH: number): Promise<Buffer | undefined> {
   const srcW = Math.min(width, THUMB_SOURCE.w);
   const srcH = Math.max(1, Math.min(tileH, Math.round((srcW * THUMB_SOURCE.h) / THUMB_SOURCE.w)));
@@ -124,26 +108,17 @@ async function thumbnail(page: Page, width: number, tileH: number): Promise<Buff
   );
   return typeof b64 === 'string' ? Buffer.from(b64, 'base64') : undefined;
 }
-
-interface NetWatch {
-  /** How long since a request that isn't long-lived started or ended; 0 while one is in flight. */
-  quietFor(): number;
-}
-
+type NetWatch = { quietFor(): number };
 function watchNetwork(context: BrowserContext): NetWatch {
   const inflight = new Map<object, number>();
   let last = Date.now();
-  const end = (r: object) => {
-    inflight.delete(r);
-    last = Date.now();
-  };
-  context.on('request', (r) => {
+  const end = (r: object) => void (inflight.delete(r), (last = Date.now()));
+  void (context.on('request', (r) => {
     if (r.url().startsWith('data:')) return;
-    inflight.set(r, Date.now());
-    last = Date.now();
-  });
-  context.on('requestfinished', end);
-  context.on('requestfailed', end);
+    void (inflight.set(r, Date.now()), (last = Date.now()));
+  }),
+  context.on('requestfinished', end),
+  context.on('requestfailed', end));
   return {
     quietFor() {
       const now = Date.now();
@@ -152,23 +127,14 @@ function watchNetwork(context: BrowserContext): NetWatch {
     },
   };
 }
-
 async function quiet(net: NetWatch, ms: number, limit: number) {
   const end = Date.now() + limit;
   while (Date.now() < end && net.quietFor() < ms) await sleep(50);
 }
-
-/** The card's frame, as Playwright reaches it (it may have navigated). */
 async function cardFrame(page: Page): Promise<Frame | null> {
   const el = await page.$('#wb-card');
   return el ? el.contentFrame() : null;
 }
-
-/**
- * Waits for the page to settle, at most `o.settleMs`: the SDK said ready (or the frame loaded
- * without one), its fonts are in, nothing has been fetched for a while, and its DOM has stopped
- * changing. A page that never settles (a ticking clock) is captured as it is when the limit comes.
- */
 async function settle(page: Page, net: NetWatch, o: CaptureOptions): Promise<{ sdk: boolean; height: number }> {
   const end = Date.now() + o.settleMs;
   const left = () => Math.max(0, end - Date.now());
@@ -178,24 +144,15 @@ async function settle(page: Page, net: NetWatch, o: CaptureOptions): Promise<{ s
       2000,
     );
   let s = await state();
-  while (left() > 0 && (s === TIMEOUT || !(s.ready || s.loaded))) {
-    aborted(o.signal);
-    await sleep(50);
-    s = await state();
-  }
-  // The SDK says ready once the page has parsed, which can be just after the frame's load event.
+  while (left() > 0 && (s === TIMEOUT || !(s.ready || s.loaded))) void (aborted(o.signal), await sleep(50), (s = await state()));
   const wait = Date.now() + Math.min(500, left());
-  while (Date.now() < wait && s !== TIMEOUT && !(s.ready && s.scheme !== null)) {
-    await sleep(50);
-    s = await state();
-  }
+  while (Date.now() < wait && s !== TIMEOUT && !(s.ready && s.scheme !== null)) void (await sleep(50), (s = await state()));
   let frame = await cardFrame(page);
   if (frame) await within(frame.evaluate(FRAME_FONTS), Math.min(left(), 5000));
   frame = await cardFrame(page);
   if (frame) await within(frame.evaluate(FRAME_WATCH), 2000);
   while (left() > 0) {
-    aborted(o.signal);
-    frame = await cardFrame(page);
+    void (aborted(o.signal), (frame = await cardFrame(page)));
     const dom = frame ? await within(frame.evaluate(FRAME_QUIET_FOR), 1000) : 1e9;
     const st = await state();
     const loaded = st !== TIMEOUT && st.loaded;
@@ -209,11 +166,6 @@ async function settle(page: Page, net: NetWatch, o: CaptureOptions): Promise<{ s
   const fin = await state();
   return { sdk: fin !== TIMEOUT && fin.ready, height: fin !== TIMEOUT ? fin.height : 0 };
 }
-
-/**
- * Grows the frame to the page's height, up to the cap, so the whole page is laid out as one: a few
- * rounds, since a page that sizes itself by the frame (100vh) grows with it.
- */
 async function growFrame(page: Page, o: CaptureOptions, reported: number): Promise<number> {
   const cap = o.tileHeight * o.maxTiles;
   const measure = async () => {
@@ -224,9 +176,7 @@ async function growFrame(page: Page, o: CaptureOptions, reported: number): Promi
   let height = Math.max(FRAME_HEIGHT, (await measure()) || reported || FRAME_HEIGHT);
   let frameH = FRAME_HEIGHT;
   for (let round = 0; round < 3 && height > frameH && frameH < cap; round++) {
-    aborted(o.signal);
-    frameH = Math.min(Math.ceil(height), cap);
-    await page.evaluate((h) => (globalThis as unknown as HarnessWindow).__wb.setHeight(h), frameH);
+    void (aborted(o.signal), (frameH = Math.min(Math.ceil(height), cap)), await page.evaluate((h) => (globalThis as unknown as HarnessWindow).__wb.setHeight(h), frameH));
     const frame = await cardFrame(page);
     if (frame) await within(frame.evaluate(FRAME_TWO_FRAMES), 1000);
     const next = await measure();

@@ -17,15 +17,11 @@ import { floorArg } from './team-events.js';
 import { formatRead, printable } from './whiteboard-format.js';
 import type { PresentResult } from '../server-runtime/whiteboard-present.js';
 import { officeAccess, officeError, officeResult, ownFloor, record, type OfficeMcpCaller, type OfficeMcpDeps, type OfficeMcpServer } from './index.js';
-
 export const instructions = `The Whiteboard holds reviewable screenshots, recordings, mockups, diagrams, plans, decisions, and forms (keep short answers in your terminal). Write Markdown, HTML, an image, a video, or a folder with entry in your card folder (office_whoami prints it; git ignores it). Use whiteboard_card source: {path}, then edit the file for live updates, or checkout for a card without an editable file. Prefer Markdown (theme: light frontmatter, buttons in wb-actions fences). Load whiteboard-guide for apps, custom HTML or Factory marks. Use stable data-wb-id anchors. Never put secrets in cards (the sandbox has network access).
 For interactive tools use whiteboard_card action: "init", template: "app". Every save rebuilds. Test the successful build with action: "preview", card: id in a browser at 1280, 640 and 360 px; the 1280 px PNG isn't an interaction test. Read feedback with whiteboard_read (onlyChanged: true for unread only, peek: true without advancing reads).
 After creating a card, name its title and id in your terminal. Use show: true on create/update for the 3D wall. Pass present: true on create or init (or action: "present" later) to request a pane without taking focus. Sent means dispatched, not opened. Don't present routine updates.
 window.whiteboard API: state.get(path?), state.set([path,]val), state.merge([path,]obj), state.del(path), on('state'|'ready'|'mode'|'seek',fn), action(name,data?), card {id,title,author}, rendering (skip side effects when true). Plain inputs save to state.fields; data-wb-action buttons record state.actions[name]. Decision buttons that notify you need data-wb-ping="message" (e.g. <button data-wb-action="accept" data-wb-ping="Approved">Approve</button>): pressing types into the terminal of the worker whose file the card follows, sets state.pinged[name], and disables the button (data-wb-ping-state="ready"|"sent"|"unavailable") until re-armed via whiteboard_state del pinged.<name>.
 Disk paths resolve against your working folder. You may also link another file you can read, such as a tracked docs/design.md. Board state lives in .droid-office/whiteboard/ (board.json, read-only blobs); change it only via whiteboard_* tools. SSH workers send inline html or markdown instead, since the office can't read their files.`;
-
-// Each argument is one flat, closed object checked by the handler, never a union of closed objects: Droid validates
-// Script tool calls with Ajv removeAdditional, which strips keys while trying each anyOf branch and empties the value.
 const point = z.object({ x: z.number(), y: z.number() });
 const anchor = z
   .object({
@@ -58,23 +54,18 @@ const source = z
   })
   .strict();
 type Source = z.infer<typeof source>;
-/** What SSH workers send: inline content, since the office can't read their files. */
 const INLINE = ['html', 'markdown', 'canvas'] as const;
 type InlineKind = (typeof INLINE)[number];
 const box = z.object({ x: z.number().optional(), y: z.number().optional(), w: z.number().optional(), h: z.number().optional() });
 const newId = (prefix: string) => `${prefix}-${randomBytes(5).toString('hex')}`;
 const dotted = (value?: string) => (!value || value === '.' ? [] : value.split('.'));
-
-/** Resolve relative disk sources against the caller's working folder, leaving package entries and URLs as given. */
 function resolvePaths(ops: Record<string, unknown>[], cwd: string): Op[] {
   const absolute = (value: unknown) => (typeof value === 'string' ? path.resolve(cwd, value) : value);
   return ops.map((original) => {
     const op = { ...original };
     if (record(op.content) && record(op.content.load)) {
       const load = { ...op.content.load };
-      for (const key of ['path', 'poster']) {
-        if (key in load && load[key] !== undefined) load[key] = absolute(load[key]);
-      }
+      for (const key of ['path', 'poster']) if (key in load && load[key] !== undefined) load[key] = absolute(load[key]);
       op.content = { ...op.content, load };
     }
     if (record(op.file) && typeof op.file.load === 'string') op.file = { ...op.file, load: absolute(op.file.load) };
@@ -85,7 +76,6 @@ function resolvePaths(ops: Record<string, unknown>[], cwd: string): Op[] {
     return op as unknown as Op;
   });
 }
-
 function usesDisk(op: Record<string, unknown>): boolean {
   if (op.op === 'card.linkTo') return true;
   if (record(op.file) && typeof op.file.load === 'string') return true;
@@ -94,23 +84,11 @@ function usesDisk(op: Record<string, unknown>): boolean {
   const load = content.load;
   return Object.keys(load).some((key) => !['html', 'markdown', 'theme', 'actions', 'caption', 'title'].includes(key));
 }
-
-/**
- * Whether a floor worker or the Orchestrator may take over a card's healthy link: refused while the
- * worker who linked it is still around, unless the call says `takeover`.
- */
 function takeoverProblem(card: Card | undefined, caller: OfficeMcpCaller, active: (id: string) => boolean, takeover: unknown): string | undefined {
   const link = card?.link;
   if (!card || link?.status !== 'ok' || link.author.kind !== 'worker' || link.author.id === caller.worker.id || takeover === true) return undefined;
-  if (!active(link.author.id)) return undefined;
-  return `Card "${card.id}" follows ${link.path}, which ${link.author.name} linked and still edits. Pass takeover: true to take it over (its buttons then tell you).`;
+  return !active(link.author.id) ? undefined : `Card "${card.id}" follows ${link.path}, which ${link.author.name} linked and still edits. Pass takeover: true to take it over (its buttons then tell you).`;
 }
-
-/**
- * The batch allowlist for every agent but SSH workers: content comes only from files, as live links.
- * `card.create` is a canvas or `content: { load: { path, … } }`; `card.linkTo` takes the same options;
- * `card.content` and `card.unlink` are refused. Everything else passes through.
- */
 function fileOnlyProblem(ops: Record<string, unknown>[], board: Board, caller: OfficeMcpCaller, cwd: string, active: (id: string) => boolean): string | undefined {
   const folder = cardFolder(cwd, caller.worker.id);
   for (const [i, op] of ops.entries()) {
@@ -124,11 +102,9 @@ function fileOnlyProblem(ops: Record<string, unknown>[], board: Board, caller: O
       if (!load || Object.keys(op.content as object).some((k) => k !== 'load')) return `${at}: ${inlineRefusal(folder)} In a batch that is content: {load: {path}}.`;
       const checked = checkFileSource(load, cwd, ['dir']);
       if (typeof checked === 'string') return `${at}: ${checked}`;
-    } else if (op.op === 'card.content') {
-      return `${at}: a card's content comes from its file. Edit the file it follows, relink it with card.linkTo, or use whiteboard_card action "checkout" to get an editable copy.`;
-    } else if (op.op === 'card.unlink') {
-      return `${at}: agent cards always follow a file. Relink it with card.linkTo instead.`;
-    } else if (op.op === 'card.linkTo') {
+    } else if (op.op === 'card.content') return `${at}: a card's content comes from its file. Edit the file it follows, relink it with card.linkTo, or use whiteboard_card action "checkout" to get an editable copy.`;
+    else if (op.op === 'card.unlink') return `${at}: agent cards always follow a file. Relink it with card.linkTo instead.`;
+    else if (op.op === 'card.linkTo') {
       const { op: _op, card: _card, takeover, ...rest } = op;
       const checked = checkFileSource(rest, cwd, ['dir']);
       if (typeof checked === 'string') return `${at}: ${checked}`;
@@ -138,16 +114,7 @@ function fileOnlyProblem(ops: Record<string, unknown>[], board: Board, caller: O
   }
   return undefined;
 }
-
-interface BoardFloor {
-  id: string;
-  name: string;
-  dir: string;
-  whiteboard: WhiteboardStore;
-  /** Whether a worker is still around to own its links: on this floor, or the Orchestrator. */
-  active(id: string): boolean;
-}
-
+type BoardFloor = { id: string; name: string; dir: string; whiteboard: WhiteboardStore; active(id: string): boolean };
 function applyOnFloor(floor: BoardFloor, caller: OfficeMcpCaller, ops: Record<string, unknown>[], extra: Record<string, unknown> = {}, linkBase?: string) {
   if (caller.worker.ssh && ops.some(usesDisk)) return officeError('SSH workers can use inline Whiteboard content, but the office cannot read files from the remote checkout.');
   const store = floor.whiteboard;
@@ -161,7 +128,6 @@ function applyOnFloor(floor: BoardFloor, caller: OfficeMcpCaller, ops: Record<st
   const deepLink = typeof extra.deepLink === 'string' ? extra.deepLink : !removed && typeof extra.card === 'string' ? cardDeepLink(extra.card, floor.id, linkBase) : undefined;
   return officeResult(`Done at revision ${out.rev}.${extra.card ? ` Card: ${extra.card}.` : ''}${extra.id ? ` Mark: ${extra.id}.` : ''}`, { ok: true, rev: out.rev, ...(deepLink ? { deepLink } : {}), ...extra });
 }
-
 function resolveBoardFloor(caller: OfficeMcpCaller, deps: OfficeMcpDeps, floorRef?: string): BoardFloor | string {
   const activeOn = (workers: { get(id: string): unknown }) => (id: string) => id === ORCHESTRATOR_ID || !!workers.get(id);
   if (!caller.building) {
@@ -176,16 +142,10 @@ function resolveBoardFloor(caller: OfficeMcpCaller, deps: OfficeMcpDeps, floorRe
   const all = deps.remote?.floors() ?? [];
   if (!all.length) return 'No floor is open.';
   const of = (f: (typeof all)[number]): BoardFloor => ({ id: f.id, name: f.def.name, dir: f.dir, whiteboard: f.whiteboard, active: activeOn(f.workers) });
-  if (floorRef === undefined) {
-    if (all.length === 1) return of(all[0]);
-    return 'Name the floor whose Whiteboard to read or write: pass floor with an open floor’s id, name or path from office_floors.';
-  }
+  if (floorRef === undefined) return all.length === 1 ? of(all[0]) : 'Name the floor whose Whiteboard to read or write: pass floor with an open floor’s id, name or path from office_floors.';
   const named = floorNamed(all, floorRef);
-  if (typeof named === 'string') return named;
-  return of(named);
+  return typeof named === 'string' ? named : of(named);
 }
-
-/** An SSH worker's inline source: html, markdown (with theme and actions) or canvas, as today. */
 function inlineSourceOf(value: Source): { kind: InlineKind; load: Record<string, unknown> } | string {
   const fileKeys = (['path', 'entry', 'caption', 'poster'] as const).filter((key) => value[key] !== undefined);
   if (fileKeys.length) return 'SSH workers can use inline HTML, Markdown or canvas Whiteboard content; the office cannot read remote files.';
@@ -199,8 +159,6 @@ function inlineSourceOf(value: Source): { kind: InlineKind; load: Record<string,
   if (value.actions !== undefined) load.actions = value.actions;
   return { kind, load };
 }
-
-/** A file source's title when none is given: a Markdown file's H1, else the file or folder name. */
 function fileTitle(s: CheckedSource): string {
   if (s.kind === 'markdown') {
     try {
@@ -212,17 +170,14 @@ function fileTitle(s: CheckedSource): string {
   }
   return s.kind === 'package' ? path.basename(s.path) : path.basename(s.path, path.extname(s.path));
 }
-
 function anchorProblem(value: z.infer<typeof anchor>): string | undefined {
   if (value.on !== undefined && value.selector !== undefined) return 'An anchor takes on or selector, not both.';
   if (value.on === undefined && value.selector === undefined) {
     if (!value.at) return 'An anchor needs on (a data-wb-id), selector or at {x,y}.';
     if (value.offset) return 'offset goes with on or selector; use at alone for a page position.';
   }
-  if (value.quote !== undefined && value.selector === undefined) return 'quote goes with selector.';
-  return undefined;
+  return value.quote !== undefined && value.selector === undefined ? 'quote goes with selector.' : undefined;
 }
-
 export function formatPresentLine(result: PresentResult | { status: 'pending' }, floorName: string): string {
   switch (result.status) {
     case 'sent':
@@ -237,16 +192,13 @@ export function formatPresentLine(result: PresentResult | { status: 'pending' },
       return 'Present: pending — will present after the first good build completes.';
   }
 }
-
 function appendPresentResult(result: ReturnType<typeof officeResult>, present: PresentResult | { status: 'pending' }, floorName: string) {
   const line = formatPresentLine(present, floorName);
   const first = result.content[0];
   if (first?.type === 'text') first.text = `${first.text}\n${line}`;
   else result.content.push({ type: 'text', text: line });
-  result.structuredContent = { ...(result.structuredContent as Record<string, unknown>), present: present.status, ...(present.status === 'sent' ? { placement: present.placement } : {}) };
-  return result;
+  return (result.structuredContent = { ...(result.structuredContent as Record<string, unknown>), present: present.status, ...(present.status === 'sent' ? { placement: present.placement } : {}) }), result;
 }
-
 function anchorOf(value?: z.infer<typeof anchor>): Anchor {
   const fallback = value?.at ?? { x: 40, y: 40 };
   if (value?.on !== undefined || value?.selector !== undefined) {
@@ -255,7 +207,6 @@ function anchorOf(value?: z.infer<typeof anchor>): Anchor {
   }
   return { kind: 'point', point: fallback };
 }
-
 export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
   const imageStoreFor = (floorDir: string) => deps.images ?? deps.remote?.images ?? new OfficeImageStore(path.join(floorDir, '.droid-office'));
   const attachCardImages = (result: ReturnType<typeof officeResult>, floor: { dir: string; whiteboard: WhiteboardStore }, cardId: string, caller: OfficeMcpCaller) => {
@@ -265,9 +216,7 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
     const store = imageStoreFor(floor.dir);
     const refs = store.withUrls(store.collectCardImages(floor.whiteboard, found), caller.remoteOrigin);
     if (!refs?.length) return result;
-    result.structuredContent = { ...(result.structuredContent as Record<string, unknown>), images: refs };
-    result.content.push({ type: 'text', text: printable(formatImageLines(refs).join('\n')) });
-    return result;
+    return (result.structuredContent = { ...(result.structuredContent as Record<string, unknown>), images: refs }), result.content.push({ type: 'text', text: printable(formatImageLines(refs).join('\n')) }), result;
   };
   server.tool(
     {
@@ -311,7 +260,6 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
           result.content.push(label, { type: 'image', data, mimeType: 'image/png' });
         });
       }
-      // Do not duplicate base64 tiles in JSON text or structuredContent; expose clean {id, url} image references and deep links instead.
       const linkBase = mcpDeepLinkBase(deps);
       const enriched = enrichWhiteboardRead(out, linkBase);
       const structured = {
@@ -319,17 +267,11 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
         cards: enriched.cards.map((card) => {
           const imgs = cardImages.get(card.id);
           const pngField = card.png?.ok ? { ...card.png, tiles: undefined, tileCount: card.png.tiles.length } : card.png;
-          return {
-            ...card,
-            ...(pngField ? { png: pngField } : {}),
-            ...(imgs?.length ? { images: imgs } : {}),
-          };
+          return { ...card, ...(pngField ? { png: pngField } : {}), ...(imgs?.length ? { images: imgs } : {}) };
         }),
       };
       const text = args.json ? JSON.stringify(structured, null, 2) : printable(formatRead(out, { now: Date.now(), full: !!args.cards, onlyChanged: args.onlyChanged, peek: args.peek, pngs, images: cardImages }));
-      result.content.unshift({ type: 'text', text });
-      result.structuredContent = structured;
-      // Build the complete response before recording a read. Rendering failures stay unread.
+      void (result.content.unshift({ type: 'text', text }), (result.structuredContent = structured));
       if (signal.aborted) return officeError('The read was cancelled before its result reached you, so nothing was marked read.');
       if (!args.peek) {
         const returned = out.returned.filter((id) => !args.png || !out.cards.some((card) => card.id === id && !card.png?.ok));
@@ -367,9 +309,7 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
       if (typeof floor === 'string') return officeError(floor);
       const linkBase = mcpDeepLinkBase(deps);
       const apply = (ops: Record<string, unknown>[], extra: Record<string, unknown> = {}, base = linkBase) => applyOnFloor(floor, caller, ops, extra, base);
-      if (args.present !== undefined && args.action !== 'create' && args.action !== 'init') {
-        return officeError('present is only valid on create or init. Use action: "present" to present an existing card.');
-      }
+      if (args.present !== undefined && args.action !== 'create' && args.action !== 'init') return officeError('present is only valid on create or init. Use action: "present" to present an existing card.');
       const presentCard = async (cardId: string): Promise<PresentResult> => {
         if (deps.present) return deps.present({ id: floor.id, name: floor.name }, cardId, { id: caller.worker.id, name: caller.worker.name, color: caller.worker.color });
         return caller.settings.presentCards === false ? { status: 'off', reason: 'setting' } : { status: 'no_companion' };
@@ -385,10 +325,9 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
       if (args.action === 'preview') {
         if (ssh || caller.worker.remote || deps.remoteTransport || !deps.hookUrl) return officeError('App previews require a local worker or the local Orchestrator.');
         const worker = caller.worker.id;
-        const preview = server.previews.open(floor.whiteboard, worker, card, deps.hookUrl, () => {
-          if (!deps.settings().officeMcp || !floor.active(worker)) return false;
-          return caller.building ? !!deps.remote?.floors().some((f) => f.whiteboard === floor.whiteboard) : deps.floor(worker)?.whiteboard === floor.whiteboard;
-        });
+        const preview = server.previews.open(floor.whiteboard, worker, card, deps.hookUrl, () =>
+          !deps.settings().officeMcp || !floor.active(worker) ? false : caller.building ? !!deps.remote?.floors().some((f) => f.whiteboard === floor.whiteboard) : deps.floor(worker)?.whiteboard === floor.whiteboard,
+        );
         if (typeof preview === 'string') return officeError(preview);
         return officeResult(
           `Private preview for ${card}, build r${preview.contentRev}: ${preview.previewUrl}\nOpen locally within 10 minutes. Test at 1280, 640 and 360 px. Reload resets state. No live writes or pings; the app can still use the network. Read errors with whiteboard_read({cards:["${card}"],peek:true}). After editing, request a new preview.`,
@@ -404,9 +343,7 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
         return appendPresentResult(res, await presentCard(card), floor.name);
       }
       const presented = async (result: ReturnType<typeof officeResult>) => (args.present && !result.isError ? appendPresentResult(result, await presentCard(card), floor.name) : result);
-      if (args.action === 'init') {
-        return initCard({ ...args, card }, { floor, caller, cwd, apply, deepLink: (id) => cardDeepLink(id, floor.id, linkBase), presented, queuePresent: deps.queuePresent });
-      }
+      if (args.action === 'init') return initCard({ ...args, card }, { floor, caller, cwd, apply, deepLink: (id) => cardDeepLink(id, floor.id, linkBase), presented, queuePresent: deps.queuePresent });
       const showOp = args.show ? [{ op: 'show', selection: { kind: 'card', id: card } }] : [];
       const shown = args.show ? { shown: true } : {};
       if (args.action === 'checkout') {
@@ -440,8 +377,7 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
         const ops: Record<string, unknown>[] = [];
         if (args.title !== undefined) ops.push({ op: 'card.title', card, title: args.title.trim() });
         if (content) ops.push({ op: 'card.content', card, content });
-        if (!ops.length) return officeError('Update needs a title or source.');
-        return attachCardImages(apply([...ops, ...showOp], { card, ...shown }), floor, card, caller);
+        return !ops.length ? officeError('Update needs a title or source.') : attachCardImages(apply([...ops, ...showOp], { card, ...shown }), floor, card, caller);
       }
       const folder = ensureCardFolder(cwd, caller.worker.id);
       if (args.action === 'update') {
@@ -458,8 +394,7 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
       if (canvas) {
         if (Object.values(fields).some((v) => v !== undefined)) return officeError('A canvas takes no path or render options.');
         const title = args.title?.trim();
-        if (!title) return officeError('A canvas needs a nonempty title.');
-        return presented(apply([{ op: 'card.create', card, title, kind: 'canvas' }, ...showOp], { card, ...shown }));
+        return !title ? officeError('A canvas needs a nonempty title.') : presented(apply([{ op: 'card.create', card, title, kind: 'canvas' }, ...showOp], { card, ...shown }));
       }
       const checked = checkFileSource(fields, cwd);
       if (typeof checked === 'string') return officeError(printable(checked));
@@ -484,13 +419,7 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
       name: 'whiteboard_state',
       description:
         'Set, merge, or delete a dotted state path (e.g. fields.email, pinged.accept; omit for root). Merge recursively writes leaves and replaces arrays; same-leaf writes are last-writer-wins. Use whiteboard_read (with peek: true to leave read points unchanged) to read state.',
-      inputSchema: z.object({
-        floor: floorArg,
-        card: z.string(),
-        op: z.enum(['set', 'merge', 'del']),
-        path: z.string().optional(),
-        value: z.json().optional().describe('JSON value for set/merge (root set and merge require an object).'),
-      }),
+      inputSchema: z.object({ floor: floorArg, card: z.string(), op: z.enum(['set', 'merge', 'del']), path: z.string().optional(), value: z.json().optional().describe('JSON value for set/merge (root set and merge require an object).') }),
       annotations: { openWorldHint: false },
     },
     officeAccess.worker,
@@ -544,10 +473,9 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
       if (args.box !== undefined) op.box = args.box;
       if (args.op === 'move' && args.anchor?.at) op.box = { ...args.box, ...args.anchor.at };
       if (args.kind === 'picture' && args.file !== undefined) op.file = { load: args.file };
-      if (args.kind === 'comment') {
+      if (args.kind === 'comment')
         if (args.op === 'add' || args.op === 'reply') op.message = newId('m');
         else if (args.message !== undefined) op.message = args.message;
-      }
       const out = applyOnFloor(floor, caller, [op], { card: args.card, id, ...(typeof op.message === 'string' ? { message: op.message } : {}) }, mcpDeepLinkBase(deps));
       return args.kind === 'picture' && (args.op === 'add' || args.op === 'file') ? attachCardImages(out, floor, args.card, caller) : out;
     },

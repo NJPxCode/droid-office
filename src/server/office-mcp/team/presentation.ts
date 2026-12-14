@@ -3,10 +3,7 @@ import type { TeamEvent, TeamMember } from '../../team.js';
 import { formatBlockingSummary, formatQueueBrief } from '../../worker-queue.js';
 import { briefAge, formatForgeLines, formatTaskTag } from '../../worker-status.js';
 import { resultDetailLines, withImageOrigin } from '../team-events.js';
-
-/** At rest after a progress report: done in status only. */
 const PROGRESS_REST = 'Not finished: its turn ended after a progress report, and it waits on its own background work (such as a long job) to wake it. If that has run far longer than the report expects, check it with worker_log.';
-
 export function memberText(member: TeamMember & { terminal?: string; terminalUnavailable?: string }, imageOrigin?: string): string {
   const forgeLines = formatForgeLines({ pr: member.prStatus, ci: member.ci, releaseRun: member.releaseRun });
   const queueBrief = member.queuedMessages ? formatQueueBrief(member.queuedMessages) : undefined;
@@ -45,7 +42,6 @@ export function memberText(member: TeamMember & { terminal?: string; terminalUna
     ...(member.terminalUnavailable ? [member.terminalUnavailable] : []),
   ].join('\n');
 }
-
 export function eventText(event: TeamEvent, imageOrigin?: string): string {
   const at = `[${new Date(event.at).toISOString()}]`;
   const imgSuffix = event.images?.length ? `\n${formatImageLines(withImageOrigin(event.images, imageOrigin)).join('\n')}` : '';

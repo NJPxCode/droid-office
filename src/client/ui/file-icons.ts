@@ -1,20 +1,5 @@
-// File-type and folder icons for the Bookshelf's file tree (ui/file-tree.ts), drawn as 16px SVG the
-// way IDE icon themes do: a colored letter badge per language, and outline glyphs for docs, config,
-// lock files and folders. `fileIcon` and `folderIcon` are pure lookups; `iconSvg` builds the node.
-
-/** How an icon is drawn: a letter badge, a page, a cog, a padlock, an info dot, braces, or a folder. */
 export type IconShape = 'badge' | 'page' | 'cog' | 'lock' | 'info' | 'braces' | 'folder';
-
-export interface FileIcon {
-  shape: IconShape;
-  /** Fill or stroke color. */
-  color: string;
-  /** Letters on a badge (1 to 3), or on a page. */
-  label?: string;
-  /** Dark letters on a light badge. */
-  darkText?: boolean;
-}
-
+export type FileIcon = { shape: IconShape; color: string; label?: string; darkText?: boolean };
 const C = {
   ts: '#3b82d6',
   js: '#e8c547',
@@ -62,10 +47,7 @@ const C = {
   gradle: '#5fa877',
   csv: '#5fa877',
 } as const;
-
 const badge = (label: string, color: string, darkText = false): FileIcon => ({ shape: 'badge', label, color, ...(darkText ? { darkText } : {}) });
-
-/** By extension (lower case, without the dot). */
 const BY_EXT: Record<string, FileIcon> = {
   ts: badge('TS', C.ts),
   mts: badge('TS', C.ts),
@@ -150,8 +132,6 @@ const BY_EXT: Record<string, FileIcon> = {
   vert: badge('GL', C.cs),
   frag: badge('GL', C.cs),
 };
-
-/** By whole file name (lower case), checked before the extension. */
 const BY_NAME: Record<string, FileIcon> = {
   'package.json': badge('NPM', '#cb3837'),
   'package-lock.json': { shape: 'lock', color: '#cb3837' },
@@ -204,11 +184,8 @@ const BY_NAME: Record<string, FileIcon> = {
   'gradle.properties': { shape: 'cog', color: C.gradle },
   'electron-builder.yml': { shape: 'cog', color: '#47848f' },
 };
-
 const TEXT_ICON: FileIcon = { shape: 'page', color: C.text };
 const TEST_FILE = /\.(test|spec)\.[cm]?[jt]sx?$/;
-
-/** The icon for a project file, by its name, then test files, then its extension. */
 export function fileIcon(path: string): FileIcon {
   const base = path.slice(path.lastIndexOf('/') + 1).toLowerCase();
   const named = BY_NAME[base];
@@ -222,11 +199,8 @@ export function fileIcon(path: string): FileIcon {
     const byExt = BY_EXT[base.slice(dot + 1)];
     if (byExt) return byExt;
   }
-  if (base.startsWith('.')) return { shape: 'cog', color: C.config };
-  return TEXT_ICON;
+  return base.startsWith('.') ? { shape: 'cog', color: C.config } : TEXT_ICON;
 }
-
-/** Folders whose name says what's in them get their own color, as IDE icon themes give them. */
 const FOLDER_COLOR: Record<string, string> = {
   src: '#5aa9e6',
   lib: '#5aa9e6',
@@ -266,13 +240,9 @@ const FOLDER_COLOR: Record<string, string> = {
   world: '#e8c547',
   styles: '#d4639a',
 };
-
 const FOLDER_DEFAULT = '#c9a26a';
-
-/** The folder icon for `name` (the last segment of a squashed chain counts). */
 export function folderIcon(name: string): FileIcon {
   const last = name.slice(name.lastIndexOf('/') + 1).toLowerCase();
   return { shape: 'folder', color: FOLDER_COLOR[last] ?? FOLDER_DEFAULT };
 }
-
-export { glyph, iconSvg, type ToolGlyph } from './svg/file-icons';
+export { glyph, iconSvg, type ToolGlyph } from './svg/dom';

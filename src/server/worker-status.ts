@@ -21,7 +21,6 @@ import type {
   WorkerRuntimeSnapshot,
   WorkerTaskLabel,
 } from './worker-status/types.js';
-
 export { inspectWorkerForge } from './worker-status/forge.js';
 export {
   factoryModelUsage,
@@ -54,26 +53,13 @@ export type {
   SlimWorkerInspection,
   SlimWorkerInspectionOpts,
 } from './worker-status/types.js';
-
-/** Provenance, freshness timestamp, and disabled-setting staleness for a worker's task label. */
 export function describeTaskLabel(worker: Pick<WorkerInfo, 'task' | 'lead'>, labelsOn = true): WorkerTaskLabel | undefined {
   const t = worker.task;
   if (!t) return undefined;
-  if (t.generated) {
-    return {
-      source: 'generated',
-      generated: true,
-      ...(t.updatedAt !== undefined ? { updatedAt: iso(t.updatedAt) } : {}),
-      ...(!labelsOn ? { stale: true as const } : {}),
-    };
-  }
-  return {
-    source: worker.lead ? 'lead' : 'prompt',
-    generated: false,
-  };
+  if (t.generated) return { source: 'generated', generated: true, ...(t.updatedAt !== undefined ? { updatedAt: iso(t.updatedAt) } : {}), ...(!labelsOn ? { stale: true as const } : {}) };
+  return { source: worker.lead ? 'lead' : 'prompt', generated: false };
 }
-
-export interface BuildWorkerInspectionInput {
+export type BuildWorkerInspectionInput = {
   worker: WorkerInfo;
   state?: WorkerStatus | 'blocked_on_question';
   runtime?: WorkerRuntimeSnapshot;
@@ -83,69 +69,26 @@ export interface BuildWorkerInspectionInput {
   pulls?: readonly GhPull[];
   pipelines?: PipelinesState;
   labelsOn?: boolean;
-  report?: {
-    text: string;
-    question: boolean;
-    progress?: true;
-    at: number;
-    prUrl?: string;
-    result?: WorkerResult;
-    review?: WorkerReview;
-  };
+  report?: { text: string; question: boolean; progress?: true; at: number; prUrl?: string; result?: WorkerResult; review?: WorkerReview };
   now?: number;
-}
-
-/** Builds a structured, noise-free snapshot of what a worker is doing, its plan, quota/cooldown, and PR/CI. */
+};
 export function buildWorkerInspection(input: BuildWorkerInspectionInput): WorkerInspection {
   const now = input.now ?? Date.now();
   const { worker, runtime, report } = input;
   const model = worker.activeModel ?? worker.model;
   const effort = worker.activeEffort ?? worker.effort;
   const state = input.state ?? (worker.status === 'needs_input' && worker.ask?.kind === 'question' ? 'blocked_on_question' : worker.status);
-
   const retry = inspectTerminalRetry(runtime?.screenRows, worker.status, Boolean(runtime?.currentTool));
   const modelStatus = inspectFactoryModelStatus(input.factory, model, now, retry) ?? inspectModelStatus(model, input.availability, input.usage, now, retry);
-
-  const plan: WorkerPlanStatus | undefined = worker.todos
-    ? {
-        ...worker.todos,
-        ...(runtime?.todoSteps?.length ? { steps: runtime.todoSteps.map((s) => ({ ...s })) } : {}),
-      }
-    : undefined;
-
-  const currentTool = runtime?.currentTool
-    ? {
-        name: runtime.currentTool.name,
-        summary: runtime.currentTool.summary,
-        startedAt: iso(runtime.currentTool.at),
-        runningForMs: Math.max(0, now - runtime.currentTool.at),
-      }
-    : undefined;
-
-  const lastTool =
-    !currentTool && runtime?.lastTool
-      ? {
-          name: runtime.lastTool.name,
-          summary: runtime.lastTool.summary,
-          at: iso(runtime.lastTool.at),
-          agoMs: Math.max(0, now - runtime.lastTool.at),
-        }
-      : undefined;
-
+  const plan: WorkerPlanStatus | undefined = worker.todos ? { ...worker.todos, ...(runtime?.todoSteps?.length ? { steps: runtime.todoSteps.map((s) => ({ ...s })) } : {}) } : undefined;
+  const currentTool = runtime?.currentTool ? { name: runtime.currentTool.name, summary: runtime.currentTool.summary, startedAt: iso(runtime.currentTool.at), runningForMs: Math.max(0, now - runtime.currentTool.at) } : undefined;
+  const lastTool = !currentTool && runtime?.lastTool ? { name: runtime.lastTool.name, summary: runtime.lastTool.summary, at: iso(runtime.lastTool.at), agoMs: Math.max(0, now - runtime.lastTool.at) } : undefined;
   const lastHookAt = runtime?.lastHookAt;
   const silentForMs = lastHookAt ? Math.max(0, now - lastHookAt) : undefined;
   const queuedMessages = runtime?.queuedMessages;
   const termQueued = queuedMessages?.length ?? 0;
   const noticeQueued = runtime?.queuedNotices ?? 0;
-  const queued =
-    termQueued > 0 || noticeQueued > 0
-      ? {
-          terminal: termQueued,
-          notices: noticeQueued,
-          ...(queuedMessages?.length ? { messages: [...queuedMessages] } : {}),
-        }
-      : undefined;
-
+  const queued = termQueued > 0 || noticeQueued > 0 ? { terminal: termQueued, notices: noticeQueued, ...(queuedMessages?.length ? { messages: [...queuedMessages] } : {}) } : undefined;
   const lastReport: WorkerLastReport | undefined = report
     ? {
         kind: report.question ? 'question' : report.progress ? 'progress' : 'report',
@@ -155,16 +98,13 @@ export function buildWorkerInspection(input: BuildWorkerInspectionInput): Worker
         ...(report.review ? { review: { verdict: report.review.verdict, by: report.review.by, notes: clipText(report.review.notes, 200) } } : {}),
       }
     : undefined;
-
   const forge = inspectWorkerForge(worker, input.pulls, input.pipelines, {
     reportedPrNumber: report?.result?.artifacts?.prNumber,
     reportedPrUrl: report?.result?.artifacts?.prUrl ?? report?.prUrl,
     mergeCommit: report?.result?.artifacts?.mergeCommit,
   });
-
   const task = worker.task ? (worker.task.summary ? `${worker.task.name}: ${worker.task.summary}` : worker.task.name) : worker.title;
   const taskLabel = describeTaskLabel(worker, input.labelsOn ?? true);
-
   return {
     id: worker.id,
     name: worker.name,
@@ -181,15 +121,7 @@ export function buildWorkerInspection(input: BuildWorkerInspectionInput): Worker
     ...(lastHookAt ? { lastActivityAt: iso(lastHookAt), silentForMs } : {}),
     ...(runtime?.lastOutputAt ? { lastOutputAt: iso(runtime.lastOutputAt) } : {}),
     ...(queued ? { queued } : {}),
-    ...(retry?.retrying
-      ? {
-          retryingModel: {
-            ...(retry.attempt !== undefined ? { attempt: retry.attempt } : {}),
-            ...(retry.maxAttempts !== undefined ? { maxAttempts: retry.maxAttempts } : {}),
-            detail: retry.detail,
-          },
-        }
-      : {}),
+    ...(retry?.retrying ? { retryingModel: { ...(retry.attempt !== undefined ? { attempt: retry.attempt } : {}), ...(retry.maxAttempts !== undefined ? { maxAttempts: retry.maxAttempts } : {}), detail: retry.detail } } : {}),
     ...(retry && !retry.retrying ? { modelError: retry.detail } : {}),
     ...(modelStatus ? { modelStatus } : {}),
     ...(lastReport ? { lastReport } : {}),
@@ -198,34 +130,15 @@ export function buildWorkerInspection(input: BuildWorkerInspectionInput): Worker
     ...(forge?.releaseRun ? { releaseRun: forge.releaseRun } : {}),
   };
 }
-
-function slimPull(pr: WorkerPullStatus): SlimWorkerPullStatus {
-  return { number: pr.number, url: pr.url, state: pr.state, checks: pr.checks };
-}
-
-function slimRun(run: WorkerRunStatus): SlimWorkerRunStatus {
-  return {
-    number: run.number,
-    workflow: run.workflow,
-    state: run.state,
-    branch: run.branch,
-    url: run.url,
-    ...(run.jobs ? { jobs: { ...run.jobs } } : {}),
-  };
-}
-
-/** Projects a full `WorkerInspection` into compact or full form for `worker_log` and `office_look`. */
+const slimPull = (pr: WorkerPullStatus): SlimWorkerPullStatus => ({ number: pr.number, url: pr.url, state: pr.state, checks: pr.checks });
+const slimRun = (run: WorkerRunStatus): SlimWorkerRunStatus => ({ number: run.number, workflow: run.workflow, state: run.state, branch: run.branch, url: run.url, ...(run.jobs ? { jobs: { ...run.jobs } } : {}) });
 export function slimWorkerInspection(s: WorkerInspection, opts?: SlimWorkerInspectionOpts): SlimWorkerInspection | WorkerInspection {
   const detail = opts?.detail ?? 'compact';
   const includeSteps = opts?.includeSteps ?? true;
   if (detail === 'full') {
     const plan = s.plan ? (includeSteps ? s.plan : { done: s.plan.done, total: s.plan.total, ...(s.plan.current ? { current: s.plan.current } : {}) }) : undefined;
     const { queued, ...rest } = s;
-    return {
-      ...rest,
-      ...(plan ? { plan } : {}),
-      ...(!opts?.omitQueued && queued ? { queued } : {}),
-    };
+    return { ...rest, ...(plan ? { plan } : {}), ...(!opts?.omitQueued && queued ? { queued } : {}) };
   }
   const modelStatus = s.modelStatus
     ? (() => {
@@ -233,14 +146,7 @@ export function slimWorkerInspection(s: WorkerInspection, opts?: SlimWorkerInspe
         return rest;
       })()
     : undefined;
-  const plan = s.plan
-    ? {
-        done: s.plan.done,
-        total: s.plan.total,
-        ...(s.plan.current ? { current: s.plan.current } : {}),
-        ...(includeSteps && s.plan.steps?.length ? { steps: s.plan.steps } : {}),
-      }
-    : undefined;
+  const plan = s.plan ? { done: s.plan.done, total: s.plan.total, ...(s.plan.current ? { current: s.plan.current } : {}), ...(includeSteps && s.plan.steps?.length ? { steps: s.plan.steps } : {}) } : undefined;
   return {
     id: s.id,
     name: s.name,
@@ -264,28 +170,20 @@ export function slimWorkerInspection(s: WorkerInspection, opts?: SlimWorkerInspe
     ...(s.releaseRun ? { releaseRun: slimRun(s.releaseRun) } : {}),
   };
 }
-
 export function formatTaskTag(label: WorkerTaskLabel | undefined): string {
   if (!label?.generated) return '';
   const details = ['generated label', ...(label.stale ? ['stale (worker labels off)'] : []), ...(label.updatedAt ? [`updated ${label.updatedAt}`] : [])];
   return ` [${details.join(', ')}]`;
 }
-
-export function briefAge(ms: number): string {
-  if (ms < 60_000) return `${Math.max(1, Math.round(ms / 1000))}s`;
-  return durationWords(ms);
-}
-
+export const briefAge = (ms: number): string => (ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))}s` : durationWords(ms));
 export function formatForgeLines(forge: Pick<WorkerInspection, 'pr' | 'ci' | 'releaseRun'> | Pick<SlimWorkerInspection, 'pr' | 'ci' | 'releaseRun'>): string[] {
   const lines: string[] = [];
-  if (forge.pr) {
-    if (forge.pr.state === 'unknown') {
-      lines.push(`PR #${forge.pr.number}: ${forge.pr.url}`);
-    } else {
+  if (forge.pr)
+    if (forge.pr.state === 'unknown') lines.push(`PR #${forge.pr.number}: ${forge.pr.url}`);
+    else {
       const checks = forge.pr.state === 'merged' ? 'merged' : forge.pr.checks === 'none' ? forge.pr.state : `${forge.pr.state}, checks ${forge.pr.checks}`;
       lines.push(`PR #${forge.pr.number} (${checks}): ${forge.pr.url}`);
     }
-  }
   if (forge.ci) {
     const jobs = forge.ci.jobs ? ` (${forge.ci.jobs.done}/${forge.ci.jobs.total} jobs${forge.ci.jobs.failed ? `, ${forge.ci.jobs.failed} failed` : ''}${forge.ci.jobs.current ? ` · ${forge.ci.jobs.current}` : ''})` : '';
     lines.push(`CI: ${forge.ci.workflow} #${forge.ci.number} ${forge.ci.state}${jobs} on ${forge.ci.branch} (${forge.ci.url})`);
@@ -296,8 +194,6 @@ export function formatForgeLines(forge: Pick<WorkerInspection, 'pr' | 'ci' | 're
   }
   return lines;
 }
-
-/** Multi-line structured header for `office_look` and `worker_log` so leads see real state before raw terminal text. */
 export function formatWorkerInspection(s: WorkerInspection | SlimWorkerInspection, opts?: { includeSteps?: boolean; detail?: 'compact' | 'full' }): string {
   const full = opts?.detail === 'full';
   const lines: string[] = [];
@@ -316,28 +212,21 @@ export function formatWorkerInspection(s: WorkerInspection | SlimWorkerInspectio
     const label = s.modelStatus.state === 'cooldown' ? 'Model cooldown' : 'Model alert';
     lines.push(`${label}: ${s.modelStatus.summary}`);
   }
-  if (s.retryingModel && s.modelStatus?.state !== 'retrying') {
-    lines.push(`Retrying model: ${s.retryingModel.detail}`);
-  } else if (s.modelError && s.modelStatus?.state !== 'rate_limited') {
-    lines.push(`Model error: ${s.modelError}`);
-  }
-  if (s.currentTool) {
-    lines.push(`Current tool: ${s.currentTool.summary} (running ${briefAge(s.currentTool.runningForMs)})`);
-  } else if (s.state === 'working') {
+  if (s.retryingModel && s.modelStatus?.state !== 'retrying') lines.push(`Retrying model: ${s.retryingModel.detail}`);
+  else if (s.modelError && s.modelStatus?.state !== 'rate_limited') lines.push(`Model error: ${s.modelError}`);
+  if (s.currentTool) lines.push(`Current tool: ${s.currentTool.summary} (running ${briefAge(s.currentTool.runningForMs)})`);
+  else if (s.state === 'working') {
     const prev = s.lastTool ? `; last tool ${s.lastTool.summary} (${briefAge(s.lastTool.agoMs)} ago)` : '';
     const what = s.retryingModel ? s.retryingModel.detail : 'Model thinking/streaming (no tool running)';
     lines.push(`Activity: ${what}${prev}`);
-  } else if (s.doing) {
-    lines.push(`Doing: ${s.doing}`);
-  }
+  } else if (s.doing) lines.push(`Doing: ${s.doing}`);
   if (s.plan) {
     lines.push(`Plan: ${todoCount(s.plan)}${s.plan.current ? ` · ${s.plan.current}` : ' done'}`);
-    if (opts?.includeSteps !== false && s.plan.steps?.length) {
+    if (opts?.includeSteps !== false && s.plan.steps?.length)
       for (const [idx, step] of s.plan.steps.entries()) {
         const mark = step.status === 'completed' ? '[x]' : step.status === 'in_progress' ? '[>]' : '[ ]';
         lines.push(`  ${idx + 1}. ${mark} ${step.content}`);
       }
-    }
   }
   const queued = 'queued' in s && s.queued ? s.queued : 'queuedMessages' in s ? s.queuedMessages : undefined;
   if (queued) {
@@ -351,6 +240,5 @@ export function formatWorkerInspection(s: WorkerInspection | SlimWorkerInspectio
     const review = s.lastReport.review ? ` · review: ${s.lastReport.review.verdict} by ${s.lastReport.review.by}` : '';
     lines.push(`Last ${s.lastReport.kind}${s.lastReport.status ? ` (${s.lastReport.status})` : ''} at ${s.lastReport.at}: ${s.lastReport.summary}${review}`);
   }
-  lines.push(...formatForgeLines(s));
-  return lines.join('\n');
+  return lines.push(...formatForgeLines(s)), lines.join('\n');
 }

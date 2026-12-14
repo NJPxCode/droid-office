@@ -7,18 +7,15 @@ import { h, STATUS_LABEL } from '../ui/dom';
 import { icon } from '../ui/icons';
 import type { PaneHost } from './types';
 import { statusDot, workerDot } from './status';
-
 export function createTeamNavigation(host: PaneHost, teamNav: HTMLElement, pinned: boolean, slot: () => number) {
   let teamKey = '';
-  /** A building agent's team across floors: the agent first, then its subagents, each tagged with its floor when it's elsewhere. */
   function paintMissionTeam(w: WorkerInfo, agent: MissionAgent) {
     const members = agent.team;
     const here = host.floor();
     const lead = agent.worker;
     const key = JSON.stringify(['mission', w.id, host.live(), here, [lead.id, lead.name, lead.color, lead.status], members.map((m) => [m.id, m.name, m.status, m.floor, m.floorName, store.workers.get(m.id)?.color])]);
     if (key === teamKey) return;
-    teamKey = key;
-    teamNav.hidden = !members.length;
+    void ((teamKey = key), (teamNav.hidden = !members.length));
     if (!members.length) return teamNav.replaceChildren();
     const leadChip = h(
       'button.dash-team-chip',
@@ -57,8 +54,6 @@ export function createTeamNavigation(host: PaneHost, teamNav: HTMLElement, pinne
     };
     fillTeamNav(leadChip, members.map(chip));
   }
-
-  /** Fills the team strip, keeping the keyboard on the chip it was on and the members scrolled where they were. */
   function fillTeamNav(lead: HTMLElement, members: HTMLElement[]) {
     const focused = teamNav.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.member : undefined;
     const scroll = teamNav.querySelector('.dash-team-nav-members')?.scrollLeft ?? 0;
@@ -70,26 +65,19 @@ export function createTeamNavigation(host: PaneHost, teamNav: HTMLElement, pinne
         .find((b) => b.dataset.member === focused)
         ?.focus({ preventScroll: true });
   }
-
   function paintTeam(w: WorkerInfo | undefined) {
     const mission = w && (buildingAgent(host.mission(), w.id) ?? missionLead(host.mission(), w.lead));
-    // A bot's own pane lists its team in full, so only its subagents' panes get the strip.
     if (pinned) {
       teamNav.hidden = true;
       return;
     }
     if (w && mission && !(w.remote && w.id === mission.worker.id)) return paintMissionTeam(w, mission);
-    if (w?.remote) {
-      teamKey = '';
-      teamNav.hidden = true;
-      return teamNav.replaceChildren();
-    }
+    if (w?.remote) return (teamKey = ''), (teamNav.hidden = true), teamNav.replaceChildren();
     const team = w && workerTeams([...store.workers.values()]).find((t) => t.children.length && (t.lead.id === w.id || t.children.some((c) => c.id === w.id)));
     const members = team ? [team.lead, ...team.children] : [];
     const key = JSON.stringify([w?.id, host.live(), members.map((m) => [m.id, m.name, m.color, m.status, m.acked, m.lead])]);
     if (key === teamKey) return;
-    teamKey = key;
-    teamNav.hidden = !team;
+    void ((teamKey = key), (teamNav.hidden = !team));
     if (!team) {
       teamNav.replaceChildren();
       return;

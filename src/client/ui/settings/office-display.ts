@@ -19,45 +19,27 @@ import { h } from '../dom';
 import { openHostUpdate } from '../host-update';
 import { hotReloadSettings } from '../hot-reload';
 import { card, desc, group, nest, radios, toggle, type OfficeSettings } from './helpers';
-
-/** The sidearm 7 puts in your hand: its button, and what it does. */
 const SIDEARMS: [Sidearm, string, string][] = [
   ['wand', '🪄 Droid wand', 'Flick a spell at a worker to open its terminal; five spells on 1–5. A fully charged spell sends it home.'],
   ['magnum', '🔫 .44 Magnum', 'Fire at a worker to open its terminal. Hold for a charged shot that sends it home and deletes its worktree and branch.'],
 ];
-
-/** The sky and clock outside as a quiet value: its leading weather glyph spaced from the words. */
 const outsideNow = (now: string) => {
   const icon = now.match(/^\p{Extended_Pictographic}\uFE0F?/u)?.[0] ?? '';
   return h('span.outside-now', {}, icon ? h('span.outside-icon', { 'aria-hidden': 'true' }, icon) : null, h('span', {}, now.slice(icon.length)));
 };
-
-/** The 3D office's own rows: You, Sound & alerts, Display/Remaster, the sky, and source hot reload. */
 export function officeDisplayRows(office: OfficeSettings) {
   let settings = office.settings;
   const { onChange, previewSound, previewAlerts, notifier, outside, renderer } = office;
-
-  // ---- You ----------------------------------------------------------------------------------------
   const character = h('button.btn', { type: 'button' }, 'Change look & name');
   const sidearmNote = desc();
   const sidearm = radios<Sidearm>(
     'What 7 puts in your hand',
     SIDEARMS.map(([value, label]) => [value, label] as const),
     () => settings.sidearm,
-    (value) => {
-      settings = { ...settings, sidearm: value };
-      onChange(settings);
-      paintSidearm();
-    },
+    (value) => void ((settings = { ...settings, sidearm: value }), onChange(settings), paintSidearm()),
   );
-  const paintSidearm = () => {
-    sidearm.paint();
-    sidearmNote.textContent = SIDEARMS.find(([value]) => value === settings.sidearm)?.[2] ?? '';
-  };
+  const paintSidearm = () => void (sidearm.paint(), (sidearmNote.textContent = SIDEARMS.find(([value]) => value === settings.sidearm)?.[2] ?? ''));
   paintSidearm();
-
-  // ---- Sound & alerts -----------------------------------------------------------------------------
-  /** A volume slider with its mute button. Dragging it turns the sound back on; letting go plays `preview`. */
   const volumeRow = (label: string, level: 'volume' | 'music', muted: 'muted' | 'musicMuted', preview?: () => void) => {
     const slider = h('input', { type: 'range', min: 0, max: 100, step: 1, 'aria-label': label });
     const pct = h('span.vol-pct');
@@ -65,28 +47,18 @@ export function officeDisplayRows(office: OfficeSettings) {
     const row = h('div.volume', {}, mute, slider, pct);
     const paint = () => {
       const v = Math.round(settings[level] * 100);
-      slider.value = String(v);
-      slider.style.setProperty('--fill', `${v}%`);
-      pct.textContent = settings[muted] ? 'Muted' : `${v}%`;
-      mute.textContent = settings[muted] ? 'Unmute' : 'Mute';
-      mute.setAttribute('aria-pressed', String(settings[muted]));
-      mute.classList.toggle('danger', settings[muted]);
-      row.classList.toggle('muted', settings[muted]);
+      void ((slider.value = String(v)), slider.style.setProperty('--fill', `${v}%`), (pct.textContent = settings[muted] ? 'Muted' : `${v}%`), (mute.textContent = settings[muted] ? 'Unmute' : 'Mute'));
+      void (mute.setAttribute('aria-pressed', String(settings[muted])), mute.classList.toggle('danger', settings[muted]), row.classList.toggle('muted', settings[muted]));
     };
-    paint();
-    slider.addEventListener('input', () => {
-      settings = { ...settings, [level]: Number(slider.value) / 100, [muted]: false };
-      onChange(settings);
-      paint();
-    });
+    void (paint(), slider.addEventListener('input', () => void ((settings = { ...settings, [level]: Number(slider.value) / 100, [muted]: false }), onChange(settings), paint())));
     if (preview) slider.addEventListener('change', preview);
-    mute.addEventListener('click', () => {
-      settings = { ...settings, [muted]: !settings[muted] };
-      onChange(settings);
-      paint();
-      if (!settings[muted]) preview?.();
-    });
-    return row;
+    return (
+      mute.addEventListener('click', () => {
+        void ((settings = { ...settings, [muted]: !settings[muted] }), onChange(settings), paint());
+        if (!settings[muted]) preview?.();
+      }),
+      row
+    );
   };
   const soundRow = volumeRow('Office sounds volume', 'volume', 'muted', previewSound);
   const musicRow = volumeRow('Jukebox volume', 'music', 'musicMuted');
@@ -94,57 +66,43 @@ export function officeDisplayRows(office: OfficeSettings) {
   const alertPlay = h('button.btn.sm', { type: 'button' }, 'Play');
   const alertRow = h('div.row', {}, alertPlay, alertMute);
   const paintAlerts = () => {
-    alertMute.textContent = settings.alertsMuted ? 'Unmute' : 'Mute';
-    alertMute.setAttribute('aria-pressed', String(settings.alertsMuted));
-    alertMute.setAttribute('aria-label', settings.alertsMuted ? 'Unmute alert sounds' : 'Mute alert sounds');
-    alertMute.classList.toggle('danger', settings.alertsMuted);
+    void ((alertMute.textContent = settings.alertsMuted ? 'Unmute' : 'Mute'), alertMute.setAttribute('aria-pressed', String(settings.alertsMuted)));
+    void (alertMute.setAttribute('aria-label', settings.alertsMuted ? 'Unmute alert sounds' : 'Mute alert sounds'), alertMute.classList.toggle('danger', settings.alertsMuted));
     alertPlay.toggleAttribute('disabled', settings.alertsMuted);
   };
-  paintAlerts();
+  void (paintAlerts(),
   alertMute.addEventListener('click', () => {
-    settings = { ...settings, alertsMuted: !settings.alertsMuted };
-    onChange(settings);
-    paintAlerts();
+    void ((settings = { ...settings, alertsMuted: !settings.alertsMuted }), onChange(settings), paintAlerts());
     if (!settings.alertsMuted) previewAlerts();
-  });
+  }));
   alertPlay.addEventListener('click', () => previewAlerts());
-
-  // Desktop notifications: this browser's permission, then your own on/off.
   const notifyRow = h('div.row');
   const notifyNote = desc();
   const notifyToggle = toggle(
     'Desktop notifications',
     () => notifyPermission() === 'granted' && settings.notify,
-    (notify) => {
-      settings = { ...settings, notify };
-      onChange(settings);
-      paintNotify();
-    },
+    (notify) => void ((settings = { ...settings, notify }), onChange(settings), paintNotify()),
   );
   const notifySample = h('button.btn.sm', { type: 'button', onclick: () => notifier.sample() }, 'Try one');
   const paintNotify = () => {
     const perm = notifyPermission();
     const on = perm === 'granted' && settings.notify;
     notifyRow.replaceChildren();
-    if (perm === 'default') {
+    if (perm === 'default')
       notifyRow.append(
         h(
           'button.btn.sm.primary',
           {
             type: 'button',
             onclick: async () => {
-              if ((await askNotifyPermission()) === 'granted') {
-                settings = { ...settings, notify: true };
-                onChange(settings);
-                notifier.sample();
-              }
+              if ((await askNotifyPermission()) === 'granted') void ((settings = { ...settings, notify: true }), onChange(settings), notifier.sample());
               paintNotify();
             },
           },
           'Turn on',
         ),
       );
-    } else if (perm === 'granted') {
+    else if (perm === 'granted') {
       notifyToggle.paint();
       if (on) notifyRow.append(notifySample);
       notifyRow.append(notifyToggle.el);
@@ -157,18 +115,11 @@ export function officeDisplayRows(office: OfficeSettings) {
           : 'When a worker needs you or finishes while you’re in another tab or app. Click one to jump to that worker’s terminal.';
   };
   paintNotify();
-
-  // ---- Display ------------------------------------------------------------------------------------
-  const graphicsSet = (g: Partial<GraphicsSettings>) => {
-    settings = { ...settings, graphics: { ...settings.graphics, ...g } };
-    onChange(settings);
-    paintGraphics();
-  };
+  const graphicsSet = (g: Partial<GraphicsSettings>) => void ((settings = { ...settings, graphics: { ...settings.graphics, ...g } }), onChange(settings), paintGraphics());
   const percentSlider = (label: string, min: number, step: number, pick: (v: number) => void) => {
     const slider = h('input', { type: 'range', min, max: 100, step, 'aria-label': label });
     const pct = h('span.vol-pct');
-    slider.addEventListener('input', () => pick(Number(slider.value) / 100));
-    return { slider, pct, row: h('div.volume', {}, slider, pct) };
+    return slider.addEventListener('input', () => pick(Number(slider.value) / 100)), { slider, pct, row: h('div.volume', {}, slider, pct) };
   };
   const scale = percentSlider('Render resolution', RENDER_SCALE_MIN * 100, RENDER_SCALE_STEP * 100, (v) => graphicsSet({ scale: normalizeScale(v) }));
   const sharpen = percentSlider('Sharpening', 0, 5, (v) => graphicsSet({ sharpen: v }));
@@ -203,7 +154,6 @@ export function officeDisplayRows(office: OfficeSettings) {
   look.addEventListener('input', () => graphicsSet({ lookSensitivity: normalizeLookSensitivity(Number(look.value) / 100) }));
   const lookRow = h('div.volume', {}, look, lookValue);
   const sharpenRow = card('Sharpening', { desc: sharpenNote, control: sharpen.row });
-  // Remastered draws every pixel with its own anti-aliasing, so these three only show under Classic.
   const classicRows = nest(
     card('Render resolution', { desc: scaleNote, control: scale.row }),
     card('Temporal anti-aliasing', { desc: desc('Blends each frame into the ones before to smooth edges and win back detail below 100%. Fast motion can smear a little; off uses 4× MSAA.'), control: taa.el }),
@@ -212,36 +162,25 @@ export function officeDisplayRows(office: OfficeSettings) {
   const paintGraphics = () => {
     const g = settings.graphics;
     const lookPct = Math.round(g.lookSensitivity * 100);
-    look.value = String(lookPct);
-    look.style.setProperty('--fill', `${((lookPct - lookMin) / (lookMax - lookMin)) * 100}%`);
-    lookValue.textContent = `${g.lookSensitivity.toFixed(2)}×`;
+    void ((look.value = String(lookPct)), look.style.setProperty('--fill', `${((lookPct - lookMin) / (lookMax - lookMin)) * 100}%`), (lookValue.textContent = `${g.lookSensitivity.toFixed(2)}×`));
     for (const [s, v] of [
       [scale, g.scale],
       [sharpen, g.sharpen],
       [overhead, g.overhead],
     ] as const) {
       const p = Math.round(v * 100);
-      s.slider.value = String(p);
-      s.slider.style.setProperty('--fill', `${((p - Number(s.slider.min)) / (100 - Number(s.slider.min))) * 100}%`);
-      s.pct.textContent = `${p}%`;
+      void ((s.slider.value = String(p)), s.slider.style.setProperty('--fill', `${((p - Number(s.slider.min)) / (100 - Number(s.slider.min))) * 100}%`), (s.pct.textContent = `${p}%`));
     }
-    taa.paint();
-    fpsCap.paint();
-    stats.paint();
-    rawMouse.paint();
+    void (taa.paint(), fpsCap.paint(), stats.paint(), rawMouse.paint());
     const remastered = renderer?.remastered() ?? false;
-    classicRows.classList.toggle('hidden', remastered);
-    hdrRows.classList.toggle('hidden', !remastered);
+    void (classicRows.classList.toggle('hidden', remastered), hdrRows.classList.toggle('hidden', !remastered));
     scaleNote.textContent =
       g.scale >= 1
         ? 'Every pixel of your screen. Lower it to draw fewer and upscale them, for less GPU work a frame.'
         : `Draws ${Math.round(g.scale * g.scale * 100)}% of your screen’s pixels and upscales them${g.taa ? ' with TAA' : '; turn on TAA to win back detail'}.`;
     const native = g.scale >= 1 && !g.taa;
-    sharpenRow.classList.toggle('muted', native);
-    sharpen.slider.disabled = native;
-    sharpenNote.textContent = native ? 'Only applies below 100% or with TAA on.' : 'Wins back what upscaling and TAA soften.';
+    void (sharpenRow.classList.toggle('muted', native), (sharpen.slider.disabled = native), (sharpenNote.textContent = native ? 'Only applies below 100% or with TAA on.' : 'Wins back what upscaling and TAA soften.'));
   };
-
   const rendererNote = desc();
   const rendererPick = radios<boolean>(
     'Renderer',
@@ -250,10 +189,7 @@ export function officeDisplayRows(office: OfficeSettings) {
       [true, 'Remastered'],
     ],
     () => renderer?.remastered() ?? false,
-    (on) => {
-      renderer?.set(on);
-      paintRenderer();
-    },
+    (on) => void (renderer?.set(on), paintRenderer()),
   );
   const paintRenderer = () => {
     rendererPick.paint();
@@ -264,24 +200,15 @@ export function officeDisplayRows(office: OfficeSettings) {
   const hdrToggle = toggle(
     'HDR',
     () => renderer?.hdr() ?? false,
-    (on) => {
-      renderer?.setHdr(on);
-      paintHdr();
-    },
+    (on) => void (renderer?.setHdr(on), paintHdr()),
   );
   const hdrRows = nest(card('HDR', { desc: hdrNote, control: hdrToggle.el }));
   function paintHdr() {
-    hdrToggle.paint();
-    hdrNote.textContent = renderer?.hdrNote() || 'Highlights up to 4× brighter than white on an EDR display. Stays SDR where the display or browser can’t.';
+    void (hdrToggle.paint(), (hdrNote.textContent = renderer?.hdrNote() || 'Highlights up to 4× brighter than white on an EDR display. Stays SDR where the display or browser can’t.'));
   }
   const onHdrStatus = () => paintHdr();
-  window.addEventListener('office:hdr', onHdrStatus);
-  paintRenderer();
-  paintHdr();
-
-  // ---- Office & floors: the sky and source hot reload ---------------------------------------------
+  void (window.addEventListener('office:hdr', onHdrStatus), paintRenderer(), paintHdr());
   const sourceReload = hotReloadSettings();
-
   return {
     character,
     you: [
@@ -290,10 +217,7 @@ export function officeDisplayRows(office: OfficeSettings) {
         'Controls',
         card('What 7 puts in your hand', { desc: sidearmNote, control: sidearm.row }),
         card('Look sensitivity', { desc: desc('How far the view turns for the same mouse movement. 1× is the office’s own speed.'), control: lookRow }),
-        card('Raw mouse input', {
-          desc: desc('Skips macOS pointer acceleration, so the same hand movement always turns the view the same amount. Applies the next time the office captures the mouse.'),
-          control: rawMouse.el,
-        }),
+        card('Raw mouse input', { desc: desc('Skips macOS pointer acceleration, so the same hand movement always turns the view the same amount. Applies the next time the office captures the mouse.'), control: rawMouse.el }),
       ),
     ],
     sound: [
@@ -308,31 +232,19 @@ export function officeDisplayRows(office: OfficeSettings) {
       group('Quality', card('Renderer', { desc: rendererNote, control: rendererPick.row }), hdrRows, classicRows),
       group(
         'Performance',
-        card('Frame rate limit', {
-          desc: desc('The most frames a second while something moves; 40, 60 and 120 fit a 120 Hz display evenly. A still office idles lower.'),
-          control: fpsCap.row,
-        }),
+        card('Frame rate limit', { desc: desc('The most frames a second while something moves; 40, 60 and 120 fit a 120 Hz display evenly. A still office idles lower.'), control: fpsCap.row }),
         card('Performance overlay', { desc: desc('Bottom right: frame rate and pacing, GPU time and load, and the render resolution.'), control: stats.el }),
       ),
       group('Lighting', card('Overhead lights', { desc: desc('How bright the ceiling lights are. At 0% the moon, the screens and the bounce light are all that light the room.'), control: overhead.row })),
     ],
     outside: outside
-      ? card('Outside', {
-          desc: desc(outside.live ? 'The office’s clock, and the live weather where it is.' : 'The office’s clock, and made-up weather. Start the office with --city for a real forecast.'),
-          control: outsideNow(outside.now),
-        })
+      ? card('Outside', { desc: desc(outside.live ? 'The office’s clock, and the live weather where it is.' : 'The office’s clock, and made-up weather. Start the office with --city for a real forecast.'), control: outsideNow(outside.now) })
       : null,
     hotReload: card('Source hot reload', { desc: sourceReload.note, below: [sourceReload.element] }),
-    dispose: () => {
-      sourceReload.dispose();
-      window.removeEventListener('office:hdr', onHdrStatus);
-    },
+    dispose: () => void (sourceReload.dispose(), window.removeEventListener('office:hdr', onHdrStatus)),
   };
 }
-
-/** Office & floors pane: workspace folder, sky, desktop app updates, and source hot reload. */
 export function officeFloorsRows(net: Net, only?: { outside: Node | null; hotReload: Node }) {
-  // Where the elevator looks for existing git projects on the office's machine.
   const dirInput = h('input.input', { type: 'text', placeholder: '~/Workspace', 'aria-label': 'Workspace folder', spellcheck: 'false', autocomplete: 'off' }) as HTMLInputElement;
   const dirSave = h('button.btn', { type: 'button' }, 'Save');
   const dirDefault = h('button.btn.ghost', { type: 'button' }, 'Use the default');
@@ -340,8 +252,7 @@ export function officeFloorsRows(net: Net, only?: { outside: Node | null; hotRel
   const dirNote = desc();
   const paintDir = () => {
     const { dir, custom } = store.projectsDir;
-    dirInput.value = dir;
-    dirDefault.classList.toggle('hidden', !custom);
+    void ((dirInput.value = dir), dirDefault.classList.toggle('hidden', !custom));
     dirNote.textContent = 'The elevator lists git projects in this folder (up to four levels deep), opens your pick where it is, and clones pasted GitHub or GitLab URLs here.';
   };
   paintDir();
@@ -350,22 +261,18 @@ export function officeFloorsRows(net: Net, only?: { outside: Node | null; hotRel
     if (!dir) return dirInput.focus();
     if (dir !== store.projectsDir.dir) net.send({ t: 'floor.projectsDir', dir });
   };
-  dirSave.addEventListener('click', saveDir);
+  void (dirSave.addEventListener('click', saveDir),
   dirInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') saveDir();
-  });
+  }));
   dirDefault.addEventListener('click', () => net.send({ t: 'floor.projectsDir', dir: '' }));
   const offDir = store.on('projectsDir', paintDir);
-
   return {
     groups: [
       group(null, card('Workspace folder', { desc: dirNote, below: [dirRow] }), ...(only?.outside ? [only.outside] : [])),
       group(
         'App',
-        card('Host desktop app', {
-          desc: desc('Check for a signed update to the Mac app. Workers keep running while it restarts.'),
-          control: h('button.btn', { type: 'button', onclick: openHostUpdate }, 'Check for updates…'),
-        }),
+        card('Host desktop app', { desc: desc('Check for a signed update to the Mac app. Workers keep running while it restarts.'), control: h('button.btn', { type: 'button', onclick: openHostUpdate }, 'Check for updates…') }),
         ...(only ? [only.hotReload] : []),
       ),
     ],

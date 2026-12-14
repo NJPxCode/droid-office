@@ -2,25 +2,12 @@ import { ARTIFICIAL_ANALYSIS_KEYS_URL, ARTIFICIAL_ANALYSIS_URL } from '../../sha
 import type { Net } from '../net';
 import { store } from '../state';
 import { h, timeAgo } from './dom';
-
 const OFFLINE = 'The office is not connected right now. Try again once it reconnects.';
-
-/**
- * ⚙️ Settings → Connections → "Artificial Analysis": connects a Data API key (kept in mode 0600
- * `.droid-office/artificial-analysis.json`) so team_models shows each model's public benchmarks.
- */
 export function benchmarksSettings(net: Net): { card: { desc: Node; below: Node[] }; dispose: () => void } {
-  const keyInput = h('input.input', {
-    type: 'password',
-    placeholder: 'aa_…',
-    'aria-label': 'Artificial Analysis API key',
-    spellcheck: 'false',
-    autocomplete: 'new-password',
-  }) as HTMLInputElement;
+  const keyInput = h('input.input', { type: 'password', placeholder: 'aa_…', 'aria-label': 'Artificial Analysis API key', spellcheck: 'false', autocomplete: 'new-password' }) as HTMLInputElement;
   const connect = h('button.btn.primary', { type: 'button' }, 'Connect') as HTMLButtonElement;
   const cancel = h('button.btn.ghost', { type: 'button' }, 'Cancel');
   const form = h('div.row.wrap', {}, h('div.input-group.grow', {}, keyInput, connect), cancel);
-
   const intro = h(
     'small.factory-intro',
     {},
@@ -35,30 +22,20 @@ export function benchmarksSettings(net: Net): { card: { desc: Node; below: Node[
   const summary = h('small.stack.tight', {}, who, facts);
   const error = h('p.note.bad', { role: 'alert' });
   const lastError = h('p.note.warn');
-
   const refresh = h('button.btn.sm', { type: 'button' }, 'Read now') as HTMLButtonElement;
   const replace = h('button.btn.sm', { type: 'button' }, 'Replace key') as HTMLButtonElement;
   const remove = h('button.btn.sm.danger', { type: 'button' }, 'Disconnect') as HTMLButtonElement;
   const actions = h('div.row.wrap', {}, refresh, replace, remove);
-
   let busy = false;
   let replacing = false;
   let failure = '';
-
   const paint = () => {
     const b = store.benchmarks;
     const editing = !b.connected || replacing;
     for (const el of [summary, actions]) el.classList.toggle('hidden', editing);
-    form.classList.toggle('hidden', !editing);
-    intro.classList.toggle('hidden', !editing);
-    cancel.classList.toggle('hidden', !b.connected);
-    connect.disabled = busy;
-    connect.textContent = busy ? 'Reading…' : b.connected ? 'Use this key' : 'Connect';
-    keyInput.disabled = busy;
-    error.classList.toggle('hidden', !failure);
-    error.textContent = failure;
-    lastError.classList.toggle('hidden', !b.connected || editing || !b.error);
-    lastError.textContent = b.error ? `Last read failed: ${b.error} The benchmarks from before stay in use.` : '';
+    void (form.classList.toggle('hidden', !editing), intro.classList.toggle('hidden', !editing), cancel.classList.toggle('hidden', !b.connected), (connect.disabled = busy));
+    void ((connect.textContent = busy ? 'Reading…' : b.connected ? 'Use this key' : 'Connect'), (keyInput.disabled = busy), error.classList.toggle('hidden', !failure), (error.textContent = failure));
+    void (lastError.classList.toggle('hidden', !b.connected || editing || !b.error), (lastError.textContent = b.error ? `Last read failed: ${b.error} The benchmarks from before stay in use.` : ''));
     if (!b.connected) return;
     who.textContent = `${b.models.toLocaleString()} model ${b.models === 1 ? 'family' : 'families'} benchmarked`;
     facts.textContent = [b.fingerprint ? `Key …${b.fingerprint}` : '', b.checking ? 'reading now…' : b.fetchedAt ? `read ${timeAgo(b.fetchedAt)}` : ''].filter(Boolean).join(' · ');
@@ -66,62 +43,31 @@ export function benchmarksSettings(net: Net): { card: { desc: Node; below: Node[
     for (const btn of [refresh, replace, remove]) btn.disabled = locked;
     refresh.textContent = b.checking ? 'Reading…' : 'Read now';
   };
-
   const send = () => {
     const key = keyInput.value.trim();
     if (!key) return keyInput.focus();
     const ok = net.send({ t: 'benchmarks.connect', key });
-    failure = ok ? '' : OFFLINE;
-    busy = ok;
-    paint();
+    void ((failure = ok ? '' : OFFLINE), (busy = ok), paint());
   };
-  connect.addEventListener('click', send);
+  void (connect.addEventListener('click', send),
   keyInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') send();
-  });
-  cancel.addEventListener('click', () => {
-    replacing = false;
-    failure = '';
-    keyInput.value = '';
-    paint();
-  });
-  replace.addEventListener('click', () => {
-    replacing = true;
-    failure = '';
-    paint();
-    keyInput.focus();
-  });
-  refresh.addEventListener('click', () => {
-    failure = net.send({ t: 'benchmarks.refresh' }) ? '' : OFFLINE;
-    paint();
-  });
+  }));
+  cancel.addEventListener('click', () => void ((replacing = false), (failure = ''), (keyInput.value = ''), paint()));
+  replace.addEventListener('click', () => void ((replacing = true), (failure = ''), paint(), keyInput.focus()));
+  refresh.addEventListener('click', () => void ((failure = net.send({ t: 'benchmarks.refresh' }) ? '' : OFFLINE), paint()));
   remove.addEventListener('click', () => {
     if (!confirm('Disconnect Artificial Analysis? The office forgets the key and team_models stops showing benchmarks.')) return;
-    failure = net.send({ t: 'benchmarks.disconnect' }) ? '' : OFFLINE;
-    paint();
+    void ((failure = net.send({ t: 'benchmarks.disconnect' }) ? '' : OFFLINE), paint());
   });
-
   const offSetup = net.onMessage((msg) => {
     if (msg.t !== 'benchmarks.setup') return;
     const wasConnecting = busy;
-    busy = false;
-    failure = !msg.ok && (wasConnecting || !store.benchmarks.error) ? (msg.error ?? '') : '';
-    if (wasConnecting && msg.ok) {
-      replacing = false;
-      keyInput.value = '';
-    }
+    void ((busy = false), (failure = !msg.ok && (wasConnecting || !store.benchmarks.error) ? (msg.error ?? '') : ''));
+    if (wasConnecting && msg.ok) void ((replacing = false), (keyInput.value = ''));
     paint();
   });
   const offState = store.on('benchmarks', paint);
   const timer = setInterval(paint, 30_000);
-  paint();
-
-  return {
-    card: { desc: h('span.stack.tight', {}, intro, summary), below: [form, error, lastError, actions] },
-    dispose: () => {
-      offSetup();
-      offState();
-      clearInterval(timer);
-    },
-  };
+  return paint(), { card: { desc: h('span.stack.tight', {}, intro, summary), below: [form, error, lastError, actions] }, dispose: () => void (offSetup(), offState(), clearInterval(timer)) };
 }

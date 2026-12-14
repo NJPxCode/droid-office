@@ -1,4 +1,3 @@
-// Idle preload is opportunistic: a failed fetch must not interrupt startup or prevent Retry.
 const warm = () =>
   void Promise.all([import('./wterm-core'), import('./wterm-runtime')])
     .then(([{ warmWterm }]) => warmWterm())

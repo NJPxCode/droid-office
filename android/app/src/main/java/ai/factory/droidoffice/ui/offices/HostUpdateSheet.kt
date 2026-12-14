@@ -1,47 +1,18 @@
 package ai.factory.droidoffice.ui.offices
-
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import ai.factory.droidoffice.core.*
+import ai.factory.droidoffice.ui.LocalGraph
+import ai.factory.droidoffice.ui.components.*
+import ai.factory.droidoffice.ui.theme.Palette
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.*
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
-import ai.factory.droidoffice.core.HostUpdateState
-import ai.factory.droidoffice.core.HostUpdateAction
-import ai.factory.droidoffice.core.Tags
-import ai.factory.droidoffice.ui.LocalGraph
-import ai.factory.droidoffice.ui.components.SecondaryButton
-import ai.factory.droidoffice.ui.components.tagged
-import ai.factory.droidoffice.ui.theme.Palette
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.launch
-
-/** Polling lasts only while visible. Dismissal never cancels an update on the Mac. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
+import kotlinx.coroutines.*
+@OptIn(ExperimentalMaterial3Api::class) @Composable
 fun HostUpdateSheet(officeId: String, onDismiss: () -> Unit) {
     val connection = LocalGraph.current.connection
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -50,7 +21,6 @@ fun HostUpdateSheet(officeId: String, onDismiss: () -> Unit) {
     var error by remember(officeId) { mutableStateOf<String?>(null) }
     var pending by remember(officeId) { mutableStateOf(false) }
     var confirm by remember(officeId) { mutableStateOf<String?>(null) }
-
     suspend fun request(action: HostUpdateAction? = null, version: String? = null): Boolean {
         if (pending) return false
         pending = true
@@ -62,27 +32,13 @@ fun HostUpdateSheet(officeId: String, onDismiss: () -> Unit) {
                         else it.message ?: "Could not reach the host. Reconnecting…"
                 },
             )
-        } finally {
-            pending = false
-        }
+        } finally { pending = false }
         return true
     }
-
-    LaunchedEffect(officeId, lifecycle) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            while (true) {
-                if (confirm == null) request()
-                delay(2000)
-            }
-        }
-    }
-
+    LaunchedEffect(officeId, lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { while (true) { if (confirm == null) request(); delay(2000) } } }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Palette.Surface) {
         Column(Modifier.fillMaxWidth().tagged(Tags.HostUpdate.SHEET).verticalScroll(rememberScrollState()).navigationBarsPadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Row(Modifier.fillMaxWidth()) {
-                Text("Host desktop app", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-                TextButton(onClick = onDismiss, modifier = Modifier.tagged(Tags.HostUpdate.CLOSE)) { Text("Done") }
-            }
+            Row(Modifier.fillMaxWidth()) { Text("Host desktop app", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f)); TextButton(onClick = onDismiss, modifier = Modifier.tagged(Tags.HostUpdate.CLOSE)) { Text("Done") } }
             Text("Update the Mac app that runs this office, not this phone.", style = MaterialTheme.typography.bodyMedium)
             val s = state
             Column(Modifier.tagged(Tags.HostUpdate.STATUS), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -97,13 +53,10 @@ fun HostUpdateSheet(officeId: String, onDismiss: () -> Unit) {
                 error?.let { Text(it, color = Palette.Warning, modifier = Modifier.tagged(Tags.HostUpdate.ERROR)) }
             }
             SecondaryButton("Check for updates", { scope.launch(start = CoroutineStart.UNDISPATCHED) { request(HostUpdateAction.CHECK) } }, Modifier.fillMaxWidth().tagged(Tags.HostUpdate.CHECK), enabled = !pending && s?.supported != false && s?.busy != true)
-            if (s?.canInstall == true && s.version != null) {
-                SecondaryButton("Install and restart", { if (!pending) confirm = state?.version }, Modifier.fillMaxWidth().tagged(Tags.HostUpdate.INSTALL), enabled = !pending && error == null && s.supported && !s.busy)
-            }
+            if (s?.canInstall == true && s.version != null) { SecondaryButton("Install and restart", { if (!pending) confirm = state?.version }, Modifier.fillMaxWidth().tagged(Tags.HostUpdate.INSTALL), enabled = !pending && error == null && s.supported && !s.busy) }
         }
     }
-    confirm?.let { version ->
-        AlertDialog(
+    confirm?.let { version -> AlertDialog(
             onDismissRequest = { confirm = null },
             modifier = Modifier.tagged(Tags.HostUpdate.CONFIRM_DIALOG),
             containerColor = Palette.SurfaceRaised,

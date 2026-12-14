@@ -28,8 +28,7 @@ import { forgeVars } from '../../shared/prompts';
 import { INCLUDE_FILE, SETUP_FILE, describeSetup } from '../../shared/worktree-setup';
 import { officeFull, pressureNote } from '../world/machine';
 import type { Settings } from '../state';
-
-export interface WorkerActionsHost {
+export type WorkerActionsHost = {
   store: typeof store;
   net: Net;
   player: PlayerController;
@@ -43,12 +42,9 @@ export interface WorkerActionsHost {
   goToDesk(deskId: string): void;
   pickUp(issue: GhIssue): void;
   showSettings(pane?: SettingsPane): void;
-}
-
-/** Owns desk actions, worker windows and links, and requests assigned from boards. */
+};
 export function createWorkerActions(host: WorkerActionsHost) {
   const { store, net, player, settings, office, switchFloor, anyWorker, plainFloor, goToDesk, pickUp, showSettings } = host;
-  /** The free desk nearest you, for hiring from the palette. A bean bag counts once it's out. */
   function nearestFreeDesk(): DeskDef | undefined {
     let best: DeskDef | undefined;
     let bestD = Infinity;
@@ -56,59 +52,37 @@ export function createWorkerActions(host: WorkerActionsHost) {
       if (store.workerAtDesk(d.id)) continue;
       if (d.beanbag && office.interactables.find((it) => it.deskId === d.id)?.off !== false) continue;
       const dist = Math.hypot(d.x - player.pos.x, d.z - player.pos.z);
-      if (dist < bestD) {
-        best = d;
-        bestD = dist;
-      }
+      if (dist < bestD) void ((best = d), (bestD = dist));
     }
     return best;
   }
-
   function freeDesk(): string | null {
-    // Prefer the empty desk nearest to you; when they're all taken, the bean bag that's out.
     let best: string | null = null;
     let bestD = Infinity;
     for (const d of DESKS) {
       if (store.workerAtDesk(d.id)) continue;
       const dist = Math.hypot(d.x - player.pos.x, d.z - player.pos.z);
-      if (dist < bestD) {
-        bestD = dist;
-        best = d.id;
-      }
+      if (dist < bestD) void ((bestD = dist), (best = d.id));
     }
     return best ?? nextFreeSeat((id) => !!store.workerAtDesk(id))?.id ?? null;
   }
-
   let askedToNotify = false;
-
-  /** The office is at its worker limit: says so, and says yes (the office would refuse the hire anyway). */
   function officeIsFull(): boolean {
     const m = store.machine;
-    if (!officeFull(m)) return false;
-    toast(`🚫 The office is at its limit of ${m.limit} worker${m.limit === 1 ? '' : 's'} — send one home before hiring another`, 'warn');
-    return true;
+    return !officeFull(m) ? false : (toast(`🚫 The office is at its limit of ${m.limit} worker${m.limit === 1 ? '' : 's'} — send one home before hiring another`, 'warn'), true);
   }
-
   function hire(deskId: string, prompt?: string, worktree = false, model?: string, effort?: AgentEffort, issue?: number, repos?: string[], images?: string[]) {
     const sent = net.send({ t: 'worker.spawn', deskId, prompt, worktree, model, effort, issue, repos: repos?.length ? repos : undefined, images: images?.length ? images : undefined });
-    // The moment notifications start to matter: ask once (it has to come from a key press or click).
-    if (settings.notify && notifyPermission() === 'default' && !askedToNotify) {
-      askedToNotify = true;
-      void askNotifyPermission();
-    }
+    if (settings.notify && notifyPermission() === 'default' && !askedToNotify) void ((askedToNotify = true), void askNotifyPermission());
     return sent;
   }
-
-  /** The building's other projects a new worker can work in too, each in a worktree of its own (see WorkerInfo.repos). */
   function repoChoices(): { id: string; name: string }[] {
     return otherRepos(store.floors, store.floor);
   }
-
   function openShell(deskId: string) {
     if (officeIsFull()) return;
     net.send({ t: 'worker.spawn', deskId, kind: 'shell' });
   }
-
   function promptAtDesk(deskId: string) {
     const w = store.workerAtDesk(deskId);
     const desk = DESK_BY_ID.get(deskId)!;
@@ -129,21 +103,11 @@ export function createWorkerActions(host: WorkerActionsHost) {
         onCloud: (text, o) => hireCloud(net, deskId, text, o),
         onSubmit: (text, o) => hire(deskId, text, o.worktree, o.model, o.effort, undefined, o.repos, o.images),
       });
-    } else if (w.cloud) {
-      openCloudWindow(net, w.id);
-    } else if (w.lost) {
-      fixLostWorktree(w);
-    } else if (isAsleep(w.status)) {
-      toast(`${w.name} is asleep — press R to resume first`, 'warn');
-    } else if (w.kind === 'shell') {
-      openPrompt({
-        title: `🐚 Run in ${w.name}`,
-        placeholder: 'npm run dev',
-        submitLabel: 'Run ▶',
-        recall: false,
-        onSubmit: (text) => net.send({ t: 'worker.prompt', workerId: w.id, prompt: text }),
-      });
-    } else {
+    } else if (w.cloud) openCloudWindow(net, w.id);
+    else if (w.lost) fixLostWorktree(w);
+    else if (isAsleep(w.status)) toast(`${w.name} is asleep — press R to resume first`, 'warn');
+    else if (w.kind === 'shell') openPrompt({ title: `🐚 Run in ${w.name}`, placeholder: 'npm run dev', submitLabel: 'Run ▶', recall: false, onSubmit: (text) => net.send({ t: 'worker.prompt', workerId: w.id, prompt: text }) });
+    else {
       openPrompt({
         title: `💬 Prompt ${w.name}`,
         subtitle: w.status === 'working' ? `${w.name} is busy — your message will be queued in their input box.` : undefined,
@@ -154,7 +118,6 @@ export function createWorkerActions(host: WorkerActionsHost) {
       });
     }
   }
-
   function hireAtDesk(deskId: string) {
     const desk = DESK_BY_ID.get(deskId)!;
     if (officeIsFull()) return;
@@ -176,8 +139,6 @@ export function createWorkerActions(host: WorkerActionsHost) {
       onSubmit: (text, o) => hire(deskId, text || undefined, o.worktree, o.model, o.effort, undefined, o.repos, o.images),
     });
   }
-
-  /** The hire window at the nearest free desk, with a task to write this repository's worktree setup and open a pull request. */
   function hireForWorktreeSetup() {
     const desk = nearestFreeDesk();
     if (!desk) return toast('Every desk on this floor is taken — send a worker home first', 'warn');
@@ -198,7 +159,6 @@ export function createWorkerActions(host: WorkerActionsHost) {
       onSubmit: (text, o) => hire(desk.id, text, o.worktree, o.model, o.effort, undefined, o.repos, o.images),
     });
   }
-
   function killWorker(id: string) {
     const w = store.workers.get(id);
     if (!w) return;
@@ -210,7 +170,6 @@ export function createWorkerActions(host: WorkerActionsHost) {
     const where = DESK_BY_ID.get(w.deskId)?.label ?? 'the desk';
     const session = w.kind === 'shell' ? 'shared shell' : 'Droid session';
     if (w.worktree) {
-      // A worker with its own worktree: choose what becomes of the worktree and its branch.
       sendHomeDialog({
         workerId: id,
         name: w.name,
@@ -230,12 +189,6 @@ export function createWorkerActions(host: WorkerActionsHost) {
     if (!w.sessionId && w.kind !== 'shell') toast(`${w.name} has no saved Droid session — starting a fresh one`, 'warn');
     net.send({ t: 'worker.resume', workerId: w.id });
   }
-
-  /**
-   * Anything done with a worker whose worktree was deleted outside droid-office (see WorkerInfo.lost):
-   * it can't work there, so this says so and offers to put the folder back, everyone's at once when
-   * more are lost, or to send it home.
-   */
   function fixLostWorktree(w: WorkerInfo) {
     if (!w.lost || !w.worktree) return;
     const others = [...store.workers.values()].filter((o) => o.lost && o.id !== w.id);
@@ -246,15 +199,10 @@ export function createWorkerActions(host: WorkerActionsHost) {
       workspace: w.repos?.length ? w.worktree.path.replace(/[\\/][^\\/]*$/, '') : undefined,
       others: others.map((o) => o.name),
       openTerminal: isAsleep(w.status) ? undefined : () => openTerminal(net, w.id, () => openWorkerChanges(w.id)),
-      rebuild: (all) => {
-        toast(all ? `Rebuilding ${others.length + 1} worktrees…` : `Rebuilding ${w.name}'s worktree…`);
-        net.send({ t: 'worker.rebuild', workerId: w.id, all });
-      },
+      rebuild: (all) => void (toast(all ? `Rebuilding ${others.length + 1} worktrees…` : `Rebuilding ${w.name}'s worktree…`), net.send({ t: 'worker.rebuild', workerId: w.id, all })),
       sendHome: () => killWorker(w.id),
     });
   }
-
-  /** O at a desk: see the worker's existing pull requests. */
   function pullRequestFor(w: WorkerInfo) {
     if (w.cloud || w.ssh) return;
     if (w.repos?.length) return pullRequestsFor(w);
@@ -264,7 +212,6 @@ export function createWorkerActions(host: WorkerActionsHost) {
     if (it) openPull(it, net, boardActions());
     else window.open(pr.url, '_blank', 'noopener');
   }
-
   function pullRequestsFor(w: WorkerInfo) {
     if (!workerRepos(w).some((r) => r.pr)) return;
     openRepoPulls(w.id, {
@@ -276,38 +223,26 @@ export function createWorkerActions(host: WorkerActionsHost) {
       changes: (repo) => openWorkerChanges(w.id, repo),
     });
   }
-
-  /** A worker a link asked to open (`#worker=<id>&floor=<id>`, see worker-link.ts) until the office has it here. */
   let linkedWorker = takeWorkerLink();
-
-  /** Reads a worker link from the address and takes it off, so a reload doesn't open the terminal again. */
   function takeWorkerLink(): WorkerLink | undefined {
     const link = parseWorkerLink(location.hash);
     if (link) history.replaceState(history.state, '', location.pathname + location.search);
     return link;
   }
-
-  // The Mac app's menu bar sets the hash of a page that is already open.
   window.addEventListener('hashchange', () => {
     const link = takeWorkerLink();
     if (!link) return;
-    linkedWorker = link;
-    followWorkerLink();
+    void ((linkedWorker = link), followWorkerLink());
   });
-
-  /** Opens the linked worker's terminal, after a floorTravel.trip to its floor when it's on another one. */
   function followWorkerLink() {
     const link = linkedWorker;
     if (!link || host.firstWelcome || host.trip) return;
     const step = linkStep(link, { floor: store.floor, hasWorker: (id) => !!anyWorker(id), hasFloor: (id) => store.floors.some((f) => f.id === id) });
-    // The floor's arrival (floor.enter) comes back here.
     if (step === 'go' && link.floor) return switchFloor(link.floor);
     linkedWorker = undefined;
     if (step === 'open') openWorkerTerminal(link.worker);
     else toast('👋 That worker is no longer in the office', 'warn');
   }
-
-  /** Opening a sleeping worker's terminal wakes it, so there's nothing to press first. */
   function openWorkerTerminal(id: string, find?: TerminalFind) {
     if (id === ORCHESTRATOR_ID) return openOrchestratorTerminal(find);
     if (!store.workers.has(id) && missionWorker(store.missionControl, id)) return showBot(id);
@@ -319,41 +254,28 @@ export function createWorkerActions(host: WorkerActionsHost) {
     openTerminal(net, id, () => openWorkerChanges(id), find);
   }
   onOpenTeammate((id) => openWorkerTerminal(id));
-
-  /** The Orchestrator's terminal, from any floor. Before its first prompt, or asleep, there's no session to show: its prompt box wakes it. */
   function openOrchestratorTerminal(find?: TerminalFind) {
     if (!orchestratorAwake(store.missionControl)) return showOrchestrator();
     openTerminal(net, ORCHESTRATOR_ID, undefined, find);
   }
-
-  /** E at the Orchestrator, M, the ☰ menu or the palette: its prompt box, or what stops it. */
   function showOrchestrator() {
     openOrchestrator(net, { terminal: () => openOrchestratorTerminal(), settings: (pane = 'orchestrator') => showSettings(pane) });
   }
-
-  /** M from anywhere: the Orchestrator's terminal while it waits on you, else its prompt box. */
   function orchestratorKey() {
     if (orchestratorWaiting(store.missionControl)) openOrchestratorTerminal();
     else showOrchestrator();
   }
-
-  /** E at a bot at the table: its card, whose team rows open a subagent here or after a ride to its floor. */
   function showBot(id: string) {
     openBot(id, {
       openMember: (m) => {
         if (m.floor === store.floor) return openWorkerTerminal(m.id);
-        linkedWorker = { worker: m.id, floor: m.floor };
-        followWorkerLink();
+        void ((linkedWorker = { worker: m.id, floor: m.floor }), followWorkerLink());
       },
     });
   }
-
-  /** 🔎 every terminal; a terminal line opens that terminal right at it. */
   function showSearch() {
     openSearch(openWorkerTerminal);
   }
-
-  /** What the worker changed: changed files, diff, commit / discard / open a PR; `repo` for another floor's repository it works in. */
   function openWorkerChanges(id: string, repo?: string) {
     const w = store.workers.get(id);
     if (!w) return;
@@ -362,8 +284,6 @@ export function createWorkerActions(host: WorkerActionsHost) {
     if (plainFloor()) return toast('This floor is a plain folder, not a git checkout, so there are no changes to show', 'warn');
     openChanges(net, id, () => openWorkerTerminal(id), repo);
   }
-
-  /** A prompt from the boards goes to a new worker at a free desk, or to one already at a desk. With `issue`, that worker takes the issue, as with a carried card. */
   function sendToWorker(title: string, text: { context?: string; initial?: string }, issue?: number) {
     const desk = freeDesk();
     const awake = [...store.workers.values()].filter((w) => (w.kind === 'agent' || (w.kind === 'cloud' && !w.cloud?.error)) && !isAsleep(w.status));
@@ -386,21 +306,12 @@ export function createWorkerActions(host: WorkerActionsHost) {
       },
     });
   }
-
   function boardActions() {
-    return {
-      assign: (prompt: string, title: string, issue?: number) => sendToWorker(`🤖 ${title}`, { initial: prompt }, issue),
-      ask: (context: string, title: string) => sendToWorker(`✍️ ${title}`, { context }),
-      goToDesk,
-      pickUp,
-    };
+    return { assign: (prompt: string, title: string, issue?: number) => sendToWorker(`🤖 ${title}`, { initial: prompt }, issue), ask: (context: string, title: string) => sendToWorker(`✍️ ${title}`, { context }), goToDesk, pickUp };
   }
-
-  /** Why the office doesn't do something of a local worker's to a cloud one: its session isn't on this machine. */
   function cloudKeyNote(w: WorkerInfo): string {
     return `${w.name} works on ${w.cloud ? cloudBadge(w.cloud) : w.ssh ? `☁ ${sshWhere(w.ssh)}` : 'a Factory computer'}, not in a checkout here: ask it to commit and open the pull request itself`;
   }
-
   return {
     nearestFreeDesk,
     officeIsFull,
@@ -413,9 +324,7 @@ export function createWorkerActions(host: WorkerActionsHost) {
     resumeWorker,
     pullRequestFor,
     followWorkerLink,
-    clearLinkedWorker: () => {
-      linkedWorker = undefined;
-    },
+    clearLinkedWorker: () => void (linkedWorker = undefined),
     openWorkerTerminal,
     openOrchestratorTerminal,
     showOrchestrator,

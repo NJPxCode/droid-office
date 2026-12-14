@@ -15,13 +15,8 @@ import { h } from './dom';
 import { field, toggle } from './kit';
 import { modelPicker } from './model-picker';
 import { droidCatalogue, pickerModel, type DroidModelOption } from './models';
-
 const DEFAULT_MODEL_PLACEHOLDER = 'gpt-4.1-mini, llama3.2, qwen2.5:7b…';
-
-function formatEffortLabel(value: string): string {
-  return value === 'xhigh' ? 'Extra high' : value[0].toUpperCase() + value.slice(1);
-}
-
+const formatEffortLabel = (value: string): string => (value === 'xhigh' ? 'Extra high' : value[0].toUpperCase() + value.slice(1));
 export function workerLabelSettings(net: Net): { element: HTMLElement; dispose: () => void } {
   let models: DroidModelOption[] = [];
   let disposed = false;
@@ -30,49 +25,26 @@ export function workerLabelSettings(net: Net): { element: HTMLElement; dispose: 
   let dirty = false;
   let keyCleared = false;
   let saved = JSON.stringify(store.workerLabels.settings);
-
   const error = h('p.field-error', { role: 'alert', hidden: true });
   const testNote = h('p.note.good.hidden', { role: 'status' });
   const status = h('p.field-hint', { role: 'status' });
   const on = toggle({ label: 'Generate worker labels', checked: store.workerLabels.settings.on, onChange: () => changed() });
-
   const implementation = h(
     'select.select',
-    {
-      'aria-label': 'Worker label implementation',
-      onchange: () => {
-        mode();
-        efforts();
-        changed();
-      },
-    },
+    { 'aria-label': 'Worker label implementation', onchange: () => void (mode(), efforts(), changed()) },
     h('option', { value: 'droid' }, 'Droid (Factory API key)'),
     h('option', { value: 'openai' }, 'OpenAI-compatible endpoint'),
   );
-
-  // ---- Droid built-in model controls (untouched behavior) ----
   const effort = h('select.select', { 'aria-label': 'Worker label reasoning effort', onchange: () => changed() });
   const picker = modelPicker({
     label: 'Worker label model',
     models: [],
     value: store.workerLabels.settings.implementation === 'openai' ? WORKER_LABEL_DEFAULTS.model : store.workerLabels.settings.model,
     allowCustom: false,
-    onChange: () => {
-      efforts();
-      changed();
-    },
+    onChange: () => void (efforts(), changed()),
   });
   const droidFields = h('div.stack.tight', {}, field('Label model', picker.element), field('Reasoning effort', effort, 'Droid offers supported efforts only.'));
-
-  // ---- OpenAI-compatible endpoint controls ----
-  const baseUrl = h('input.input', {
-    type: 'url',
-    spellcheck: false,
-    autocomplete: 'off',
-    'aria-label': 'Worker label endpoint URL',
-    placeholder: 'http://localhost:11434/v1 or https://api.openai.com/v1',
-    oninput: () => changed(),
-  });
+  const baseUrl = h('input.input', { type: 'url', spellcheck: false, autocomplete: 'off', 'aria-label': 'Worker label endpoint URL', placeholder: 'http://localhost:11434/v1 or https://api.openai.com/v1', oninput: () => changed() });
   const urlHint = h('p.field-hint');
   const presetButtons = WORKER_LABEL_ENDPOINT_PRESETS.map((preset) =>
     h(
@@ -81,8 +53,7 @@ export function workerLabelSettings(net: Net): { element: HTMLElement; dispose: 
         type: 'button',
         onclick: () => {
           if (saving || testing) return;
-          baseUrl.value = preset.baseUrl;
-          changed();
+          void ((baseUrl.value = preset.baseUrl), changed());
           if (preset.needsKey && !apiKey.value.trim() && !keepingSavedKey()) apiKey.focus();
           else if (!endpointModel.value.trim()) endpointModel.focus();
         },
@@ -91,16 +62,7 @@ export function workerLabelSettings(net: Net): { element: HTMLElement; dispose: 
     ),
   );
   const presetRow = h('div.chips', { 'aria-label': 'Common endpoint presets' }, ...presetButtons);
-
-  const endpointModel = h('input.input', {
-    type: 'text',
-    spellcheck: false,
-    autocomplete: 'off',
-    'aria-label': 'Worker label endpoint model slug',
-    placeholder: DEFAULT_MODEL_PLACEHOLDER,
-    oninput: () => changed(),
-  });
-
+  const endpointModel = h('input.input', { type: 'text', spellcheck: false, autocomplete: 'off', 'aria-label': 'Worker label endpoint model slug', placeholder: DEFAULT_MODEL_PLACEHOLDER, oninput: () => changed() });
   const apiKey = h('input.input', {
     type: 'password',
     spellcheck: false,
@@ -112,32 +74,18 @@ export function workerLabelSettings(net: Net): { element: HTMLElement; dispose: 
       changed();
     },
   });
-  const clearKey = h(
-    'button.btn.ghost.hidden',
-    {
-      type: 'button',
-      onclick: () => {
-        keyCleared = true;
-        apiKey.value = '';
-        changed();
-      },
-    },
-    'Clear key',
-  );
+  const clearKey = h('button.btn.ghost.hidden', { type: 'button', onclick: () => void ((keyCleared = true), (apiKey.value = ''), changed()) }, 'Clear key');
   const apiKeyHint = h('p.field-hint');
   const apiKeyControl = h('div.input-group', {}, apiKey, clearKey);
-
   const endpointEffort = h(
     'select.select',
     { 'aria-label': 'Endpoint reasoning effort', onchange: () => changed() },
     h('option', { value: '' }, 'Provider default (don’t send)'),
     ...OPENAI_LABEL_EFFORTS.map((value) => h('option', { value }, formatEffortLabel(value))),
   );
-
   const urlField = field('Endpoint URL', baseUrl);
   urlField.append(presetRow, urlHint);
   const apiKeyField = h('div.field', {}, h('label', { for: (apiKey.id = `${urlField.querySelector('input')?.id ?? 'wl'}-key`) }, 'API key'), apiKeyControl, apiKeyHint);
-
   const endpointFields = h(
     'div.stack.tight',
     {},
@@ -146,55 +94,29 @@ export function workerLabelSettings(net: Net): { element: HTMLElement; dispose: 
     apiKeyField,
     field('Reasoning effort', endpointEffort, 'Omitted by default so standard chat models work out of the box. Choose one only if your reasoning model expects reasoning_effort.'),
   );
-
   const interval = h('input.input', { type: 'number', min: 15, max: 3600, step: 1, 'aria-label': 'Worker label refresh seconds', oninput: () => changed() });
   const save = h('button.btn.primary', { type: 'button', disabled: true, onclick: () => void submit() }, 'Save');
   const testBtn = h('button.btn.hidden', { type: 'button', onclick: () => void runTest() }, 'Test endpoint');
   const retry = h('button.btn.sm.hidden', { type: 'button', onclick: () => void load() }, 'Reload models');
-  const reset = h(
-    'button.btn.ghost',
-    {
-      type: 'button',
-      onclick: () => {
-        sync();
-        dirty = false;
-        error.hidden = true;
-        testNote.classList.add('hidden');
-        paint();
-      },
-    },
-    'Cancel',
-  );
-
+  const reset = h('button.btn.ghost', { type: 'button', onclick: () => void (sync(), (dirty = false), (error.hidden = true), testNote.classList.add('hidden'), paint()) }, 'Cancel');
   function keepingSavedKey(): boolean {
     const s = store.workerLabels.settings;
     return !!s.hasApiKey && !keyCleared && !apiKey.value.trim() && sameEndpointOrigin(s.baseUrl, baseUrl.value);
   }
-
   function changed() {
-    dirty = true;
-    error.hidden = true;
-    testNote.classList.add('hidden');
-    paint();
+    void ((dirty = true), (error.hidden = true), testNote.classList.add('hidden'), paint());
   }
-
   function mode() {
     const openai = implementation.value === 'openai';
-    droidFields.classList.toggle('hidden', openai);
-    endpointFields.classList.toggle('hidden', !openai);
-    testBtn.classList.toggle('hidden', !openai);
-    retry.classList.toggle('hidden', openai || models.length > 0);
+    void (droidFields.classList.toggle('hidden', openai), endpointFields.classList.toggle('hidden', !openai), testBtn.classList.toggle('hidden', !openai), retry.classList.toggle('hidden', openai || models.length > 0));
   }
-
   function efforts(want?: string) {
     const selected = models.find((m) => m.id === picker.value());
     const supported: readonly string[] = selected?.labelReasoningEfforts ?? selected?.supportedReasoningEfforts ?? [];
     const values = LABEL_EFFORTS.filter((value) => supported.includes(value));
-    effort.replaceChildren(...values.map((value) => h('option', { value }, formatEffortLabel(value))));
-    effort.value = want && values.includes(want as LabelEffort) ? want : (values[0] ?? '');
+    void (effort.replaceChildren(...values.map((value) => h('option', { value }, formatEffortLabel(value)))), (effort.value = want && values.includes(want as LabelEffort) ? want : (values[0] ?? '')));
     effort.disabled = !values.length || saving || testing;
   }
-
   function paintEndpointDetails() {
     const rawUrl = baseUrl.value.trim();
     const parsed = rawUrl ? parseLabelEndpointUrl(rawUrl) : null;
@@ -202,66 +124,35 @@ export function workerLabelSettings(net: Net): { element: HTMLElement; dispose: 
     for (let i = 0; i < WORKER_LABEL_ENDPOINT_PRESETS.length; i++) {
       const p = WORKER_LABEL_ENDPOINT_PRESETS[i];
       const match = !!parsed && !('error' in parsed) && parsed.baseUrl === p.baseUrl;
-      presetButtons[i].classList.toggle('on', match);
-      presetButtons[i].setAttribute('aria-pressed', String(match));
-      presetButtons[i].disabled = saving || testing;
+      void (presetButtons[i].classList.toggle('on', match), presetButtons[i].setAttribute('aria-pressed', String(match)), (presetButtons[i].disabled = saving || testing));
     }
     endpointModel.placeholder = activePreset?.modelPlaceholder ?? DEFAULT_MODEL_PLACEHOLDER;
-    if (!rawUrl) {
-      urlHint.textContent = 'Paste a base URL or full completions URL — localhost, LAN/Tailscale, Ollama, LM Studio, OpenAI, OpenRouter, vLLM…';
-    } else if (parsed && !('error' in parsed)) {
-      urlHint.textContent = `Requests POST ${parsed.completionsUrl}`;
-    } else if (parsed && 'error' in parsed) {
-      urlHint.textContent = parsed.error;
-    }
+    if (!rawUrl) urlHint.textContent = 'Paste a base URL or full completions URL — localhost, LAN/Tailscale, Ollama, LM Studio, OpenAI, OpenRouter, vLLM…';
+    else if (parsed && !('error' in parsed)) urlHint.textContent = `Requests POST ${parsed.completionsUrl}`;
+    else if (parsed && 'error' in parsed) urlHint.textContent = parsed.error;
     const savedKeyActive = keepingSavedKey();
-    apiKey.placeholder = savedKeyActive ? 'Saved · type a new key to replace' : 'Optional for localhost · Bearer token';
-    clearKey.classList.toggle('hidden', !savedKeyActive);
-    clearKey.disabled = saving || testing;
+    void ((apiKey.placeholder = savedKeyActive ? 'Saved · type a new key to replace' : 'Optional for localhost · Bearer token'), clearKey.classList.toggle('hidden', !savedKeyActive), (clearKey.disabled = saving || testing));
     apiKeyHint.textContent = savedKeyActive
       ? 'API key saved on this computer (never sent back to browsers). Leave blank to keep it.'
       : keyCleared
         ? 'Saved API key will be removed when you press Save.'
         : 'Sent as Authorization: Bearer. Leave blank for local servers that need no key.';
   }
-
   function sync() {
     const settings = store.workerLabels.settings;
-    saved = JSON.stringify(settings);
-    on.input.checked = settings.on;
-    implementation.value = settings.implementation ?? 'droid';
-    keyCleared = false;
-    apiKey.value = '';
-    if (settings.implementation === 'openai') {
-      baseUrl.value = settings.baseUrl ?? '';
-      endpointModel.value = settings.model;
-      endpointEffort.value = settings.endpointEffort ?? '';
-    } else {
-      picker.set(settings.model);
-    }
-    interval.value = String(settings.intervalSeconds);
-    mode();
-    efforts(settings.effort);
-    paintEndpointDetails();
+    void ((saved = JSON.stringify(settings)), (on.input.checked = settings.on), (implementation.value = settings.implementation ?? 'droid'), (keyCleared = false), (apiKey.value = ''));
+    if (settings.implementation === 'openai') void ((baseUrl.value = settings.baseUrl ?? ''), (endpointModel.value = settings.model), (endpointEffort.value = settings.endpointEffort ?? ''));
+    else picker.set(settings.model);
+    void ((interval.value = String(settings.intervalSeconds)), mode(), efforts(settings.effort), paintEndpointDetails());
   }
-
   function setControlsDisabled(disabled: boolean) {
-    reset.disabled = disabled;
-    implementation.disabled = disabled;
-    baseUrl.disabled = endpointModel.disabled = apiKey.disabled = endpointEffort.disabled = disabled;
-    interval.disabled = disabled;
+    void ((reset.disabled = disabled), (implementation.disabled = disabled), (baseUrl.disabled = endpointModel.disabled = apiKey.disabled = endpointEffort.disabled = disabled), (interval.disabled = disabled));
     effort.disabled = disabled || !effort.options.length;
   }
-
   function paint() {
     if (disposed) return;
     const busy = saving || testing;
-    on.input.disabled = busy;
-    picker.setDisabled(busy);
-    save.disabled = busy || !dirty;
-    testBtn.disabled = busy;
-    paintEndpointDetails();
-
+    void ((on.input.disabled = busy), picker.setDisabled(busy), (save.disabled = busy || !dirty), (testBtn.disabled = busy), paintEndpointDetails());
     const state = store.workerLabels;
     const next = JSON.stringify(state.settings);
     if (saved !== next && !dirty && !busy) sync();
@@ -276,29 +167,22 @@ export function workerLabelSettings(net: Net): { element: HTMLElement; dispose: 
               ? 'Waiting for a local Droid conversation. Calls your configured OpenAI-compatible endpoint directly.'
               : 'Waiting for a local Droid conversation. Requires the Office Factory API key.'));
   }
-
   function buildPayload(requireEndpointFields: boolean): WorkerLabelSettings | undefined {
     const secs = Number(interval.value);
     if (!Number.isInteger(secs) || secs < 15 || secs > 3600) {
-      error.textContent = 'Enter a refresh interval from 15 to 3600 seconds.';
-      error.hidden = false;
-      interval.focus();
+      void ((error.textContent = 'Enter a refresh interval from 15 to 3600 seconds.'), (error.hidden = false), interval.focus());
       return;
     }
     const openai = implementation.value === 'openai';
     if (openai) {
       const parsed = parseLabelEndpointUrl(baseUrl.value);
       if ('error' in parsed) {
-        error.textContent = requireEndpointFields || on.input.checked ? parsed.error : `${parsed.error} (Or switch Implementation back to Droid to turn labels off.)`;
-        error.hidden = false;
-        baseUrl.focus();
+        void ((error.textContent = requireEndpointFields || on.input.checked ? parsed.error : `${parsed.error} (Or switch Implementation back to Droid to turn labels off.)`), (error.hidden = false), baseUrl.focus());
         return;
       }
       const slug = endpointModel.value.trim();
       if (!slug) {
-        error.textContent = 'Enter the model slug your endpoint expects (for example gpt-4.1-mini or llama3.2).';
-        error.hidden = false;
-        endpointModel.focus();
+        void ((error.textContent = 'Enter the model slug your endpoint expects (for example gpt-4.1-mini or llama3.2).'), (error.hidden = false), endpointModel.focus());
         return;
       }
       const typedKey = apiKey.value.trim();
@@ -315,61 +199,29 @@ export function workerLabelSettings(net: Net): { element: HTMLElement; dispose: 
         intervalSeconds: secs,
       };
     }
-    return {
-      on: on.input.checked,
-      model: picker.value(),
-      effort: (effort.value || store.workerLabels.settings.effort) as LabelEffort,
-      intervalSeconds: secs,
-    };
+    return { on: on.input.checked, model: picker.value(), effort: (effort.value || store.workerLabels.settings.effort) as LabelEffort, intervalSeconds: secs };
   }
-
   async function runTest() {
     const settings = buildPayload(true);
     if (!settings) return;
-    testing = true;
-    error.hidden = true;
-    testNote.classList.add('hidden');
-    testBtn.textContent = 'Testing…';
-    setControlsDisabled(true);
-    paint();
+    void ((testing = true), (error.hidden = true), testNote.classList.add('hidden'), (testBtn.textContent = 'Testing…'), setControlsDisabled(true), paint());
     const result = await net.request({ t: 'workerLabels.test', settings }, 20_000);
     if (disposed) return;
-    testing = false;
-    testBtn.textContent = 'Test endpoint';
-    setControlsDisabled(false);
-    if (result.ok) {
-      testNote.textContent = result.note ?? 'Connected · the endpoint returned a valid worker label.';
-      testNote.classList.remove('hidden');
-      error.hidden = true;
-    } else {
-      testNote.classList.add('hidden');
-      error.textContent = result.error ?? 'Endpoint test failed.';
-      error.hidden = false;
-    }
+    void ((testing = false), (testBtn.textContent = 'Test endpoint'), setControlsDisabled(false));
+    if (result.ok) void ((testNote.textContent = result.note ?? 'Connected · the endpoint returned a valid worker label.'), testNote.classList.remove('hidden'), (error.hidden = true));
+    else void (testNote.classList.add('hidden'), (error.textContent = result.error ?? 'Endpoint test failed.'), (error.hidden = false));
     paint();
   }
-
   async function submit() {
     const settings = buildPayload(false);
     if (!settings) return;
-    saving = true;
-    error.hidden = true;
-    testNote.classList.add('hidden');
-    save.textContent = 'Saving…';
-    setControlsDisabled(true);
-    paint();
+    void ((saving = true), (error.hidden = true), testNote.classList.add('hidden'), (save.textContent = 'Saving…'), setControlsDisabled(true), paint());
     const result = await net.request({ t: 'workerLabels.set', settings });
     if (disposed) return;
-    saving = false;
-    save.textContent = 'Save';
-    setControlsDisabled(false);
-    dirty = !result.ok;
-    error.hidden = result.ok;
-    error.textContent = result.ok ? '' : (result.error ?? 'Could not save worker labels.');
+    void ((saving = false), (save.textContent = 'Save'), setControlsDisabled(false), (dirty = !result.ok), (error.hidden = result.ok), (error.textContent = result.ok ? '' : (result.error ?? 'Could not save worker labels.')));
     if (result.ok) sync();
     paint();
   }
-
   async function load() {
     retry.classList.add('hidden');
     try {
@@ -381,16 +233,10 @@ export function workerLabelSettings(net: Net): { element: HTMLElement; dispose: 
       mode();
     } catch {
       if (disposed) return;
-      if (implementation.value !== 'openai') {
-        error.textContent = 'Could not load Droid models. Reload to try again.';
-        error.hidden = false;
-        retry.classList.remove('hidden');
-      }
+      if (implementation.value !== 'openai') void ((error.textContent = 'Could not load Droid models. Reload to try again.'), (error.hidden = false), retry.classList.remove('hidden'));
     }
   }
-
-  sync();
-  paint();
+  void (sync(), paint());
   const off = store.on('workerLabels', paint);
   void load();
   return {
@@ -412,10 +258,6 @@ export function workerLabelSettings(net: Net): { element: HTMLElement; dispose: 
       error,
       h('div.row.wrap', {}, save, testBtn, reset, retry),
     ),
-    dispose: () => {
-      disposed = true;
-      picker.close();
-      off();
-    },
+    dispose: () => void ((disposed = true), picker.close(), off()),
   };
 }

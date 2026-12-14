@@ -5,81 +5,44 @@ import { store, words } from '../state';
 import { h, openModal, timeAgo, toast } from './dom';
 import { emptyState, field, toggle } from './kit';
 import { confirmDialog } from './prompt';
-
-// The Pipelines window behind the 02 PIPELINES board: the floor's GitHub Actions runs or GitLab
-// pipelines down the side (running, waiting, then the latest finished), the picked run's jobs and
-// steps beside them, and from there re-run, cancel or start a workflow by hand.
-
-export interface PipelinesOpen {
-  /** Open on this run. */
-  runId?: number;
-  /** Open on the Run workflow form. */
-  run?: boolean;
-}
-
+export type PipelinesOpen = { runId?: number; run?: boolean };
 type Done = Extract<ServerMsg, { t: 'pipelines.done' }>;
 type Detail = Extract<ServerMsg, { t: 'pipelines.detail' }>;
 const doneWaiters = new Set<(msg: Done) => void>();
 const detailWaiters = new Set<(msg: Detail) => void>();
-
-/** Main feeds server messages through here so an open Pipelines window hears back. */
 export function routePipelinesMessage(msg: ServerMsg) {
   if (msg.t === 'pipelines.done') for (const w of doneWaiters) w(msg);
   if (msg.t === 'pipelines.detail') for (const w of detailWaiters) w(msg);
 }
-
 const MARK: Record<RunState, string> = { pending: '○', running: '', success: '✓', failure: '✗', cancelled: '⊘', skipped: '↷' };
-
-/** A run's or job's state as a mark: a spinner while it runs. */
-function mark(state: RunState): HTMLElement {
-  if (state === 'running') return h('span.spinner.pl-spin', { 'aria-label': 'running' });
-  return h('span.pl-mark', { class: state, 'aria-label': state }, MARK[state]);
-}
-
-function statePill(run: Pick<PipelineRun, 'state' | 'status'>): HTMLElement {
-  return h('span.pill.pl-pill', { class: run.state }, stateWord(run));
-}
-
-function link(href: string | undefined, text: string, cls?: string): HTMLElement {
-  return href ? h('a', { class: cls, href, target: '_blank', rel: 'noopener noreferrer', title: text }, text) : h('span', { class: cls }, text);
-}
-
-/** How long a job or step ran, or has been running. */
+const mark = (state: RunState): HTMLElement => (state === 'running' ? h('span.spinner.pl-spin', { 'aria-label': 'running' }) : h('span.pl-mark', { class: state, 'aria-label': state }, MARK[state]));
+const statePill = (run: Pick<PipelineRun, 'state' | 'status'>): HTMLElement => h('span.pill.pl-pill', { class: run.state }, stateWord(run));
+const link = (href: string | undefined, text: string, cls?: string): HTMLElement => (href ? h('a', { class: cls, href, target: '_blank', rel: 'noopener noreferrer', title: text }, text) : h('span', { class: cls }, text));
 function span(startedAt: string | undefined, completedAt: string | undefined, state: RunState, now: number): string {
   if (!startedAt) return '';
   const a = Date.parse(startedAt);
   const b = completedAt ? Date.parse(completedAt) : isLive(state) ? now : Number.NaN;
   return Number.isFinite(a) && Number.isFinite(b) ? clock(Math.max(0, b - a)) : '';
 }
-
-/** A job's or step's time, which the window's clock ticks on while it runs. */
 function timeEl(x: { startedAt?: string; completedAt?: string; state: RunState }, now: number): HTMLElement {
   const live = x.state === 'running' && x.startedAt && !x.completedAt;
   return h('span.pl-time', live ? { 'data-since': x.startedAt } : {}, span(x.startedAt, x.completedAt, x.state, now));
 }
-
-/** A run's time for its row: how long it has waited, has run, or ran. */
 function runClock(r: PipelineRun, now: number): string {
   if (r.state === 'pending') return clock(waitTime(r, now));
   const t = runTime(r, now);
   return t ? clock(t) : '';
 }
-
 export function openPipelines(net: Net, opts: PipelinesOpen = {}) {
   const policy = () => pipelinePolicy(store.project?.forge);
   const title = () => policy().copy.windowTitle;
-  /** GitLab's form is variables for one pipeline; GitHub's picks a workflow and its inputs. */
   const variables = () => policy().form === 'variables';
   let picked: number | null = opts.runId ?? null;
   let form = !!opts.run;
-  /** Each run's jobs as last read, with the run's updatedAt then, so a change reads them again. */
   const details = new Map<number, { detail?: PipelineDetail; error?: string; updatedAt: string; at: number }>();
   const asking = new Set<number>();
-  /** Re-run or cancel sent and not answered yet, by run id. */
   const busy = new Map<number, string>();
-  /** Jobs whose steps you opened or closed, by job id. */
   const opened = new Map<number, boolean>();
-
   const h2 = h('h2');
   const sub = h('p.sub.pl-sub');
   const refresh = h('button.btn.sm', { type: 'button', title: 'Look again now' }, 'Refresh') as HTMLButtonElement;
@@ -94,28 +57,20 @@ export function openPipelines(net: Net, opts: PipelinesOpen = {}) {
     h('div.body.flush.split.pl-split', {}, side, pane),
     h('footer', {}, foot),
   );
-
-  refresh.addEventListener('click', () => {
+  void (refresh.addEventListener('click', () => {
     net.send({ t: 'pipelines.refresh' });
     if (picked !== null) fetchDetail(picked, true);
-  });
-  runBtn.addEventListener('click', () => {
-    form = true;
-    render();
-  });
+  }),
+  runBtn.addEventListener('click', () => void ((form = true), render())));
   const current = (): PipelineRun | undefined => store.pipelines.runs.find((r) => r.id === picked);
-
   function fetchDetail(id: number, force = false) {
     const run = store.pipelines.runs.find((r) => r.id === id);
     if (!run || asking.has(id)) return;
     const had = details.get(id);
-    // Read again when the run moved on, and every few seconds while it's going.
     const stale = !had || had.updatedAt !== run.updatedAt || (isLive(run.state) && Date.now() - had.at > 5000);
     if (!force && !stale) return;
-    asking.add(id);
-    net.send({ t: 'pipelines.detail', id });
+    void (asking.add(id), net.send({ t: 'pipelines.detail', id }));
   }
-
   const onDetail = (msg: Detail) => {
     asking.delete(msg.id);
     const run = store.pipelines.runs.find((r) => r.id === msg.id);
@@ -127,27 +82,15 @@ export function openPipelines(net: Net, opts: PipelinesOpen = {}) {
     if (msg.action === 'run') {
       runPending = false;
       if (msg.error) runError = msg.error;
-      else {
-        form = false;
-        runError = '';
-        // The new run shows up in a moment; pick the newest then.
-        pickNewest = Date.now();
-      }
+      else void ((form = false), (runError = ''), (pickNewest = Date.now()));
     } else if (msg.error) toast(`Couldn't ${msg.action === 'rerun' ? 're-run' : 'cancel'} it: ${msg.error}`, 'error');
-    else if (msg.id !== undefined) {
-      details.delete(msg.id);
-      net.send({ t: 'pipelines.refresh' });
-    }
+    else if (msg.id !== undefined) void (details.delete(msg.id), net.send({ t: 'pipelines.refresh' }));
     render();
   };
-  detailWaiters.add(onDetail);
-  doneWaiters.add(onDone);
+  void (detailWaiters.add(onDetail), doneWaiters.add(onDone));
   let pickNewest = 0;
   let runPending = false;
   let runError = '';
-
-  // --- The side list ------------------------------------------------------------------------------
-
   const runRow = (r: PipelineRun, now: number) => {
     const row = h(
       'button.list-row.pl-run',
@@ -156,24 +99,14 @@ export function openPipelines(net: Net, opts: PipelinesOpen = {}) {
       h('span.list-main', {}, h('span.list-title.pl-run-title', {}, h('span.pl-wf', {}, r.workflow), h('span.pl-num', {}, `#${r.number}`)), h('span.list-meta.pl-run-meta', {}, r.title || r.branch)),
       h('span.list-end.pl-run-end', {}, h('span', { 'data-clock': String(r.id) }, runClock(r, now)), h('small', {}, r.state === 'pending' ? stateWord(r) : timeAgo(r.updatedAt))),
     );
-    row.addEventListener('click', () => {
-      picked = r.id;
-      form = false;
-      render();
-    });
-    return row;
+    return row.addEventListener('click', () => void ((picked = r.id), (form = false), render())), row;
   };
-
   const paintSide = (now: number) => {
     const { running, pending, recent } = pipelineGroups(store.pipelines.runs);
     const group = (label: string, runs: PipelineRun[]) => (runs.length ? [h('div.eyebrow.pl-group', {}, label, h('span.count', {}, String(runs.length))), ...runs.map((r) => runRow(r, now))] : []);
     const scroll = side.scrollTop;
-    side.replaceChildren(...group('Running', running), ...group('Waiting', pending), ...group('Recent', recent));
-    side.scrollTop = scroll;
+    void (side.replaceChildren(...group('Running', running), ...group('Waiting', pending), ...group('Recent', recent)), (side.scrollTop = scroll));
   };
-
-  // --- The picked run ------------------------------------------------------------------------------
-
   const jobBlock = (j: PipelineJob, now: number) => {
     const auto = j.state === 'failure' || j.state === 'running';
     const open = opened.get(j.id) ?? auto;
@@ -188,14 +121,10 @@ export function openPipelines(net: Net, opts: PipelinesOpen = {}) {
       j.state === 'pending' ? h('span.pl-time', {}, j.status.replace(/_/g, ' ')) : timeEl(j, now),
       j.steps.length ? h('span.pl-caret', { 'aria-hidden': 'true' }, open ? '▾' : '▸') : null,
     );
-    head.addEventListener('click', () => {
-      opened.set(j.id, !open);
-      render();
-    });
+    head.addEventListener('click', () => void (opened.set(j.id, !open), render()));
     const steps = open ? h('ol.pl-steps', {}, ...j.steps.map((s) => h('li.pl-step', { class: s.state }, mark(s.state), h('span.pl-step-no', {}, String(s.number)), h('span.pl-step-name', { title: s.name }, s.name), timeEl(s, now)))) : null;
     return h('li.pl-job', { class: j.state }, head, steps, j.url ? h('div.pl-job-link', {}, link(j.url, policy().copy.jobLog)) : null);
   };
-
   const paintRun = (r: PipelineRun, now: number) => {
     const d = details.get(r.id);
     const live = isLive(r.state);
@@ -203,7 +132,7 @@ export function openPipelines(net: Net, opts: PipelinesOpen = {}) {
     const jobsOf = d?.detail?.jobs ?? [];
     const failedJobs = jobsOf.filter((j) => j.state === 'failure' && !j.allowFailure).length;
     const buttons: HTMLElement[] = [];
-    if (live) {
+    if (live)
       buttons.push(
         h(
           'button.btn.sm.danger',
@@ -211,21 +140,13 @@ export function openPipelines(net: Net, opts: PipelinesOpen = {}) {
             type: 'button',
             disabled: !!wait,
             onclick: () =>
-              confirmDialog(`Cancel ${r.workflow} #${r.number}?`, `Its jobs stop where they are on ${words().site}.`, 'Cancel it', () => {
-                busy.set(r.id, 'Cancelling…');
-                net.send({ t: 'pipelines.cancel', id: r.id });
-                render();
-              }),
+              confirmDialog(`Cancel ${r.workflow} #${r.number}?`, `Its jobs stop where they are on ${words().site}.`, 'Cancel it', () => void (busy.set(r.id, 'Cancelling…'), net.send({ t: 'pipelines.cancel', id: r.id }), render())),
           },
           wait ?? 'Cancel run',
         ),
       );
-    } else {
-      const rerun = (failed: boolean) => {
-        busy.set(r.id, 'Starting…');
-        net.send({ t: 'pipelines.rerun', id: r.id, failed });
-        render();
-      };
+    else {
+      const rerun = (failed: boolean) => void (busy.set(r.id, 'Starting…'), net.send({ t: 'pipelines.rerun', id: r.id, failed }), render());
       if (r.state === 'failure' || r.state === 'cancelled') buttons.push(h('button.btn.sm', { type: 'button', disabled: !!wait, title: policy().copy.retryTitle, onclick: () => rerun(true) }, wait ?? policy().copy.retryLabel));
       buttons.push(h('button.btn.sm.primary', { type: 'button', disabled: !!wait, title: policy().copy.rerunTitle, onclick: () => rerun(false) }, wait && r.state !== 'failure' ? wait : policy().copy.rerunLabel));
     }
@@ -256,9 +177,6 @@ export function openPipelines(net: Net, opts: PipelinesOpen = {}) {
       h('section.section.pl-jobs-sec', {}, h('div.eyebrow', {}, 'Jobs', jobsOf.length ? h('span.count', {}, `${done}/${jobsOf.length}`) : null, failedJobs ? h('span.pl-failed', {}, `${failedJobs} failed`) : null), jobs),
     );
   };
-
-  // --- Run a workflow by hand -------------------------------------------------------------------
-
   let formEl: HTMLElement | null = null;
   let formWorkflow = '';
   const paintForm = () => {
@@ -276,15 +194,11 @@ export function openPipelines(net: Net, opts: PipelinesOpen = {}) {
       );
       return;
     }
-    // The form is built once and kept while it's open, so a board refresh doesn't wipe what you typed.
     if (formEl && pane.contains(formEl)) {
       const err = formEl.querySelector('.pl-run-error');
       if (err) err.textContent = runError;
       const go = formEl.querySelector<HTMLButtonElement>('.pl-go');
-      if (go) {
-        go.disabled = runPending;
-        go.textContent = runPending ? 'Starting…' : '▶ Run workflow';
-      }
+      if (go) void ((go.disabled = runPending), (go.textContent = runPending ? 'Starting…' : '▶ Run workflow'));
       return;
     }
     if (!manual.some((w) => w.id === formWorkflow)) formWorkflow = manual[0].id;
@@ -304,8 +218,7 @@ export function openPipelines(net: Net, opts: PipelinesOpen = {}) {
         return;
       }
       if (!wf.inputs.length) {
-        inputsBox.replaceChildren(h('p.pl-quiet', {}, `${wf.name} takes no inputs.`));
-        read = () => ({});
+        void (inputsBox.replaceChildren(h('p.pl-quiet', {}, `${wf.name} takes no inputs.`)), (read = () => ({})));
         return;
       }
       const getters: (() => [string, string])[] = [];
@@ -314,23 +227,19 @@ export function openPipelines(net: Net, opts: PipelinesOpen = {}) {
           const label = `${input.name}${input.required ? ' *' : ''}`;
           if (input.type === 'boolean') {
             const t = toggle({ label: input.name, description: input.description, checked: input.default === 'true' });
-            getters.push(() => [input.name, t.input.checked ? 'true' : 'false']);
-            return t;
+            return getters.push(() => [input.name, t.input.checked ? 'true' : 'false']), t;
           }
           if (input.type === 'choice' && input.options?.length) {
             const s = h('select.select', {}, ...input.options.map((o) => h('option', { value: o, selected: o === input.default }, o))) as HTMLSelectElement;
-            getters.push(() => [input.name, s.value]);
-            return field(label, s, input.description);
+            return getters.push(() => [input.name, s.value]), field(label, s, input.description);
           }
           const i = h('input.input', { type: input.type === 'number' ? 'number' : 'text', value: input.default ?? '', required: input.required, spellcheck: false }) as HTMLInputElement;
-          getters.push(() => [input.name, i.value]);
-          return field(label, i, input.description);
+          return getters.push(() => [input.name, i.value]), field(label, i, input.description);
         }),
       );
       read = () => Object.fromEntries(getters.map((g) => g()));
     };
-    select.addEventListener('change', paintInputs);
-    paintInputs();
+    void (select.addEventListener('change', paintInputs), paintInputs());
     const go = h('button.btn.accent.pl-go', { type: 'submit' }, '▶ Run workflow') as HTMLButtonElement;
     const back = h('button.btn.ghost', { type: 'button', onclick: () => ((form = false), (runError = ''), render()) }, 'Back');
     const f = h(
@@ -348,38 +257,22 @@ export function openPipelines(net: Net, opts: PipelinesOpen = {}) {
     f.addEventListener('submit', (e) => {
       e.preventDefault();
       if (runPending) return;
-      runPending = true;
-      runError = '';
-      net.send({ t: 'pipelines.run', workflow: select.value, ref: ref.value.trim(), inputs: read() });
-      render();
+      void ((runPending = true), (runError = ''), net.send({ t: 'pipelines.run', workflow: select.value, ref: ref.value.trim(), inputs: read() }), render());
     });
-    formEl = f;
-    pane.replaceChildren(f);
-    setTimeout(() => (variables() ? ref : select).focus(), 30);
+    void ((formEl = f), pane.replaceChildren(f), setTimeout(() => (variables() ? ref : select).focus(), 30));
   };
-
-  // --- All of it ----------------------------------------------------------------------------------
-
   const render = () => {
     const p = store.pipelines;
     const now = Date.now();
     h2.textContent = title();
     const { running, pending } = pipelineGroups(p.runs);
     const repo = store.project?.remote?.replace(/^.*[:/]([^/]+\/[^/]+?)(\.git)?$/, '$1') ?? '';
-    sub.textContent = p.error ? p.error : [repo, running.length ? `${running.length} running` : '', pending.length ? `${pending.length} waiting` : ''].filter(Boolean).join(' · ');
-    sub.title = sub.textContent;
-    sub.classList.toggle('bad', !!p.error);
-    refresh.disabled = p.loading;
-    refresh.textContent = p.loading ? 'Reading…' : 'Refresh';
-    runBtn.classList.toggle('on', form);
-    runBtn.textContent = policy().copy.runButton;
+    void ((sub.textContent = p.error ? p.error : [repo, running.length ? `${running.length} running` : '', pending.length ? `${pending.length} waiting` : ''].filter(Boolean).join(' · ')), (sub.title = sub.textContent));
+    void (sub.classList.toggle('bad', !!p.error), (refresh.disabled = p.loading), (refresh.textContent = p.loading ? 'Reading…' : 'Refresh'), runBtn.classList.toggle('on', form), (runBtn.textContent = policy().copy.runButton));
     foot.textContent = p.fetchedAt ? `Read ${timeAgo(p.fetchedAt)} · every few seconds while something runs` : '';
     if (pickNewest && p.runs.length) {
       const newest = [...p.runs].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
-      if (Date.parse(newest.createdAt) > pickNewest - 60_000) {
-        picked = newest.id;
-        pickNewest = 0;
-      }
+      if (Date.parse(newest.createdAt) > pickNewest - 60_000) void ((picked = newest.id), (pickNewest = 0));
     }
     if (picked === null || !current()) {
       const first = [...running, ...pending, ...pipelineGroups(p.runs).recent][0];
@@ -394,10 +287,8 @@ export function openPipelines(net: Net, opts: PipelinesOpen = {}) {
       pane.replaceChildren(loading ? h('div.stack.tight', {}, ...[0, 1, 2, 3].map(() => h('div.skeleton.pl-skeleton'))) : emptyState('🚀', p.error ? "Can't read the runs" : 'No runs yet', p.error ?? policy().copy.emptyWindow));
       return;
     }
-    fetchDetail(run.id);
-    paintRun(run, now);
+    void (fetchDetail(run.id), paintRun(run, now));
   };
-
   const onKey = (e: KeyboardEvent) => {
     if (form || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
     const t = e.target as HTMLElement | null;
@@ -407,15 +298,10 @@ export function openPipelines(net: Net, opts: PipelinesOpen = {}) {
     const i = order.findIndex((r) => r.id === picked);
     const next = order[Math.max(0, Math.min(order.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))];
     if (!next) return;
-    e.preventDefault();
-    picked = next.id;
-    render();
-    side.querySelector(`[data-run="${next.id}"]`)?.scrollIntoView({ block: 'nearest' });
+    void (e.preventDefault(), (picked = next.id), render(), side.querySelector(`[data-run="${next.id}"]`)?.scrollIntoView({ block: 'nearest' }));
   };
   el.addEventListener('keydown', onKey);
-
   const unsubs = [store.on('pipelines', render), store.on('project', render)];
-  // Clocks tick on running and waiting runs, without rebuilding what you might be clicking.
   const tick = setInterval(() => {
     const now = Date.now();
     for (const c of el.querySelectorAll<HTMLElement>('[data-clock]')) {
@@ -426,18 +312,8 @@ export function openPipelines(net: Net, opts: PipelinesOpen = {}) {
     const run = current();
     if (run && isLive(run.state) && !form) fetchDetail(run.id);
   }, 1000);
-  openModal(el, {
-    doing: '🚀 at the pipelines board',
-    onClose: () => {
-      unsubs.forEach((u) => u());
-      clearInterval(tick);
-      detailWaiters.delete(onDetail);
-      doneWaiters.delete(onDone);
-    },
-  });
-  // Opening the window is a good moment to look again.
+  openModal(el, { doing: '🚀 at the pipelines board', onClose: () => void (unsubs.forEach((u) => u()), clearInterval(tick), detailWaiters.delete(onDetail), doneWaiters.delete(onDone)) });
   if (Date.now() - store.pipelines.fetchedAt > 10_000) net.send({ t: 'pipelines.refresh' });
-  render();
-  el.tabIndex = -1;
+  void (render(), (el.tabIndex = -1));
   if (!form) setTimeout(() => el.focus(), 30);
 }

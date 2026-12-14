@@ -5,29 +5,9 @@ import path from 'node:path';
 import { EVAL_CASES, type EvalCase } from './cases.js';
 import type { SampleGrade } from './grader.js';
 import { createEvalRig, type ContextBreakdown, type EvalRole, type OpenAiToolDef, type RecordedCall } from './rig.js';
-
-interface CliFlags {
-  contextOnly: boolean;
-  models: string[];
-  samples: number;
-  concurrency: number;
-  maxSteps: number;
-  effort: string;
-  baseUrl: string;
-  apiKey: string;
-  caseFilter?: Set<string>;
-  outDir?: string;
-  compareFile?: string;
-}
-
-interface ChatMessage {
-  role: 'system' | 'user' | 'assistant' | 'tool';
-  content: string | null;
-  tool_calls?: { id: string; type: 'function'; function: { name: string; arguments: string } }[];
-  tool_call_id?: string;
-}
-
-interface SampleRunResult {
+type CliFlags = { contextOnly: boolean; models: string[]; samples: number; concurrency: number; maxSteps: number; effort: string; baseUrl: string; apiKey: string; caseFilter?: Set<string>; outDir?: string; compareFile?: string };
+type ChatMessage = { role: 'system' | 'user' | 'assistant' | 'tool'; content: string | null; tool_calls?: { id: string; type: 'function'; function: { name: string; arguments: string } }[]; tool_call_id?: string };
+type SampleRunResult = {
   caseId: string;
   category: EvalCase['category'];
   model: string;
@@ -43,9 +23,8 @@ interface SampleRunResult {
   messages: ChatMessage[];
   finalText: string;
   error?: string;
-}
-
-interface ModelAggregate {
+};
+type ModelAggregate = {
   model: string;
   casesPassed: number;
   casesTotal: number;
@@ -58,29 +37,9 @@ interface ModelAggregate {
   avgMcpCalls: number;
   avgTotalCalls: number;
   avgFirstTurnPromptTokens: number;
-  perCase: Record<
-    string,
-    {
-      category: string;
-      passedSamples: number;
-      totalSamples: number;
-      avgRubric: number;
-      avgCalls: number;
-      failedChecks: string[];
-    }
-  >;
-}
-
-interface EvalReport {
-  commit: string;
-  createdAt: string;
-  effort: string;
-  samplesPerCase: number;
-  context: ContextBreakdown[];
-  models: ModelAggregate[];
-  samples: SampleRunResult[];
-}
-
+  perCase: Record<string, { category: string; passedSamples: number; totalSamples: number; avgRubric: number; avgCalls: number; failedChecks: string[] }>;
+};
+type EvalReport = { commit: string; createdAt: string; effort: string; samplesPerCase: number; context: ContextBreakdown[]; models: ModelAggregate[]; samples: SampleRunResult[] };
 export function parseFlags(argv: string[]): CliFlags {
   const flags: CliFlags = {
     contextOnly: false,
@@ -120,16 +79,10 @@ export function parseFlags(argv: string[]): CliFlags {
     else throw new Error(`Unknown option or missing value: ${arg}`);
   }
   if (explicitModels.length) flags.models = explicitModels;
-  for (const key of ['samples', 'concurrency', 'maxSteps'] as const) {
-    if (!Number.isSafeInteger(flags[key]) || flags[key] < 1) throw new Error(`${key} must be a positive integer.`);
-  }
+  for (const key of ['samples', 'concurrency', 'maxSteps'] as const) if (!Number.isSafeInteger(flags[key]) || flags[key] < 1) throw new Error(`${key} must be a positive integer.`);
   return flags;
 }
-
-function wireModelId(model: string): string {
-  return model.replace(/^custom:droidproxy:/, '');
-}
-
+const wireModelId = (model: string): string => model.replace(/^custom:droidproxy:/, '');
 function currentCommit(): string {
   try {
     const repo = path.resolve(import.meta.dirname, '../..');
@@ -140,9 +93,7 @@ function currentCommit(): string {
     return 'unknown';
   }
 }
-
 async function measureAllContexts(): Promise<ContextBreakdown[]> {
-  // floor-lead seeds a subagent below to measure WORKER_TEAM_LEAD + INSTRUCTIONS; solo-worker seeds none to measure WORKER_TEAM_SOLO + SOLO_INSTRUCTIONS.
   const roles: EvalRole[] = ['orchestrator', 'external-bot', 'floor-lead', 'solo-worker', 'subagent'];
   const results: ContextBreakdown[] = [];
   for (const role of roles) {
@@ -159,24 +110,14 @@ async function measureAllContexts(): Promise<ContextBreakdown[]> {
   }
   return results;
 }
-
 async function callChatCompletion(opts: { baseUrl: string; apiKey: string; model: string; effort: string; messages: ChatMessage[]; tools: OpenAiToolDef[] }) {
   const url = `${opts.baseUrl.replace(/\/$/, '')}/chat/completions`;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 3; attempt++)
     try {
       const response = await fetch(url, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${opts.apiKey}`,
-        },
-        body: JSON.stringify({
-          model: wireModelId(opts.model),
-          reasoning_effort: opts.effort,
-          messages: opts.messages,
-          tools: opts.tools,
-          parallel_tool_calls: true,
-        }),
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${opts.apiKey}` },
+        body: JSON.stringify({ model: wireModelId(opts.model), reasoning_effort: opts.effort, messages: opts.messages, tools: opts.tools, parallel_tool_calls: true }),
         signal: AbortSignal.timeout(90_000),
       });
       if (!response.ok) {
@@ -188,17 +129,8 @@ async function callChatCompletion(opts: { baseUrl: string; apiKey: string; model
         throw new Error(`HTTP ${response.status}: ${text.slice(0, 240)}`);
       }
       return (await response.json()) as {
-        choices?: {
-          message?: {
-            content?: string | null;
-            tool_calls?: { id: string; type: 'function'; function: { name: string; arguments: string } }[];
-          };
-        }[];
-        usage?: {
-          prompt_tokens?: number;
-          completion_tokens?: number;
-          completion_tokens_details?: { reasoning_tokens?: number };
-        };
+        choices?: { message?: { content?: string | null; tool_calls?: { id: string; type: 'function'; function: { name: string; arguments: string } }[] } }[];
+        usage?: { prompt_tokens?: number; completion_tokens?: number; completion_tokens_details?: { reasoning_tokens?: number } };
       };
     } catch (err) {
       if (attempt < 2) {
@@ -207,20 +139,14 @@ async function callChatCompletion(opts: { baseUrl: string; apiKey: string; model
       }
       throw err;
     }
-  }
   throw new Error('Unreachable');
 }
-
 export async function runSingleSample(evalCase: EvalCase, model: string, sample: number, flags: CliFlags): Promise<SampleRunResult> {
   const started = Date.now();
   const rig = await createEvalRig(evalCase.world);
   const messages: ChatMessage[] = [{ role: 'system', content: rig.fullSystemPrompt }];
-  for (const turn of evalCase.priorTurns ?? []) {
-    messages.push({ role: 'user', content: turn.user });
-    messages.push({ role: 'assistant', content: turn.assistant });
-  }
+  for (const turn of evalCase.priorTurns ?? []) void (messages.push({ role: 'user', content: turn.user }), messages.push({ role: 'assistant', content: turn.assistant }));
   messages.push({ role: 'user', content: evalCase.prompt });
-
   let promptTokens = 0;
   let completionTokens = 0;
   let reasoningTokens = 0;
@@ -229,36 +155,22 @@ export async function runSingleSample(evalCase: EvalCase, model: string, sample:
   let steps = 0;
   let finished = false;
   const maxSteps = evalCase.maxSteps ?? flags.maxSteps;
-
   try {
     for (let step = 1; step <= maxSteps; step++) {
       steps = step;
-      const reply = await callChatCompletion({
-        baseUrl: flags.baseUrl,
-        apiKey: flags.apiKey,
-        model,
-        effort: flags.effort,
-        messages,
-        tools: rig.allTools,
-      });
+      const reply = await callChatCompletion({ baseUrl: flags.baseUrl, apiKey: flags.apiKey, model, effort: flags.effort, messages, tools: rig.allTools });
       const pTok = reply.usage?.prompt_tokens ?? 0;
       if (step === 1) firstTurnPromptTokens = pTok;
-      promptTokens += pTok;
-      completionTokens += reply.usage?.completion_tokens ?? 0;
-      reasoningTokens += reply.usage?.completion_tokens_details?.reasoning_tokens ?? 0;
-
+      void ((promptTokens += pTok), (completionTokens += reply.usage?.completion_tokens ?? 0), (reasoningTokens += reply.usage?.completion_tokens_details?.reasoning_tokens ?? 0));
       const msg = reply.choices?.[0]?.message;
       if (!msg) throw new Error('Model returned no assistant message.');
       const content = msg?.content ?? null;
       const toolCalls = msg?.tool_calls ?? [];
       if (content) finalText = content;
-
       if (!toolCalls.length) {
-        messages.push({ role: 'assistant', content });
-        finished = true;
+        void (messages.push({ role: 'assistant', content }), (finished = true));
         break;
       }
-
       messages.push({ role: 'assistant', content, tool_calls: toolCalls });
       for (const tc of toolCalls) {
         let parsed: Record<string, unknown> = {};
@@ -271,36 +183,18 @@ export async function runSingleSample(evalCase: EvalCase, model: string, sample:
         const toolOut = parseFailed
           ? (() => {
               const errText = `Invalid JSON arguments for ${tc.function.name}`;
-              rig.calls.push({ step, name: tc.function.name, args: {}, isError: true, resultText: errText });
-              return Promise.resolve(errText);
+              return rig.calls.push({ step, name: tc.function.name, args: {}, isError: true, resultText: errText }), Promise.resolve(errText);
             })()
           : rig.executeTool(step, tc.function.name, parsed);
         messages.push({ role: 'tool', tool_call_id: tc.id, content: await toolOut });
       }
     }
-
     const grade = evalCase.grade({ calls: rig.calls, state: rig.state, finalText });
     if (!finished) {
-      grade.passed = false;
-      grade.checks.push({ name: 'finished-within-step-budget', ok: false, detail: `Still calling tools at step ${maxSteps}.` });
+      void ((grade.passed = false), grade.checks.push({ name: 'finished-within-step-budget', ok: false, detail: `Still calling tools at step ${maxSteps}.` }));
       grade.rubricScore = grade.checks.filter((c) => c.ok).length / grade.checks.length;
     }
-    return {
-      caseId: evalCase.id,
-      category: evalCase.category,
-      model,
-      sample,
-      durationMs: Date.now() - started,
-      steps,
-      promptTokens,
-      completionTokens,
-      reasoningTokens,
-      firstTurnPromptTokens,
-      grade,
-      calls: rig.calls,
-      messages,
-      finalText,
-    };
+    return { caseId: evalCase.id, category: evalCase.category, model, sample, durationMs: Date.now() - started, steps, promptTokens, completionTokens, reasoningTokens, firstTurnPromptTokens, grade, calls: rig.calls, messages, finalText };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return {
@@ -314,14 +208,7 @@ export async function runSingleSample(evalCase: EvalCase, model: string, sample:
       completionTokens,
       reasoningTokens,
       firstTurnPromptTokens,
-      grade: {
-        passed: false,
-        rubricScore: 0,
-        argCorrectness: 0,
-        mcpCallCount: 0,
-        totalCallCount: 0,
-        checks: [{ name: 'sample-ran-without-error', ok: false, detail: message }],
-      },
+      grade: { passed: false, rubricScore: 0, argCorrectness: 0, mcpCallCount: 0, totalCallCount: 0, checks: [{ name: 'sample-ran-without-error', ok: false, detail: message }] },
       calls: rig.calls,
       messages,
       finalText,
@@ -331,7 +218,6 @@ export async function runSingleSample(evalCase: EvalCase, model: string, sample:
     await rig.close();
   }
 }
-
 function aggregateModel(model: string, cases: EvalCase[], samples: SampleRunResult[]): ModelAggregate {
   const mine = samples.filter((s) => s.model === model);
   const perCase: ModelAggregate['perCase'] = {};
@@ -341,9 +227,7 @@ function aggregateModel(model: string, cases: EvalCase[], samples: SampleRunResu
     const passedSamples = cs.filter((s) => s.grade.passed).length;
     if (cs.length > 0 && passedSamples > cs.length / 2) casesPassed++;
     const failedSet = new Set<string>();
-    for (const s of cs) {
-      for (const chk of s.grade.checks) if (!chk.ok) failedSet.add(chk.detail ? `${chk.name} (${chk.detail})` : chk.name);
-    }
+    for (const s of cs) for (const chk of s.grade.checks) if (!chk.ok) failedSet.add(chk.detail ? `${chk.name} (${chk.detail})` : chk.name);
     perCase[c.id] = {
       category: c.category,
       passedSamples,
@@ -371,17 +255,14 @@ function aggregateModel(model: string, cases: EvalCase[], samples: SampleRunResu
     perCase,
   };
 }
-
 function formatContextTable(contexts: ContextBreakdown[]): string {
   const lines = ['| Role | Tools | System chars | MCP instructions chars | Tool desc chars | Full tool schema chars | Total chars | Est. tokens |', '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |'];
-  for (const c of contexts) {
+  for (const c of contexts)
     lines.push(
       `| \`${c.role}\` | ${c.toolCount} | ${c.systemPromptChars.toLocaleString()} | ${c.mcpInstructionsChars.toLocaleString()} | ${c.toolDescriptionsChars.toLocaleString()} | ${c.toolSchemasChars.toLocaleString()} | ${c.totalChars.toLocaleString()} | ~${c.estimatedTokens.toLocaleString()} |`,
     );
-  }
   return lines.join('\n');
 }
-
 function formatReportMarkdown(report: EvalReport, baseline?: EvalReport): string {
   const lines: string[] = [`# Orchestration & Office MCP Eval (${report.commit})`, '', '## Context Footprint', '', formatContextTable(report.context)];
   if (baseline) {
@@ -395,11 +276,10 @@ function formatReportMarkdown(report: EvalReport, baseline?: EvalReport): string
   }
   if (report.models.length) {
     lines.push('', '## Model Scores', '', '| Model | Cases passed | Samples passed | Active-manager pass | Rubric score | Arg correctness | Avg calls | Turn-1 prompt tokens |', '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
-    for (const m of report.models) {
+    for (const m of report.models)
       lines.push(
         `| \`${m.model}\` | ${m.casesPassed}/${m.casesTotal} | ${m.samplesPassed}/${m.samplesTotal} (${(m.samplePassRate * 100).toFixed(0)}%) | ${(m.activeManagerPassRate * 100).toFixed(0)}% | ${(m.avgRubricScore * 100).toFixed(1)}% | ${(m.avgArgCorrectness * 100).toFixed(1)}% | ${m.avgTotalCalls.toFixed(1)} | ${Math.round(m.avgFirstTurnPromptTokens).toLocaleString()} |`,
       );
-    }
     if (baseline?.models.length) {
       lines.push('', '### Before vs After Summary', '', '| Model | Metric | Baseline | After | Delta |', '| --- | --- | ---: | ---: | ---: |');
       for (const m of report.models) {
@@ -416,54 +296,30 @@ function formatReportMarkdown(report: EvalReport, baseline?: EvalReport): string
     }
     for (const m of report.models) {
       lines.push('', `### Per-Case Breakdown (\`${m.model}\`)`, '', '| Case | Category | Pass | Rubric | Avg calls | Misses |', '| --- | --- | ---: | ---: | ---: | --- |');
-      for (const [id, info] of Object.entries(m.perCase)) {
+      for (const [id, info] of Object.entries(m.perCase))
         lines.push(`| \`${id}\` | ${info.category} | ${info.passedSamples}/${info.totalSamples} | ${(info.avgRubric * 100).toFixed(0)}% | ${info.avgCalls.toFixed(1)} | ${info.failedChecks.slice(0, 2).join('; ') || '—'} |`);
-      }
     }
   }
   return lines.join('\n');
 }
-
 async function main() {
   const flags = parseFlags(process.argv.slice(2));
   const context = await measureAllContexts();
   const baseline = flags.compareFile ? (JSON.parse(readFileSync(flags.compareFile, 'utf8')) as EvalReport) : undefined;
-
   if (flags.contextOnly) {
-    const report: EvalReport = {
-      commit: currentCommit(),
-      createdAt: new Date().toISOString(),
-      effort: flags.effort,
-      samplesPerCase: 0,
-      context,
-      models: [],
-      samples: [],
-    };
+    const report: EvalReport = { commit: currentCommit(), createdAt: new Date().toISOString(), effort: flags.effort, samplesPerCase: 0, context, models: [], samples: [] };
     console.log(formatReportMarkdown(report, baseline));
-    if (flags.outDir) {
-      mkdirSync(flags.outDir, { recursive: true });
-      writeFileSync(path.join(flags.outDir, 'context.json'), JSON.stringify(report, null, 2));
-    }
+    if (flags.outDir) void (mkdirSync(flags.outDir, { recursive: true }), writeFileSync(path.join(flags.outDir, 'context.json'), JSON.stringify(report, null, 2)));
     return;
   }
-
-  if (flags.caseFilter) {
-    for (const id of flags.caseFilter) if (!EVAL_CASES.some((c) => c.id === id)) throw new Error(`Unknown eval case: ${id}`);
-  }
+  if (flags.caseFilter) for (const id of flags.caseFilter) if (!EVAL_CASES.some((c) => c.id === id)) throw new Error(`Unknown eval case: ${id}`);
   const cases = flags.caseFilter ? EVAL_CASES.filter((c) => flags.caseFilter!.has(c.id)) : EVAL_CASES;
   if (!cases.length) throw new Error('No eval cases matched --case filter.');
-
   const queue: { evalCase: EvalCase; model: string; sample: number }[] = [];
-  for (const model of flags.models) {
-    for (const evalCase of cases) {
-      for (let s = 1; s <= flags.samples; s++) queue.push({ evalCase, model, sample: s });
-    }
-  }
-
+  for (const model of flags.models) for (const evalCase of cases) for (let s = 1; s <= flags.samples; s++) queue.push({ evalCase, model, sample: s });
   console.error(`Running ${queue.length} eval samples (${cases.length} cases × ${flags.samples} samples × ${flags.models.length} model(s), concurrency=${flags.concurrency}, effort=${flags.effort})...`);
   const results: SampleRunResult[] = new Array(queue.length);
   let cursor = 0;
-
   const workers = Array.from({ length: Math.min(flags.concurrency, queue.length) }, async () => {
     for (;;) {
       const idx = cursor++;
@@ -478,31 +334,10 @@ async function main() {
     }
   });
   await Promise.all(workers);
-
   const models = flags.models.map((m) => aggregateModel(m, cases, results));
-  const report: EvalReport = {
-    commit: currentCommit(),
-    createdAt: new Date().toISOString(),
-    effort: flags.effort,
-    samplesPerCase: flags.samples,
-    context,
-    models,
-    samples: results,
-  };
-
+  const report: EvalReport = { commit: currentCommit(), createdAt: new Date().toISOString(), effort: flags.effort, samplesPerCase: flags.samples, context, models, samples: results };
   const md = formatReportMarkdown(report, baseline);
   console.log(md);
-
-  if (flags.outDir) {
-    mkdirSync(flags.outDir, { recursive: true });
-    writeFileSync(path.join(flags.outDir, 'report.json'), JSON.stringify(report, null, 2));
-    writeFileSync(path.join(flags.outDir, 'summary.md'), `${md}\n`);
-  }
+  if (flags.outDir) void (mkdirSync(flags.outDir, { recursive: true }), writeFileSync(path.join(flags.outDir, 'report.json'), JSON.stringify(report, null, 2)), writeFileSync(path.join(flags.outDir, 'summary.md'), `${md}\n`));
 }
-
-if (import.meta.url === `file://${process.argv[1]}`) {
-  main().catch((err) => {
-    console.error(err);
-    process.exit(1);
-  });
-}
+if (import.meta.url === `file://${process.argv[1]}`) main().catch((err) => void (console.error(err), process.exit(1)));

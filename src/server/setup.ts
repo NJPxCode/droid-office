@@ -6,16 +6,7 @@ import { createInterface } from 'node:readline/promises';
 import type { RepoChoice } from '../shared/protocol.js';
 import { Building, tildify } from './building.js';
 import { defaultProjectsDir, officeHome, suggestedFolder, type Config } from './config.js';
-
-// Setting up an office from its terminal: which folder your projects are in, and which of the git
-// checkouts already there are floors. Nothing is cloned or copied. A new office walks you through it
-// the first time it starts in a terminal, so it opens on projects of your own instead of an empty
-// building. `droid-office setup` runs it again, or does it without asking when given --projects /
-// --project.
-
-/** How many checkouts a list shows; typing a word narrows it down. */
 const SHOWN = 12;
-
 const SETUP_HELP = `droid-office setup — pick the folder your projects are in and which ones are floors
 
 Usage:
@@ -38,20 +29,10 @@ Options:
                           the workspace folder. Repeat it for more than one
   -h, --help              Show this help
 `;
-
-/** Someone's at a terminal to answer questions. */
-export function interactive(): boolean {
-  return !!process.stdin.isTTY && !!process.stdout.isTTY && !process.env.CI;
-}
-
-/**
- * The office starting in a terminal with no floors yet: walk through the workspace folder and the
- * first projects before it opens. Enter skips any of it; the elevator does the same.
- */
+export const interactive = (): boolean => !!process.stdin.isTTY && !!process.stdout.isTTY && !process.env.CI;
 export async function welcome(cfg: Config): Promise<void> {
   const building = new Building(cfg.dataDir, cfg.projectsDir);
   if (building.hasProjects()) return;
-  // --projects is the answer to the first question (the office applies it again as it starts).
   const folderGiven = !!cfg.projects && !building.setProjectsDir(cfg.projects, 'the command line');
   console.log(`
   👋 Welcome to Droid Office!
@@ -63,8 +44,6 @@ export async function welcome(cfg: Config): Promise<void> {
   await walkthrough(building, !folderGiven && !building.projectsDirState().custom);
   console.log(building.hasProjects() ? '\n  All set. Opening the office…' : '\n  Opening the office: its elevator asks for your first project.');
 }
-
-/** `droid-office setup …`: returns the exit code. */
 export async function setupCommand(argv: string[]): Promise<number> {
   let home = '';
   let projects = '';
@@ -73,71 +52,45 @@ export async function setupCommand(argv: string[]): Promise<number> {
     const a = argv[i];
     const value = () => {
       const v = argv[++i];
-      if (v === undefined || v.startsWith('-')) {
-        console.error(`droid-office setup: ${a} needs a value`);
-        process.exit(2);
-      }
+      if (v === undefined || v.startsWith('-')) void (console.error(`droid-office setup: ${a} needs a value`), process.exit(2));
       return v;
     };
-    if (a === '-h' || a === '--help') {
-      process.stdout.write(SETUP_HELP);
-      return 0;
-    } else if (a === '--home') home = path.resolve(value());
+    if (a === '-h' || a === '--help') return process.stdout.write(SETUP_HELP), 0;
+    else if (a === '--home') home = path.resolve(value());
     else if (a === '--projects') projects = value();
     else if (a === '--project') dirs.push(value());
-    else {
-      console.error(`droid-office setup: unknown option ${a}\n`);
-      process.stderr.write(SETUP_HELP);
-      return 2;
-    }
+    else return console.error(`droid-office setup: unknown option ${a}\n`), process.stderr.write(SETUP_HELP), 2;
   }
-
-  // The same office `droid-office` would start from here (see loadConfig).
   const cwd = process.cwd();
   let dir = home || officeHome();
   if (!home && !process.env.DROID_OFFICE_HOME && cwd !== dir && existsSync(path.join(cwd, '.droid-office', 'config.json'))) dir = cwd;
   const dataDir = path.join(dir, '.droid-office');
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-  if (await officeRunning(dataDir)) {
-    console.error(`droid-office setup: the office in ${tildify(dir)} is running. Add projects from its elevator, and pick the workspace folder in ⚙️ Settings.`);
-    return 1;
-  }
+  if (await officeRunning(dataDir)) return console.error(`droid-office setup: the office in ${tildify(dir)} is running. Add projects from its elevator, and pick the workspace folder in ⚙️ Settings.`), 1;
   const building = new Building(dataDir, defaultProjectsDir());
-
   if (projects || dirs.length || !interactive()) {
-    if (!projects && !dirs.length) {
-      console.error('droid-office setup: nothing to do without a terminal to ask in. Pass --projects <dir> and/or --project <dir>.');
-      return 2;
-    }
+    if (!projects && !dirs.length) return console.error('droid-office setup: nothing to do without a terminal to ask in. Pass --projects <dir> and/or --project <dir>.'), 2;
     let code = 0;
     if (projects) {
       const err = building.setProjectsDir(projects, 'droid-office setup');
-      if (err) {
-        console.error(`droid-office setup: --projects: ${err}`);
-        return 1;
-      }
+      if (err) return console.error(`droid-office setup: --projects: ${err}`), 1;
       console.log(`  📁 Looking for your projects in ${building.projectsDirState().dir}`);
     }
     for (const d of dirs) if (!(await addFloor(building, d, 'droid-office setup'))) code = 1;
     return code;
   }
-
   const floors = building.list();
   console.log(
     floors.length
       ? `\n  🏢 The office in ${tildify(dir)} has ${floors.length} floor${floors.length === 1 ? '' : 's'}: ${floors.map((f) => f.name).join(', ')}.`
       : `\n  🏢 The office in ${tildify(dir)} has no floors yet: every project is a floor of the building.`,
   );
-  await walkthrough(building, true);
-  return 0;
+  return await walkthrough(building, true), 0;
 }
-
-/** The questions: the workspace folder (when `askFolder`), then checkouts to add. */
 async function walkthrough(building: Building, askFolder: boolean) {
   if (askFolder) await pickFolder(building);
   await pickProjects(building);
 }
-
 async function pickFolder(building: Building) {
   const now = building.projectsDirState();
   const suggestion = now.custom ? now.dir : tildify(suggestedFolder(building.projectsDir));
@@ -150,7 +103,6 @@ async function pickFolder(building: Building) {
   }
   console.log(`     ✓ Looking in ${building.projectsDirState().dir} (change it in ⚙️ Settings or the elevator)`);
 }
-
 async function pickProjects(building: Building) {
   process.stdout.write('     Looking for git projects…');
   let repos: RepoChoice[] = [];
@@ -185,26 +137,17 @@ async function pickProjects(building: Building) {
         console.log(`     Nothing matches “${answer}”. Type a project’s full path to add one that isn't listed.`);
         continue;
       }
-      shown = matches.slice(0, SHOWN);
-      console.log(`\n     ${matches.length} project${matches.length === 1 ? ' matches' : 's match'} “${answer}”${matches.length > SHOWN ? ` (the first ${SHOWN} here)` : ''}:\n`);
+      void ((shown = matches.slice(0, SHOWN)), console.log(`\n     ${matches.length} project${matches.length === 1 ? ' matches' : 's match'} “${answer}”${matches.length > SHOWN ? ` (the first ${SHOWN} here)` : ''}:\n`));
       printRepos(shown, building);
       continue;
     }
     if (await addFloor(building, pick, whoAmI())) added++;
   }
 }
-
-/** Makes the checkout at `dir` a floor, saying how it went. */
 async function addFloor(building: Building, dir: string, by: string): Promise<boolean> {
   const r = await building.addFolder(dir, by);
-  if (typeof r === 'string') {
-    console.log(`     ✗ ${r}`);
-    return false;
-  }
-  console.log(`     ✓ ${r.name} (${tildify(r.dir)}) is floor ${building.list().indexOf(r) + 1}`);
-  return true;
+  return typeof r === 'string' ? (console.log(`     ✗ ${r}`), false) : (console.log(`     ✓ ${r.name} (${tildify(r.dir)}) is floor ${building.list().indexOf(r) + 1}`), true);
 }
-
 function printRepos(list: RepoChoice[], building: Building) {
   const width = Math.max(40, (process.stdout.columns || 100) - 1);
   const nameWidth = Math.min(40, Math.max(...list.map((r) => r.name.length)));
@@ -215,31 +158,25 @@ function printRepos(list: RepoChoice[], building: Building) {
     console.log(line.length > width ? `${line.slice(0, width - 1)}…` : line);
   });
 }
-
-/** One question, answered with a line: '' when skipped with Enter or Ctrl+D. Ctrl+C quits. */
 async function ask(question: string): Promise<string> {
   const rl = createInterface({ input: process.stdin, output: process.stdout });
-  rl.on('SIGINT', () => {
-    process.stdout.write('\n');
-    process.exit(130);
-  });
+  rl.on('SIGINT', () => void (process.stdout.write('\n'), process.exit(130)));
   try {
-    return await new Promise<string>((resolve) => {
-      rl.once('close', () => resolve(''));
-      rl.question(question).then(
-        (a) => resolve(a.trim()),
-        () => resolve(''),
-      );
-    });
+    return await new Promise<string>(
+      (resolve) =>
+        void (rl.once('close', () => resolve('')),
+        rl.question(question).then(
+          (a) => resolve(a.trim()),
+          () => resolve(''),
+        )),
+    );
   } finally {
     rl.close();
   }
 }
-
 function clearLine() {
   process.stdout.write('\r\x1b[2K');
 }
-
 function whoAmI(): string {
   try {
     return os.userInfo().username;
@@ -247,8 +184,6 @@ function whoAmI(): string {
     return 'droid-office setup';
   }
 }
-
-/** An office is running from this data folder: its hook server is listening where it said it would. */
 function officeRunning(dataDir: string): Promise<boolean> {
   let port = 0;
   try {
@@ -259,12 +194,7 @@ function officeRunning(dataDir: string): Promise<boolean> {
   if (!port) return Promise.resolve(false);
   return new Promise((resolve) => {
     const sock = net.connect({ host: '127.0.0.1', port });
-    const done = (up: boolean) => {
-      sock.destroy();
-      resolve(up);
-    };
-    sock.setTimeout(800, () => done(false));
-    sock.once('connect', () => done(true));
-    sock.once('error', () => done(false));
+    const done = (up: boolean) => void (sock.destroy(), resolve(up));
+    void (sock.setTimeout(800, () => done(false)), sock.once('connect', () => done(true)), sock.once('error', () => done(false)));
   });
 }

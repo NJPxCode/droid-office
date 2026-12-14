@@ -1,10 +1,8 @@
 package ai.factory.droidoffice.core
-
 import ai.factory.droidoffice.core.Markdown.Block
 import ai.factory.droidoffice.core.Markdown.Span
 import org.junit.Assert.assertEquals
 import org.junit.Test
-
 class MarkdownTest {
     @Test
     fun imagesOnTheirOwnLineAreImageBlocksAndInlineOnesShowTheirAltText() {
@@ -15,7 +13,6 @@ class MarkdownTest {
         assertEquals(Block.Image("plan", "docs/my plan.png"), blocks[3])
         assertEquals("See the chart here.", (blocks[4] as Block.Paragraph).spans.joinToString("") { it.text })
     }
-
     @Test
     fun localImagePathMatchesTheWebThread() {
         assertEquals("/Users/nik/Pictures/chaise-room-designs/02-cozy-media-den.png", Markdown.localImagePath("/Users/nik/Pictures/chaise-room-designs/02-cozy-media-den.png"))
@@ -41,7 +38,6 @@ class MarkdownTest {
         assertEquals(null, spans.first { it.link != null }.file)
         assertEquals(src.replace("`", "").replace("[docs](https://x.dev/src/a.ts)", "docs"), spans.joinToString("") { it.text })
     }
-
     @Test
     fun inlineCodePathsMatchFactoryDetection() {
         val src = "Open `/Users/me/a file.ts:12:4`, `FooBar.ts`, `foo.ts` and [local](file:///tmp/a%20b.ts:3)."
@@ -53,7 +49,6 @@ class MarkdownTest {
         assertEquals(WorkspacePaths.Ref("/tmp/a b.ts", 3), files[2].file)
         assertEquals(null, spans.first { it.text == "FooBar.ts" }.file)
     }
-
     @Test
     fun linksPathsInListsQuotesHeadingsAndTables() {
         val blocks = Markdown.parse("# `src/a.ts`\n- `src/b.ts:3`\n> `src/c.ts`\n\n| f |\n|---|\n| `src/d.ts` |", paths = true)
@@ -96,7 +91,6 @@ class MarkdownTest {
         assertEquals(Block.Table(listOf(Markdown.Align.None, Markdown.Align.None), listOf(listOf(Span("a")), listOf(Span("b"))), emptyList(), "| a | b |\n|---|---|"), blocks[10])
         assertEquals(11, blocks.size)
     }
-
     @Test
     fun aTableHasItsColumnsAlignmentAndInlineStyles() {
         val md = """
@@ -115,11 +109,9 @@ class MarkdownTest {
         assertEquals(listOf(Span("build:client", code = true)), t.rows[0][0])
         assertEquals(listOf(Span("Builds", bold = true), Span(" the "), Span("client", link = "https://x.dev")), t.rows[0][1])
         assertEquals(listOf(Span("checks", italic = true)), t.rows[1][1])
-        // A row ends the table at the first line without a pipe.
         assertEquals(Block.Paragraph(listOf(Span("After"))), blocks[2])
         assertEquals(3, blocks.size)
     }
-
     @Test
     fun escapedPipesAndPipesInCodeStayInTheirCell() {
         val t = Markdown.parse("a | b\n--- | ---\n`x || y` | one \\| two").single() as Block.Table
@@ -127,10 +119,8 @@ class MarkdownTest {
         assertEquals(listOf(Span("one | two")), t.rows[0][1])
         assertEquals(listOf("a", "b"), Markdown.cells("| a | b |"))
         assertEquals(listOf("a \\| b", "c"), Markdown.cells("| a \\| b | c |"))
-        // An unclosed backtick is a plain character, so the pipe after it still splits.
         assertEquals(listOf("`a", "b"), Markdown.cells("`a | b"))
     }
-
     @Test
     fun shortRowsArePaddedAndLongRowsWidenTheTable() {
         val t = Markdown.parse("| a | b |\n|---|---|\n| 1 |\n| 1 | 2 | 3 |").single() as Block.Table
@@ -139,19 +129,13 @@ class MarkdownTest {
         assertEquals(listOf(listOf(Span("1")), emptyList(), emptyList()), t.rows[0])
         assertEquals(listOf(listOf(Span("1")), listOf(Span("2")), listOf(Span("3"))), t.rows[1])
     }
-
     @Test
     fun malformedPipeRowsStayAsTheirOwnText() {
-        // No delimiter row.
         assertEquals(listOf(Block.Code("| a | b |\n| 1 | 2 |")), Markdown.parse("| a | b |\n| 1 | 2 |"))
-        // A delimiter with a different number of columns than the header.
         assertEquals(listOf(Block.Code("| a | b |\n|---|\n| 1 | 2 |")), Markdown.parse("| a | b |\n|---|\n| 1 | 2 |"))
-        // Not dashes.
         assertEquals(listOf(Block.Code("| a | b |\n| x | y |")), Markdown.parse("| a | b |\n| x | y |"))
-        // A prose line with a pipe and no table under it is still prose.
         assertEquals(listOf(Block.Paragraph(listOf(Span("use a | b here")))), Markdown.parse("use a | b here"))
     }
-
     @Test
     fun aTableInsideAFenceIsCode() {
         val md = "```\n| a | b |\n|---|---|\n```\n| c | d |\n|---|---|\n```\nx\n```"
@@ -161,42 +145,24 @@ class MarkdownTest {
         assertEquals(Block.Code("x"), blocks[2])
         assertEquals(3, blocks.size)
     }
-
     @Test
-    fun anUnclosedFenceKeepsTheRestAsCode() {
-        assertEquals(listOf(Block.Code("a\nb", open = true)), Markdown.parse("```\na\nb"))
-    }
-
+    fun anUnclosedFenceKeepsTheRestAsCode() { assertEquals(listOf(Block.Code("a\nb", open = true)), Markdown.parse("```\na\nb")) }
     @Test
     fun alertsMathFencesAndTableSource() {
-        val blocks = Markdown.parse(
-            "> [!WARNING] Custom title\n> First **paragraph**\n>\n> Second paragraph\n\n```math\n\\sum_{i=1}^{n} i\n```\n\n| a |\n|---|\n| 1 |",
-        )
-        assertEquals(
-            Block.Alert(
-                Markdown.AlertKind.Warning,
-                "Custom title",
-                listOf(listOf(Span("First "), Span("paragraph", bold = true)), listOf(Span("Second paragraph"))),
-            ),
-            blocks[0],
-        )
+        val blocks = Markdown.parse("> [!WARNING] Custom title\n> First **paragraph**\n>\n> Second paragraph\n\n```math\n\\sum_{i=1}^{n} i\n```\n\n| a |\n|---|\n| 1 |")
+        assertEquals(Block.Alert(Markdown.AlertKind.Warning, "Custom title", listOf(listOf(Span("First "), Span("paragraph", bold = true)), listOf(Span("Second paragraph")))), blocks[0])
         assertEquals(Block.Math("\\sum_{i=1}^{n} i", "```math\n\\sum_{i=1}^{n} i\n```"), blocks[1])
         assertEquals("| a |\n|---|\n| 1 |", (blocks[2] as Block.Table).raw)
         assertEquals(Block.Code("x", "math", open = true), Markdown.parse("```math\nx").single())
         assertEquals(Block.Quote(listOf(Span("[!UNKNOWN] ordinary quote continued"))), Markdown.parse("> [!UNKNOWN] ordinary quote\n> continued").single())
     }
-
     @Test
     fun inlineStyles() {
-        assertEquals(
-            listOf(Span("a "), Span("b", bold = true), Span(" "), Span("c", italic = true), Span(" "), Span("d", code = true), Span(" "), Span("e", strike = true)),
-            Markdown.inline("a **b** *c* `d` ~~e~~"),
-        )
+        assertEquals(listOf(Span("a "), Span("b", bold = true), Span(" "), Span("c", italic = true), Span(" "), Span("d", code = true), Span(" "), Span("e", strike = true)), Markdown.inline("a **b** *c* `d` ~~e~~"))
         assertEquals(listOf(Span("see "), Span("docs", link = "https://x.dev/a")), Markdown.inline("see [docs](https://x.dev/a)"))
         assertEquals(listOf(Span("at "), Span("https://x.dev/a", link = "https://x.dev/a"), Span(".")), Markdown.inline("at https://x.dev/a."))
         assertEquals(listOf(Span("a "), Span("b ", italic = true), Span("c", italic = true, bold = true)), Markdown.inline("a *b **c***"))
     }
-
     @Test
     fun codeAndIdentifiersAreLeftAlone() {
         assertEquals(listOf(Span("snake_case_name and 2 * 3 * 4")), Markdown.inline("snake_case_name and 2 * 3 * 4"))
@@ -205,7 +171,6 @@ class MarkdownTest {
         assertEquals(listOf(Span("*literal*")), Markdown.inline("\\*literal\\*"))
         assertEquals(listOf(Span("[x](javascript:alert(1))")), Markdown.inline("[x](javascript:alert(1))"))
     }
-
     @Test
     fun tableCellsBreakOnlyBetweenWordsNeverInsideCode() {
         val cell = Markdown.inline("Run `node --test tests/*.test.ts` then **check** it")
@@ -216,7 +181,6 @@ class MarkdownTest {
         assertEquals(listOf(listOf(Span("a/b/c", code = true), Span("d"))), Markdown.unbroken(listOf(Span("a/b/c", code = true), Span("d"))))
         assertEquals(emptyList<List<Span>>(), Markdown.unbroken(emptyList()))
     }
-
     @Test
     fun emailAndSuggestionFencesStayPlainCodeBlocksLikeTheTui() {
         val md = """
@@ -235,13 +199,9 @@ class MarkdownTest {
         """.trimIndent()
         val blocks = Markdown.parse(md)
         assertEquals(3, blocks.size)
-        assertEquals(
-            Block.Code("To: Alice <alice@example.com>\nSubject: Thread V3 Android Parity\n\nHi team,\n\nAndroid parity is green!", "email"),
-            blocks[1],
-        )
+        assertEquals(Block.Code("To: Alice <alice@example.com>\nSubject: Thread V3 Android Parity\n\nHi team,\n\nAndroid parity is green!", "email"), blocks[1])
         assertEquals(Block.Code("val improved = true", "suggestion"), blocks[2])
     }
-
     @Test
     fun extractsJsonRenderWidgetsOutsideCodeAndHandlesStreamingAndCycles() {
         val widgetJson = """{"root":"root","elements":{
@@ -282,34 +242,25 @@ class MarkdownTest {
         val parsed = JsonWidget.parse(complete.rawJson) as JsonWidget.Node.Card
         assertEquals("Build Summary", parsed.title)
         assertEquals(10, parsed.children.size)
-
         val streaming = blocks[4] as Block.Widget
         org.junit.Assert.assertFalse(streaming.complete)
         org.junit.Assert.assertNull(JsonWidget.parse(streaming.rawJson))
-
-        // Cyclic graph and malformed props never crash or loop infinitely.
         val cyclic = """{"root":"a","elements":{"a":{"type":"Box","props":{},"children":["b"]},"b":{"type":"Box","props":{},"children":["a"]}}}"""
         val cyclicNode = JsonWidget.parse(cyclic) as JsonWidget.Node.Box
         assertEquals(1, cyclicNode.children.size)
-
-        // Deep nesting beyond MAX_DEPTH is truncated safely.
-        val deepElements = (0..40).joinToString(",") { i ->
-            val child = if (i < 40) "\"n${i + 1}\"" else "\"leaf\""
+        val deepElements = (0..40).joinToString(",") { i -> val child = if (i < 40) "\"n${i + 1}\"" else "\"leaf\""
             "\"n$i\":{\"type\":\"Box\",\"props\":{},\"children\":[$child]}"
         } + ",\"leaf\":{\"type\":\"Text\",\"props\":{\"text\":\"deep\"},\"children\":[]}"
         val deepTree = JsonWidget.parse("""{"root":"n0","elements":{$deepElements}}""")
         org.junit.Assert.assertNotNull(deepTree)
         org.junit.Assert.assertNull(JsonWidget.parse("""{"root":"missing","elements":{}}"""))
     }
-
     @Test
     fun tokenizesCodeHighlightingKeywordsStringsCommentsAndNumbersVerbatim() {
         val kt = """
             // Greeting helper
             @Composable
-            fun greet(count: Int = 42): String {
-                return "hello \"world\""
-            }
+            fun greet(count: Int = 42): String { return "hello \"world\"" }
         """.trimIndent()
         val tokens = Markdown.tokenizeCode(kt, "kotlin")
         assertEquals(kt, tokens.joinToString("") { it.text })
@@ -320,14 +271,12 @@ class MarkdownTest {
         org.junit.Assert.assertTrue(Markdown.TokenKind.Number in kinds)
         org.junit.Assert.assertTrue(Markdown.TokenKind.String in kinds)
     }
-
     @Test
     fun mathOnlyWhenAskedAsSpansAndDisplayBlocks() {
         val src = "Given \$x_1^2 + y^2\$ for **\$a\$** at \$100,\n\n\$\$\n\\sum_{i=1}^{n} i\n\$\$\n\n| \$k\$ | v |\n|---|---|\n| \$n^2\$ | 1 |\n\n`\$x\$` stays code, \\\$5 is a price."
         val plain = Markdown.parse(src)
         assertEquals(null, plain.filterIsInstance<Block.Paragraph>().flatMap { it.spans }.firstOrNull { it.math != null })
         assertEquals(0, plain.filterIsInstance<Block.Math>().size)
-
         val blocks = Markdown.parse(src, paths = true, math = true)
         val first = (blocks[0] as Block.Paragraph).spans
         assertEquals(listOf("x_1^2 + y^2", "a"), first.mapNotNull { it.math })

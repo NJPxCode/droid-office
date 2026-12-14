@@ -31,62 +31,33 @@ import {
   type WelcomeStepId,
   welcomeSteps,
 } from './welcome-steps';
-
-/** Droid's own one-line install, for a computer the office can't install it on by itself. */
 const MANUAL_INSTALL = 'curl -fsSL https://app.factory.ai/cli | sh';
-
 const STEP_ICON: Record<WelcomeStepId, string> = { droid: '🤖', factory: '🏭', subscriptions: '🔌', ready: '🚀' };
-
 const LEDE: Record<WelcomeStepId, string> = {
   droid: 'Droid is the coding agent your workers are. The office installs it for you.',
   factory: 'Droid runs on a Factory account. Sign in, or create an account, in your browser.',
   subscriptions: 'Use the Claude or ChatGPT plan you already pay for. DroidProxy, a small menu-bar app, connects them.',
   ready: 'Pick the model new workers start on. You can change it any time in Settings → Models.',
 };
-
 const HIRE_HINT = 'Walk up to an empty desk and press E to hire your first worker.';
-
 let current: Modal | null = null;
-/** Closed with Esc or ✕ in this tab: it doesn't open by itself again here. */
 let closedHere = false;
-/** Steps the owner skipped in this tab. */
 const skipped = new Set<WelcomeStepId>();
-/** The providers whose Connect the owner pressed here, in order. */
 const pressed: SubscriptionProviderKey[] = [];
-
-/**
- * Opens the welcome by itself once `loaded` settles, and again whenever the setup topic says the
- * office needs it, until the owner closes it in this tab.
- */
 export function watchWelcome(net: Net, loaded: Promise<unknown>) {
   let ready = false;
   const maybe = () => {
     if (ready && shouldAutoOpen(store.setup, closedHere, !!current)) openWelcome(net);
   };
-  const go = () => {
-    ready = true;
-    maybe();
-  };
-  void loaded.then(go, go);
-  store.on('setup', maybe);
+  const go = () => void ((ready = true), maybe());
+  void (void loaded.then(go, go), store.on('setup', maybe));
 }
-
-/** The welcome: Droid, the Factory account, Subscriptions and Ready down the side, the step picked on the right. */
 export function openWelcome(net: Net, first?: WelcomeStepId) {
   if (current) return;
-  /** The step the owner picked down the side; null follows the first one left to do. */
   let viewing: WelcomeStepId | null = first ?? null;
   let viewingWasDone = viewing ? stepDone(viewing, store.setup, store.subscriptions) : false;
-  const shown = (): WelcomeStepId => {
-    if (viewing && welcomeSteps(store.subscriptions).includes(viewing)) return viewing;
-    return currentStep(store.setup, store.subscriptions, skipped);
-  };
-  const view = (id: WelcomeStepId | null) => {
-    viewing = id;
-    viewingWasDone = id ? stepDone(id, store.setup, store.subscriptions) : false;
-    paint();
-  };
-
+  const shown = (): WelcomeStepId => (viewing && welcomeSteps(store.subscriptions).includes(viewing) ? viewing : currentStep(store.setup, store.subscriptions, skipped));
+  const view = (id: WelcomeStepId | null) => void ((viewing = id), (viewingWasDone = id ? stepDone(id, store.setup, store.subscriptions) : false), paint());
   const nav = h('nav.welcome-steps', { 'aria-label': 'Steps' });
   const panes = new Map<WelcomeStepId, { el: HTMLElement; content: HTMLElement; no: HTMLElement }>();
   const pane = (id: WelcomeStepId, ...fixed: Node[]) => {
@@ -101,18 +72,13 @@ export function openWelcome(net: Net, first?: WelcomeStepId) {
       ...fixed,
       content,
     );
-    panes.set(id, { el, content, no });
-    return el;
+    return panes.set(id, { el, content, no }), el;
   };
-
-  // Ready: the model picker stays put across repaints, so a pick isn't lost when the state moves.
   const picker = modelPicker({ id: 'welcome-model', label: 'Model for new workers', models: [], value: officeChoice().model, none: { label: 'Default', note: 'Droid’s own default' } });
   let picked = false;
   let catalogueModels: DroidModelOption[] = [];
   let modelIds: string[] = [];
-  const syncVisibleIds = () => {
-    modelIds = visibleModels(catalogueModels, store.hiddenModels, store.hideNativeModels).map((m) => m.id);
-  };
+  const syncVisibleIds = () => void (modelIds = visibleModels(catalogueModels, store.hiddenModels, store.hideNativeModels).map((m) => m.id));
   picker.element.addEventListener('change', () => (picked = true));
   const preselect = () => {
     syncVisibleIds();
@@ -126,15 +92,10 @@ export function openWelcome(net: Net, first?: WelcomeStepId) {
     if (loading) return;
     loading = true;
     void droidCatalogue()
-      .then((c) => {
-        catalogueModels = c.models;
-        picker.setModels(c.models.map(pickerModel), { label: 'Default', note: 'Droid’s own default' });
-        preselect();
-      })
+      .then((c) => void ((catalogueModels = c.models), picker.setModels(c.models.map(pickerModel), { label: 'Default', note: 'Droid’s own default' }), preselect()))
       .catch(() => {})
       .finally(() => (loading = false));
   };
-
   const signIn = signInPanel(net);
   const body = h(
     'div.split.welcome-body',
@@ -151,12 +112,10 @@ export function openWelcome(net: Net, first?: WelcomeStepId) {
     body,
     h('footer', {}, h('span.grow', {}, h('span.key', {}, 'Esc'), 'closes · ☰ Welcome brings it back'), secondary, primarySlot),
   );
-
   let navKey = '';
   let primaryKey = '';
   let subsKey = '';
   let moreOpen = false;
-
   const paintNav = (at: WelcomeStepId) => {
     const s = store.setup;
     const subs = store.subscriptions;
@@ -186,9 +145,7 @@ export function openWelcome(net: Net, first?: WelcomeStepId) {
       if (p) p.no.textContent = `${i + 1} of ${steps.length}`;
     });
   };
-
   const done = (text: string) => h('p.welcome-done', {}, h('span.welcome-check', { 'aria-hidden': 'true' }, '✓'), text);
-
   const paintDroid = (content: HTMLElement) => {
     const d = store.setup.droid;
     const phase = droidPhase(d);
@@ -196,7 +153,7 @@ export function openWelcome(net: Net, first?: WelcomeStepId) {
     if (phase === 'checking') parts.push(waitLine('Looking for Droid…'));
     if (phase === 'missing') parts.push(h('p.field-hint', {}, 'It goes in ~/.local/bin/droid, checked against Factory’s signature first.'));
     if (phase === 'installing') parts.push(progressBar('Installing Droid', d.progress), waitLine(typeof d.progress === 'number' ? `Downloading and checking Droid… ${Math.round(d.progress * 100)}%` : 'Downloading and checking Droid…'));
-    if (phase === 'manual') {
+    if (phase === 'manual')
       parts.push(
         h('p.field-hint', {}, 'The office can’t install Droid on this computer by itself. Run this in a terminal, then check again:'),
         h(
@@ -206,12 +163,10 @@ export function openWelcome(net: Net, first?: WelcomeStepId) {
           copyButton('Copy', () => MANUAL_INSTALL),
         ),
       );
-    }
     if (phase === 'installed') parts.push(done(d.version ? `Droid ${d.version} is installed.` : 'Droid is installed.'));
     if (d.error && phase !== 'installing') parts.push(h('p.note.bad', { role: 'alert' }, d.error));
     content.replaceChildren(...parts);
   };
-
   const paintFactory = (content: HTMLElement) => {
     const d = store.setup.droid;
     const phase = factoryPhase(store.setup);
@@ -222,21 +177,15 @@ export function openWelcome(net: Net, first?: WelcomeStepId) {
     if (phase === 'unknown') parts.push(h('p.field-hint', {}, 'The office couldn’t tell whether Droid is signed in.'));
     if (phase === 'signed-in') parts.push(done(d.account ? `Signed in as ${d.account}.` : 'Signed in to Factory.'));
     if (d.error && phase !== 'code' && phase !== 'starting') parts.push(h('p.note.bad', { role: 'alert' }, d.error));
-    content.replaceChildren(...parts);
-    signIn.paint();
+    void (content.replaceChildren(...parts), signIn.paint());
   };
-
   const providerOf = (key: SubscriptionProviderKey): SubscriptionProvider => store.subscriptions.providers.find((p) => p.key === key) ?? placeholderProvider(key);
-  const pressConnect = (p: SubscriptionProvider) => {
-    pressed.push(p.key);
-    connect(net, p);
-  };
-
+  const pressConnect = (p: SubscriptionProvider) => void (pressed.push(p.key), connect(net, p));
   const featuredCard = (p: SubscriptionProvider): HTMLElement => {
     const name = providerName(p.key);
     const plan = PROVIDER_PLAN[p.key] ?? name;
     const live = providerConnected(p) || !!p.connecting;
-    if (!live) {
+    if (!live)
       return h(
         'button.welcome-provider',
         { type: 'button', onclick: () => pressConnect(p), 'aria-label': `Connect ${name}` },
@@ -245,7 +194,6 @@ export function openWelcome(net: Net, first?: WelcomeStepId) {
         h('small', {}, plan),
         h('span.welcome-provider-go', {}, p.connect === 'app' || updatesFirst() ? connectLabel(p) : 'Connect →'),
       );
-    }
     return h(
       'div.welcome-provider.live',
       { class: providerConnected(p) ? 'connected' : '' },
@@ -257,7 +205,6 @@ export function openWelcome(net: Net, first?: WelcomeStepId) {
       p.connecting?.error ? h('button.btn.sm', { type: 'button', onclick: () => pressConnect(p) }, 'Try again') : null,
     );
   };
-
   const paintSubscriptions = (content: HTMLElement) => {
     const subs = store.subscriptions;
     const next = JSON.stringify([subs.providers, subs.proxy, Math.floor(Date.now() / 60_000)]);
@@ -305,25 +252,20 @@ export function openWelcome(net: Net, first?: WelcomeStepId) {
       h('p.field-hint', {}, 'Optional. You can connect plans later in Settings → Connections.'),
     );
   };
-
   const paintReady = (content: HTMLElement) => {
-    loadModels();
-    preselect();
+    void (loadModels(), preselect());
     content.replaceChildren(
       droidReady(store.setup)
         ? h('p.welcome-next', {}, 'Then walk up to an empty desk and press ', h('span.key', {}, 'E'), ' to hire your first worker.')
         : h('p.note.info', {}, 'Droid needs to be installed and signed in first. The steps above do both.'),
     );
   };
-
   const start = () => {
     if (!droidReady(store.setup)) return;
     const change = defaultWorkerChange(picker.value(), officeChoice());
     if (change !== undefined) net.send({ t: 'prompts.agent', choice: change });
-    modal.close();
-    toast(HIRE_HINT);
+    void (modal.close(), toast(HIRE_HINT));
   };
-
   const run = (a: WelcomeAction) => {
     switch (a.kind) {
       case 'install':
@@ -338,16 +280,12 @@ export function openWelcome(net: Net, first?: WelcomeStepId) {
         return start();
     }
   };
-
   const paintFooter = (at: WelcomeStepId) => {
     const plan = stepPlan(at, store.setup, store.subscriptions);
-    secondary.classList.toggle('hidden', !plan.secondary);
-    secondary.textContent = plan.secondary?.label ?? '';
+    void (secondary.classList.toggle('hidden', !plan.secondary), (secondary.textContent = plan.secondary?.label ?? ''));
     secondary.onclick = () => {
-      if (plan.secondary?.kind === 'skip') {
-        skipped.add(at);
-        view(null);
-      } else if (plan.secondary?.kind === 'cancelSignIn') net.send({ t: 'setup.droid.signInCancel' });
+      if (plan.secondary?.kind === 'skip') void (skipped.add(at), view(null));
+      else if (plan.secondary?.kind === 'cancelSignIn') net.send({ t: 'setup.droid.signInCancel' });
     };
     const a = plan.primary;
     const next = JSON.stringify(a);
@@ -359,7 +297,6 @@ export function openWelcome(net: Net, first?: WelcomeStepId) {
     const btn = h('button.btn.accent', { type: 'button', disabled: busy || a.kind === 'blocked', title: a.kind === 'blocked' ? a.why : undefined, onclick: () => run(a) }, busy ? h('span.spinner', { 'aria-hidden': 'true' }) : null, a.label);
     primarySlot.replaceChildren(btn);
   };
-
   const paint = () => {
     if (viewing && !viewingWasDone && stepDone(viewing, store.setup, store.subscriptions)) viewing = null;
     const at = shown();
@@ -373,7 +310,6 @@ export function openWelcome(net: Net, first?: WelcomeStepId) {
     if (at !== 'subscriptions') subsKey = '';
     paintFooter(at);
   };
-
   const offs = [
     store.on('setup', paint),
     store.on('subscriptions', paint),
@@ -381,27 +317,20 @@ export function openWelcome(net: Net, first?: WelcomeStepId) {
     store.on('hiddenModels', () => {
       syncVisibleIds();
       if (picked && picker.value() && catalogueModels.length && !modelIds.includes(picker.value())) picked = false;
-      preselect();
-      paintFooter(shown());
+      void (preselect(), paintFooter(shown()));
     }),
   ];
-  // The "resets in" lines age while the window stays open.
   const timer = setInterval(paint, 30_000);
   const modal = openModal(el, {
     size: 'lg',
     doing: '👋 setting up the office',
-    // A stray click shouldn't lose a sign-in in progress; ✕ and Esc still close it.
     backdropCloses: false,
     onClose: () => {
-      current = null;
-      closedHere = true;
-      // Closed once Droid can run, with Start or not, the welcome is done: the steps left are optional.
+      void ((current = null), (closedHere = true));
       if (droidReady(store.setup) && !store.setup.onboarded) net.send({ t: 'setup.onboarded', done: true });
-      picker.close();
-      clearInterval(timer);
+      void (picker.close(), clearInterval(timer));
       for (const off of offs) off();
     },
   });
-  current = modal;
-  paint();
+  void ((current = modal), paint());
 }

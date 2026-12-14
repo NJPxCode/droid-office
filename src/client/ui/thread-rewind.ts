@@ -1,16 +1,7 @@
 import type { RewindFile } from '../../shared/thread-rewind';
 import { h, openModal, toast } from './dom';
-
 export type ThreadRewindRestore = 'files' | 'conversation' | 'choose';
-
-export interface ThreadRewindOptions {
-  busy: boolean;
-  text?: string;
-  /** The files the conversation changed after this message, for "Choose files to restore". */
-  files?: readonly RewindFile[];
-  send: (restore: ThreadRewindRestore, files?: string[]) => Promise<string | undefined>;
-}
-
+export type ThreadRewindOptions = { busy: boolean; text?: string; files?: readonly RewindFile[]; send: (restore: ThreadRewindRestore, files?: string[]) => Promise<string | undefined> };
 export function openThreadRewind(opts: ThreadRewindOptions) {
   if (opts.busy) {
     toast('Rewind is only available while Droid is idle.', 'warn');
@@ -23,9 +14,7 @@ export function openThreadRewind(opts: ThreadRewindOptions) {
   const error = h('p.wt-rewind-error.note.bad', { role: 'alert', hidden: true });
   const back = h('button.btn.ghost', { type: 'button', onclick: () => modal.close() }, 'Back');
   const confirm = h('button.btn.primary', { type: 'button' }, 'Rewind');
-  const syncConfirm = () => {
-    confirm.disabled = sending || (restore === 'choose' && !wanted.size);
-  };
+  const syncConfirm = () => void (confirm.disabled = sending || (restore === 'choose' && !wanted.size));
   const chooser = h(
     'div.wt-rewind-files',
     { role: 'group', 'aria-label': 'Restore Files to Rewind Point', hidden: true },
@@ -43,17 +32,7 @@ export function openThreadRewind(opts: ThreadRewindOptions) {
     }),
   );
   const choice = (value: ThreadRewindRestore, title: string, description: string, checked: boolean) => {
-    const radio = h('input', {
-      type: 'radio',
-      name: 'wt-rewind-restore',
-      value,
-      checked,
-      onchange: () => {
-        restore = value;
-        chooser.hidden = value !== 'choose';
-        syncConfirm();
-      },
-    });
+    const radio = h('input', { type: 'radio', name: 'wt-rewind-restore', value, checked, onchange: () => void ((restore = value), (chooser.hidden = value !== 'choose'), syncConfirm()) });
     return h('label.choice.wt-rewind-choice', {}, radio, h('span.choice-text', {}, h('b', {}, title), h('small', {}, description)));
   };
   const content = h(
@@ -81,8 +60,7 @@ export function openThreadRewind(opts: ThreadRewindOptions) {
   const controls = [...content.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button, input')];
   confirm.addEventListener('click', async () => {
     if (sending) return;
-    sending = true;
-    error.hidden = true;
+    void ((sending = true), (error.hidden = true));
     for (const control of controls) control.disabled = true;
     confirm.replaceChildren(h('span.spinner', { 'aria-hidden': 'true' }), 'Rewinding…');
     let why: string | undefined;
@@ -95,11 +73,8 @@ export function openThreadRewind(opts: ThreadRewindOptions) {
       modal.close();
       return;
     }
-    sending = false;
-    error.textContent = why;
-    error.hidden = false;
+    void ((sending = false), (error.textContent = why), (error.hidden = false));
     for (const control of controls) control.disabled = false;
-    confirm.replaceChildren('Rewind');
-    syncConfirm();
+    void (confirm.replaceChildren('Rewind'), syncConfirm());
   });
 }

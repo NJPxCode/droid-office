@@ -9,13 +9,9 @@ import { ciRunOf, workflowOf } from '../src/shared/factory-ci.js';
 import { SESSION_TITLE_MAX, sessionOf } from '../src/shared/factory-sessions.js';
 import { wikiRunOf } from '../src/shared/factory-wiki.js';
 import { isFactoryFeature } from '../src/shared/factory.js';
-
 const KEY = 'fk-test-features-1234';
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
-
 type Handler = (url: URL, init: RequestInit) => Response | Promise<Response>;
-
-/** Factory as the features see it, an answer per path; `seen` lists what was asked. */
 function factory(routes: Record<string, Handler>) {
   const seen: string[] = [];
   const fn = (async (input: string | URL | Request, init: RequestInit = {}) => {
@@ -26,21 +22,11 @@ function factory(routes: Record<string, Handler>) {
   }) as typeof fetch;
   return { api: new FactoryApi(KEY, fn), fn, seen };
 }
-
 function host() {
   let changes = 0;
-  const h: FeatureHost & { changes: () => number } = {
-    changed: () => changes++,
-    pollSoon: () => {},
-    api: () => undefined,
-    toast: () => {},
-    changes: () => changes,
-  };
+  const h: FeatureHost & { changes: () => number } = { changed: () => changes++, pollSoon: () => {}, api: () => undefined, toast: () => {}, changes: () => changes };
   return h;
 }
-
-// The computers feature has its own tests: tests/factory-computers.test.ts.
-
 test('sessions: the newest page, with titles cut, and the detail route with credits', async () => {
   const long = 'x'.repeat(500);
   const f = factory({
@@ -67,28 +53,17 @@ test('sessions: the newest page, with titles cut, and the detail route with cred
     '/api/v0/sessions/nope': () => json(200, {}),
   });
   const feature = new SessionsFeature(host(), { now: () => 42 });
-  await feature.poll(f.api);
-  assert.match(f.seen[0], /limit=50/);
+  void (await feature.poll(f.api), assert.match(f.seen[0], /limit=50/));
   const s = feature.state();
-  assert.equal(s.items.length, 2);
-  assert.equal(s.hasMore, true);
-  assert.equal(s.fetchedAt, 42);
+  void (assert.equal(s.items.length, 2), assert.equal(s.hasMore, true), assert.equal(s.fetchedAt, 42));
   const one = s.items.find((x) => x.id === 's1')!;
-  assert.equal(one.title.length, SESSION_TITLE_MAX);
-  assert.equal(one.model, 'opus');
-  assert.equal(one.effort, 'high');
+  void (assert.equal(one.title.length, SESSION_TITLE_MAX), assert.equal(one.model, 'opus'), assert.equal(one.effort, 'high'));
   assert.deepEqual(one.artifacts, [{ id: 'pr', kind: 'pull_request', url: 'https://github.com/o/r/pull/1', action: 'create', externalId: 'o/r#1' }]);
-  assert.equal(one.credits, 841059, 'credits come from the session’s own read');
-  assert.equal(s.items.find((x) => x.id === 's2')?.parentId, 's1');
+  void (assert.equal(one.credits, 841059, 'credits come from the session’s own read'), assert.equal(s.items.find((x) => x.id === 's2')?.parentId, 's1'));
   const detail = feature.routes.find((r) => r.method === 'GET' && r.path === '/:id')!;
   const answer = (await detail.handle({ api: f.api, params: { id: 's1' } } as never)) as { session: { id: string; credits?: number }; credits?: number };
-  assert.equal(answer.session.id, 's1');
-  assert.equal(answer.credits, 841059);
-  await assert.rejects(() => Promise.resolve(detail.handle({ api: f.api, params: { id: 'nope' } } as never)), /No such session/);
+  void (assert.equal(answer.session.id, 's1'), assert.equal(answer.credits, 841059), await assert.rejects(() => Promise.resolve(detail.handle({ api: f.api, params: { id: 'nope' } } as never)), /No such session/));
 });
-
-// CI automations have their own file: tests/factory-ci.test.ts.
-
 test('wiki: the runs, and whether a repository may get one', async () => {
   const f = factory({
     '/api/v0/wiki': () => json(200, { wikiRuns: [{ wikiRunId: 'w1', repoUrl: 'https://github.com/o/r', createdAt: '2026-10-01T00:00:00Z', pageCount: 5 }, { nope: 1 }] }),
@@ -97,31 +72,15 @@ test('wiki: the runs, and whether a repository may get one', async () => {
   const feature = new WikiFeature(host(), { now: () => 3 });
   await feature.poll(f.api);
   const s = feature.state();
-  assert.equal(s.runs.length, 1);
-  assert.equal(s.runs[0].id, 'w1');
-  assert.equal(s.runs[0].createdAt, Date.parse('2026-10-01T00:00:00Z'));
-  assert.equal(s.runs[0].pageCount, 5);
-  assert.equal(s.fetchedAt, 3);
+  void (assert.equal(s.runs.length, 1), assert.equal(s.runs[0].id, 'w1'), assert.equal(s.runs[0].createdAt, Date.parse('2026-10-01T00:00:00Z')), assert.equal(s.runs[0].pageCount, 5), assert.equal(s.fetchedAt, 3));
   const route = feature.routes[0];
   assert.deepEqual(await route.handle({ api: f.api, query: new URLSearchParams('repoUrl=https://github.com/o/r') } as never), { allowed: true });
   await assert.rejects(() => Promise.resolve(route.handle({ api: f.api, query: new URLSearchParams() } as never)), /Say which repository/);
 });
-
 test('the shared shapes skip what isn’t there', () => {
-  assert.equal(computerOf(null), undefined);
-  assert.equal(computerOf({ name: 'x' }), undefined);
-  assert.deepEqual(computerOf({ id: 'a' }), { id: 'a', name: 'a', providerType: '', managed: true, status: 'active', createdAt: 0 });
-  assert.equal(metricOf({ timestamp: 'nope' }), undefined);
-  assert.equal(metricOf(5), undefined);
-  assert.equal(sessionOf(null), undefined);
-  assert.equal(sessionOf({ sessionId: 'x' })?.status, 'idle');
-  assert.equal(workflowOf('x'), undefined);
-  assert.equal(ciRunOf({ id: '' }), undefined);
-  assert.equal(ciRunOf(null), undefined);
-  assert.equal(ciRunOf({ runId: 'r', workflowName: 'w', createdAt: 'never' })?.createdAt, undefined);
-  assert.equal(wikiRunOf(null), undefined);
-  assert.equal(wikiRunOf({ id: 'w' })?.repoUrl, '');
-  assert.ok(isFactoryFeature('ci'));
-  assert.ok(!isFactoryFeature('serviceAccounts'));
-  assert.ok(!isFactoryFeature(3));
+  void (assert.equal(computerOf(null), undefined), assert.equal(computerOf({ name: 'x' }), undefined));
+  void (assert.deepEqual(computerOf({ id: 'a' }), { id: 'a', name: 'a', providerType: '', managed: true, status: 'active', createdAt: 0 }), assert.equal(metricOf({ timestamp: 'nope' }), undefined));
+  void (assert.equal(metricOf(5), undefined), assert.equal(sessionOf(null), undefined), assert.equal(sessionOf({ sessionId: 'x' })?.status, 'idle'), assert.equal(workflowOf('x'), undefined));
+  void (assert.equal(ciRunOf({ id: '' }), undefined), assert.equal(ciRunOf(null), undefined), assert.equal(ciRunOf({ runId: 'r', workflowName: 'w', createdAt: 'never' })?.createdAt, undefined));
+  void (assert.equal(wikiRunOf(null), undefined), assert.equal(wikiRunOf({ id: 'w' })?.repoUrl, ''), assert.ok(isFactoryFeature('ci')), assert.ok(!isFactoryFeature('serviceAccounts')), assert.ok(!isFactoryFeature(3)));
 });

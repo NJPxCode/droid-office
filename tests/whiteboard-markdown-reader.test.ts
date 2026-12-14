@@ -5,7 +5,6 @@ import { browserStatus, closeBrowser, launchBrowser, newIsolatedContext } from '
 import { cardResponse } from '../src/server/whiteboard/http.js';
 import { wrap, type HostMsg } from '../src/shared/whiteboard-bridge.js';
 import { renderMarkdownArtifact } from '../src/shared/whiteboard-markdown.js';
-
 test('a served Markdown index floats over the full-width article and moves without activating a link', { skip: !browserStatus().installed && 'Whiteboard Chromium is not installed' }, async (t) => {
   const html = Buffer.from(renderMarkdownArtifact(readFileSync(new URL('../docs/guide/models-and-prompts.md', import.meta.url), 'utf8'), { title: 'Models and prompts' }));
   const response = cardResponse({ format: 'markdown', entry: 'index.html', files: { 'index.html': { hash: 'a'.repeat(64), size: html.length, mime: 'text/html' } } }, '', () => html);
@@ -20,30 +19,14 @@ test('a served Markdown index floats over the full-width article and moves witho
   const initial = await article.boundingBox();
   assert(initial && initial.x === 12 && initial.width === 1256);
   const start = await badge.boundingBox();
-  assert(start && start.x === 12 && 720 - start.y - start.height === 12);
-  assert.equal(await links.isVisible(), false);
-  await badge.hover();
-  assert.equal(await links.isVisible(), true);
-  assert.deepEqual(await article.boundingBox(), initial);
-  await page.mouse.down();
-  await page.mouse.move(1240, 30, { steps: 4 });
-  await page.mouse.up();
-  assert.equal(await links.isVisible(), false);
+  void (assert(start && start.x === 12 && 720 - start.y - start.height === 12), assert.equal(await links.isVisible(), false), await badge.hover(), assert.equal(await links.isVisible(), true));
+  void (assert.deepEqual(await article.boundingBox(), initial), await page.mouse.down(), await page.mouse.move(1240, 30, { steps: 4 }), await page.mouse.up(), assert.equal(await links.isVisible(), false));
   assert.equal(await page.evaluate(() => scrollY), 0);
   const end = await badge.boundingBox();
-  assert(end && end.x > 1100 && end.y < 50);
-  await badge.focus();
-  await page.keyboard.press('Enter');
+  void (assert(end && end.x > 1100 && end.y < 50), await badge.focus(), await page.keyboard.press('Enter'));
   const menu = await links.boundingBox();
-  assert(menu && menu.x >= 0 && menu.x + menu.width <= 1280 && menu.y > end.y);
-  await page.keyboard.press('Escape');
-  assert.equal(await links.isVisible(), false);
-  await page.keyboard.press('Enter');
-  await links.getByRole('link').nth(1).click();
-  await page.waitForFunction(() => scrollY > 0);
-  assert.equal(await links.isVisible(), false);
-
-  // A 280 × 200 surface at 400% zoom shows only 70 × 50 canonical pixels.
+  void (assert(menu && menu.x >= 0 && menu.x + menu.width <= 1280 && menu.y > end.y), await page.keyboard.press('Escape'), assert.equal(await links.isVisible(), false), await page.keyboard.press('Enter'));
+  void (await links.getByRole('link').nth(1).click(), await page.waitForFunction(() => scrollY > 0), assert.equal(await links.isVisible(), false));
   const nonce = 'reader-navigation-1234';
   await page.route('http://reader.test/card', (route) => route.fulfill({ contentType: 'text/html', body: response.body }));
   await page.setContent(
@@ -57,20 +40,15 @@ test('a served Markdown index floats over the full-width article and moves witho
   const screenRect = () => control.evaluate((el) => ({ x: el.getBoundingClientRect().x, w: el.getBoundingClientRect().width }));
   await frame.locator('body').evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => r())));
   const atZoom = await screenRect();
-  assert(atZoom.x >= 200 && atZoom.x + atZoom.w <= 270 && atZoom.w * 4 >= 64);
-  await control.focus();
-  await control.press('Enter');
+  void (assert(atZoom.x >= 200 && atZoom.x + atZoom.w <= 270 && atZoom.w * 4 >= 64), await control.focus(), await control.press('Enter'));
   const sectionLink = frame.getByRole('link', { name: /Choosing a model/ });
   const sectionRect = await sectionLink.evaluate((el) => el.getBoundingClientRect().toJSON());
   assert(sectionRect.x >= 200 && sectionRect.right <= 270 && sectionRect.y >= 0 && sectionRect.bottom <= 50);
-
-  // An HTML package may have a Markdown sidecar without being a generated document.
   const custom = Buffer.from('<!doctype html><style>body{width:470px}</style><body>Custom page</body>');
   const withSidecar = cardResponse(
     { entry: 'index.html', files: { 'index.html': { hash: 'a'.repeat(64), size: custom.length, mime: 'text/html' }, 'document.md': { hash: 'b'.repeat(64), size: 1, mime: 'text/markdown' } } },
     '',
     () => custom,
   );
-  await page.setContent(withSidecar.body.toString());
-  assert.equal(await page.locator('body').evaluate((el) => getComputedStyle(el).width), '470px');
+  void (await page.setContent(withSidecar.body.toString()), assert.equal(await page.locator('body').evaluate((el) => getComputedStyle(el).width), '470px'));
 });

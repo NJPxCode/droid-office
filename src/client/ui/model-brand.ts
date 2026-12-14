@@ -1,4 +1,3 @@
-/** Locally bundled LobeHub marks. Model families take precedence over whoever serves them. */
 export const MODEL_BRANDS = {
   claude: { file: 'claude-color.svg' },
   openai: { file: 'openai.svg', mono: true },
@@ -22,9 +21,7 @@ export const MODEL_BRANDS = {
   cohere: { file: 'cohere-color.svg' },
   perplexity: { file: 'perplexity-color.svg' },
 } satisfies Record<string, { file: string; mono?: boolean; tile?: boolean }>;
-
 export type ModelBrand = keyof typeof MODEL_BRANDS;
-
 const FAMILIES: readonly [ModelBrand, RegExp][] = [
   ['claude', /\b(?:claude|opus|sonnet|haiku|fable)\b/i],
   ['codex', /\bcodex\b/i],
@@ -44,7 +41,6 @@ const FAMILIES: readonly [ModelBrand, RegExp][] = [
   ['perplexity', /\bsonar\b/i],
   ['openai', /\b(?:gpt(?:\d|\b)|chatgpt|o[1-9](?:\b|[ -]))/i],
 ];
-
 const PROVIDERS: Record<string, ModelBrand> = {
   anthropic: 'claude',
   claude: 'claude',
@@ -77,29 +73,17 @@ const PROVIDERS: Record<string, ModelBrand> = {
   cohere: 'cohere',
   perplexity: 'perplexity',
 };
-
-/** Provider-only surfaces still prefer their model brand: Claude, not Anthropic; Gemini, not Google. */
 export function providerBrand(provider?: string): ModelBrand | undefined {
   const key = provider?.toLowerCase().replace(/[^a-z0-9]/g, '');
   return key && Object.hasOwn(PROVIDERS, key) ? PROVIDERS[key] : undefined;
 }
-
-export interface ModelIdentity {
-  id?: string;
-  name?: string;
-  provider?: string;
-}
-
-/** Ignore BYOK gateway prefixes: an OpenRouter/Anthropic endpoint can serve somebody else's model. */
-function modelPart(text: string): string {
-  return text
+export type ModelIdentity = { id?: string; name?: string; provider?: string };
+const modelPart = (text: string): string =>
+  text
     .replace(/^custom:(?:[^:]+:)?/i, '')
     .replace(/^[^:]+:\s*/, '')
     .replace(/_/g, '-');
-}
-
 export function modelBrand({ id, name, provider }: ModelIdentity): ModelBrand | undefined {
-  // IDs are canonical; a display name may mention a different family in a gateway or description.
   for (const text of [id, name]) {
     if (!text) continue;
     const bare = modelPart(text);

@@ -8,7 +8,6 @@ import { formatFormerMember, formatLiveMember, no, ok } from './formatting.js';
 import { fetchCatalogue } from './models.js';
 import { cloneWorkerResult } from './results.js';
 import { LOG_MAX, READ_MAX, TEAM_EVENT_KINDS, type SubagentRecord, type TeamEvent, type TeamEventKind, type TeamMember, type TeamReply, type TeamRuntimeContext, type TeamState } from './types.js';
-
 export function rememberSubagent(ctx: TeamRuntimeContext, w: WorkerInfo): SubagentRecord | undefined {
   if (!w.lead) return undefined;
   const prev = ctx.subagents.get(w.id);
@@ -28,17 +27,14 @@ export function rememberSubagent(ctx: TeamRuntimeContext, w: WorkerInfo): Subage
     ...(worktree ? { worktree } : {}),
     ...(pr ? { pr } : {}),
   };
-  ctx.subagents.delete(w.id);
-  ctx.subagents.set(w.id, rec);
+  void (ctx.subagents.delete(w.id), ctx.subagents.set(w.id, rec));
   if (ctx.subagents.size > LOG_MAX * 2) {
     let evicted = false;
-    for (const [key] of ctx.subagents) {
+    for (const [key] of ctx.subagents)
       if (!ctx.workers.get(key)) {
-        ctx.subagents.delete(key);
-        evicted = true;
+        void (ctx.subagents.delete(key), (evicted = true));
         break;
       }
-    }
     if (!evicted) {
       const oldest = ctx.subagents.keys().next().value;
       if (oldest) ctx.subagents.delete(oldest);
@@ -46,20 +42,13 @@ export function rememberSubagent(ctx: TeamRuntimeContext, w: WorkerInfo): Subage
   }
   return rec;
 }
-
 export function formerRecords(ctx: TeamRuntimeContext, lead: string): SubagentRecord[] {
   const active = new Set(ctx.teamOf(lead).map((w) => w.id));
   const map = new Map<string, SubagentRecord>();
-  for (const rec of ctx.subagents.values()) {
-    if (rec.lead === lead && !active.has(rec.id)) map.set(rec.id, rec);
-  }
-  for (const e of ctx.log) {
-    if (e.lead === lead && !e.watched && !active.has(e.worker) && !map.has(e.worker)) map.set(e.worker, { id: e.worker, name: e.name, lead: e.lead });
-  }
+  for (const rec of ctx.subagents.values()) if (rec.lead === lead && !active.has(rec.id)) map.set(rec.id, rec);
+  for (const e of ctx.log) if (e.lead === lead && !e.watched && !active.has(e.worker) && !map.has(e.worker)) map.set(e.worker, { id: e.worker, name: e.name, lead: e.lead });
   return [...map.values()];
 }
-
-/** Former subagents of `lead` matching `ref` by id or name, for post-dismissal diff and review across floors. */
 export function formerMatches(ctx: TeamRuntimeContext, lead: string, ref: string): { id: string; name: string; worktree?: { path: string; branch: string; base?: string; from?: string } }[] {
   const want = ref.trim().toLowerCase();
   if (!want) return [];
@@ -68,8 +57,6 @@ export function formerMatches(ctx: TeamRuntimeContext, lead: string, ref: string
   const matched = exact.length ? exact : all.filter((r) => r.name.toLowerCase() === want || r.name.replace(/ 🐚$/, '').toLowerCase() === want);
   return matched.map((r) => ({ id: r.id, name: r.name, ...(r.worktree ? { worktree: { ...r.worktree } } : {}) }));
 }
-
-/** One of `lead`'s subagents or watched floor workers, by its id or its name. */
 export function resolveWorker(ctx: TeamRuntimeContext, lead: WorkerInfo, ref: unknown): WorkerInfo | string {
   const want = typeof ref === 'string' ? ref.trim().toLowerCase() : '';
   if (!want) return 'Name the subagent: team with action status shows your team';
@@ -80,7 +67,6 @@ export function resolveWorker(ctx: TeamRuntimeContext, lead: WorkerInfo, ref: un
   if (other) return `${other.name} isn't one of your subagents${team.length ? `: yours are ${team.map((w) => w.name).join(', ')}` : ''}. Call team_watch to follow an independent floor worker.`;
   return `No subagent called ${String(ref)}${team.length ? `: yours are ${team.map((w) => w.name).join(', ')}` : ': you have none'}`;
 }
-
 export function resolveWithFormer(ctx: TeamRuntimeContext, lead: WorkerInfo, ref: unknown): { live?: WorkerInfo; record: SubagentRecord } | TeamReply {
   const want = typeof ref === 'string' ? ref.trim().toLowerCase() : '';
   if (!want) return no(404, 'Name the subagent: team with action status shows your team');
@@ -98,8 +84,6 @@ export function resolveWithFormer(ctx: TeamRuntimeContext, lead: WorkerInfo, ref
   const err = resolveWorker(ctx, lead, ref);
   return no(404, typeof err === 'string' ? err : 'No such subagent');
 }
-
-/** Structured, noise-free state snapshot for any worker on this floor (`office_look`, `worker_log`, `team_status`). */
 export function inspectWorker(ctx: TeamRuntimeContext, w: WorkerInfo, precomputed?: { last?: TeamEvent; open?: TeamEvent }): WorkerInspection {
   const now = ctx.now();
   const reversed = precomputed ? undefined : [...ctx.log].reverse();
@@ -132,8 +116,6 @@ export function inspectWorker(ctx: TeamRuntimeContext, w: WorkerInfo, precompute
     now,
   });
 }
-
-/** Recheck both providers for live retries and terminal quota failures, using each poller's throttle. */
 export async function recheckIfRetrying(ctx: TeamRuntimeContext, workers: readonly WorkerInfo[]): Promise<void> {
   const checks = new Set<() => Promise<void>>();
   let known: Map<string, DroidModelOption> | undefined;
@@ -151,7 +133,6 @@ export async function recheckIfRetrying(ctx: TeamRuntimeContext, workers: readon
   }
   await Promise.allSettled([...checks].map((check) => check()));
 }
-
 export function buildLiveMember(ctx: TeamRuntimeContext, w: WorkerInfo, leadId?: string, warnings?: readonly string[]): TeamMember {
   rememberSubagent(ctx, w);
   const targetLead = leadId ?? w.lead;
@@ -160,7 +141,6 @@ export function buildLiveMember(ctx: TeamRuntimeContext, w: WorkerInfo, leadId?:
   const reversed = [...ctx.log].reverse();
   const last = reversed.find((e) => e.worker === w.id && (e.kind === 'report' || e.kind === 'question'));
   const open = targetLead ? reversed.find((e) => e.worker === w.id && e.kind === 'question' && !e.answered && e.lead === targetLead) : undefined;
-  // A later event (a turn that ended without a report, a stop) means the job already woke it.
   const awaitingJob = Boolean((w.status === 'idle' || w.status === 'done') && last?.progress && !ctx.log.some((e) => e.worker === w.id && e.seq > last.seq));
   const inspection = inspectWorker(ctx, w, { last, open });
   const loc = workerLocation(w, ctx.floorTreeContext());
@@ -182,13 +162,10 @@ export function buildLiveMember(ctx: TeamRuntimeContext, w: WorkerInfo, leadId?:
     blocking: ctx.workers.blockingTool?.(w.id, now),
   });
 }
-
 export function buildFormerMember(ctx: TeamRuntimeContext, rec: SubagentRecord): TeamMember {
   const last = [...ctx.log].reverse().find((e) => e.worker === rec.id && e.lead === rec.lead && (e.kind === 'report' || e.kind === 'question'));
   return formatFormerMember(rec, ctx.opts.dir, last);
 }
-
-/** Snapshot and all unread news for this caller, without waiting for new events. */
 export async function handleStatus(
   ctx: TeamRuntimeContext,
   lead: WorkerInfo,

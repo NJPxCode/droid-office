@@ -1,29 +1,7 @@
 import { FLAG_BOLD, type Run } from './protocol.js';
-
-// A worker's numbered question menu, read from its terminal screen. Ported from Android's
-// core/Choices.kt and core/Asks.kt so every client parses, keys and re-checks a menu the same
-// way. Pure string logic: the caller supplies the screen as plain text lines.
-
-export interface Choice {
-  number: number;
-  label: string;
-  description?: string;
-  selected?: boolean;
-}
-
-export interface Menu {
-  question?: string;
-  choices: Choice[];
-  /** Focused option; multi-select also uses choices.length for text and length + 1 for Submit. */
-  pointer?: number;
-  freeText: boolean;
-  multiSelect?: boolean;
-  /** AskUser's final review, bound to these exact summary lines before Enter submits. */
-  review?: string[];
-}
-
+export type Choice = { number: number; label: string; description?: string; selected?: boolean };
+export type Menu = { question?: string; choices: Choice[]; pointer?: number; freeText: boolean; multiSelect?: boolean; review?: string[] };
 export const ASK_KEYS = { UP: '\x1b[A', DOWN: '\x1b[B', ENTER: '\r' } as const;
-
 const OPTION = /^([>❯›▸▶→●◉]\s*)?([1-9])[.)]\s+(\S.*)$/;
 const FREE_TEXT = /^([>❯›▸▶→●◉]\s*)?(\[[ xX✓✔]\]\s*)?(or\s+)?type your own answer/i;
 const CHECKBOX = /^\[([ xX✓✔])\]\s*(.*)$/;
@@ -36,11 +14,7 @@ const QUESTION_REACH = 48;
 const QUESTION_BOUNDARY = /Ask User|[→●○]|\[question\]|^(?:[~/]|https?:\/\/)/i;
 const REVIEW_SUBMIT = /^[❯›>]\s+Submit answers$/;
 const REVIEW_FOOTER = /^(?:←\/⇧Tab Edit answers\s*[•·]\s*Enter Submit\s*(?:[•·]\s*)?ESC stop agent|Enter submit(?:(?:\s*[•·]\s*|\s+)(?:(?:←\/)?⇧Tab edit|← edit|Esc (?:stop Droid|stop agent|back)|Ctrl\+X skip))+)$/i;
-
-function questionBoundary(line: string): boolean {
-  return !line || OPTION.test(line) || QUESTION_BOUNDARY.test(line) || !/\p{L}/u.test(line);
-}
-
+const questionBoundary = (line: string): boolean => !line || OPTION.test(line) || QUESTION_BOUNDARY.test(line) || !/\p{L}/u.test(line);
 const trimChars = (s: string, chars: string[]) => {
   let a = 0;
   let b = s.length;
@@ -53,17 +27,10 @@ const trimStartChars = (s: string, chars: string[]) => {
   while (a < s.length && chars.includes(s[a]!)) a++;
   return s.slice(a);
 };
-
 function indent(raw: string): number {
   const s = trimStartChars(raw, EDGE);
   return s.length - trimStartChars(s, [' ', ' ']).length;
 }
-
-/**
- * Finds the last numbered menu on the screen: options 1…n (at least two), each on its own line,
- * with at most MAX_GAP lines of description between them, and no more than MAX_TRAILING lines of
- * hints under the last one. A numbered list higher up (a plan the agent wrote) is not a menu.
- */
 export function readMenu(lines: readonly string[]): Menu | undefined {
   const clean = lines.map((l) => trimChars(l, BORDERS));
   let lastContent = -1;
@@ -77,7 +44,6 @@ export function readMenu(lines: readonly string[]): Menu | undefined {
   if (review >= 0) {
     const submit = clean.map((line) => REVIEW_SUBMIT.test(line)).lastIndexOf(true);
     const summary = clean.slice(review + 1, submit).filter((line) => line.trim());
-    // Droid wraps the footer at phone widths and drops the separator at the line break.
     const footer = clean
       .slice(submit + 1, lastContent + 1)
       .filter((line) => line.trim())
@@ -86,12 +52,11 @@ export function readMenu(lines: readonly string[]): Menu | undefined {
       return { question: 'Review your answers', choices: [{ number: 1, label: 'Submit answers' }], pointer: 0, freeText: false, review: summary };
   }
   let last = -1;
-  for (let i = lastContent; i >= 0; i--) {
+  for (let i = lastContent; i >= 0; i--)
     if (OPTION.test(clean[i]!)) {
       last = i;
       break;
     }
-  }
   if (last < 0) return undefined;
   const trailing = clean.slice(last + 1, lastContent + 1).filter((line, index) => line.trim() && indent(lines[last + 1 + index]!) <= indent(lines[last]!)).length;
   if (trailing > MAX_TRAILING) return undefined;
@@ -101,11 +66,8 @@ export function readMenu(lines: readonly string[]): Menu | undefined {
   const gapLimit = indent(lines[last]!) > 0 ? MAX_GAP : 2;
   for (let i = last; i >= 0 && expect >= 1; i--) {
     const m = OPTION.exec(clean[i]!);
-    if (m && Number(m[2]) === expect) {
-      found.push({ row: i, m });
-      expect--;
-      gap = 0;
-    } else if (m || (clean[i]!.trim() && ++gap > gapLimit)) break;
+    if (m && Number(m[2]) === expect) void (found.push({ row: i, m }), expect--, (gap = 0));
+    else if (m || (clean[i]!.trim() && ++gap > gapLimit)) break;
   }
   if (expect !== 0 || found.length < 2) return undefined;
   found.reverse();
@@ -149,8 +111,6 @@ export function readMenu(lines: readonly string[]): Menu | undefined {
   for (let r = last + 1; r <= lastContent; r++) if (FREE_TEXT.test(clean[r]!)) freeText = true;
   return { ...(question ? { question } : {}), choices, ...(pointerIdx >= 0 ? { pointer: pointerIdx } : {}), freeText, ...(multiSelect ? { multiSelect: true } : {}) };
 }
-
-/** Droid marks keyboard focus in bold. A checked option is not necessarily the focused one. */
 export function readScreenMenu(rows: readonly (readonly Run[])[]): Menu | undefined {
   const lines = rows.map((runs) => runs.map((run) => run[0]).join(''));
   const menu = readMenu(lines);
@@ -160,10 +120,7 @@ export function readScreenMenu(rows: readonly (readonly Run[])[]): Menu | undefi
   let expected = menu.choices.length;
   for (let row = lines.length - 1; row >= 0 && expected > 0; row--) {
     const option = OPTION.exec(trimChars(lines[row]!, BORDERS));
-    if (option && Number(option[2]) === expected) {
-      optionRows.add(row);
-      expected--;
-    }
+    if (option && Number(option[2]) === expected) void (optionRows.add(row), expected--);
   }
   const lastOption = Math.max(...optionRows);
   const focused = rows.flatMap((runs, row) => {
@@ -171,14 +128,10 @@ export function readScreenMenu(rows: readonly (readonly Run[])[]): Menu | undefi
     if (!runs.some((run) => (run[3] & FLAG_BOLD) !== 0 && run[0].trim())) return [];
     const line = trimChars(lines[row]!, BORDERS);
     const option = OPTION.exec(line);
-    if (option && menu.choices.some((choice) => choice.number === Number(option[2]))) return [Number(option[2]) - 1];
-    if (menu.multiSelect && /^(Next|Submit)$/.test(line)) return [menu.choices.length + 1];
-    return [];
+    return option && menu.choices.some((choice) => choice.number === Number(option[2])) ? [Number(option[2]) - 1] : menu.multiSelect && /^(Next|Submit)$/.test(line) ? [menu.choices.length + 1] : [];
   });
   return focused.length === 1 ? { ...menu, pointer: focused[0] } : menu;
 }
-
-/** The keys that pick a choice: arrows + Enter with a pointer, else its digit. */
 export function menuKeys(menu: Menu, choice: Choice): string {
   if (menu.multiSelect) return '';
   if (menu.pointer === undefined) return String(choice.number);
@@ -188,13 +141,7 @@ export function menuKeys(menu: Menu, choice: Choice): string {
   const step = delta < 0 ? ASK_KEYS.UP : ASK_KEYS.DOWN;
   return step.repeat(Math.abs(delta)) + ASK_KEYS.ENTER;
 }
-
-/** Whether the menu takes a typed answer. */
-export function menuTakesText(menu: Menu): boolean {
-  return menu.freeText || menu.choices.some((c) => OTHER.test(c.label));
-}
-
-/** The keys that answer with typed text, or undefined when the menu has no place for one. */
+export const menuTakesText = (menu: Menu): boolean => menu.freeText || menu.choices.some((c) => OTHER.test(c.label));
 export function menuTextKeys(menu: Menu, text: string): string | undefined {
   if (menu.multiSelect) return undefined;
   const line = text.replace(/[\r\n]+/g, ' ').trim();
@@ -205,26 +152,18 @@ export function menuTextKeys(menu: Menu, text: string): string | undefined {
   const from = menu.pointer ?? 0;
   return ASK_KEYS.DOWN.repeat(menu.choices.length - from) + line + ASK_KEYS.ENTER;
 }
-
 const TEXT_ROW = /Enter (?:Submit|Add) answer|back to options|\bEnter add\b|⇧Enter newline/i;
-/** Whether the bottom of the screen shows Droid's hints for typing an answer. */
 export function menuOnTextRow(lines: readonly string[]): boolean {
   return lines
     .filter((l) => l.trim())
     .slice(-MAX_TRAILING)
     .some((l) => TEXT_ROW.test(l));
 }
-
-/** The custom answer still renders its empty placeholder below the latest numbered option. */
 export function menuTextRowEmpty(lines: readonly string[]): boolean {
   const clean = lines.map((line) => trimChars(line, BORDERS));
-  for (let row = clean.length - 1; row >= 0; row--) {
-    if (OPTION.test(clean[row]!)) return clean.slice(row + 1).some((line) => FREE_TEXT.test(line));
-  }
+  for (let row = clean.length - 1; row >= 0; row--) if (OPTION.test(clean[row]!)) return clean.slice(row + 1).some((line) => FREE_TEXT.test(line));
   return false;
 }
-
-/** The same question with the same choices: what was shown is still what an answer would pick. */
 export function sameMenu(a: Menu | undefined, b: Menu | undefined): boolean {
   if (!a || !b || !Array.isArray(a.choices) || !Array.isArray(b.choices)) return false;
   return (
@@ -236,30 +175,9 @@ export function sameMenu(a: Menu | undefined, b: Menu | undefined): boolean {
     a.choices.every((c, i) => !!c && c.number === b.choices[i]?.number && c.label === b.choices[i]?.label && c.description === b.choices[i]?.description)
   );
 }
-
-/** Minimal worker shape the question checks need. */
-export interface AskWorker {
-  status: string;
-  kind: string;
-  cloud?: { menu?: Menu };
-}
-
-/**
- * The numbered menu on a worker's screen: a shell's numbered output is never an ask. A cloud worker
- * has no screen here: its menu is the waiting AskUser question the office holds for it.
- */
-export function workerMenu(worker: AskWorker, lines: readonly string[] | undefined): Menu | undefined {
-  if (worker.cloud) return worker.cloud.menu;
-  if (worker.kind !== 'agent' || !lines) return undefined;
-  return readMenu(lines);
-}
-
-/** Only a waiting question with a readable menu (or a cloud worker's held AskUser) can be answered safely. */
-export function canAnswer(worker: AskWorker, lines: readonly string[] | undefined): boolean {
-  return worker.status === 'needs_input' && workerMenu(worker, lines) !== undefined;
-}
-
-/** A reply typed by the owner: a bare digit picks that choice, anything else is their own answer. */
+export type AskWorker = { status: string; kind: string; cloud?: { menu?: Menu } };
+export const workerMenu = (worker: AskWorker, lines: readonly string[] | undefined): Menu | undefined => (worker.cloud ? worker.cloud.menu : worker.kind !== 'agent' || !lines ? undefined : readMenu(lines));
+export const canAnswer = (worker: AskWorker, lines: readonly string[] | undefined): boolean => worker.status === 'needs_input' && workerMenu(worker, lines) !== undefined;
 export function replyKeys(menu: Menu | undefined, text: string): string | undefined {
   const t = text.trim();
   if (!menu || !t || menu.multiSelect) return undefined;

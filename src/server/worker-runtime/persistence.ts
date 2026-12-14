@@ -8,28 +8,11 @@ import { validTodoProgress } from '../../shared/todos.js';
 import type { WorktreeOwnership } from '../worktrees.js';
 import { isValidDroidModel } from '../agents.js';
 import { midTurn, newWorker, type Worker } from './state.js';
-
-interface RecoveryContext {
-  deskless: boolean;
-  cols: number;
-  rows: number;
-  color: string;
-  buildingKnown(id: string): boolean;
-  heldDesk(id: string): boolean;
-}
-
-interface SaveState {
-  closing: boolean;
-  stopping: boolean;
-  onShutdown: boolean;
-}
-
-/** Owns the on-disk worker schema, legacy validation and records whose seats no longer exist. */
+type RecoveryContext = { deskless: boolean; cols: number; rows: number; color: string; buildingKnown(id: string): boolean; heldDesk(id: string): boolean };
+type SaveState = { closing: boolean; stopping: boolean; onShutdown: boolean };
 export class WorkerStateStore {
   private statePath: string;
-  /** Workers saved at a seat that no longer exists: never run, kept in the file untouched. */
   private retired: unknown[] = [];
-
   constructor(
     dataDir: string,
     private context: RecoveryContext,
@@ -37,7 +20,6 @@ export class WorkerStateStore {
     this.statePath = path.join(dataDir, 'workers.json');
   }
   save(workers: Iterable<Worker>, state: SaveState) {
-    // A stopped manager's pending callbacks must not overwrite its successor's state.
     if (state.closing && !state.onShutdown) return;
     const saved = [...workers]
       .filter((w) => !w.info.remote)
@@ -67,15 +49,10 @@ export class WorkerStateStore {
         pr: info.pr,
         lead: info.lead,
         team: info.team,
-        // A terminal still running in the host, to pick back up after a restart. Its hooks keep the token.
         hookToken,
-        // Its first message, while its droid hasn't taken it yet: the next office types it in at SessionStart.
-        // Notices it was promised and hasn't been handed yet, which the next office hands over instead.
-        // The question or permission prompt it waits on, so a terminal picked back up can still be answered from the hooks' account of it.
         pty: pty?.id
           ? { id: pty.id, status: info.status, acked: info.acked, waitingSince: info.waitingSince, ...(info.status === 'needs_input' && info.ask ? { ask: info.ask } : {}), launchPrompt, ...(outbox.length ? { outbox } : {}) }
           : undefined,
-        // In the middle of something: if its terminal doesn't make it through a restart, it carries on after.
         midTurn: !state.stopping && (!!interrupted || midTurn({ info, bootBlocked, stopAt })),
       }));
     try {
@@ -84,7 +61,6 @@ export class WorkerStateStore {
       // disk issues shouldn't take the office down
     }
   }
-
   restore(workers: Map<string, Worker>) {
     if (!existsSync(this.statePath)) return;
     try {
@@ -94,11 +70,9 @@ export class WorkerStateStore {
         midTurn?: unknown;
         worktreeOwnership?: Record<string, WorktreeOwnership>;
         pendingFork?: Worker['pendingFork'];
-        /** An office from before subscriptions kept who last typed here; only the time carries over. */
         lastInput?: unknown;
       })[];
       for (const s of saved) {
-        // A building agent's id is its own: no floor seats a record that claims one.
         const seated = (this.context.deskless ? s.deskId === '' : !!s.deskId && DESK_BY_ID.has(s.deskId)) && !(s.id && this.context.buildingKnown(s.id));
         if (s.id && typeof s.deskId === 'string' && !seated) this.retired.push(s);
         if (!s.id || typeof s.deskId !== 'string' || !seated || (!this.context.deskless && ([...workers.values()].some((w) => w.info.deskId === s.deskId) || this.context.heldDesk(s.deskId)))) continue;
@@ -151,18 +125,13 @@ export class WorkerStateStore {
             outbox: Array.isArray(s.pty.outbox) ? s.pty.outbox.filter((n: unknown): n is string => typeof n === 'string' && !!n) : undefined,
           };
         }
-        // Mid-turn as the office went down: cut off, unless its terminal is picked back up still
-        // running (adopt). An office from before midTurn only said so for a terminal in the host.
-        w.interrupted = typeof s.midTurn === 'boolean' ? s.midTurn : s.pty?.status === 'working' || s.pty?.status === 'needs_input';
-        workers.set(info.id, w);
+        void ((w.interrupted = typeof s.midTurn === 'boolean' ? s.midTurn : s.pty?.status === 'working' || s.pty?.status === 'needs_input'), workers.set(info.id, w));
       }
-      // A lead that didn't come back, or is a subagent itself, leads nobody.
       for (const w of workers.values()) {
         if (!w.info.lead || (!workers.has(w.info.lead) && this.context.buildingKnown(w.info.lead))) continue;
         const lead = workers.get(w.info.lead)?.info;
         if (!lead || lead.lead) delete w.info.lead;
       }
-      // Markings follow who leads whom now; an office from before them gives each team its own.
       const teams = settleTeams([...workers.values()].map((w) => w.info));
       for (const w of workers.values()) {
         const badge = teams.get(w.info.id);
@@ -174,7 +143,6 @@ export class WorkerStateStore {
     }
   }
 }
-
 function validSsh(value: WorkerInfo['ssh']): WorkerInfo['ssh'] {
   if (!value || typeof value.computerId !== 'string' || !value.computerId || typeof value.computerName !== 'string' || !value.computerName) return undefined;
   return {
@@ -188,26 +156,20 @@ function validSsh(value: WorkerInfo['ssh']): WorkerInfo['ssh'] {
     ...(value.instance === true ? { instance: true } : {}),
   };
 }
-
-/** What a worker with a live terminal can be doing. */
 const RUNNING = new Set<unknown>(['starting', 'idle', 'working', 'done', 'needs_input'] satisfies WorkerStatus[]);
-/** When a legacy `lastInput: {by, at}` record says input last landed, if it says so sanely. */
 function legacyLastInputAt(lastInput: unknown): number | undefined {
   const at = (lastInput as { at?: unknown } | null)?.at;
   return typeof at === 'number' && Number.isFinite(at) ? at : undefined;
 }
-
 function restoredModel(model: unknown): string | undefined {
   return isValidDroidModel(model) ? model : undefined;
 }
-
 function validTeam(t: unknown): TeamBadge | undefined {
   const v = t as Partial<TeamBadge> | undefined;
   if (!v || typeof v.id !== 'string' || !v.id || (v.role !== 'lead' && v.role !== 'member') || typeof v.leadName !== 'string') return undefined;
   if (typeof v.accent !== 'string' || !/^#[0-9a-f]{6}$/i.test(v.accent) || !TEAM_EMBLEMS.includes(v.emblem as TeamEmblem)) return undefined;
   return { id: v.id, role: v.role, accent: v.accent, emblem: v.emblem as TeamEmblem, leadName: v.leadName.slice(0, 80) };
 }
-
 function validAsk(a: unknown): WorkerAsk | undefined {
   const v = a as Record<string, unknown> | null | undefined;
   if (!v || typeof v !== 'object') return undefined;
@@ -224,7 +186,6 @@ function validAsk(a: unknown): WorkerAsk | undefined {
   const text = (key: 'command' | 'file' | 'risk' | 'summary') => (typeof v[key] === 'string' ? { [key]: v[key] as string } : {});
   return { kind: 'permission', tool: v.tool, ...text('command'), ...text('file'), ...text('risk'), ...text('summary'), ...sub };
 }
-
 function validTask(t: unknown): WorkerTask | undefined {
   const v = t as Partial<WorkerTask> | undefined;
   return typeof v?.name === 'string' && typeof v.summary === 'string'
@@ -241,8 +202,6 @@ function validTask(t: unknown): WorkerTask | undefined {
       }
     : undefined;
 }
-
-/** The other repositories of a worker across repositories, as workers.json kept them. */
 function validRepos(raw: unknown): WorkerRepo[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);

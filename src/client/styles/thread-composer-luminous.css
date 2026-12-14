@@ -1,428 +1,51 @@
-/* ============================================================================
-   Luminous Design Language — Per-Theme ThreadView Composer
-   Strictly scoped under .themed so OG stays untouched.
-   Energy lives on the capsule perimeter, shifts hue as luminance rises, and
-   follows the conversation cadence (Idle -> Drafting -> Thinking -> Ready).
-   ============================================================================ */
-
-.themed .wt-compose-shell {
-  position: relative;
-  border-radius: var(--th-lumen-radius, 26px);
-  isolation: isolate;
-  --th-lumen-rim-gradient: linear-gradient(
-    100deg,
-    color-mix(in srgb, var(--th-lumen-core) 68%, transparent) 0%,
-    var(--th-lumen-core) 24%,
-    var(--th-lumen-mid) 44%,
-    var(--th-lumen-hi) 64%,
-    var(--th-lumen-mix) 80%,
-    var(--th-lumen-accent2) 94%,
-    color-mix(in srgb, var(--th-lumen-core) 45%, transparent) 100%
-  );
-  --th-lumen-bloom-gradient: linear-gradient(
-    100deg,
-    color-mix(in srgb, var(--th-lumen-core) 58%, transparent) 0%,
-    var(--th-lumen-core) 24%,
-    var(--th-lumen-hi) 50%,
-    var(--th-lumen-mix) 72%,
-    var(--th-lumen-accent2) 88%,
-    color-mix(in srgb, var(--th-lumen-core) 36%, transparent) 100%
-  );
-}
-
-/* Soft volumetric photographic bloom outside the near-void capsule */
-.themed .wt-compose-shell::before {
-  content: '';
-  position: absolute;
-  inset: -3px;
-  z-index: -2;
-  border-radius: inherit;
-  background: var(--th-lumen-bloom-gradient);
-  background-size: 220% 220%;
-  filter: blur(16px);
-  opacity: 0.18;
-  pointer-events: none;
-  transition: opacity 300ms cubic-bezier(0.22, 1, 0.36, 1), filter 300ms cubic-bezier(0.22, 1, 0.36, 1), inset 300ms cubic-bezier(0.22, 1, 0.36, 1);
-  animation:
-    wt-lumen-idle-breath 4.8s cubic-bezier(0.22, 1, 0.36, 1) infinite,
-    wt-lumen-aurora-drift 14s ease-in-out infinite;
-}
-
-/* Crisp thin spectral perimeter rim */
-.themed .wt-compose-shell::after {
-  content: '';
-  position: absolute;
-  inset: -1.5px;
-  z-index: -1;
-  border-radius: inherit;
-  padding: 1.5px;
-  background: var(--th-lumen-rim-gradient);
-  background-size: 220% 220%;
-  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-  opacity: 0.40;
-  pointer-events: none;
-  transition: opacity 280ms cubic-bezier(0.22, 1, 0.36, 1);
-  animation: wt-lumen-aurora-drift 14s ease-in-out infinite;
-}
-
-/* Hover: subtle invitation before focus */
-.themed .wt-compose-shell:hover::before {
-  opacity: 0.30;
-  animation:
-    wt-lumen-hover-breath 4.4s cubic-bezier(0.22, 1, 0.36, 1) infinite,
-    wt-lumen-aurora-drift 11s ease-in-out infinite;
-}
-.themed .wt-compose-shell:hover::after {
-  opacity: 0.64;
-  animation: wt-lumen-aurora-drift 11s ease-in-out infinite;
-}
-
-/* Focused / Drafting: presence gathers with calm breathing and unhurried hue drift */
-.themed .wt-compose-shell:focus-within::before {
-  inset: -3px;
-  opacity: 0.52;
-  filter: blur(15px);
-  animation:
-    wt-lumen-focus-breath 4s cubic-bezier(0.22, 1, 0.36, 1) infinite,
-    wt-lumen-aurora-drift 9s ease-in-out infinite;
-}
-.themed .wt-compose-shell:focus-within::after {
-  opacity: 0.94;
-  animation: wt-lumen-aurora-drift 9s ease-in-out infinite;
-}
-
-/* Thinking / Working: livelier aurora drift and soft pulse along the perimeter */
-.themed .wt-composer[data-lumen-state="thinking"] .wt-compose-shell::before {
-  inset: -4px;
-  opacity: 0.66;
-  filter: blur(19px);
-  animation:
-    wt-lumen-thinking-breath 3.2s cubic-bezier(0.22, 1, 0.36, 1) infinite,
-    wt-lumen-aurora-drift 4.8s linear infinite;
-}
-.themed .wt-composer[data-lumen-state="thinking"] .wt-compose-shell::after {
-  opacity: 1;
-  animation: wt-lumen-aurora-drift 4.8s linear infinite;
-}
-
-/* Ready / Answered: energy recedes promptly so the response leads */
-.themed .wt-composer[data-lumen-state="ready"] .wt-compose-shell::before {
-  opacity: 0.10;
-  filter: blur(14px);
-  animation: none;
-  transition-duration: 240ms;
-}
-.themed .wt-composer[data-lumen-state="ready"] .wt-compose-shell::after {
-  opacity: 0.28;
-  animation: none;
-  transition-duration: 240ms;
-}
-
-/* Dropping files onto the composer */
-.themed .wt-composer.dropping .wt-compose-shell::before {
-  opacity: 0.72;
-  filter: blur(20px);
-  animation: wt-lumen-aurora-drift 4.8s linear infinite;
-}
-.themed .wt-composer.dropping .wt-compose-shell::after {
-  opacity: 1;
-  animation: wt-lumen-aurora-drift 4.8s linear infinite;
-}
-
-/* Disabled composer stays quiet */
-.themed .wt-compose-shell:has(.wt-input:disabled)::before {
-  opacity: 0.05;
-  animation: none;
-}
-.themed .wt-compose-shell:has(.wt-input:disabled)::after {
-  opacity: 0.20;
-  animation: none;
-}
-
-@keyframes wt-lumen-idle-breath {
-  0%, 100% { opacity: 0.13; }
-  50% { opacity: 0.25; }
-}
-
-@keyframes wt-lumen-hover-breath {
-  0%, 100% { opacity: 0.24; }
-  50% { opacity: 0.36; }
-}
-
-@keyframes wt-lumen-focus-breath {
-  0%, 100% { opacity: 0.44; }
-  50% { opacity: 0.58; }
-}
-
-@keyframes wt-lumen-thinking-breath {
-  0%, 100% { opacity: 0.58; }
-  50% { opacity: 0.72; }
-}
-
-@keyframes wt-lumen-aurora-drift {
-  0% { background-position: 0% 50%; }
-  50% { background-position: 100% 50%; }
-  100% { background-position: 0% 50%; }
-}
-
-/* Near-void inner capsule well: crisp high-contrast ground for draft text */
-.themed .wt-compose-box {
-  position: relative;
-  border: 0;
-  border-radius: var(--th-lumen-radius, 26px);
-  background:
-    var(--th-lumen-inner-wash,
-      radial-gradient(65% 110% at 12% 0%, color-mix(in srgb, var(--th-lumen-core) 6%, transparent), transparent 58%),
-      radial-gradient(55% 100% at 88% 100%, color-mix(in srgb, var(--th-lumen-accent2) 6%, transparent), transparent 58%)
-    ),
-    color-mix(in srgb, var(--th-lumen-surface, var(--bg)) 93%, transparent);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--th-lumen-incandescent, #ffffff) 9%, transparent),
-    0 12px 32px rgba(0, 0, 0, 0.42);
-  overflow: hidden;
-  transition: background-color 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.themed .wt-compose-box:has(.wt-input:disabled) {
-  background: color-mix(in srgb, var(--th-lumen-surface, var(--bg)) 78%, transparent);
-  box-shadow: none;
-}
-
-.themed .wt-composer.dropping .wt-compose-box {
-  border: 1px dashed color-mix(in srgb, var(--th-lumen-hi) 75%, transparent);
-  background:
-    radial-gradient(75% 100% at 50% 50%, color-mix(in srgb, var(--th-lumen-core) 12%, transparent), transparent 70%),
-    color-mix(in srgb, var(--th-lumen-surface, var(--bg)) 92%, transparent);
-}
-
-.themed .wt-compose-box .wt-input {
-  padding: 15px 18px 7px;
-  color: var(--text);
-}
-
-.themed .wt-compose-box .wt-compose-bar {
-  padding: 6px 10px 10px 12px;
-  gap: 8px;
-}
-
-/* + Attach button */
-.themed .wt-compose-bar .wt-attach {
-  width: 34px;
-  min-width: 34px;
-  height: 34px;
-  min-height: 34px;
-  border: 1px solid color-mix(in srgb, var(--text) 15%, transparent);
-  background: color-mix(in srgb, var(--text) 4.5%, transparent);
-  color: var(--text-secondary);
-  transition: border-color 180ms cubic-bezier(0.22, 1, 0.36, 1), background 180ms cubic-bezier(0.22, 1, 0.36, 1), color 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.themed .wt-compose-bar .wt-attach:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--th-lumen-core) 48%, transparent);
-  background: color-mix(in srgb, var(--th-lumen-core) 11%, transparent);
-  color: var(--text);
-  box-shadow: 0 0 14px color-mix(in srgb, var(--th-lumen-core) 22%, transparent);
-}
-
-/* Spec mode badge */
-.themed .wt-compose-bar .wt-mode {
-  height: 30px;
-  padding: 0 11px;
-  border: 1px solid color-mix(in srgb, var(--th-lumen-mix) 42%, transparent);
-  background: linear-gradient(
-    120deg,
-    color-mix(in srgb, var(--th-lumen-core) 15%, transparent),
-    color-mix(in srgb, var(--th-lumen-accent2) 18%, transparent)
-  );
-  color: var(--th-lumen-incandescent, var(--text));
-  font: 600 11px/1 var(--font-mono);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-.themed .wt-compose-bar .wt-mode::before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--th-lumen-mix);
-  box-shadow: 0 0 8px var(--th-lumen-mix);
-  flex: none;
-}
-
-/* Model & effort inline slot — intentionally NO pill outline or background */
-.themed .wt-compose-bar .wt-model {
-  border: 0;
-  background: transparent;
-  padding: 0 4px;
-  color: var(--text-secondary);
-  font-weight: 500;
-}
-
-/* Stop button: luminous warm coral-rose pill */
-.themed .wt-compose-bar .wt-stop {
-  height: 34px;
-  padding: 0 13px;
-  border: 1px solid color-mix(in srgb, var(--th-lumen-stop) 44%, transparent);
-  background: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--th-lumen-stop) 18%, transparent),
-    color-mix(in srgb, var(--th-lumen-stop-hi) 11%, transparent)
-  );
-  color: color-mix(in srgb, var(--th-lumen-stop-hi) 78%, #ffffff);
-  transition: background 180ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1), color 180ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.themed .wt-compose-bar .wt-stop:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--th-lumen-stop-hi) 68%, transparent);
-  background: linear-gradient(
-    135deg,
-    color-mix(in srgb, var(--th-lumen-stop) 32%, transparent),
-    color-mix(in srgb, var(--th-lumen-stop-hi) 22%, transparent)
-  );
-  box-shadow: 0 0 18px var(--th-lumen-stop-glow);
-  color: #ffffff;
-}
-
-/* Queue button: subtle high-luminance glass pill */
-.themed .wt-compose-bar .wt-queue {
-  height: 34px;
-  padding: 0 13px;
-  border: 1px solid color-mix(in srgb, var(--th-lumen-hi) 28%, transparent);
-  background: color-mix(in srgb, var(--th-lumen-hi) 7%, transparent);
-  color: var(--text);
-  transition: border-color 180ms cubic-bezier(0.22, 1, 0.36, 1), background 180ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.themed .wt-compose-bar .wt-queue:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--th-lumen-hi) 54%, transparent);
-  background: color-mix(in srgb, var(--th-lumen-hi) 15%, transparent);
-}
-
-/* Send / Steer primary pill: inner-lit hue-shifted ramp when energized */
-.themed .wt-compose-bar .wt-send.accent {
-  min-width: 34px;
-  height: 34px;
-  border: 1px solid transparent;
-  background: linear-gradient(
-    125deg,
-    var(--th-lumen-core) 0%,
-    var(--th-lumen-mid) 56%,
-    var(--th-lumen-hi) 100%
-  );
-  color: var(--th-lumen-send-ink, var(--th-accent-ink));
-  box-shadow:
-    0 0 20px var(--th-lumen-core-glow),
-    inset 0 1px 0 rgba(255, 255, 255, 0.45);
-  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1), background 220ms cubic-bezier(0.22, 1, 0.36, 1), border-color 220ms cubic-bezier(0.22, 1, 0.36, 1), color 220ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.themed .wt-compose-bar .wt-send.accent:hover:not(:disabled) {
-  transform: translateY(-1px);
-  color: var(--th-lumen-send-ink, var(--th-accent-ink));
-  box-shadow:
-    0 0 26px color-mix(in srgb, var(--th-lumen-core) 60%, transparent),
-    inset 0 1px 0 rgba(255, 255, 255, 0.65);
-}
-.themed .wt-compose-bar .wt-send.accent:active:not(:disabled) {
-  transform: translateY(0);
-  color: var(--th-lumen-send-ink, var(--th-accent-ink));
-}
-
-/* Quiet resting Send circle when input is empty and no image is attached */
-.themed .wt-composer[data-has-draft="false"] .wt-compose-bar .wt-send.accent:not(:disabled),
-.themed .wt-compose-box:has(.wt-input:placeholder-shown):not(:has(.pimg)) .wt-send.accent:not(:disabled) {
-  border-color: color-mix(in srgb, var(--text) 16%, transparent);
-  background: color-mix(in srgb, var(--text) 6%, transparent);
-  color: var(--text-tertiary);
-  box-shadow: none;
-  transform: none;
-}
-
-/* Autocomplete popovers (slash commands & @mentions) */
-.themed :is(.wt-slash, .wt-mention) {
-  border-radius: 20px;
-  border-color: color-mix(in srgb, var(--th-lumen-hi) 24%, transparent);
-  background: color-mix(in srgb, var(--th-lumen-surface, var(--bg)) 94%, transparent);
-  backdrop-filter: blur(24px) saturate(1.4);
-  box-shadow:
-    0 18px 48px rgba(0, 0, 0, 0.54),
-    0 0 24px color-mix(in srgb, var(--th-lumen-core) 10%, transparent);
-}
-.themed :is(.wt-slash-item:hover, .wt-slash-item[aria-selected="true"], .wt-mention-item:hover, .wt-mention-item[aria-selected="true"]) {
-  border-radius: 12px;
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--th-lumen-core) 14%, transparent),
-    color-mix(in srgb, var(--th-lumen-mix) 11%, transparent)
-  );
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--th-lumen-hi) 26%, transparent);
-}
-
-/* Pending steering & queued messages tray: frosted luminous glass matching the composer */
-.themed .wt-composer > .wt-queued {
-  border-radius: 20px;
-  border-color: color-mix(in srgb, var(--th-lumen-hi) 22%, transparent);
-  background: color-mix(in srgb, var(--th-lumen-surface, var(--bg)) 86%, transparent);
-  backdrop-filter: blur(22px) saturate(1.35);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, var(--th-lumen-incandescent, #ffffff) 8%, transparent),
-    0 12px 30px rgba(0, 0, 0, 0.36);
-}
-.themed .wt-queue-group + .wt-queue-group,
-.themed .wt-queued-foot {
-  border-top-color: color-mix(in srgb, var(--th-lumen-hi) 14%, transparent);
-}
-.themed .wt-queue-group.is-steering .wt-queue-badge {
-  color: var(--th-lumen-hi, var(--accent));
-}
-.themed .wt-queue-group.is-steering .wt-queue-count {
-  background: color-mix(in srgb, var(--th-lumen-core) 22%, transparent);
-  color: var(--th-lumen-incandescent, var(--text));
-}
-.themed .wt-queue-marker.is-steering {
-  background: linear-gradient(180deg, var(--th-lumen-core), var(--th-lumen-hi));
-  box-shadow: 0 0 8px color-mix(in srgb, var(--th-lumen-core) 45%, transparent);
-}
-.themed .wt-queue-group.is-queued .wt-queue-count,
-.themed .wt-queue-marker.is-queued,
-.themed .wt-queue-tag {
-  background: color-mix(in srgb, var(--text) 7%, transparent);
-  border-color: color-mix(in srgb, var(--text) 12%, transparent);
-}
-.themed .wt-queued-message:hover,
-.themed .wt-queued-message:focus-within {
-  background: color-mix(in srgb, var(--th-lumen-hi) 8%, transparent);
-}
-.themed .wt-queue-action.wt-queue-promote {
-  border-color: color-mix(in srgb, var(--th-lumen-hi) 26%, transparent);
-  background: color-mix(in srgb, var(--th-lumen-core) 12%, transparent);
-  color: var(--text);
-}
-.themed .wt-queue-action.wt-queue-promote:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--th-lumen-hi) 56%, transparent);
-  background: color-mix(in srgb, var(--th-lumen-core) 22%, transparent);
-  color: var(--th-lumen-incandescent, var(--text));
-}
-.themed .wt-queued-foot {
-  background: color-mix(in srgb, var(--th-lumen-surface, var(--bg)) 45%, transparent);
-}
-
-/* Reduced motion & companion Motion: Still — preserve static luminous rim, stop animation */
-.themed[data-motion="still"] .wt-compose-shell::before,
-.themed[data-motion="still"] .wt-compose-shell::after {
-  animation: none !important;
-}
-.themed[data-motion="still"] .wt-composer[data-lumen-state="thinking"] .wt-compose-shell::before {
-  opacity: 0.50;
-  filter: blur(15px);
-}
-@media (prefers-reduced-motion: reduce) {
-  .themed .wt-compose-shell::before,
-  .themed .wt-compose-shell::after {
-    animation: none !important;
-  }
-  .themed .wt-composer[data-lumen-state="thinking"] .wt-compose-shell::before {
-    opacity: 0.50;
-    filter: blur(15px);
-  }
-}
-
-/* Per-theme luminous overrides are imported immediately after this file in src/client/style.css. */
+.themed .wt-compose-shell { position: relative; border-radius: var(--th-lumen-radius, 26px); isolation: isolate; --th-lumen-rim-gradient: linear-gradient( 100deg, color-mix(in srgb, var(--th-lumen-core) 68%, transparent) 0%, var(--th-lumen-core) 24%, var(--th-lumen-mid) 44%, var(--th-lumen-hi) 64%, var(--th-lumen-mix) 80%, var(--th-lumen-accent2) 94%, color-mix(in srgb, var(--th-lumen-core) 45%, transparent) 100% ); --th-lumen-bloom-gradient: linear-gradient( 100deg, color-mix(in srgb, var(--th-lumen-core) 58%, transparent) 0%, var(--th-lumen-core) 24%, var(--th-lumen-hi) 50%, var(--th-lumen-mix) 72%, var(--th-lumen-accent2) 88%, color-mix(in srgb, var(--th-lumen-core) 36%, transparent) 100% ); }
+.themed .wt-compose-shell::before { content: ''; position: absolute; inset: -3px; z-index: -2; border-radius: inherit; background: var(--th-lumen-bloom-gradient); background-size: 220% 220%; filter: blur(16px); opacity: 0.18; pointer-events: none; transition: opacity 300ms cubic-bezier(0.22, 1, 0.36, 1), filter 300ms cubic-bezier(0.22, 1, 0.36, 1), inset 300ms cubic-bezier(0.22, 1, 0.36, 1); animation: wt-lumen-idle-breath 4.8s cubic-bezier(0.22, 1, 0.36, 1) infinite, wt-lumen-aurora-drift 14s ease-in-out infinite; }
+.themed .wt-compose-shell::after { content: ''; position: absolute; inset: -1.5px; z-index: -1; border-radius: inherit; padding: 1.5px; background: var(--th-lumen-rim-gradient); background-size: 220% 220%; -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0); -webkit-mask-composite: xor; mask-composite: exclude; opacity: 0.40; pointer-events: none; transition: opacity 280ms cubic-bezier(0.22, 1, 0.36, 1); animation: wt-lumen-aurora-drift 14s ease-in-out infinite; }
+.themed .wt-compose-shell:hover::before { opacity: 0.30; animation: wt-lumen-hover-breath 4.4s cubic-bezier(0.22, 1, 0.36, 1) infinite, wt-lumen-aurora-drift 11s ease-in-out infinite; }
+.themed .wt-compose-shell:hover::after { opacity: 0.64; animation: wt-lumen-aurora-drift 11s ease-in-out infinite; }
+.themed .wt-compose-shell:focus-within::before { inset: -3px; opacity: 0.52; filter: blur(15px); animation: wt-lumen-focus-breath 4s cubic-bezier(0.22, 1, 0.36, 1) infinite, wt-lumen-aurora-drift 9s ease-in-out infinite; }
+.themed .wt-compose-shell:focus-within::after { opacity: 0.94; animation: wt-lumen-aurora-drift 9s ease-in-out infinite; }
+.themed .wt-composer[data-lumen-state="thinking"] .wt-compose-shell::before { inset: -4px; opacity: 0.66; filter: blur(19px); animation: wt-lumen-thinking-breath 3.2s cubic-bezier(0.22, 1, 0.36, 1) infinite, wt-lumen-aurora-drift 4.8s linear infinite; }
+.themed .wt-composer[data-lumen-state="thinking"] .wt-compose-shell::after { opacity: 1; animation: wt-lumen-aurora-drift 4.8s linear infinite; }
+.themed .wt-composer[data-lumen-state="ready"] .wt-compose-shell::before { opacity: 0.10; filter: blur(14px); animation: none; transition-duration: 240ms; }
+.themed .wt-composer[data-lumen-state="ready"] .wt-compose-shell::after { opacity: 0.28; animation: none; transition-duration: 240ms; }
+.themed .wt-composer.dropping .wt-compose-shell::before { opacity: 0.72; filter: blur(20px); animation: wt-lumen-aurora-drift 4.8s linear infinite; }
+.themed .wt-composer.dropping .wt-compose-shell::after { opacity: 1; animation: wt-lumen-aurora-drift 4.8s linear infinite; } .themed .wt-compose-shell:has(.wt-input:disabled)::before { opacity: 0.05; animation: none; }
+.themed .wt-compose-shell:has(.wt-input:disabled)::after { opacity: 0.20; animation: none; }
+@keyframes wt-lumen-idle-breath { 0%, 100% { opacity: 0.13; } 50% { opacity: 0.25; } }
+@keyframes wt-lumen-hover-breath { 0%, 100% { opacity: 0.24; } 50% { opacity: 0.36; } }
+@keyframes wt-lumen-focus-breath { 0%, 100% { opacity: 0.44; } 50% { opacity: 0.58; } }
+@keyframes wt-lumen-thinking-breath { 0%, 100% { opacity: 0.58; } 50% { opacity: 0.72; } }
+@keyframes wt-lumen-aurora-drift { 0% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } 100% { background-position: 0% 50%; } }
+.themed .wt-compose-box { position: relative; border: 0; border-radius: var(--th-lumen-radius, 26px); background: var(--th-lumen-inner-wash, radial-gradient(65% 110% at 12% 0%, color-mix(in srgb, var(--th-lumen-core) 6%, transparent), transparent 58%), radial-gradient(55% 100% at 88% 100%, color-mix(in srgb, var(--th-lumen-accent2) 6%, transparent), transparent 58%) ), color-mix(in srgb, var(--th-lumen-surface, var(--bg)) 93%, transparent); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--th-lumen-incandescent, #ffffff) 9%, transparent), 0 12px 32px rgba(0, 0, 0, 0.42); overflow: hidden; transition: background-color 220ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1); }
+.themed .wt-compose-box:has(.wt-input:disabled) { background: color-mix(in srgb, var(--th-lumen-surface, var(--bg)) 78%, transparent); box-shadow: none; }
+.themed .wt-composer.dropping .wt-compose-box { border: 1px dashed color-mix(in srgb, var(--th-lumen-hi) 75%, transparent); background: radial-gradient(75% 100% at 50% 50%, color-mix(in srgb, var(--th-lumen-core) 12%, transparent), transparent 70%), color-mix(in srgb, var(--th-lumen-surface, var(--bg)) 92%, transparent); }
+.themed .wt-compose-box .wt-input { padding: 15px 18px 7px; color: var(--text); } .themed .wt-compose-box .wt-compose-bar { padding: 6px 10px 10px 12px; gap: 8px; }
+.themed .wt-compose-bar .wt-attach { width: 34px; min-width: 34px; height: 34px; min-height: 34px; border: 1px solid color-mix(in srgb, var(--text) 15%, transparent); background: color-mix(in srgb, var(--text) 4.5%, transparent); color: var(--text-secondary); transition: border-color 180ms cubic-bezier(0.22, 1, 0.36, 1), background 180ms cubic-bezier(0.22, 1, 0.36, 1), color 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1); }
+.themed .wt-compose-bar .wt-attach:hover:not(:disabled) { border-color: color-mix(in srgb, var(--th-lumen-core) 48%, transparent); background: color-mix(in srgb, var(--th-lumen-core) 11%, transparent); color: var(--text); box-shadow: 0 0 14px color-mix(in srgb, var(--th-lumen-core) 22%, transparent); }
+.themed .wt-compose-bar .wt-mode { height: 30px; padding: 0 11px; border: 1px solid color-mix(in srgb, var(--th-lumen-mix) 42%, transparent); background: linear-gradient( 120deg, color-mix(in srgb, var(--th-lumen-core) 15%, transparent), color-mix(in srgb, var(--th-lumen-accent2) 18%, transparent) ); color: var(--th-lumen-incandescent, var(--text)); font: 600 11px/1 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; }
+.themed .wt-compose-bar .wt-mode::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--th-lumen-mix); box-shadow: 0 0 8px var(--th-lumen-mix); flex: none; }
+.themed .wt-compose-bar .wt-model { border: 0; background: transparent; padding: 0 4px; color: var(--text-secondary); font-weight: 500; }
+.themed .wt-compose-bar .wt-stop { height: 34px; padding: 0 13px; border: 1px solid color-mix(in srgb, var(--th-lumen-stop) 44%, transparent); background: linear-gradient( 135deg, color-mix(in srgb, var(--th-lumen-stop) 18%, transparent), color-mix(in srgb, var(--th-lumen-stop-hi) 11%, transparent) ); color: color-mix(in srgb, var(--th-lumen-stop-hi) 78%, #ffffff); transition: background 180ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms cubic-bezier(0.22, 1, 0.36, 1), color 180ms cubic-bezier(0.22, 1, 0.36, 1); }
+.themed .wt-compose-bar .wt-stop:hover:not(:disabled) { border-color: color-mix(in srgb, var(--th-lumen-stop-hi) 68%, transparent); background: linear-gradient( 135deg, color-mix(in srgb, var(--th-lumen-stop) 32%, transparent), color-mix(in srgb, var(--th-lumen-stop-hi) 22%, transparent) ); box-shadow: 0 0 18px var(--th-lumen-stop-glow); color: #ffffff; }
+.themed .wt-compose-bar .wt-queue { height: 34px; padding: 0 13px; border: 1px solid color-mix(in srgb, var(--th-lumen-hi) 28%, transparent); background: color-mix(in srgb, var(--th-lumen-hi) 7%, transparent); color: var(--text); transition: border-color 180ms cubic-bezier(0.22, 1, 0.36, 1), background 180ms cubic-bezier(0.22, 1, 0.36, 1); }
+.themed .wt-compose-bar .wt-queue:hover:not(:disabled) { border-color: color-mix(in srgb, var(--th-lumen-hi) 54%, transparent); background: color-mix(in srgb, var(--th-lumen-hi) 15%, transparent); }
+.themed .wt-compose-bar .wt-send.accent { min-width: 34px; height: 34px; border: 1px solid transparent; background: linear-gradient( 125deg, var(--th-lumen-core) 0%, var(--th-lumen-mid) 56%, var(--th-lumen-hi) 100% ); color: var(--th-lumen-send-ink, var(--th-accent-ink)); box-shadow: 0 0 20px var(--th-lumen-core-glow), inset 0 1px 0 rgba(255, 255, 255, 0.45); transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1), background 220ms cubic-bezier(0.22, 1, 0.36, 1), border-color 220ms cubic-bezier(0.22, 1, 0.36, 1), color 220ms cubic-bezier(0.22, 1, 0.36, 1); }
+.themed .wt-compose-bar .wt-send.accent:hover:not(:disabled) { transform: translateY(-1px); color: var(--th-lumen-send-ink, var(--th-accent-ink)); box-shadow: 0 0 26px color-mix(in srgb, var(--th-lumen-core) 60%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.65); }
+.themed .wt-compose-bar .wt-send.accent:active:not(:disabled) { transform: translateY(0); color: var(--th-lumen-send-ink, var(--th-accent-ink)); }
+.themed .wt-composer[data-has-draft="false"] .wt-compose-bar .wt-send.accent:not(:disabled), .themed .wt-compose-box:has(.wt-input:placeholder-shown):not(:has(.pimg)) .wt-send.accent:not(:disabled) { border-color: color-mix(in srgb, var(--text) 16%, transparent); background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text-tertiary); box-shadow: none; transform: none; }
+.themed :is(.wt-slash, .wt-mention) { border-radius: 20px; border-color: color-mix(in srgb, var(--th-lumen-hi) 24%, transparent); background: color-mix(in srgb, var(--th-lumen-surface, var(--bg)) 94%, transparent); backdrop-filter: blur(24px) saturate(1.4); box-shadow: 0 18px 48px rgba(0, 0, 0, 0.54), 0 0 24px color-mix(in srgb, var(--th-lumen-core) 10%, transparent); }
+.themed :is(.wt-slash-item:hover, .wt-slash-item[aria-selected="true"], .wt-mention-item:hover, .wt-mention-item[aria-selected="true"]) { border-radius: 12px; background: linear-gradient( 90deg, color-mix(in srgb, var(--th-lumen-core) 14%, transparent), color-mix(in srgb, var(--th-lumen-mix) 11%, transparent) ); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--th-lumen-hi) 26%, transparent); }
+.themed .wt-composer > .wt-queued { border-radius: 20px; border-color: color-mix(in srgb, var(--th-lumen-hi) 22%, transparent); background: color-mix(in srgb, var(--th-lumen-surface, var(--bg)) 86%, transparent); backdrop-filter: blur(22px) saturate(1.35); box-shadow: inset 0 1px 0 color-mix(in srgb, var(--th-lumen-incandescent, #ffffff) 8%, transparent), 0 12px 30px rgba(0, 0, 0, 0.36); }
+.themed .wt-queue-group + .wt-queue-group, .themed .wt-queued-foot { border-top-color: color-mix(in srgb, var(--th-lumen-hi) 14%, transparent); }
+.themed .wt-queue-group.is-steering .wt-queue-badge { color: var(--th-lumen-hi, var(--accent)); }
+.themed .wt-queue-group.is-steering .wt-queue-count { background: color-mix(in srgb, var(--th-lumen-core) 22%, transparent); color: var(--th-lumen-incandescent, var(--text)); }
+.themed .wt-queue-marker.is-steering { background: linear-gradient(180deg, var(--th-lumen-core), var(--th-lumen-hi)); box-shadow: 0 0 8px color-mix(in srgb, var(--th-lumen-core) 45%, transparent); }
+.themed .wt-queue-group.is-queued .wt-queue-count, .themed .wt-queue-marker.is-queued, .themed .wt-queue-tag { background: color-mix(in srgb, var(--text) 7%, transparent); border-color: color-mix(in srgb, var(--text) 12%, transparent); }
+.themed .wt-queued-message:hover, .themed .wt-queued-message:focus-within { background: color-mix(in srgb, var(--th-lumen-hi) 8%, transparent); }
+.themed .wt-queue-action.wt-queue-promote { border-color: color-mix(in srgb, var(--th-lumen-hi) 26%, transparent); background: color-mix(in srgb, var(--th-lumen-core) 12%, transparent); color: var(--text); }
+.themed .wt-queue-action.wt-queue-promote:hover:not(:disabled) { border-color: color-mix(in srgb, var(--th-lumen-hi) 56%, transparent); background: color-mix(in srgb, var(--th-lumen-core) 22%, transparent); color: var(--th-lumen-incandescent, var(--text)); }
+.themed .wt-queued-foot { background: color-mix(in srgb, var(--th-lumen-surface, var(--bg)) 45%, transparent); }
+.themed[data-motion="still"] .wt-compose-shell::before, .themed[data-motion="still"] .wt-compose-shell::after { animation: none !important; }
+.themed[data-motion="still"] .wt-composer[data-lumen-state="thinking"] .wt-compose-shell::before { opacity: 0.50; filter: blur(15px); }
+@media (prefers-reduced-motion: reduce) { .themed .wt-compose-shell::before, .themed .wt-compose-shell::after { animation: none !important; } .themed .wt-composer[data-lumen-state="thinking"] .wt-compose-shell::before { opacity: 0.50; filter: blur(15px); } }

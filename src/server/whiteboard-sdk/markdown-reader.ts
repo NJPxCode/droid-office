@@ -45,9 +45,6 @@ html, body, .wb-shell { width: 100%; }
 [data-wb-mode="markup"] .md-rail,
 [data-rendering="true"] .md-rail { display: none; }
 `;
-
-// Markdown files are stored as rendered HTML. Install the reader controls when the page is
-// served so existing cards get the same layout as new ones, without rewriting a card or its marks.
 export const MARKDOWN_READER = `
 document.addEventListener('DOMContentLoaded', () => {
   const article = document.querySelector('.wb-shell > .md-layout > article.md-doc[data-wb-id="document"]');

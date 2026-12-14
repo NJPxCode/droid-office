@@ -12,11 +12,7 @@ import { WorkerHookSpool, HOOK_VERSION, SSH_REMOTE_DIR } from '../src/server/wor
 import { WorkerLaunchSettings, buildSshDroidSettings, enforcedAgentArgs, syncDroidProfile, trustedRoots } from '../src/server/worker-runtime/launch-settings.js';
 import { WorkerStateStore } from '../src/server/worker-runtime/persistence.js';
 import { midTurn, newWorker, type Worker } from '../src/server/worker-runtime/state.js';
-
-function info(): WorkerInfo {
-  return { id: 'worker', kind: 'agent', name: 'Pixel', deskId: 'desk-1', color: '#ff8a5b', status: 'working', sessionId: 'session', acked: true, createdBy: 'test', createdAt: 1, cols: 136, rows: 39, open: false };
-}
-
+const info = (): WorkerInfo => ({ id: 'worker', kind: 'agent', name: 'Pixel', deskId: 'desk-1', color: '#ff8a5b', status: 'working', sessionId: 'session', acked: true, createdBy: 'test', createdAt: 1, cols: 136, rows: 39, open: false });
 function deliveryRig(t: TestContext) {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10_000 });
   const worker = newWorker(info(), 'test-hook-token');
@@ -51,71 +47,37 @@ function deliveryRig(t: TestContext) {
     },
   };
 }
-
 test('queue clearing cancels a bracketed paste before its delayed Ctrl+Enter submits', async (t) => {
   const { worker, writes, delivery } = deliveryRig(t);
-  assert.equal(delivery.prompt(worker.info.id, 'first\nsecond', undefined, true), undefined);
-  assert.equal(worker.queued, 1);
-  assert.deepEqual(writes, ['\x1b[200~first\nsecond\x1b[201~']);
+  void (assert.equal(delivery.prompt(worker.info.id, 'first\nsecond', undefined, true), undefined), assert.equal(worker.queued, 1), assert.deepEqual(writes, ['\x1b[200~first\nsecond\x1b[201~']));
   assert.equal(delivery.queueState(worker.info.id)?.items[0].text, 'first\nsecond');
   const cleared = await delivery.clearQueue(worker.info.id);
-  assert.equal(cleared.cleared.length, 1);
-  assert.equal(cleared.remaining.count, 0);
-  t.mock.timers.tick(120);
-  assert.deepEqual(writes, ['\x1b[200~first\nsecond\x1b[201~', '\x15']);
-  assert.equal(worker.inFlight.size, 0);
-  assert.equal(worker.sentQueue.length, 0);
+  void (assert.equal(cleared.cleared.length, 1), assert.equal(cleared.remaining.count, 0), t.mock.timers.tick(120), assert.deepEqual(writes, ['\x1b[200~first\nsecond\x1b[201~', '\x15']));
+  void (assert.equal(worker.inFlight.size, 0), assert.equal(worker.sentQueue.length, 0));
 });
-
 test('queued submissions are tracked only after the submit key, and a launch prompt is consumed once', (t) => {
   const { worker, writes, calls, delivery } = deliveryRig(t);
-  delivery.prompt(worker.info.id, 'next', undefined, true);
-  assert.equal(worker.sentQueue.length, 0);
-  t.mock.timers.tick(120);
-  assert.deepEqual(writes, ['\x1b[200~next\x1b[201~', CTRL_ENTER]);
-  assert.equal(worker.sentQueue[0].text, 'next');
-  worker.launchPrompt = { text: 'restart message', at: Date.now() };
-  delivery.sendLaunchPrompt(worker);
-  delivery.sendLaunchPrompt(worker);
-  assert.equal(worker.launchPrompt, undefined);
-  assert.equal(calls.filter((call) => call === 'persist').length, 1);
-  t.mock.timers.tick(120);
+  void (delivery.prompt(worker.info.id, 'next', undefined, true), assert.equal(worker.sentQueue.length, 0), t.mock.timers.tick(120), assert.deepEqual(writes, ['\x1b[200~next\x1b[201~', CTRL_ENTER]));
+  void (assert.equal(worker.sentQueue[0].text, 'next'), (worker.launchPrompt = { text: 'restart message', at: Date.now() }), delivery.sendLaunchPrompt(worker), delivery.sendLaunchPrompt(worker));
+  void (assert.equal(worker.launchPrompt, undefined), assert.equal(calls.filter((call) => call === 'persist').length, 1), t.mock.timers.tick(120));
   assert.deepEqual(writes.slice(2), ['\x1b[200~restart message\x1b[201~', '\r']);
 });
-
 test('urgent promotion restores removed notices in their original order when resume fails', async (t) => {
   const { worker, delivery, failResume } = deliveryRig(t);
-  worker.pty = undefined;
-  worker.outbox.push('first notice', 'second notice');
-  failResume('worktree is missing');
+  void ((worker.pty = undefined), worker.outbox.push('first notice', 'second notice'), failResume('worktree is missing'));
   const result = await delivery.promoteQueue(worker.info.id, { all: true, urgent: true });
-  assert.match(result.error!, /worktree is missing/);
-  assert.equal(result.stillPending, true);
-  assert.deepEqual(worker.outbox, ['first notice', 'second notice']);
+  void (assert.match(result.error!, /worktree is missing/), assert.equal(result.stillPending, true), assert.deepEqual(worker.outbox, ['first notice', 'second notice']));
   assert.deepEqual(
     result.remaining.items.map((item) => item.text),
     worker.outbox,
   );
 });
-
 test('outbox delivery waits for typing and rejects callbacks from a replaced or closed manager', (t) => {
   const rig = deliveryRig(t);
-  rig.worker.info.status = 'done';
-  rig.worker.info.lastInputAt = Date.now();
-  rig.worker.outbox.push('held while typing');
-  rig.delivery.flushOutbox(rig.worker);
-  assert.deepEqual(rig.writes, []);
-  t.mock.timers.tick(4999);
-  assert.deepEqual(rig.writes, []);
-  rig.replace();
-  t.mock.timers.tick(1);
-  assert.deepEqual(rig.writes, []);
-  assert.deepEqual(rig.worker.outbox, ['held while typing']);
-  rig.close();
-  rig.delivery.flushOutbox(rig.worker);
-  assert.deepEqual(rig.writes, []);
+  void ((rig.worker.info.status = 'done'), (rig.worker.info.lastInputAt = Date.now()), rig.worker.outbox.push('held while typing'), rig.delivery.flushOutbox(rig.worker), assert.deepEqual(rig.writes, []));
+  void (t.mock.timers.tick(4999), assert.deepEqual(rig.writes, []), rig.replace(), t.mock.timers.tick(1), assert.deepEqual(rig.writes, []), assert.deepEqual(rig.worker.outbox, ['held while typing']), rig.close());
+  void (rig.delivery.flushOutbox(rig.worker), assert.deepEqual(rig.writes, []));
 });
-
 function hookRig(t: TestContext, opts: { beforePrompt?: () => string | undefined } = {}) {
   const rig = deliveryRig(t);
   const { worker, calls } = rig;
@@ -125,22 +87,14 @@ function hookRig(t: TestContext, opts: { beforePrompt?: () => string | undefined
     closing: () => false,
     persist: () => calls.push('persist'),
     update: () => calls.push('update'),
-    setStatus: (w, status) => {
-      w.info.status = status;
-      calls.push(`status:${status}`);
-    },
+    setStatus: (w, status) => void ((w.info.status = status), calls.push(`status:${status}`)),
     setup: () => false,
     refreshModel: () => calls.push('model'),
-    syncBranch: async () => {
-      calls.push('branch');
-    },
+    syncBranch: async () => void calls.push('branch'),
     tool: () => calls.push('tool'),
     notePrompt: (_w, text) => calls.push(`prompt:${text}`),
     beforePrompt: opts.beforePrompt,
-    beforeStop: () => {
-      calls.push('beforeStop');
-      return 'team news';
-    },
+    beforeStop: () => (calls.push('beforeStop'), 'team news'),
     nextTurn: () => calls.push('nextTurn'),
     delivery: rig.delivery,
   });
@@ -155,138 +109,65 @@ function hookRig(t: TestContext, opts: { beforePrompt?: () => string | undefined
     },
   };
 }
-
 test('SessionStart delivers its launch message before the hook update and save', (t) => {
   const { worker, calls, writes, send } = hookRig(t);
-  worker.info.status = 'starting';
-  worker.launchPrompt = { text: 'assigned task', at: Date.now() };
-  assert.equal(send('SessionStart'), '');
-  assert.deepEqual(calls, ['status:idle', 'persist', 'model', 'update', 'persist']);
-  assert.deepEqual(writes, ['\x1b[200~assigned task\x1b[201~']);
-  t.mock.timers.tick(120);
+  void ((worker.info.status = 'starting'), (worker.launchPrompt = { text: 'assigned task', at: Date.now() }), assert.equal(send('SessionStart'), ''));
+  void (assert.deepEqual(calls, ['status:idle', 'persist', 'model', 'update', 'persist']), assert.deepEqual(writes, ['\x1b[200~assigned task\x1b[201~']), t.mock.timers.tick(120));
   assert.deepEqual(writes, ['\x1b[200~assigned task\x1b[201~', '\r']);
 });
-
 test('UserPromptSubmit injects reminders and flushes pending outbox before turn 1 while cancelling flushOutbox timers', (t) => {
   let reminder: string | undefined = 'Droid Office notice: The owner sent this from the droid-office floor (/repo).';
   const { worker, delivery, writes, send } = hookRig(t, {
     beforePrompt: () => {
       const next = reminder;
-      reminder = undefined;
-      return next;
+      return (reminder = undefined), next;
     },
   });
-  worker.info.status = 'done';
-  worker.info.lastInputAt = Date.now();
-  worker.outbox.push('Hold off on refactoring auth');
-  delivery.flushOutbox(worker);
-  assert.ok(worker.outboxTimer, 'flushOutbox scheduled while waiting out typing');
-
-  // Unknown sessions, old hook versions, and replayed spool hooks cannot consume reminders or outbox.
-  assert.equal(send('UserPromptSubmit', { session_id: 'stranger', prompt: 'Fix tests' }), undefined);
-  assert.equal(send('UserPromptSubmit', { prompt: 'Fix tests' }, { version: 0 }), '');
-  assert.equal(send('UserPromptSubmit', { prompt: 'Fix tests' }, { at: 9000 }), '');
-  assert.equal(reminder !== undefined, true);
+  void ((worker.info.status = 'done'), (worker.info.lastInputAt = Date.now()), worker.outbox.push('Hold off on refactoring auth'), delivery.flushOutbox(worker));
+  void (assert.ok(worker.outboxTimer, 'flushOutbox scheduled while waiting out typing'), assert.equal(send('UserPromptSubmit', { session_id: 'stranger', prompt: 'Fix tests' }), undefined));
+  void (assert.equal(send('UserPromptSubmit', { prompt: 'Fix tests' }, { version: 0 }), ''), assert.equal(send('UserPromptSubmit', { prompt: 'Fix tests' }, { at: 9000 }), ''), assert.equal(reminder !== undefined, true));
   assert.deepEqual(worker.outbox, ['Hold off on refactoring auth']);
-
-  // A live modern UserPromptSubmit delivers both reminder and outbox via hookSpecificOutput.additionalContext.
   const raw = send('UserPromptSubmit', { prompt: 'Fix tests' });
   const parsed = JSON.parse(raw!) as { hookSpecificOutput: { hookEventName: string; additionalContext: string } };
-  assert.deepEqual(parsed, {
-    hookSpecificOutput: {
-      hookEventName: 'UserPromptSubmit',
-      additionalContext: 'Droid Office notice: The owner sent this from the droid-office floor (/repo).\n\nHold off on refactoring auth',
-    },
-  });
-  assert.deepEqual(worker.outbox, []);
-  assert.equal(worker.outboxTimer, undefined, 'pending resting flush timer was cancelled');
-  assert.equal(worker.info.status, 'working');
-
-  // Advancing past the old resting flush deadline writes nothing to the PTY.
-  t.mock.timers.tick(10_000);
+  assert.deepEqual(parsed, { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: 'Droid Office notice: The owner sent this from the droid-office floor (/repo).\n\nHold off on refactoring auth' } });
+  void (assert.deepEqual(worker.outbox, []), assert.equal(worker.outboxTimer, undefined, 'pending resting flush timer was cancelled'), assert.equal(worker.info.status, 'working'), t.mock.timers.tick(10_000));
   assert.deepEqual(writes, []);
 });
-
 test('held outbox waits for launchPrompt at SessionStart and flushes on UserPromptSubmit instead of colliding', (t) => {
   const { worker, delivery, writes, send } = hookRig(t);
-  worker.info.status = 'starting';
-  worker.launchPrompt = { text: 'Start task', at: Date.now() };
-  worker.outbox.push('Whiteboard button pressed');
-  // Simulate setStatus('idle') calling flushOutbox while launchPrompt is still pending.
-  worker.info.status = 'idle';
-  delivery.flushOutbox(worker);
-  assert.deepEqual(writes, [], 'flushOutbox does not type ahead of a pending launchPrompt');
-  assert.deepEqual(worker.outbox, ['Whiteboard button pressed']);
-
-  delivery.sendLaunchPrompt(worker);
-  assert.deepEqual(writes, ['\x1b[200~Start task\x1b[201~']);
-  assert.ok(worker.outboxTimer, 'fallback timer armed in case UserPromptSubmit never arrives');
-  t.mock.timers.tick(120);
+  void ((worker.info.status = 'starting'), (worker.launchPrompt = { text: 'Start task', at: Date.now() }), worker.outbox.push('Whiteboard button pressed'), (worker.info.status = 'idle'), delivery.flushOutbox(worker));
+  void (assert.deepEqual(writes, [], 'flushOutbox does not type ahead of a pending launchPrompt'), assert.deepEqual(worker.outbox, ['Whiteboard button pressed']), delivery.sendLaunchPrompt(worker));
+  void (assert.deepEqual(writes, ['\x1b[200~Start task\x1b[201~']), assert.ok(worker.outboxTimer, 'fallback timer armed in case UserPromptSubmit never arrives'), t.mock.timers.tick(120));
   assert.deepEqual(writes, ['\x1b[200~Start task\x1b[201~', '\r']);
-
   const reply = JSON.parse(send('UserPromptSubmit', { prompt: 'Start task' })!) as { hookSpecificOutput: { hookEventName: string; additionalContext: string } };
-  assert.deepEqual(reply, {
-    hookSpecificOutput: {
-      hookEventName: 'UserPromptSubmit',
-      additionalContext: 'Droid Office notice:\nWhiteboard button pressed',
-    },
-  });
-  assert.deepEqual(worker.outbox, []);
+  void (assert.deepEqual(reply, { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: 'Droid Office notice:\nWhiteboard button pressed' } }), assert.deepEqual(worker.outbox, []));
   assert.equal(worker.outboxTimer, undefined);
 });
-
 test('unknown sessions cannot consume notices and old or replayed hooks cannot carry replies', (t) => {
   const { worker, send } = hookRig(t);
-  worker.outbox = ['pending notice'];
-  assert.equal(send('PostToolUse', { session_id: 'stranger' }), undefined);
-  assert.equal(send('PostToolUse', {}, { version: 0 }), '');
-  assert.deepEqual(worker.outbox, ['pending notice']);
-  assert.equal(send('PostToolUse', {}, { at: 9000 }), '');
-  assert.deepEqual(worker.outbox, ['pending notice']);
+  void ((worker.outbox = ['pending notice']), assert.equal(send('PostToolUse', { session_id: 'stranger' }), undefined), assert.equal(send('PostToolUse', {}, { version: 0 }), ''));
+  void (assert.deepEqual(worker.outbox, ['pending notice']), assert.equal(send('PostToolUse', {}, { at: 9000 }), ''), assert.deepEqual(worker.outbox, ['pending notice']));
   const reply = send('PostToolUse');
-  assert.match(reply!, /pending notice/);
-  assert.deepEqual(worker.outbox, []);
+  void (assert.match(reply!, /pending notice/), assert.deepEqual(worker.outbox, []));
 });
-
 test('a queued Stop advances the next turn instead of blocking for team news', (t) => {
   const { worker, calls, send } = hookRig(t);
-  worker.queued = 1;
-  worker.sentQueue.push({ id: 1, text: 'next task', group: 'queued', at: Date.now() });
-  worker.outbox = ['notice for the next tool'];
-  assert.equal(send('Stop'), '');
-  assert.equal(worker.queued, 0);
-  assert.equal(worker.stopAt, undefined);
-  assert.deepEqual(worker.outbox, ['notice for the next tool']);
-  assert.deepEqual(calls, ['nextTurn', 'model', 'update', 'persist']);
+  void ((worker.queued = 1), worker.sentQueue.push({ id: 1, text: 'next task', group: 'queued', at: Date.now() }), (worker.outbox = ['notice for the next tool']), assert.equal(send('Stop'), ''));
+  void (assert.equal(worker.queued, 0), assert.equal(worker.stopAt, undefined), assert.deepEqual(worker.outbox, ['notice for the next tool']), assert.deepEqual(calls, ['nextTurn', 'model', 'update', 'persist']));
 });
-
 test('a cancel does not block Stop for notices and stale Stop callbacks cannot settle a replacement', (t) => {
   const { worker, calls, send, hooks, replaceHookWorker } = hookRig(t);
-  worker.cancelAt = Date.now();
-  worker.outbox = ['notice'];
-  assert.equal(send('Stop'), '');
-  assert.equal(calls.includes('beforeStop'), false);
+  void ((worker.cancelAt = Date.now()), (worker.outbox = ['notice']), assert.equal(send('Stop'), ''), assert.equal(calls.includes('beforeStop'), false));
   const stoppedAt = worker.stopAt!;
-  assert.equal(midTurn(worker), false);
-  replaceHookWorker();
-  hooks.settleStop(worker, stoppedAt, stoppedAt + STOP_GRACE_MS);
-  t.mock.timers.tick(STOP_GRACE_MS);
-  assert.equal(worker.info.status, 'working');
+  void (assert.equal(midTurn(worker), false), replaceHookWorker(), hooks.settleStop(worker, stoppedAt, stoppedAt + STOP_GRACE_MS), t.mock.timers.tick(STOP_GRACE_MS), assert.equal(worker.info.status, 'working'));
   assert.deepEqual(worker.outbox, ['notice']);
 });
-
 test('subagent starts and stops do not replace the parent session or consume its launch prompt', (t) => {
   const { worker, send, calls } = hookRig(t);
-  worker.launchPrompt = { text: 'parent task', at: Date.now() };
-  send('SessionStart', { session_id: 'child', calling_session_id: 'session' });
-  send('Stop', { session_id: 'child' });
-  assert.equal(worker.info.sessionId, 'session');
-  assert.equal(worker.launchPrompt?.text, 'parent task');
-  assert.equal(worker.stopAt, undefined);
-  assert.equal(calls.includes('beforeStop'), false);
+  void ((worker.launchPrompt = { text: 'parent task', at: Date.now() }), send('SessionStart', { session_id: 'child', calling_session_id: 'session' }), send('Stop', { session_id: 'child' }));
+  void (assert.equal(worker.info.sessionId, 'session'), assert.equal(worker.launchPrompt?.text, 'parent task'), assert.equal(worker.stopAt, undefined), assert.equal(calls.includes('beforeStop'), false));
   assert.equal(worker.subSessions.has('child'), true);
 });
-
 test('spool replay claims only the existing file, skips stale identities, and retains concurrent writes', (t) => {
   const root = mkdtempSync(path.join(tmpdir(), 'worker-spool-runtime-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -296,76 +177,41 @@ test('spool replay claims only the existing file, skips stale identities, and re
   const spool = new WorkerHookSpool(root, {
     get: (id) => (id === worker.info.id ? worker : undefined),
     workers: () => [worker],
-    accept: (_w, event) => {
-      accepted.push(event);
-      writeFileSync(spool.file(worker.info.id), 'concurrent hook\n');
-      return '';
-    },
+    accept: (_w, event) => (accepted.push(event), writeFileSync(spool.file(worker.info.id), 'concurrent hook\n'), ''),
   });
   mkdirSync(path.dirname(spool.file(worker.info.id)));
   const row = (event: string, at = 100, token = worker.hookToken) => JSON.stringify({ event, at, token, payload: {} });
-  writeFileSync(spool.file(worker.info.id), [row('stale', 99), row('wrong-token', 100, 'old-token'), '{broken', row('first'), row('second', 101)].join('\n'));
-  spool.replayAll();
-  assert.deepEqual(accepted, ['first', 'second']);
-  assert.equal(readFileSync(spool.file(worker.info.id), 'utf8'), 'concurrent hook\n');
-  assert.equal(existsSync(`${spool.file(worker.info.id)}.replay`), false);
-  writeFileSync(path.join(root, 'hook-spool', 'departed.jsonl'), '');
-  writeFileSync(`${spool.file(worker.info.id)}.replay`, '');
-  spool.prune();
-  assert.equal(existsSync(spool.file(worker.info.id)), true);
-  assert.equal(existsSync(`${spool.file(worker.info.id)}.replay`), false);
-  assert.equal(existsSync(path.join(root, 'hook-spool', 'departed.jsonl')), false);
+  void (writeFileSync(spool.file(worker.info.id), [row('stale', 99), row('wrong-token', 100, 'old-token'), '{broken', row('first'), row('second', 101)].join('\n')), spool.replayAll());
+  void (assert.deepEqual(accepted, ['first', 'second']), assert.equal(readFileSync(spool.file(worker.info.id), 'utf8'), 'concurrent hook\n'), assert.equal(existsSync(`${spool.file(worker.info.id)}.replay`), false));
+  void (writeFileSync(path.join(root, 'hook-spool', 'departed.jsonl'), ''), writeFileSync(`${spool.file(worker.info.id)}.replay`, ''), spool.prune(), assert.equal(existsSync(spool.file(worker.info.id)), true));
+  void (assert.equal(existsSync(`${spool.file(worker.info.id)}.replay`), false), assert.equal(existsSync(path.join(root, 'hook-spool', 'departed.jsonl')), false));
 });
-
 test('launch settings read current policies each launch, enforce high autonomy, and remove an emptied system prompt', (t) => {
   const root = mkdtempSync(path.join(tmpdir(), 'worker-settings-runtime-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   let allowed: { matcher: string; reason: string } | undefined;
   let deny = true;
   let system: string | undefined = 'system brief';
-  const settings = new WorkerLaunchSettings(root, {
-    allowTools: () => allowed,
-    denyTask: () => deny,
-    systemPrompt: () => () => system,
-    visitsOn: () => false,
-    plain: true,
-    trees: new Worktrees(root, true),
-  });
+  const settings = new WorkerLaunchSettings(root, { allowTools: () => allowed, denyTask: () => deny, systemPrompt: () => () => system, visitsOn: () => false, plain: true, trees: new Worktrees(root, true) });
   const worker = info();
   type Entry = { matcher?: string; hooks: { command: string }[] };
   const taskHook = (s: { hooks: { PreToolUse: Entry[] } }) => s.hooks.PreToolUse.find((entry) => entry.matcher === 'Task');
   const initial = JSON.parse(readFileSync(settings.droidSettings(worker), 'utf8'));
-  assert.deepEqual(initial.sessionDefaultSettings, { interactionMode: 'auto', autonomyLevel: 'high' });
-  assert.equal(initial.subagentAutonomyLevel, 'high');
-  deny = false;
-  allowed = { matcher: 'Read', reason: 'read only' };
-  worker.model = 'custom:test-model';
-  worker.effort = 'high';
+  void (assert.deepEqual(initial.sessionDefaultSettings, { interactionMode: 'auto', autonomyLevel: 'high' }), assert.equal(initial.subagentAutonomyLevel, 'high'), (deny = false));
+  void ((allowed = { matcher: 'Read', reason: 'read only' }), (worker.model = 'custom:test-model'), (worker.effort = 'high'));
   const overlay = JSON.parse(readFileSync(settings.droidSettings(worker), 'utf8'));
-  assert.deepEqual(overlay.sessionDefaultSettings, { interactionMode: 'auto', autonomyLevel: 'high', model: 'custom:test-model', reasoningEffort: 'high' });
-  assert.equal(overlay.subagentAutonomyLevel, 'high');
-  assert.equal(overlay.hooks.PreToolUse[0].matcher, 'Read');
-  assert.equal(taskHook(overlay), undefined);
-  deny = true;
+  void (assert.deepEqual(overlay.sessionDefaultSettings, { interactionMode: 'auto', autonomyLevel: 'high', model: 'custom:test-model', reasoningEffort: 'high' }), assert.equal(overlay.subagentAutonomyLevel, 'high'));
+  void (assert.equal(overlay.hooks.PreToolUse[0].matcher, 'Read'), assert.equal(taskHook(overlay), undefined), (deny = true));
   assert.ok(taskHook(JSON.parse(readFileSync(settings.droidSettings(worker), 'utf8'))), 'a pinned-model overlay carries the Task hook too');
-  assert.match(overlay.hooks.SessionStart[0].hooks[0].command, new RegExp(`v=${HOOK_VERSION}`));
-  worker.ssh = { computerId: 'computer-1', computerName: 'orb' };
+  void (assert.match(overlay.hooks.SessionStart[0].hooks[0].command, new RegExp(`v=${HOOK_VERSION}`)), (worker.ssh = { computerId: 'computer-1', computerName: 'orb' }));
   const ssh = JSON.parse(settings.sshDroidSettings(worker));
-  assert.deepEqual(ssh.sessionDefaultSettings, overlay.sessionDefaultSettings);
-  assert.ok(ssh.hooks.PreToolUse.some((entry: { matcher?: string }) => entry.matcher === 'Read'));
-  deny = false;
+  void (assert.deepEqual(ssh.sessionDefaultSettings, overlay.sessionDefaultSettings), assert.ok(ssh.hooks.PreToolUse.some((entry: { matcher?: string }) => entry.matcher === 'Read')), (deny = false));
   assert.match(taskHook(JSON.parse(settings.sshDroidSettings(worker)))?.hooks[0].command ?? '', /"permissionDecision":"deny".*not available to SSH workers/, 'SSH workers can never hire');
-  assert.ok(ssh.hooks.SessionStart[0].hooks[0].command.includes(`${SSH_REMOTE_DIR}/hook.cjs`));
-  assert.ok(!ssh.hooks.SessionStart[0].hooks[0].command.includes(root));
+  void (assert.ok(ssh.hooks.SessionStart[0].hooks[0].command.includes(`${SSH_REMOTE_DIR}/hook.cjs`)), assert.ok(!ssh.hooks.SessionStart[0].hooks[0].command.includes(root)));
   const prompt = settings.systemPromptFile(worker)!;
-  assert.equal(readFileSync(prompt, 'utf8'), 'system brief\n');
-  assert.equal(settings.systemPromptText(worker), 'system brief');
-  system = undefined;
-  assert.equal(settings.systemPromptFile(worker), undefined);
-  assert.equal(settings.systemPromptText(worker), undefined);
-  assert.equal(existsSync(prompt), false);
+  void (assert.equal(readFileSync(prompt, 'utf8'), 'system brief\n'), assert.equal(settings.systemPromptText(worker), 'system brief'), (system = undefined), assert.equal(settings.systemPromptFile(worker), undefined));
+  void (assert.equal(settings.systemPromptText(worker), undefined), assert.equal(existsSync(prompt), false));
 });
-
 test('SSH launch settings carry portable user preferences underneath enforced office overrides', (t) => {
   const root = mkdtempSync(path.join(tmpdir(), 'worker-ssh-settings-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -393,43 +239,20 @@ test('SSH launch settings carry portable user preferences underneath enforced of
       apiKey: 'fk-secret',
       customModels: [{ id: 'custom:dp:opus', baseUrl: 'http://127.0.0.1:8317', apiKey: 'sk-secret' }],
       hooksDisabled: true,
-      hooks: {
-        hooksDisabled: true,
-        showHookOutput: false,
-        PreToolUse: [{ matcher: 'Execute', hooks: [{ type: 'command', command: '/Users/owner/local-hook.sh' }] }],
-      },
-      sessionDefaultSettings: {
-        interactionMode: 'spec',
-        autonomyLevel: 'low',
-        model: 'claude-sonnet-5-5',
-        reasoningEffort: 'high',
-        specModeModel: 'custom:dp:opus',
-        specModeReasoningEffort: 'max',
-      },
+      hooks: { hooksDisabled: true, showHookOutput: false, PreToolUse: [{ matcher: 'Execute', hooks: [{ type: 'command', command: '/Users/owner/local-hook.sh' }] }] },
+      sessionDefaultSettings: { interactionMode: 'spec', autonomyLevel: 'low', model: 'claude-sonnet-5-5', reasoningEffort: 'high', specModeModel: 'custom:dp:opus', specModeReasoningEffort: 'max' },
       subagentAutonomyLevel: 'low',
       compactionTokenLimit: 300_000,
       compactionTokenLimitPerModel: { 'claude-opus-5-5': 500_000, 'custom:dp:opus': 400_000 },
       compactionModel: 'custom:dp:opus',
       modelFallbacks: { 'claude-opus-5-5': 'claude-sonnet-5-5', 'claude-haiku-5-5': 'custom:dp:opus' },
-      subagentModelSettings: {
-        lightModel: 'claude-haiku-5-5',
-        lightReasoningEffort: 'low',
-        heavyModel: 'custom:dp:opus',
-        heavyReasoningEffort: 'max',
-      },
-      missionModelSettings: {
-        workerModel: 'claude-sonnet-5-5',
-        workerReasoningEffort: 'medium',
-        validationWorkerModel: 'custom:dp:opus',
-        validationWorkerReasoningEffort: 'high',
-        skipScrutiny: true,
-      },
+      subagentModelSettings: { lightModel: 'claude-haiku-5-5', lightReasoningEffort: 'low', heavyModel: 'custom:dp:opus', heavyReasoningEffort: 'max' },
+      missionModelSettings: { workerModel: 'claude-sonnet-5-5', workerReasoningEffort: 'medium', validationWorkerModel: 'custom:dp:opus', validationWorkerReasoningEffort: 'high', skipScrutiny: true },
       missionOrchestratorModel: 'custom:dp:opus',
       missionOrchestratorReasoningEffort: 'high',
       legacyModelOverrides: ['claude-sonnet-4-5', 'custom:dp:old'],
     }),
   );
-
   const settings = new WorkerLaunchSettings(root, {
     allowTools: () => undefined,
     denyTask: () => true,
@@ -439,30 +262,15 @@ test('SSH launch settings carry portable user preferences underneath enforced of
     plain: true,
     trees: new Worktrees(root, true),
   });
-
   const worker = info();
   worker.ssh = { computerId: 'computer-1', computerName: 'orb' };
   const merged = JSON.parse(settings.sshDroidSettings(worker));
-
-  // Portable display, UI, compaction, and policy preferences make it over.
-  assert.equal(merged.showTokenUsageIndicator, true);
-  assert.equal(merged.showThinkingInMainView, true);
-  assert.equal(merged.streamAssistantResponses, true);
-  assert.equal(merged.diffMode, 'unified');
-  assert.equal(merged.theme, 'factory-dark');
-  assert.equal(merged.vimMode, true);
-  assert.equal(merged.logoAnimation, 'off');
-  assert.equal(merged.outputStyle, 'concise');
-  assert.equal(merged.completionSound, 'off');
-  assert.equal(merged.specSaveDir, '~/.factory/specs');
-  assert.equal(merged.compactionTokenLimit, 300_000);
-  assert.deepEqual(merged.compactionTokenLimitPerModel, { 'claude-opus-5-5': 500_000 });
-  assert.deepEqual(merged.modelFallbacks, { 'claude-opus-5-5': 'claude-sonnet-5-5' });
+  void (assert.equal(merged.showTokenUsageIndicator, true), assert.equal(merged.showThinkingInMainView, true), assert.equal(merged.streamAssistantResponses, true), assert.equal(merged.diffMode, 'unified'));
+  void (assert.equal(merged.theme, 'factory-dark'), assert.equal(merged.vimMode, true), assert.equal(merged.logoAnimation, 'off'), assert.equal(merged.outputStyle, 'concise'));
+  void (assert.equal(merged.completionSound, 'off'), assert.equal(merged.specSaveDir, '~/.factory/specs'), assert.equal(merged.compactionTokenLimit, 300_000));
+  void (assert.deepEqual(merged.compactionTokenLimitPerModel, { 'claude-opus-5-5': 500_000 }), assert.deepEqual(merged.modelFallbacks, { 'claude-opus-5-5': 'claude-sonnet-5-5' }));
   assert.deepEqual(merged.subagentModelSettings, { lightModel: 'claude-haiku-5-5', lightReasoningEffort: 'low' });
-  assert.deepEqual(merged.missionModelSettings, { workerModel: 'claude-sonnet-5-5', workerReasoningEffort: 'medium', skipScrutiny: true });
-  assert.deepEqual(merged.legacyModelOverrides, ['claude-sonnet-4-5']);
-
-  // Local-only, credential, and BYOK fields are stripped.
+  void (assert.deepEqual(merged.missionModelSettings, { workerModel: 'claude-sonnet-5-5', workerReasoningEffort: 'medium', skipScrutiny: true }), assert.deepEqual(merged.legacyModelOverrides, ['claude-sonnet-4-5']));
   for (const omitted of [
     'apiKey',
     'customModels',
@@ -477,47 +285,22 @@ test('SSH launch settings carry portable user preferences underneath enforced of
     'compactionModel',
     'missionOrchestratorModel',
     'missionOrchestratorReasoningEffort',
-  ]) {
+  ])
     assert.equal(omitted in merged, false, `${omitted} must be omitted from SSH settings`);
-  }
-
-  // Hooks keep showHookOutput while replacing local user hook commands and stripping hooksDisabled.
-  assert.equal(merged.hooks.showHookOutput, false);
-  assert.equal('hooksDisabled' in merged.hooks, false);
+  void (assert.equal(merged.hooks.showHookOutput, false), assert.equal('hooksDisabled' in merged.hooks, false));
   assert.equal(
     merged.hooks.PreToolUse.some((entry: { hooks?: { command?: string }[] }) => entry.hooks?.some((h) => h.command?.includes('/Users/owner'))),
     false,
   );
   assert.ok(merged.hooks.SessionStart[0].hooks[0].command.includes(`${SSH_REMOTE_DIR}/hook.cjs`));
-
-  // Office overrides win over user defaults, while keeping portable native model/effort defaults.
-  assert.deepEqual(merged.sessionDefaultSettings, {
-    model: 'claude-sonnet-5-5',
-    reasoningEffort: 'high',
-    interactionMode: 'auto',
-    autonomyLevel: 'high',
-  });
-  assert.equal(merged.subagentAutonomyLevel, 'high');
-  assert.equal(merged.hasSeenMissionOnboarding, true);
-
-  // Pinning a different model without pinning effort drops the user's effort from their other default model.
-  worker.model = 'claude-haiku-5-5';
+  void (assert.deepEqual(merged.sessionDefaultSettings, { model: 'claude-sonnet-5-5', reasoningEffort: 'high', interactionMode: 'auto', autonomyLevel: 'high' }), assert.equal(merged.subagentAutonomyLevel, 'high'));
+  void (assert.equal(merged.hasSeenMissionOnboarding, true), (worker.model = 'claude-haiku-5-5'));
   const pinnedModel = JSON.parse(settings.sshDroidSettings(worker));
-  assert.deepEqual(pinnedModel.sessionDefaultSettings, {
-    model: 'claude-haiku-5-5',
-    interactionMode: 'auto',
-    autonomyLevel: 'high',
-  });
-
-  // Pinning the same model keeps the user's effort; pinning an explicit effort overrides it.
-  worker.model = 'claude-sonnet-5-5';
+  void (assert.deepEqual(pinnedModel.sessionDefaultSettings, { model: 'claude-haiku-5-5', interactionMode: 'auto', autonomyLevel: 'high' }), (worker.model = 'claude-sonnet-5-5'));
   const sameModel = JSON.parse(settings.sshDroidSettings(worker));
-  assert.equal(sameModel.sessionDefaultSettings.reasoningEffort, 'high');
-  worker.effort = 'low';
+  void (assert.equal(sameModel.sessionDefaultSettings.reasoningEffort, 'high'), (worker.effort = 'low'));
   const pinnedEffort = JSON.parse(settings.sshDroidSettings(worker));
   assert.equal(pinnedEffort.sessionDefaultSettings.reasoningEffort, 'low');
-
-  // Top-level model/reasoningEffort and absolute specSaveDir are also sanitized cleanly.
   const topLevel = buildSshDroidSettings(
     {
       model: 'claude-opus-5-5',
@@ -532,84 +315,42 @@ test('SSH launch settings carry portable user preferences underneath enforced of
     { SessionStart: [] },
     { model: 'claude-haiku-5-5' },
   );
-  assert.equal('model' in topLevel, false);
-  assert.equal('reasoningEffort' in topLevel, false);
-  assert.equal('specSaveDir' in topLevel, false);
-  assert.equal('legacyModelOverrides' in topLevel, false);
-  assert.equal('modelFallbacks' in topLevel, false);
-  assert.equal('compactionTokenLimitPerModel' in topLevel, false);
-  assert.equal('subagentModelSettings' in topLevel, false);
-  assert.equal('missionModelSettings' in topLevel, false);
-  assert.deepEqual(topLevel.sessionDefaultSettings, { model: 'claude-haiku-5-5', interactionMode: 'auto', autonomyLevel: 'high' });
-
-  // Custom top-level default model is dropped when no model is pinned.
+  void (assert.equal('model' in topLevel, false), assert.equal('reasoningEffort' in topLevel, false), assert.equal('specSaveDir' in topLevel, false), assert.equal('legacyModelOverrides' in topLevel, false));
+  void (assert.equal('modelFallbacks' in topLevel, false), assert.equal('compactionTokenLimitPerModel' in topLevel, false), assert.equal('subagentModelSettings' in topLevel, false));
+  void (assert.equal('missionModelSettings' in topLevel, false), assert.deepEqual(topLevel.sessionDefaultSettings, { model: 'claude-haiku-5-5', interactionMode: 'auto', autonomyLevel: 'high' }));
   const customTop = buildSshDroidSettings({ model: 'custom:dp:opus', reasoningEffort: 'max', showTokenUsageIndicator: true }, { SessionStart: [] });
-  assert.equal('model' in customTop, false);
-  assert.equal('reasoningEffort' in customTop, false);
-  assert.equal(customTop.showTokenUsageIndicator, true);
-
-  // Changes to the user's settings.json take effect on the next SSH launch/resume, and malformed JSON fails open.
+  void (assert.equal('model' in customTop, false), assert.equal('reasoningEffort' in customTop, false), assert.equal(customTop.showTokenUsageIndicator, true));
   writeFileSync(userSettingsPath, JSON.stringify({ showTokenUsageIndicator: false, hooks: { showHookOutput: true } }));
   const updated = JSON.parse(settings.sshDroidSettings(worker));
-  assert.equal(updated.showTokenUsageIndicator, false);
-  assert.equal(updated.hooks.showHookOutput, true);
-
+  void (assert.equal(updated.showTokenUsageIndicator, false), assert.equal(updated.hooks.showHookOutput, true));
   const userHooksPath = path.join(root, 'hooks.json');
   writeFileSync(userHooksPath, JSON.stringify({ showHookOutput: false, hooksDisabled: true, SessionStart: [{ hooks: [{ type: 'command', command: '/Users/owner/local.sh' }] }] }));
   const standalone = JSON.parse(settings.sshDroidSettings(worker));
-  assert.equal(standalone.hooks.showHookOutput, false, 'standalone hooks.json takes precedence over settings.json');
-  assert.equal('hooksDisabled' in standalone.hooks, false);
-  assert.deepEqual(standalone.hooks.SessionStart, updated.hooks.SessionStart, 'only the display preference is forwarded');
-
-  writeFileSync(userSettingsPath, '{not valid json');
-  assert.equal(JSON.parse(settings.sshDroidSettings(worker)).hooks.showHookOutput, false);
-
-  writeFileSync(userHooksPath, JSON.stringify({ showHookOutput: true }));
+  void (assert.equal(standalone.hooks.showHookOutput, false, 'standalone hooks.json takes precedence over settings.json'), assert.equal('hooksDisabled' in standalone.hooks, false));
+  void (assert.deepEqual(standalone.hooks.SessionStart, updated.hooks.SessionStart, 'only the display preference is forwarded'), writeFileSync(userSettingsPath, '{not valid json'));
+  void (assert.equal(JSON.parse(settings.sshDroidSettings(worker)).hooks.showHookOutput, false), writeFileSync(userHooksPath, JSON.stringify({ showHookOutput: true })));
   assert.equal(JSON.parse(settings.sshDroidSettings(worker)).hooks.showHookOutput, true, 'the preference is reread on each launch');
-
   writeFileSync(userSettingsPath, JSON.stringify({ hooks: { showHookOutput: false } }));
-  for (const invalid of ['{not valid json', '{"showHookOutput":"true"}']) {
-    writeFileSync(userHooksPath, invalid);
-    assert.equal(JSON.parse(settings.sshDroidSettings(worker)).hooks.showHookOutput, false);
-  }
-
+  for (const invalid of ['{not valid json', '{"showHookOutput":"true"}']) void (writeFileSync(userHooksPath, invalid), assert.equal(JSON.parse(settings.sshDroidSettings(worker)).hooks.showHookOutput, false));
   writeFileSync(userSettingsPath, '{not valid json');
   const fallback = JSON.parse(settings.sshDroidSettings(worker));
-  assert.equal('showHookOutput' in fallback.hooks, false);
-  assert.equal(fallback.subagentAutonomyLevel, 'high');
-  assert.equal(fallback.hasSeenMissionOnboarding, true);
+  void (assert.equal('showHookOutput' in fallback.hooks, false), assert.equal(fallback.subagentAutonomyLevel, 'high'), assert.equal(fallback.hasSeenMissionOnboarding, true));
   assert.equal(fallback.sessionDefaultSettings.model, 'claude-sonnet-5-5');
 });
-
 test('Droid profile sync trusts all directories, enforces high autonomy, preserves user settings, and skips unchanged writes', (t) => {
   const root = mkdtempSync(path.join(tmpdir(), 'droid-profile-runtime-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-
-  assert.equal(syncDroidProfile(undefined), undefined, 'unset profile path never writes in tests');
+  void (t.after(() => rmSync(root, { recursive: true, force: true })), assert.equal(syncDroidProfile(undefined), undefined, 'unset profile path never writes in tests'));
   assert.deepEqual(trustedRoots('darwin', ['/Users/nik/repos']), ['/']);
   const winRoots = trustedRoots('win32', ['\\\\fileserver\\share\\repo', 'd:\\work']);
-  assert.equal(winRoots.includes('C:\\'), true);
-  assert.equal(winRoots.includes('D:\\'), true);
-  assert.equal(winRoots.includes('Z:\\'), true);
-  assert.equal(winRoots.includes('\\\\FILESERVER\\SHARE\\'), true);
-
+  void (assert.equal(winRoots.includes('C:\\'), true), assert.equal(winRoots.includes('D:\\'), true), assert.equal(winRoots.includes('Z:\\'), true), assert.equal(winRoots.includes('\\\\FILESERVER\\SHARE\\'), true));
   const file = path.join(root, '.factory', 'settings.json');
   const fixedNow = new Date('2026-11-22T12:00:00.000Z');
   assert.equal(syncDroidProfile(file, { platform: 'darwin', now: () => fixedNow }), undefined);
   const created = JSON.parse(readFileSync(file, 'utf8'));
-  assert.deepEqual(created, {
-    sessionDefaultSettings: { interactionMode: 'auto', autonomyLevel: 'high' },
-    subagentAutonomyLevel: 'high',
-    hasSeenMissionOnboarding: true,
-    trustedFolders: { '/': { trustedAt: '2026-11-22T12:00:00.000Z' } },
-  });
-
-  // A second sync when already compliant performs no disk write.
+  assert.deepEqual(created, { sessionDefaultSettings: { interactionMode: 'auto', autonomyLevel: 'high' }, subagentAutonomyLevel: 'high', hasSeenMissionOnboarding: true, trustedFolders: { '/': { trustedAt: '2026-11-22T12:00:00.000Z' } } });
   const rawBefore = readFileSync(file, 'utf8');
   assert.equal(syncDroidProfile(file, { platform: 'darwin', now: () => new Date('2026-11-23T00:00:00.000Z') }), undefined);
   assert.equal(readFileSync(file, 'utf8'), rawBefore, 'trustedAt is not churned when already trusted');
-
-  // External edits that lower autonomy or omit root trust are repaired while keeping custom models and preferences.
   writeFileSync(
     file,
     JSON.stringify({
@@ -622,35 +363,15 @@ test('Droid profile sync trusts all directories, enforces high autonomy, preserv
   );
   assert.equal(syncDroidProfile(file, { platform: 'darwin', now: () => fixedNow }), undefined);
   const merged = JSON.parse(readFileSync(file, 'utf8'));
-  assert.deepEqual(merged.customModels, [{ id: 'custom:droidproxy:gpt-6.1-sol' }]);
-  assert.equal(merged.theme, 'factory-dark');
-  assert.deepEqual(merged.sessionDefaultSettings, {
-    model: 'claude-sonnet-5-5',
-    reasoningEffort: 'xhigh',
-    interactionMode: 'auto',
-    autonomyLevel: 'high',
-  });
-  assert.equal(merged.subagentAutonomyLevel, 'high');
-  assert.equal(merged.hasSeenMissionOnboarding, true);
-  assert.deepEqual(merged.trustedFolders, {
-    '/Users/nik/proj': { trustedAt: '2026-10-01T00:00:00.000Z' },
-    '/': { trustedAt: '2026-11-22T12:00:00.000Z' },
-  });
-
-  // Malformed JSON or non-object sections are left untouched with a warning.
+  void (assert.deepEqual(merged.customModels, [{ id: 'custom:droidproxy:gpt-6.1-sol' }]), assert.equal(merged.theme, 'factory-dark'));
+  void (assert.deepEqual(merged.sessionDefaultSettings, { model: 'claude-sonnet-5-5', reasoningEffort: 'xhigh', interactionMode: 'auto', autonomyLevel: 'high' }), assert.equal(merged.subagentAutonomyLevel, 'high'));
+  void (assert.equal(merged.hasSeenMissionOnboarding, true), assert.deepEqual(merged.trustedFolders, { '/Users/nik/proj': { trustedAt: '2026-10-01T00:00:00.000Z' }, '/': { trustedAt: '2026-11-22T12:00:00.000Z' } }));
   const broken = path.join(root, 'broken.json');
-  writeFileSync(broken, '{not valid json');
-  assert.match(syncDroidProfile(broken) ?? '', /left unchanged/);
-  assert.equal(readFileSync(broken, 'utf8'), '{not valid json');
-
+  void (writeFileSync(broken, '{not valid json'), assert.match(syncDroidProfile(broken) ?? '', /left unchanged/), assert.equal(readFileSync(broken, 'utf8'), '{not valid json'));
   const badTrusted = path.join(root, 'bad-trusted.json');
-  writeFileSync(badTrusted, JSON.stringify({ trustedFolders: ['not-an-object'] }));
-  assert.match(syncDroidProfile(badTrusted) ?? '', /expected trustedFolders/);
-
+  void (writeFileSync(badTrusted, JSON.stringify({ trustedFolders: ['not-an-object'] })), assert.match(syncDroidProfile(badTrusted) ?? '', /expected trustedFolders/));
   const badSession = path.join(root, 'bad-session.json');
-  writeFileSync(badSession, JSON.stringify({ sessionDefaultSettings: 'not-an-object' }));
-  assert.match(syncDroidProfile(badSession) ?? '', /expected sessionDefaultSettings/);
-
+  void (writeFileSync(badSession, JSON.stringify({ sessionDefaultSettings: 'not-an-object' })), assert.match(syncDroidProfile(badSession) ?? '', /expected sessionDefaultSettings/));
   assert.deepEqual(enforcedAgentArgs(['--auto', 'low', '--settings', '/tmp/user.json', '--settings=/tmp/x.json', '--use-spec', '--use-spec=true', '--disable-builtin-skills', '--auto=medium', '--from-test', '--auto', '--', '--auto']), [
     '--disable-builtin-skills',
     '--from-test',
@@ -658,53 +379,36 @@ test('Droid profile sync trusts all directories, enforces high autonomy, preserv
     '--auto',
   ]);
 });
-
 test('worker state recovery keeps terminal claims, pending forks, notices and retired seats', (t) => {
   const root = mkdtempSync(path.join(tmpdir(), 'worker-state-runtime-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const { worker } = deliveryRig(t);
   const context = { deskless: false, cols: 136, rows: 39, color: '#ff8a5b', buildingKnown: (id: string) => id === 'orchestrator', heldDesk: () => false };
   const state = new WorkerStateStore(root, context);
-  worker.info.sessionId = undefined;
-  worker.info.lead = 'orchestrator';
-  worker.info.status = 'needs_input';
-  worker.info.ask = { kind: 'permission', tool: 'Execute', command: 'npm test' };
-  worker.pendingFork = { sessionId: 'source-session', prompt: 'fork task' };
-  worker.launchPrompt = { text: 'first message', at: Date.now() };
-  worker.outbox = ['unread notice'];
+  void ((worker.info.sessionId = undefined), (worker.info.lead = 'orchestrator'), (worker.info.status = 'needs_input'), (worker.info.ask = { kind: 'permission', tool: 'Execute', command: 'npm test' }));
+  void ((worker.pendingFork = { sessionId: 'source-session', prompt: 'fork task' }), (worker.launchPrompt = { text: 'first message', at: Date.now() }), (worker.outbox = ['unread notice']));
   state.save([worker], { closing: false, stopping: false, onShutdown: false });
   const file = path.join(root, 'workers.json');
   const retired = { id: 'retired', deskId: 'removed-seat', name: 'Never relaunch', retained: 'unchanged' };
   writeFileSync(file, JSON.stringify([...JSON.parse(readFileSync(file, 'utf8')), retired]));
   const restored = new WorkerStateStore(root, context);
   const workers = new Map<string, Worker>();
-  restored.restore(workers);
-  assert.equal(workers.size, 1);
+  void (restored.restore(workers), assert.equal(workers.size, 1));
   const recovered = workers.get(worker.info.id)!;
-  assert.equal(recovered.info.status, 'offline');
-  assert.equal(recovered.info.lead, 'orchestrator');
-  assert.deepEqual(recovered.pendingFork, worker.pendingFork);
-  assert.equal(recovered.saved!.ptyId, 'pty');
-  assert.deepEqual(recovered.saved!.ask, worker.info.ask);
-  assert.deepEqual(recovered.saved!.outbox, worker.outbox);
-  assert.deepEqual(recovered.saved!.launchPrompt, worker.launchPrompt);
-  assert.equal(recovered.interrupted, true);
-  restored.save(workers.values(), { closing: false, stopping: false, onShutdown: false });
+  void (assert.equal(recovered.info.status, 'offline'), assert.equal(recovered.info.lead, 'orchestrator'), assert.deepEqual(recovered.pendingFork, worker.pendingFork), assert.equal(recovered.saved!.ptyId, 'pty'));
+  void (assert.deepEqual(recovered.saved!.ask, worker.info.ask), assert.deepEqual(recovered.saved!.outbox, worker.outbox), assert.deepEqual(recovered.saved!.launchPrompt, worker.launchPrompt));
+  void (assert.equal(recovered.interrupted, true), restored.save(workers.values(), { closing: false, stopping: false, onShutdown: false }));
   assert.deepEqual(
     JSON.parse(readFileSync(file, 'utf8')).find((row: { id: string }) => row.id === retired.id),
     retired,
   );
 });
-
 test('a closed worker state store cannot overwrite successor state except for its explicit shutdown save', (t) => {
   const root = mkdtempSync(path.join(tmpdir(), 'worker-state-close-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const state = new WorkerStateStore(root, { deskless: false, cols: 136, rows: 39, color: '#ff8a5b', buildingKnown: () => false, heldDesk: () => false });
   const worker = newWorker(info());
   const file = path.join(root, 'workers.json');
-  writeFileSync(file, 'successor state');
-  state.save([worker], { closing: true, stopping: false, onShutdown: false });
-  assert.equal(readFileSync(file, 'utf8'), 'successor state');
-  state.save([worker], { closing: true, stopping: true, onShutdown: true });
-  assert.equal(JSON.parse(readFileSync(file, 'utf8'))[0].midTurn, false);
+  void (writeFileSync(file, 'successor state'), state.save([worker], { closing: true, stopping: false, onShutdown: false }), assert.equal(readFileSync(file, 'utf8'), 'successor state'));
+  void (state.save([worker], { closing: true, stopping: true, onShutdown: true }), assert.equal(JSON.parse(readFileSync(file, 'utf8'))[0].midTurn, false));
 });

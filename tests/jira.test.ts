@@ -5,26 +5,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { CHECK_JQL, FloorJira, JiraApi, type JiraError, JiraOffice, acceptLanguage, cloudIdOf, jiraSite, redact, ticketOf } from '../src/server/jira.js';
 import { adfToMarkdown, childrenJql, jiraKey, ticketColumns, ticketPrompt, type JiraBoardState, type JiraTicket } from '../src/shared/jira.js';
-
 const TOKEN = 'ATATT3xFfGF0-secret-token-value';
 const SITE = 'https://example.atlassian.net';
 const CLOUD = '95cc224c-ecc1-48d5-a927-a7ca5c35d479';
 const GATEWAY = `https://api.atlassian.com/ex/jira/${CLOUD}`;
-
-interface Call {
-  method: string;
-  url: string;
-  auth: string;
-  lang: string;
-  body?: any;
-}
-
+type Call = { method: string; url: string; auth: string; lang: string; body?: any };
 type Answer = unknown | { status: number; body?: unknown; headers?: Record<string, string> };
-
-/**
- * A fake Jira Cloud: the site's public tenant_info, and the REST API behind Atlassian's gateway,
- * routed by "METHOD /path" (a trailing * matches a prefix).
- */
 function fakeJira(routes: Record<string, (call: Call) => Answer>) {
   const calls: Call[] = [];
   const impl = (async (input: string | URL, init?: RequestInit) => {
@@ -51,101 +37,56 @@ function fakeJira(routes: Record<string, (call: Call) => Answer>) {
   }) as typeof fetch;
   return { impl, calls };
 }
-
 const tmp = () => mkdtempSync(path.join(tmpdir(), 'ao-jira-'));
-
-/** What a read-only (read:jira-work) token can do: search, but not ask who it is. */
-const READ_ONLY = {
-  'POST /rest/api/3/search/jql': () => ({ issues: [], isLast: true }),
-  'GET /rest/api/3/myself': () => ({ status: 401, body: { code: 401, message: 'Unauthorized; scope does not match' } }),
-};
-
-function ticket(key: string, category: JiraTicket['category'], status = 'x'): JiraTicket {
-  return { key, summary: key, type: 'Story', priority: 'Medium', status, category, url: `${SITE}/browse/${key}`, updated: '' };
-}
-
-// ---- Keys, sites and redaction -----------------------------------------------------------------
-
+const READ_ONLY = { 'POST /rest/api/3/search/jql': () => ({ issues: [], isLast: true }), 'GET /rest/api/3/myself': () => ({ status: 401, body: { code: 401, message: 'Unauthorized; scope does not match' } }) };
+const ticket = (key: string, category: JiraTicket['category'], status = 'x'): JiraTicket => ({ key, summary: key, type: 'Story', priority: 'Medium', status, category, url: `${SITE}/browse/${key}`, updated: '' });
 test('reads issue keys', () => {
-  assert.equal(jiraKey(' edp-168 '), 'EDP-168');
-  assert.equal(jiraKey('EDP-0'), undefined);
-  assert.equal(jiraKey('168'), undefined);
-  assert.equal(jiraKey('EDP-12; rm -rf'), undefined);
+  void (assert.equal(jiraKey(' edp-168 '), 'EDP-168'), assert.equal(jiraKey('EDP-0'), undefined), assert.equal(jiraKey('168'), undefined), assert.equal(jiraKey('EDP-12; rm -rf'), undefined));
   assert.equal(jiraKey(12), undefined);
 });
-
 test('asks Jira for a real language, never any language', () => {
-  assert.equal(acceptLanguage('en-US'), 'en-US, en;q=0.9');
-  assert.equal(acceptLanguage('en-GB'), 'en-US, en;q=0.9');
-  assert.equal(acceptLanguage('de-DE'), 'de-DE, de;q=0.9, en;q=0.5');
+  void (assert.equal(acceptLanguage('en-US'), 'en-US, en;q=0.9'), assert.equal(acceptLanguage('en-GB'), 'en-US, en;q=0.9'), assert.equal(acceptLanguage('de-DE'), 'de-DE, de;q=0.9, en;q=0.5'));
   assert.equal(acceptLanguage('fr'), 'fr, en;q=0.5');
   for (const odd of [undefined, '', 'und', '*', 'C', 'en_US.UTF-8']) assert.equal(acceptLanguage(odd), 'en-US, en;q=0.9');
 });
-
 test('every Jira request names its language', async () => {
   const jira = fakeJira({ 'GET /rest/api/3/issue/*': () => ({ key: 'EDP-1', fields: {} }) });
-  await new JiraApi({ site: SITE, cloudId: CLOUD, email: 'a@b.co', token: TOKEN }, jira.impl).issue('EDP-1', ['summary']);
-  assert.equal(jira.calls.length, 1);
+  void (await new JiraApi({ site: SITE, cloudId: CLOUD, email: 'a@b.co', token: TOKEN }, jira.impl).issue('EDP-1', ['summary']), assert.equal(jira.calls.length, 1));
   assert.ok(jira.calls[0].lang && !jira.calls[0].lang.includes('*'));
 });
-
 test('only takes Jira Cloud sites', () => {
-  assert.equal(jiraSite('https://Example.atlassian.net/jira/software'), SITE);
-  assert.equal(jiraSite('example.atlassian.net'), SITE);
-  assert.equal(jiraSite('example'), SITE);
-  assert.equal(jiraSite('https://jira.example.com'), undefined);
-  assert.equal(jiraSite('https://atlassian.net.evil.com'), undefined);
-  assert.equal(jiraSite(''), undefined);
+  void (assert.equal(jiraSite('https://Example.atlassian.net/jira/software'), SITE), assert.equal(jiraSite('example.atlassian.net'), SITE), assert.equal(jiraSite('example'), SITE));
+  void (assert.equal(jiraSite('https://jira.example.com'), undefined), assert.equal(jiraSite('https://atlassian.net.evil.com'), undefined), assert.equal(jiraSite(''), undefined));
 });
-
-test('redacts the token wherever it shows up', () => {
-  assert.equal(redact(`bad token ${TOKEN} here ${TOKEN}`, [TOKEN]), 'bad token [redacted] here [redacted]');
-  assert.equal(redact('nothing secret', [TOKEN, '']), 'nothing secret');
-});
-
+test('redacts the token wherever it shows up', () => void (assert.equal(redact(`bad token ${TOKEN} here ${TOKEN}`, [TOKEN]), 'bad token [redacted] here [redacted]'), assert.equal(redact('nothing secret', [TOKEN, '']), 'nothing secret')));
 test("finds a site's cloud id, and says so when it isn't Jira Cloud", async () => {
-  assert.equal(await cloudIdOf(SITE, fakeJira({}).impl), CLOUD);
-  await assert.rejects(cloudIdOf('https://nope.atlassian.net', fakeJira({}).impl), /doesn't look like a Jira Cloud site/);
+  void (assert.equal(await cloudIdOf(SITE, fakeJira({}).impl), CLOUD), await assert.rejects(cloudIdOf('https://nope.atlassian.net', fakeJira({}).impl), /doesn't look like a Jira Cloud site/));
   const down = (async () => {
     throw Object.assign(new Error('fetch failed'), { cause: { code: 'ENOTFOUND' } });
   }) as typeof fetch;
   await assert.rejects(cloudIdOf(SITE, down), /Couldn't reach https:\/\/example\.atlassian\.net \(ENOTFOUND\)/);
 });
-
-// ---- The connection ----------------------------------------------------------------------------
-
 test('a read-only token connects: it reads through the gateway, and is stored 0600 and never shown', async () => {
   const dir = tmp();
   const jira = fakeJira(READ_ONLY);
   const office = new JiraOffice(dir, jira.impl);
   assert.equal(await office.connect('example', 'bot@example.com', TOKEN, 'Ada'), undefined);
   const search = jira.calls.find((c) => c.url.endsWith('/rest/api/3/search/jql'));
-  assert.equal(search?.url, `${GATEWAY}/rest/api/3/search/jql`);
-  assert.equal(search?.auth, `Basic ${Buffer.from(`bot@example.com:${TOKEN}`).toString('base64')}`);
-  // It can't say who it is, so the office goes by the email.
+  void (assert.equal(search?.url, `${GATEWAY}/rest/api/3/search/jql`), assert.equal(search?.auth, `Basic ${Buffer.from(`bot@example.com:${TOKEN}`).toString('base64')}`));
   const conn = office.connection();
-  assert.deepEqual({ ...conn, at: 0 }, { site: SITE, email: 'bot@example.com', name: 'bot@example.com', by: 'Ada', at: 0 });
-  assert.ok(!JSON.stringify(conn).includes(TOKEN));
+  void (assert.deepEqual({ ...conn, at: 0 }, { site: SITE, email: 'bot@example.com', name: 'bot@example.com', by: 'Ada', at: 0 }), assert.ok(!JSON.stringify(conn).includes(TOKEN)));
   const file = path.join(dir, 'jira.json');
   if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600);
   const saved = JSON.parse(readFileSync(file, 'utf8'));
-  assert.equal(saved.token, TOKEN);
-  assert.equal(saved.cloudId, CLOUD);
-  // Back after a restart, and gone when disconnected.
+  void (assert.equal(saved.token, TOKEN), assert.equal(saved.cloudId, CLOUD));
   const again = new JiraOffice(dir, jira.impl);
-  assert.equal(again.connection()?.email, 'bot@example.com');
-  assert.ok(again.client());
-  again.disconnect();
-  assert.equal(again.connection(), undefined);
+  void (assert.equal(again.connection()?.email, 'bot@example.com'), assert.ok(again.client()), again.disconnect(), assert.equal(again.connection(), undefined));
   assert.equal(new JiraOffice(dir, jira.impl).connection(), undefined);
 });
-
 test("a token that can say who it is shows the account's name", async () => {
   const office = new JiraOffice(tmp(), fakeJira({ ...READ_ONLY, 'GET /rest/api/3/myself': () => ({ accountId: 'a', displayName: 'Office Bot' }) }).impl);
-  assert.equal(await office.connect('example', 'bot@example.com', TOKEN, 'Ada'), undefined);
-  assert.equal(office.connection()?.name, 'Office Bot');
+  void (assert.equal(await office.connect('example', 'bot@example.com', TOKEN, 'Ada'), undefined), assert.equal(office.connection()?.name, 'Office Bot'));
 });
-
 test('a bad connection says what is wrong, and never repeats the token', async () => {
   const cases: [Parameters<JiraOffice['connect']>, Parameters<typeof fakeJira>[0], RegExp][] = [
     [['https://jira.example.com', 'a@b.co', TOKEN, 'x'], {}, /Jira Cloud address/],
@@ -157,27 +98,18 @@ test('a bad connection says what is wrong, and never repeats the token', async (
   for (const [args, routes, message] of cases) {
     const office = new JiraOffice(tmp(), fakeJira(routes).impl);
     const err = await office.connect(...args);
-    assert.match(err ?? '', message, String(args[0]));
-    assert.ok(!err?.includes(TOKEN), 'the token is redacted');
-    assert.equal(office.connection(), undefined);
+    void (assert.match(err ?? '', message, String(args[0])), assert.ok(!err?.includes(TOKEN), 'the token is redacted'), assert.equal(office.connection(), undefined));
   }
 });
-
 test('a broken or incomplete jira.json means no connection', () => {
   const dir = tmp();
-  writeFileSync(path.join(dir, 'jira.json'), '{not json');
-  assert.equal(new JiraOffice(dir).connection(), undefined);
-  writeFileSync(path.join(dir, 'jira.json'), JSON.stringify({ site: SITE, email: 'a@b.co', token: TOKEN }));
-  assert.equal(new JiraOffice(dir).connection(), undefined, 'no cloud id');
+  void (writeFileSync(path.join(dir, 'jira.json'), '{not json'), assert.equal(new JiraOffice(dir).connection(), undefined));
+  void (writeFileSync(path.join(dir, 'jira.json'), JSON.stringify({ site: SITE, email: 'a@b.co', token: TOKEN })), assert.equal(new JiraOffice(dir).connection(), undefined, 'no cloud id'));
 });
-
 test('a 429 carries its Retry-After', async () => {
   const api = new JiraApi({ site: SITE, cloudId: CLOUD, email: 'a@b.co', token: TOKEN }, fakeJira({ 'GET /rest/api/3/issue/*': () => ({ status: 429, body: {}, headers: { 'retry-after': '30' } }) }).impl);
   await assert.rejects(api.issue('EDP-1', ['summary']), (e: JiraError) => e.status === 429 && e.retryAfter === 30);
 });
-
-// ---- The epic and its tickets --------------------------------------------------------------------
-
 async function connected(routes: Parameters<typeof fakeJira>[0]) {
   const jira = fakeJira({ ...READ_ONLY, ...routes });
   const office = new JiraOffice(tmp(), jira.impl);
@@ -187,9 +119,7 @@ async function connected(routes: Parameters<typeof fakeJira>[0]) {
   const floor = new FloorJira(dir, office, { state: () => {}, board: (b) => boards.push(b) });
   return { jira, office, floor, boards, dir };
 }
-
 const EPIC = { key: 'EDP-168', fields: { summary: 'In-app chat', issuetype: { name: 'Epic', hierarchyLevel: 1 } } };
-
 test('an epic must exist and be an epic', async () => {
   const notFound = await connected({ 'GET /rest/api/3/issue/*': () => ({ status: 404, body: { errorMessages: ['Issue does not exist'] } }) });
   assert.deepEqual(await notFound.floor.setEpic('EDP-999', 'Ada'), { error: "There's no EDP-999 in Jira, or the office's account can't see it" });
@@ -199,7 +129,6 @@ test('an epic must exist and be an epic', async () => {
   const unconnected = new FloorJira(tmp(), new JiraOffice(tmp()), { state: () => {}, board: () => {} });
   assert.deepEqual(await unconnected.setEpic('EDP-168', 'Ada'), { error: 'Connect the office to Jira first' });
 });
-
 test('setting the epic shows every one of its tickets, across pages, and is kept for next time', async () => {
   const page = (from: number, n: number) =>
     Array.from({ length: n }, (_, i) => ({
@@ -211,49 +140,26 @@ test('setting the epic shows every one of its tickets, across pages, and is kept
     'POST /rest/api/3/search/jql': (c) => (c.body.jql === CHECK_JQL ? { issues: [] } : c.body.nextPageToken ? { issues: page(200, 34), isLast: true } : { issues: page(100, 100), nextPageToken: 'p2', isLast: false }),
   });
   const r = await floor.setEpic('edp-168', 'Ada');
-  assert.ok('epic' in r);
-  assert.deepEqual({ ...r.epic, at: 0 }, { key: 'EDP-168', summary: 'In-app chat', by: 'Ada', at: 0 });
+  void (assert.ok('epic' in r), assert.deepEqual({ ...r.epic, at: 0 }, { key: 'EDP-168', summary: 'In-app chat', by: 'Ada', at: 0 }));
   const searches = jira.calls.filter((c) => c.url.endsWith('/search/jql') && c.body.jql !== CHECK_JQL);
-  assert.equal(searches[0].body.jql, 'parent = EDP-168 ORDER BY Rank ASC');
-  assert.equal(searches[1].body.nextPageToken, 'p2');
+  void (assert.equal(searches[0].body.jql, 'parent = EDP-168 ORDER BY Rank ASC'), assert.equal(searches[1].body.nextPageToken, 'p2'));
   const board = boards.at(-1)!;
-  assert.equal(board.items.length, 134);
-  assert.equal(board.error, undefined);
-  assert.equal(board.items[0].url, `${SITE}/browse/EDP-100`);
-  assert.ok(floor.on);
-  // A restart finds the epic again.
+  void (assert.equal(board.items.length, 134), assert.equal(board.error, undefined), assert.equal(board.items[0].url, `${SITE}/browse/EDP-100`), assert.ok(floor.on));
   const again = new FloorJira(dir, office, { state: () => {}, board: () => {} });
-  assert.equal(again.epic?.key, 'EDP-168');
-  again.clearEpic();
-  assert.equal(new FloorJira(dir, office, { state: () => {}, board: () => {} }).epic, undefined);
+  void (assert.equal(again.epic?.key, 'EDP-168'), again.clearEpic(), assert.equal(new FloorJira(dir, office, { state: () => {}, board: () => {} }).epic, undefined));
 });
-
 test('the board backs off when Jira rate limits it', async () => {
   let limited = false;
-  const { floor, boards } = await connected({
-    'GET /rest/api/3/issue/*': () => EPIC,
-    'POST /rest/api/3/search/jql': () => (limited ? { status: 429, body: {}, headers: { 'retry-after': '120' } } : { issues: [], isLast: true }),
-  });
-  await floor.setEpic('EDP-168', 'Ada');
-  limited = true;
-  await floor.refresh(true);
-  assert.match(boards.at(-1)?.error ?? '', /rate limiting/);
+  const { floor, boards } = await connected({ 'GET /rest/api/3/issue/*': () => EPIC, 'POST /rest/api/3/search/jql': () => (limited ? { status: 429, body: {}, headers: { 'retry-after': '120' } } : { issues: [], isLast: true }) });
+  void (await floor.setEpic('EDP-168', 'Ada'), (limited = true), await floor.refresh(true), assert.match(boards.at(-1)?.error ?? '', /rate limiting/));
   const before = boards.length;
-  limited = false;
-  // A scheduled refresh waits out the back-off...
-  await floor.refresh();
-  assert.equal(boards.length, before);
-  // ...though someone pressing Refresh goes ahead.
-  await floor.refresh(true);
-  assert.equal(boards.at(-1)?.error, undefined);
+  void ((limited = false), await floor.refresh(), assert.equal(boards.length, before), await floor.refresh(true), assert.equal(boards.at(-1)?.error, undefined));
 });
-
 test('a read on its way when the office disconnects or connects another site never lands on the new board', async () => {
   const OLD = '11111111-1111-4111-8111-111111111111';
   const NEW = '22222222-2222-4222-8222-222222222222';
   const json = (value: unknown) => new Response(JSON.stringify(value));
   const card = (key: string) => ({ key, fields: { summary: key, parent: { key: 'EDP-168' } } });
-  /** The old site's next epic search, or ticket read, waits for the test. */
   let hold: 'search' | 'issue' | undefined;
   let release!: (r: Response) => void;
   let started!: () => void;
@@ -262,26 +168,15 @@ test('a read on its way when the office disconnects or connects another site nev
     if (url.pathname === '/_edge/tenant_info') return json({ cloudId: url.hostname.startsWith('old.') ? OLD : NEW });
     if (url.pathname.endsWith('/myself')) return json({ displayName: 'Owner' });
     const old = url.pathname.includes(OLD);
-    const held = () =>
-      new Promise<Response>((resolve) => {
-        hold = undefined;
-        release = resolve;
-        started();
-      });
+    const held = () => new Promise<Response>((resolve) => void ((hold = undefined), (release = resolve), started()));
     if (url.pathname.endsWith('/issue/EDP-168')) return json(EPIC);
     if (url.pathname.endsWith('/comment')) return json({ comments: [] });
     if (url.pathname.endsWith('/issue/EDP-1')) return old && hold === 'issue' ? held() : json(card('EDP-1'));
-    if (url.pathname.endsWith('/search/jql')) {
-      if (JSON.parse(String(init?.body)).jql === CHECK_JQL) return json({ issues: [], isLast: true });
-      if (old && hold === 'search') return held();
-      return json({ issues: [card(old ? 'EDP-1' : 'EDP-2')], isLast: true });
-    }
+    if (url.pathname.endsWith('/search/jql'))
+      return JSON.parse(String(init?.body)).jql === CHECK_JQL ? json({ issues: [], isLast: true }) : old && hold === 'search' ? held() : json({ issues: [card(old ? 'EDP-1' : 'EDP-2')], isLast: true });
     return new Response('{}', { status: 404 });
   }) as typeof fetch;
-  const waitFor = (what: 'search' | 'issue') => {
-    hold = what;
-    return new Promise<void>((r) => (started = r));
-  };
+  const waitFor = (what: 'search' | 'issue') => ((hold = what), new Promise<void>((r) => (started = r)));
   const keys = (floor: FloorJira) => floor.board?.items.map((i) => i.url) ?? null;
   for (const action of ['disconnect', 'reconnect'] as const) {
     const office = new JiraOffice(tmp(), impl);
@@ -298,25 +193,18 @@ test('a read on its way when the office disconnects or connects another site nev
     const expected = action === 'disconnect' ? null : ['https://new.atlassian.net/browse/EDP-2'];
     assert.deepEqual(keys(floor), expected);
     const count = boards.length;
-    release(json({ issues: [card('EDP-1')], isLast: true }));
-    await pending;
-    assert.deepEqual(keys(floor), expected, `${action}: the old site's tickets stay gone`);
+    void (release(json({ issues: [card('EDP-1')], isLast: true })), await pending, assert.deepEqual(keys(floor), expected, `${action}: the old site's tickets stay gone`));
     assert.equal(boards.length, count, 'and nothing about them goes out');
   }
-
-  // A ticket's window open on the old site when another one connects says so, rather than show the old ticket.
   const office = new JiraOffice(tmp(), impl);
   await office.connect('old', 'owner@example.com', TOKEN, 'Owner');
   const floor = new FloorJira(tmp(), office, { state: () => {}, board: () => {} });
   await floor.setEpic('EDP-168', 'Owner');
   const read = waitFor('issue');
   const detail = floor.detail('EDP-1');
-  await read;
-  await office.connect('new', 'owner@example.com', TOKEN, 'Owner');
-  release(json(card('EDP-1')));
+  void (await read, await office.connect('new', 'owner@example.com', TOKEN, 'Owner'), release(json(card('EDP-1'))));
   await assert.rejects(detail, (e: JiraError) => e.status === 409 && /connection changed/.test(e.message));
 });
-
 test("a ticket's window shows its description and comments, only for the epic's tickets", async () => {
   const { floor } = await connected({
     'GET /rest/api/3/issue/EDP-168': () => EPIC,
@@ -340,14 +228,10 @@ test("a ticket's window shows its description and comments, only for the epic's 
   });
   await floor.setEpic('EDP-168', 'Ada');
   const d = await floor.detail('edp-12');
-  assert.equal(d.description, 'It breaks.');
-  assert.equal(d.category, 'indeterminate');
-  assert.equal(d.reporter, 'Nik');
-  assert.deepEqual(d.comments, [{ id: '1', author: 'Ada', body: 'On it', created: '2026-09-02T00:00:00Z' }]);
-  await assert.rejects(floor.detail('ETH-1'), /ETH-1 isn't one of EDP-168's tickets/);
+  void (assert.equal(d.description, 'It breaks.'), assert.equal(d.category, 'indeterminate'), assert.equal(d.reporter, 'Nik'));
+  void (assert.deepEqual(d.comments, [{ id: '1', author: 'Ada', body: 'On it', created: '2026-09-02T00:00:00Z' }]), await assert.rejects(floor.detail('ETH-1'), /ETH-1 isn't one of EDP-168's tickets/));
   await assert.rejects(floor.detail('nope'), /A ticket key looks like/);
 });
-
 test('the office only ever reads: every request it makes is a GET or a search', async () => {
   const { floor, jira } = await connected({
     'GET /rest/api/3/issue/EDP-168': () => EPIC,
@@ -355,14 +239,9 @@ test('the office only ever reads: every request it makes is a GET or a search', 
     'GET /rest/api/3/issue/EDP-12/comment': () => ({ comments: [] }),
     'POST /rest/api/3/search/jql': () => ({ issues: [], isLast: true }),
   });
-  await floor.setEpic('EDP-168', 'Ada');
-  await floor.refresh(true);
-  await floor.detail('EDP-12');
+  void (await floor.setEpic('EDP-168', 'Ada'), await floor.refresh(true), await floor.detail('EDP-12'));
   for (const c of jira.calls) assert.ok(c.method === 'GET' || (c.method === 'POST' && c.url.endsWith('/rest/api/3/search/jql')), `${c.method} ${c.url}`);
 });
-
-// ---- Columns, ADF and the prompt -----------------------------------------------------------------
-
 test('sorts tickets into To Do, In Progress and Done by status category, in rank order', () => {
   const out = ticketColumns([ticket('A-1', 'new'), ticket('A-2', 'done'), ticket('A-3', 'indeterminate', 'In Review'), ticket('A-4', 'new')]);
   assert.deepEqual(
@@ -375,11 +254,9 @@ test('sorts tickets into To Do, In Progress and Done by status category, in rank
   );
   assert.equal(childrenJql('EDP-168'), 'parent = EDP-168 ORDER BY Rank ASC');
 });
-
 test('a card comes from the search API shape', () => {
   assert.deepEqual(ticketOf(SITE, { key: 'EDP-1', fields: {} }), { key: 'EDP-1', summary: '', type: '', priority: '', assignee: undefined, status: '', category: 'indeterminate', url: `${SITE}/browse/EDP-1`, updated: '' });
 });
-
 test('converts Atlassian Document Format to markdown', () => {
   const doc = {
     type: 'doc',
@@ -450,10 +327,8 @@ test('converts Atlassian Document Format to markdown', () => {
       '_(attachment: open the ticket in Jira to see it)_',
     ].join('\n\n'),
   );
-  assert.equal(adfToMarkdown(null), '');
-  assert.equal(adfToMarkdown('plain'), 'plain');
+  void (assert.equal(adfToMarkdown(null), ''), assert.equal(adfToMarkdown('plain'), 'plain'));
 });
-
 test('a worker handed a ticket gets its key, summary, link and description, and nothing about updating Jira', () => {
   const p = ticketPrompt({ key: 'EDP-12', summary: 'Fix login', description: 'It breaks.', url: `${SITE}/browse/EDP-12` });
   assert.equal(p, `Work on Jira ticket EDP-12: "Fix login".\n\n${SITE}/browse/EDP-12\n\nIt breaks.`);

@@ -1,32 +1,12 @@
 import * as THREE from 'three';
-
-export interface RaycastChunk {
-  box: THREE.Box3;
-  start: number;
-  count: number;
-}
-
-interface TriangleBounds extends RaycastChunk {
-  left?: TriangleBounds;
-  right?: TriangleBounds;
-}
-
-interface CachedBounds {
-  position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute;
-  index: THREE.BufferAttribute | null;
-  positionVersion: number;
-  indexVersion: number;
-  tree: TriangleBounds;
-}
-
+export type RaycastChunk = { box: THREE.Box3; start: number; count: number };
+type TriangleBounds = RaycastChunk & { left?: TriangleBounds; right?: TriangleBounds };
+type CachedBounds = { position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute; index: THREE.BufferAttribute | null; positionVersion: number; indexVersion: number; tree: TriangleBounds };
 const triangleBounds = new WeakMap<THREE.BufferGeometry, CachedBounds>();
 const LEAF_VERTICES = 32 * 3;
-
 function positionVersion(position: CachedBounds['position']): number {
   return position instanceof THREE.InterleavedBufferAttribute ? position.data.version : position.version;
 }
-
-/** Keep triangle order and the original geometry: a leaf only narrows the exact raycaster's draw range. */
 function boundsFor(object: THREE.Object3D): TriangleBounds | null {
   if (!(object as THREE.Mesh).isMesh || object.raycast !== THREE.Mesh.prototype.raycast || (object as THREE.Mesh).getVertexPosition !== THREE.Mesh.prototype.getVertexPosition || Array.isArray((object as THREE.Mesh).material)) return null;
   const geometry = (object as THREE.Mesh).geometry;
@@ -50,27 +30,18 @@ function boundsFor(object: THREE.Object3D): TriangleBounds | null {
     return { box: box.copy(left.box).union(right.box), start, count, left, right };
   };
   const tree = build(0, count);
-  triangleBounds.set(geometry, { position, index, positionVersion: version, indexVersion: index?.version ?? 0, tree });
-  return tree;
+  return triangleBounds.set(geometry, { position, index, positionVersion: version, indexVersion: index?.version ?? 0, tree }), tree;
 }
-
-/** Build shared geometry bounds while the loading screen is up, not on the first crosshair query. */
-export function preparePicking(root: THREE.Object3D): void {
-  root.traverse(boundsFor);
-}
-
+export const preparePicking = (root: THREE.Object3D): void => void root.traverse(boundsFor);
 function boundedIntersections(mesh: THREE.Mesh, tree: TriangleBounds, ray: THREE.Raycaster, hits: THREE.Intersection[], local: THREE.Ray, inverse: THREE.Matrix4, sphere: THREE.Sphere, sphereHit: THREE.Vector3): void {
   const geometry = mesh.geometry;
   const { start, count } = geometry.drawRange;
-  // An unusual, non-triangle-aligned range keeps three.js's original iteration semantics.
   if (start % 3 !== 0 || (Number.isFinite(count) && count % 3 !== 0)) {
     mesh.raycast(ray, hits);
     return;
   }
-  // Match the exact raycaster's conservative world-sphere test before local traversal.
   if (geometry.boundingSphere !== null) {
-    sphere.copy(geometry.boundingSphere).applyMatrix4(mesh.matrixWorld);
-    local.copy(ray.ray).recast(ray.near);
+    void (sphere.copy(geometry.boundingSphere).applyMatrix4(mesh.matrixWorld), local.copy(ray.ray).recast(ray.near));
     if (!sphere.containsPoint(local.origin)) {
       if (local.intersectSphere(sphere, sphereHit) === null) return;
       if (local.origin.distanceToSquared(sphereHit) > (ray.far - ray.near) ** 2) return;
@@ -79,13 +50,10 @@ function boundedIntersections(mesh: THREE.Mesh, tree: TriangleBounds, ray: THREE
   local.copy(ray.ray).applyMatrix4(inverse.copy(mesh.matrixWorld).invert());
   const visit = (node: TriangleBounds) => {
     if (node.start >= start + count || node.start + node.count <= start || !local.intersectsBox(node.box)) return;
-    if (node.left && node.right) {
-      visit(node.left);
-      visit(node.right);
-    } else {
+    if (node.left && node.right) void (visit(node.left), visit(node.right));
+    else {
       const first = Math.max(start, node.start);
-      geometry.setDrawRange(first, Math.min(start + count, node.start + node.count) - first);
-      mesh.raycast(ray, hits);
+      void (geometry.setDrawRange(first, Math.min(start + count, node.start + node.count) - first), mesh.raycast(ray, hits));
     }
   };
   try {
@@ -94,11 +62,6 @@ function boundedIntersections(mesh: THREE.Mesh, tree: TriangleBounds, ray: THREE
     geometry.setDrawRange(start, count);
   }
 }
-
-/**
- * A static batch keeps its source solids' bounds. Its one large box often contains mostly empty
- * space: only solids touched by the local ray need the usual, exact triangle test.
- */
 export function boundStaticRaycast(mesh: THREE.Mesh, chunks: readonly RaycastChunk[]): void {
   if (chunks.length < 2) return;
   const geometry = mesh.geometry;
@@ -115,34 +78,20 @@ export function boundStaticRaycast(mesh: THREE.Mesh, chunks: readonly RaycastChu
         const first = Math.max(start, chunk.start);
         const end = Math.min(start + count, chunk.start + chunk.count);
         if (end <= first) continue;
-        geometry.setDrawRange(first, end - first);
-        raycast.call(this, ray, hits);
+        void (geometry.setDrawRange(first, end - first), raycast.call(this, ray, hits));
       }
     } finally {
       geometry.setDrawRange(start, count);
     }
   };
 }
-
-/**
- * Raycaster's traversal, but hidden subtrees cannot be hit. Filtering only after intersectObjects
- * still tests all their triangles, including the detailed models kept out of sight for shader warmup.
- */
-export function visibleIntersections(ray: THREE.Raycaster, roots: readonly THREE.Object3D[]): THREE.Intersection[] {
-  return intersections(ray, roots, false);
-}
-
-/** The crosshair only needs the closest visible surface, including non-interactive occluders. */
-export function firstVisibleIntersection(ray: THREE.Raycaster, roots: readonly THREE.Object3D[]): THREE.Intersection | null {
-  return intersections(ray, roots, true)[0] ?? null;
-}
-
+export const visibleIntersections = (ray: THREE.Raycaster, roots: readonly THREE.Object3D[]): THREE.Intersection[] => intersections(ray, roots, false);
+export const firstVisibleIntersection = (ray: THREE.Raycaster, roots: readonly THREE.Object3D[]): THREE.Intersection | null => intersections(ray, roots, true)[0] ?? null;
 const _local = new THREE.Ray();
 const _inverse = new THREE.Matrix4();
 const _sphere = new THREE.Sphere();
 const _sphereHit = new THREE.Vector3();
 let scratchBusy = false;
-
 function intersections(ray: THREE.Raycaster, roots: readonly THREE.Object3D[], firstOnly: boolean): THREE.Intersection[] {
   const hits: THREE.Intersection[] = [];
   const pooled = !scratchBusy;
@@ -160,13 +109,11 @@ function intersections(ray: THREE.Raycaster, roots: readonly THREE.Object3D[], f
       let propagate: unknown;
       if (tree) boundedIntersections(object as THREE.Mesh, tree, ray, hits, local, inverse, sphere, sphereHit);
       else propagate = object.raycast(ray, hits);
-      if (firstOnly) {
+      if (firstOnly)
         for (; checked < hits.length; checked++) {
           const distance = hits[checked].distance;
-          // Leave a conservative margin for exact equal-distance hits and bounding-sphere rounding.
           ray.far = Math.min(ray.far, distance + Math.max(1, distance) * 1e-10);
         }
-      }
       if (propagate === false) return;
     }
     const children = object.children;

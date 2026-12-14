@@ -1,74 +1,40 @@
 import * as THREE from 'three';
 import { ANISOTROPY } from './texture-quality';
-
-/** Repeats on the retained wall UVs, and on its original occupied-window atlas. */
-export interface FacadeBay {
-  style: number;
-  columns: number;
-  rows: number;
-  lightsAcross: number;
-  lightsDown: number;
-  tint?: string;
-}
-
+type FacadeBay = { style: number; columns: number; rows: number; lightsAcross: number; lightsDown: number; tint?: string };
 const installed = new WeakSet<THREE.Material>();
-
-/** Material-only replacement: floor rebuilding, batching, night registration and footprints stay intact. */
 export function installCityFacades(source: THREE.Object3D, ...roots: THREE.Object3D[]): number {
   const kit = new Map<string, THREE.MeshStandardMaterial>();
-  source.traverse((object) => {
-    if (!(object instanceof THREE.Mesh)) return;
-    for (const mat of Array.isArray(object.material) ? object.material : [object.material]) {
-      if (mat instanceof THREE.MeshStandardMaterial) kit.set(mat.name, mat);
-    }
+  source.traverse((o) => {
+    if (o instanceof THREE.Mesh) for (const m of Array.isArray(o.material) ? o.material : [o.material]) if (m instanceof THREE.MeshStandardMaterial) kit.set(m.name, m);
   });
-  if (Array.from({ length: 10 }, (_, i) => kit.get(`CityFacade${i}`)).some((mat) => !mat?.map || !mat.normalMap || !mat.emissiveMap)) return 0;
+  if (Array.from({ length: 10 }, (_, i) => kit.get(`CityFacade${i}`)).some((m) => !m?.map || !m.normalMap || !m.emissiveMap)) return 0;
   const targets = new Set<THREE.MeshToonMaterial>();
-  for (const root of roots) {
-    root.traverse((object) => {
-      if (!(object instanceof THREE.Mesh)) return;
-      for (const mat of Array.isArray(object.material) ? object.material : [object.material]) {
-        if (mat instanceof THREE.MeshToonMaterial && mat.userData.facade && !installed.has(mat)) targets.add(mat);
-      }
+  for (const r of roots)
+    r.traverse((o) => {
+      if (o instanceof THREE.Mesh) for (const m of Array.isArray(o.material) ? o.material : [o.material]) if (m instanceof THREE.MeshToonMaterial && m.userData.facade && !installed.has(m)) targets.add(m);
     });
-  }
   const obsolete = new Set<THREE.Texture>();
   let count = 0;
-  for (const target of targets) {
-    const bay = target.userData.facade as FacadeBay;
+  for (const t of targets) {
+    const bay = t.userData.facade as FacadeBay;
     const donor = kit.get(`CityFacade${bay.style}`);
-    const lights = target.emissiveMap;
+    const lights = t.emissiveMap;
     const canvas = lights?.image as HTMLCanvasElement | undefined;
-    if (!donor || !(lights instanceof THREE.CanvasTexture) || !canvas?.getContext) continue;
-    const context = canvas.getContext('2d');
-    if (!context) continue;
-    context.save();
-    context.setTransform(1, 0, 0, 1, 0, 0);
-    context.globalCompositeOperation = 'multiply';
-    const w = canvas.width / bay.lightsAcross;
-    const h = canvas.height / bay.lightsDown;
-    for (let y = 0; y < bay.lightsDown; y++) for (let x = 0; x < bay.lightsAcross; x++) context.drawImage(donor.emissiveMap!.image as CanvasImageSource, x * w, y * h, w, h);
-    context.restore();
-    lights.needsUpdate = true;
-    const repeat = (texture: THREE.Texture) => {
-      const copy = texture.clone();
-      copy.wrapS = copy.wrapT = THREE.RepeatWrapping;
-      // The donor's exported UV is (x / 2.8 + .5, 1 - y / 3.3).
-      copy.repeat.set(bay.columns, -bay.rows);
-      copy.offset.set(0, 1);
-      copy.anisotropy = ANISOTROPY;
-      copy.needsUpdate = true;
-      return copy;
+    const ctx = canvas?.getContext?.('2d');
+    if (!donor || !(lights instanceof THREE.CanvasTexture) || !ctx) continue;
+    void (ctx.save(), ctx.setTransform(1, 0, 0, 1, 0, 0), (ctx.globalCompositeOperation = 'multiply'));
+    const [w, h] = [canvas!.width / bay.lightsAcross, canvas!.height / bay.lightsDown];
+    for (let y = 0; y < bay.lightsDown; y++) for (let x = 0; x < bay.lightsAcross; x++) ctx.drawImage(donor.emissiveMap!.image as CanvasImageSource, x * w, y * h, w, h);
+    void (ctx.restore(), (lights.needsUpdate = true));
+    const repeat = (tex: THREE.Texture) => {
+      const c = tex.clone();
+      return (c.wrapS = c.wrapT = THREE.RepeatWrapping), c.repeat.set(bay.columns, -bay.rows), c.offset.set(0, 1), (c.anisotropy = ANISOTROPY), (c.needsUpdate = true), c;
     };
-    for (const texture of [target.map, target.normalMap]) if (texture) obsolete.add(texture);
-    target.map = repeat(donor.map!);
-    target.normalMap = repeat(donor.normalMap!);
-    target.normalScale.copy(donor.normalScale);
-    if (bay.tint) target.color.set(bay.tint).lerp(new THREE.Color('#ffffff'), 0.75);
-    target.needsUpdate = true;
-    installed.add(target);
-    count++;
+    for (const tex of [t.map, t.normalMap]) if (tex) obsolete.add(tex);
+    void ((t.map = repeat(donor.map!)), (t.normalMap = repeat(donor.normalMap!)), t.normalScale.copy(donor.normalScale));
+    if (bay.tint) t.color.set(bay.tint).lerp(new THREE.Color('#ffffff'), 0.75);
+    void ((t.needsUpdate = true), installed.add(t), count++);
   }
-  for (const texture of obsolete) texture.dispose();
+  for (const tex of obsolete) tex.dispose();
   return count;
 }

@@ -3,10 +3,7 @@ import { BRIDGE_CHANNEL } from '../../shared/whiteboard-bridge.js';
 import { CANONICAL_WIDTH } from '../../shared/whiteboard.js';
 import { CARD_HEADERS, CARD_SANDBOX, type PinnedCard } from '../whiteboard.js';
 import { FRAME_HEIGHT, RENDER_MEDIA_CHUNK_BYTES, type CanvasPlan } from './types.js';
-
 const CANVAS_BACKGROUND = 'background-color:#141414;background-image:radial-gradient(rgba(255,255,255,.12) 1px,transparent 1.5px);background-size:24px 24px';
-
-/** Caps open-ended `bytes=<start>-` Range headers for media streams during headless renders so Chromium reads headers/frames without buffering whole 80+ MB clips over CDP. */
 export function capRenderMediaRange(range: string | undefined, mime: string | undefined, chunkBytes = RENDER_MEDIA_CHUNK_BYTES): string | undefined {
   if (!mime || !/^(?:video|audio)\//i.test(mime)) return range;
   if (!range) return `bytes=0-${chunkBytes - 1}`;
@@ -15,16 +12,12 @@ export function capRenderMediaRange(range: string | undefined, mime: string | un
   const start = Number(open[1]);
   return Number.isSafeInteger(start) && start >= 0 ? `bytes=${start}-${start + chunkBytes - 1}` : range;
 }
-
-/** The harness's answers: its page, the card's files from the pinned snapshot, and the snapshot's pictures. */
 export async function answer(route: Route, pin: PinnedCard, harness: string) {
   const req = route.request();
   const url = new URL(req.url());
   try {
-    // Only the top page is the harness: a card navigating its own frame to it would nest harnesses.
-    if (url.pathname === '/' && req.isNavigationRequest() && !req.frame().parentFrame()) {
+    if (url.pathname === '/' && req.isNavigationRequest() && !req.frame().parentFrame())
       return await route.fulfill({ status: 200, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }, body: harness });
-    }
     if (url.pathname.startsWith('/c/')) {
       let rel: string;
       try {
@@ -44,12 +37,9 @@ export async function answer(route: Route, pin: PinnedCard, harness: string) {
     if (ref && bytes) return await route.fulfill({ status: 200, headers: { 'content-type': ref.mime, 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' }, body: bytes });
     return await route.fulfill({ status: 404, headers: { ...CARD_HEADERS, 'content-type': 'text/plain; charset=utf-8' }, body: 'Not found' });
   } catch {
-    // The context closed under it (a timeout), or the request came from no frame.
     await route.abort().catch(() => {});
   }
 }
-
-/** The page a render loads first: the card's frame, as the window makes it, and the layer marks are drawn on. */
 export function harnessPage(pin: PinnedCard, nonce: string, plan?: CanvasPlan): string {
   const c = pin.card;
   const init = JSON.stringify({ nonce, width: CANONICAL_WIDTH, card: { id: c.id, title: c.title, author: c.author }, state: c.state }).replace(/</g, '\\u003c');
@@ -78,12 +68,6 @@ html[data-color-scheme="dark"],html[data-color-scheme="dark"] body{background:#0
 <script>${HARNESS_SCRIPT}</script>
 </body></html>`;
 }
-
-/**
- * The harness's side of the bridge (shared/whiteboard-bridge.ts), as the window's: a message counts
- * only from the card frame's own window with this load's nonce. Writes and actions are dropped,
- * since a render never changes the board.
- */
 const HARNESS_SCRIPT = `(function () {
   'use strict';
   var CHANNEL = ${JSON.stringify(BRIDGE_CHANNEL)};
@@ -191,13 +175,9 @@ const HARNESS_SCRIPT = `(function () {
     }
   };
 })();`;
-
-/** Run in the card's frame (strings, since tsx would wrap a function's inner names in a helper the page lacks). */
 export const FRAME_FONTS = 'document.fonts.ready.then(function () { return true; })';
 export const FRAME_TWO_FRAMES = 'new Promise(function (r) { requestAnimationFrame(function () { requestAnimationFrame(function () { r(true); }); }); })';
-/** The page's full height (at least the frame's own height). */
 export const FRAME_HEIGHT_OF_PAGE = 'Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0)';
-/** When the card's DOM last changed. A card can lie about it, and only delays its own render. */
 export const FRAME_WATCH = `(function () {
   if (window.__wbQuietFor) return true;
   var last = performance.now();

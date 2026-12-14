@@ -16,8 +16,7 @@ import type { createNavigation } from './navigation';
 import type { createHudDock } from './hud-dock';
 import type { createFrameLoop } from './frame-loop';
 import type { createWorldInteraction } from './world-interaction';
-
-export interface OfficeAutomationHost {
+export type OfficeAutomationHost = {
   store: typeof store;
   office: ReturnType<typeof buildOffice>;
   player: PlayerController;
@@ -32,9 +31,7 @@ export interface OfficeAutomationHost {
   workerScene: Pick<ReturnType<typeof createWorkerScene>, 'workerViews' | 'visitors'>;
   frames: Pick<ReturnType<typeof createFrameLoop>, 'frames' | 'presenterStats' | 'reportStats'>;
   renderWake(): void;
-}
-
-/** Binds the scene and DOM to the stable window.office automation API. */
+};
 export function mountOfficeAutomation(host: OfficeAutomationHost) {
   const { store, office, player, camera, hanger, settings, sidearm, floorTravel, navigation, world, renderWake } = host;
   const { ride, switchFloor } = floorTravel;
@@ -42,7 +39,6 @@ export function mountOfficeAutomation(host: OfficeAutomationHost) {
   const { standUp, mySeat, pickTarget, use } = world;
   const { workerViews, visitors } = host.workerScene;
   const { gunMotion, wandMotion } = sidearm;
-  /** The middle of the scene object an interactable belongs to (a board, the gong), to look at. */
   function centerOf(spot: Interactable): { x: number; y: number; z: number } | null {
     const { roof, upTop } = navigation;
     const root = upTop && roof ? roof.group : office.group;
@@ -54,13 +50,11 @@ export function mountOfficeAutomation(host: OfficeAutomationHost) {
     const c = new THREE.Box3().setFromObject(found).getCenter(new THREE.Vector3());
     return { x: c.x, y: c.y, z: c.z };
   }
-  /** Mission Control's building agents as workers: the Orchestrator while it's on (its stand-in before the first prompt), then the bots. */
   function missionAgentsNow(): WorkerInfo[] {
     const mc = store.missionControl;
     const o = orchestratorWorker(mc);
     return [...(o ? [o] : []), ...(mc?.bots.map((b) => b.worker) ?? [])];
   }
-
   const automation = createAutomation({
     context: () => ({ workers: [...store.workers.values()], spots: usable().flat(), floors: store.floors, floor: store.floor, agents: missionAgentsNow() }),
     raw: () => ({
@@ -100,40 +94,23 @@ export function mountOfficeAutomation(host: OfficeAutomationHost) {
       if (hanger.active) hanger.cancel();
       if (climber.active) climber.abort();
       if (navigation.walking) stopWalking();
-      player.pos.set(pose.at.x, pose.at.y, pose.at.z);
-      player.vy = 0;
-      aimAt(pose);
-      renderWake();
+      void (player.pos.set(pose.at.x, pose.at.y, pose.at.z), (player.vy = 0), aimAt(pose), renderWake());
     },
-    aim: (pose) => {
-      aimAt(pose);
-      renderWake();
-    },
-    walk: (at, label, done) => {
-      walkThen(at, label, () => {}, undefined, done);
-      renderWake();
-    },
+    aim: (pose) => void (aimAt(pose), renderWake()),
+    walk: (at, label, done) => void (walkThen(at, label, () => {}, undefined, done), renderWake()),
     near: () => mySeat() ?? pickTarget(),
-    // No note or tab on the issues board: whatever the crosshair happens to be over, E opens the board.
     use: (spot, key) => use(spot, key, null, null),
     letGo: () => {
       const why = climber.letGo();
-      renderWake();
-      return why;
+      return renderWake(), why;
     },
     commands: host.hud.commands,
     run: host.hud.run,
     closeAll: closeAllModals,
-    ride: (floor) => {
-      ride(floor);
-      renderWake();
-    },
+    ride: (floor) => void (ride(floor), renderWake()),
     teleport: (floor) => switchFloor(floor, true),
     setCamera,
-    setHeight: (scale) => {
-      player.setHeight(scale);
-      renderWake();
-    },
+    setHeight: (scale) => void (player.setHeight(scale), renderWake()),
     frames: host.frames.frames,
     presenterStats: host.frames.presenterStats,
     frameStats: host.frames.reportStats,
@@ -146,7 +123,5 @@ export function mountOfficeAutomation(host: OfficeAutomationHost) {
       }),
     }),
   });
-  (window as unknown as { office: typeof automation }).office = automation;
-
-  return automation;
+  return ((window as unknown as { office: typeof automation }).office = automation), automation;
 }

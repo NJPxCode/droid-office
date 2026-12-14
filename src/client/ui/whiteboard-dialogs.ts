@@ -1,7 +1,3 @@
-// The Whiteboard window's dialogs (docs/whiteboard.md, "The window" and "Ping a worker"): Add card
-// (Markdown, Video/Image, Paste HTML with Factory starter, or upload an HTML page or folder package),
-// Edit Markdown, drag-and-drop card builder, Ping a worker, and the delete confirm.
-
 import type { ServerMsg } from '../../shared/protocol';
 import { FACTORY_HTML_STARTER, type DesignTheme } from '../../shared/whiteboard-design';
 import { extractMarkdownTitle, renderImageArtifact, renderMarkdownArtifact, renderVideoArtifact } from '../../shared/whiteboard-markdown';
@@ -14,23 +10,12 @@ import { colorDot, emptyState, field, windowHeader } from './kit';
 import { uploadBlob } from './whiteboard-surface';
 import { droppedCardKind, folderFiles, mimeFor, pingRows, pingedText } from './whiteboard-picker';
 import { authorName, deleteConfirmText, newId } from './whiteboard-view';
-
 const MB = 1024 * 1024;
-
-// ---- Ping a worker ----
-
 type Pinged = Extract<ServerMsg, { t: 'whiteboard.pinged' }>;
 const pingWaiters = new Set<(msg: Pinged) => void>();
-
-/** `whiteboard.pinged` from the server, for the open picker. */
 export function routePinged(msg: Pinged) {
   for (const fn of pingWaiters) fn(msg);
 }
-
-/**
- * The picker: every worker on the floor, whether the office can type the line in now, and a Ping button.
- * The worker that made the open card comes first and is tagged while it's on the floor.
- */
 export function openPing(net: Net, target?: { floor: string; card: Card }) {
   const author = target?.card.author.kind === 'worker' ? target.card.author.id : undefined;
   const card = target && { floor: target.floor, id: target.card.id };
@@ -53,9 +38,7 @@ export function openPing(net: Net, target?: { floor: string; card: Card }) {
   );
   const paint = () => {
     const rows = pingRows(store.workers.values(), STATUS_LABEL, words(), author);
-    // Both stay in the window, so a worker sitting down while the picker is open shows up in it.
-    list.classList.toggle('hidden', !rows.length);
-    none.classList.toggle('hidden', !!rows.length);
+    void (list.classList.toggle('hidden', !rows.length), none.classList.toggle('hidden', !!rows.length));
     for (const id of results.keys()) if (!rows.some((r) => r.id === id)) results.delete(id);
     if (!rows.length) return;
     list.replaceChildren(
@@ -84,20 +67,13 @@ export function openPing(net: Net, target?: { floor: string; card: Card }) {
   const onPinged = (msg: Pinged) => {
     const w = store.workers.get(msg.worker);
     if (!results.has(msg.worker)) return;
-    results.set(msg.worker, msg.ok ? { ok: true, text: pingedText(w?.name ?? 'the worker', msg.how) } : { ok: false, text: msg.error ?? 'The ping didn’t go in' });
-    paint();
+    void (results.set(msg.worker, msg.ok ? { ok: true, text: pingedText(w?.name ?? 'the worker', msg.how) } : { ok: false, text: msg.error ?? 'The ping didn’t go in' }), paint());
   };
   pingWaiters.add(onPinged);
   const off = store.on('workers', paint);
   const modal = openModal(el, { onClose: () => (pingWaiters.delete(onPinged), off()) });
-  paint();
-  // Take focus from a card's frame, where the office never hears Esc.
-  setTimeout(() => el.focus({ preventScroll: true }), 30);
+  void (paint(), setTimeout(() => el.focus({ preventScroll: true }), 30));
 }
-
-// ---- App builds ----
-
-/** An app card's last failed install or build: the office's reason and the tail of npm's output. */
 export function openBuildLog(card: Card) {
   const build = card.link?.app?.build;
   const el = h(
@@ -114,10 +90,6 @@ export function openBuildLog(card: Card) {
   );
   const modal = openModal(el, { size: 'lg' });
 }
-
-// ---- Delete ----
-
-/** Confirms deleting one card or several; `titles` are the cards' titles. */
 export function confirmDelete(titles: string[], onYes: () => void) {
   const text = deleteConfirmText(titles);
   const yes = h('button.btn.danger', { type: 'button' }, titles.length === 1 ? 'Delete' : `Delete ${titles.length}`);
@@ -129,84 +101,43 @@ export function confirmDelete(titles: string[], onYes: () => void) {
     h('footer', {}, h('span.grow'), h('button.btn.ghost', { type: 'button', onclick: () => modal.close() }, 'Cancel'), yes),
   );
   const modal = openModal(el, { size: 'sm' });
-  yes.addEventListener('click', () => {
-    modal.close();
-    onYes();
-  });
-  setTimeout(() => yes.focus(), 30);
+  void (yes.addEventListener('click', () => void (modal.close(), onYes())), setTimeout(() => yes.focus(), 30));
 }
-
-// ---- Add card, Edit Markdown, and Grid Drop ----
-
 type Source = 'markdown' | 'media' | 'paste' | 'file' | 'folder';
-
-interface Picked {
-  rel: string;
-  file: Blob;
-  mime: string;
-}
-
-/** The page's <title>, for a card's title. */
+type Picked = { rel: string; file: Blob; mime: string };
 function titleOf(html: string): string {
   const m = /<title[^>]*>([^<]*)<\/title>/i.exec(html);
   return (m?.[1] ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_TITLE_LENGTH);
 }
-
-function stemOf(filename: string): string {
-  return filename
+const stemOf = (filename: string): string =>
+  filename
     .replace(/\.[^.]+$/, '')
     .trim()
     .slice(0, MAX_TITLE_LENGTH);
-}
-
-function measureImage(file: Blob): Promise<{ w?: number; h?: number }> {
-  return new Promise((resolve) => {
+const measureImage = (file: Blob): Promise<{ w?: number; h?: number }> =>
+  new Promise((resolve) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
     img.onload = () => {
       const w = img.naturalWidth || undefined;
       const h = img.naturalHeight || undefined;
-      URL.revokeObjectURL(url);
-      resolve({ w, h });
+      void (URL.revokeObjectURL(url), resolve({ w, h }));
     };
-    img.onerror = () => {
-      URL.revokeObjectURL(url);
-      resolve({});
-    };
-    img.src = url;
+    void ((img.onerror = () => void (URL.revokeObjectURL(url), resolve({}))), (img.src = url));
   });
-}
-
 function extForMime(mime: string, fallbackName = ''): string {
-  const map: Record<string, string> = {
-    'image/png': 'png',
-    'image/jpeg': 'jpg',
-    'image/gif': 'gif',
-    'image/webp': 'webp',
-    'image/svg+xml': 'svg',
-    'video/mp4': 'mp4',
-    'video/webm': 'webm',
-    'video/quicktime': 'mov',
-    'video/ogg': 'ogg',
-  };
+  const map: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/svg+xml': 'svg', 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov', 'video/ogg': 'ogg' };
   return map[mime.split(';')[0].trim().toLowerCase()] ?? (/\.([a-z0-9]+)$/i.exec(fallbackName)?.[1]?.toLowerCase() || 'bin');
 }
-
 async function uploadPickedFiles(floor: string, list: Picked[], onProgress?: (done: number, total: number) => void): Promise<Record<string, FileRef>> {
   const refs: Record<string, FileRef> = {};
   let done = 0;
   const queue = [...list];
   const worker = async () => {
-    for (let f = queue.shift(); f; f = queue.shift()) {
-      refs[f.rel] = await uploadBlob(floor, f.file, f.mime);
-      onProgress?.(++done, list.length);
-    }
+    for (let f = queue.shift(); f; f = queue.shift()) void ((refs[f.rel] = await uploadBlob(floor, f.file, f.mime)), onProgress?.(++done, list.length));
   };
-  await Promise.all([worker(), worker(), worker(), worker()]);
-  return refs;
+  return await Promise.all([worker(), worker(), worker(), worker()]), refs;
 }
-
-/** Builds and uploads a single dropped file (.md, video, image, or .html) for grid drag-and-drop creation. */
 export async function buildDroppedCard(floor: string, file: File): Promise<{ ops: Op[]; card: string; title: string } | string> {
   const kind = droppedCardKind(file.name, file.type);
   if (!kind) return `Unsupported file "${file.name}". Drop a Markdown (.md), video (.mp4/.webm/.mov), image (.png/.jpg/.webp/.gif/.svg) or .html file.`;
@@ -255,43 +186,26 @@ export async function buildDroppedCard(floor: string, file: File): Promise<{ ops
   const card = newId('c');
   return { card, title: cardTitle, ops: [{ op: 'card.create', card, kind: 'html', title: cardTitle, content: { entry: 'index.html', format: 'image', files: refs } }] };
 }
-
-/** Add card: Markdown, Video/Image, Paste HTML (with Factory starter), Upload HTML page, or Upload folder package. */
 export function openAddCard(floor: string, create: (ops: Op[], card: string) => Promise<boolean>, initialTab: Source = 'markdown') {
   let source: Source = initialTab;
   let picked: Picked[] = [];
   let entry = '';
   let skipped = 0;
   let theme: DesignTheme = 'dark';
-
   const title = h('input', { type: 'text', placeholder: 'Card title (optional when inferred from # Heading or filename)', maxlength: String(MAX_TITLE_LENGTH) });
-  const mdArea = h('textarea.wb-paste', {
-    placeholder: '# Proposal\n\n## Architecture\nExplain the trade-offs, tables, or `- [ ]` checklists…',
-    spellcheck: 'false',
-    'aria-label': 'Markdown',
-  });
+  const mdArea = h('textarea.wb-paste', { placeholder: '# Proposal\n\n## Architecture\nExplain the trade-offs, tables, or `- [ ]` checklists…', spellcheck: 'false', 'aria-label': 'Markdown' });
   const mdFile = h('input', { type: 'file', accept: '.md,.markdown,text/markdown,text/plain' });
   const makeThemeSelect = () => {
     const sel = h('select.select', { 'aria-label': 'Factory theme' }, h('option', { value: 'dark', selected: true }, 'Factory Dark (product)'), h('option', { value: 'light' }, 'Factory Light (document)'));
-    sel.addEventListener('change', () => {
-      theme = sel.value === 'light' ? 'light' : 'dark';
-      themeSelect.value = theme;
-      mediaThemeSelect.value = theme;
-    });
-    return sel;
+    return sel.addEventListener('change', () => void ((theme = sel.value === 'light' ? 'light' : 'dark'), (themeSelect.value = theme), (mediaThemeSelect.value = theme))), sel;
   };
   const themeSelect = makeThemeSelect();
   const mediaThemeSelect = makeThemeSelect();
-
-  const mediaFile = h('input', {
-    type: 'file',
-    accept: '.mp4,.m4v,.webm,.mov,.ogv,.png,.jpg,.jpeg,.webp,.gif,.svg,video/*,image/png,image/jpeg,image/webp,image/gif,image/svg+xml',
-  });
+  const mediaFile = h('input', { type: 'file', accept: '.mp4,.m4v,.webm,.mov,.ogv,.png,.jpg,.jpeg,.webp,.gif,.svg,video/*,image/png,image/jpeg,image/webp,image/gif,image/svg+xml' });
   const posterFile = h('input', { type: 'file', accept: '.png,.jpg,.jpeg,.webp,.gif,.svg,image/*' });
   const posterWrap = field('Poster image (optional, for videos)', posterFile, 'Shown before playback and in headless PNG previews.');
   posterWrap.classList.add('hidden');
   const captionInput = h('input', { type: 'text', placeholder: 'Optional context or shot notes…', maxlength: '500' });
-
   const paste = h('textarea.wb-paste', { placeholder: '<!doctype html>\n<html>…</html>', spellcheck: 'false', 'aria-label': 'HTML' });
   const starterBtn = h('button.btn.sm', { type: 'button', title: 'Insert a 1280px Factory-designed HTML template with numbered eyebrows and ping buttons' }, 'Load Factory starter');
   starterBtn.addEventListener('click', () => {
@@ -300,7 +214,6 @@ export function openAddCard(floor: string, create: (ops: Op[], card: string) => 
     if (!title.value.trim()) title.value = 'Proposal';
     paste.focus();
   });
-
   const fileInput = h('input', { type: 'file', accept: '.html,.htm,text/html' });
   const folderInput = h('input', { type: 'file', multiple: true });
   folderInput.setAttribute('webkitdirectory', '');
@@ -309,7 +222,6 @@ export function openAddCard(floor: string, create: (ops: Op[], card: string) => 
   const error = h('p.note.bad.hidden');
   const progress = h('p.field-hint.hidden');
   const add = h('button.btn.accent', { type: 'button' }, 'Add to the board');
-
   const SOURCES_LIST: { id: Source; label: string }[] = [
     { id: 'markdown', label: 'Markdown' },
     { id: 'media', label: 'Video / Image' },
@@ -317,7 +229,6 @@ export function openAddCard(floor: string, create: (ops: Op[], card: string) => 
     { id: 'file', label: 'HTML file' },
     { id: 'folder', label: 'Folder' },
   ];
-
   const tabs = SOURCES_LIST.map((s) => h('button.tab', { type: 'button', role: 'tab', onclick: () => ((source = s.id), paint()) }, s.label));
   const panes: Record<Source, HTMLElement> = {
     markdown: h(
@@ -345,17 +256,12 @@ export function openAddCard(floor: string, create: (ops: Op[], card: string) => 
     body,
     h('footer', {}, h('span.grow', {}, `Up to ${MAX_HTML_BYTES / MB} MB a page, ${MAX_ASSET_BYTES / MB} MB a media file`), h('button.btn.ghost', { type: 'button', onclick: () => modal.close() }, 'Cancel'), add),
   );
-
-  const say = (text: string) => {
-    error.textContent = text;
-    error.classList.toggle('hidden', !text);
-  };
+  const say = (text: string) => void ((error.textContent = text), error.classList.toggle('hidden', !text));
   const paint = () => {
     tabs.forEach((t, i) => t.setAttribute('aria-selected', String(SOURCES_LIST[i].id === source)));
     for (const s of Object.keys(panes) as Source[]) panes[s].classList.toggle('hidden', s !== source);
     say('');
   };
-
   mdFile.addEventListener('change', async () => {
     const f = mdFile.files?.[0];
     if (!f) return;
@@ -381,9 +287,7 @@ export function openAddCard(floor: string, create: (ops: Op[], card: string) => 
   folderInput.addEventListener('change', () => {
     const files = [...(folderInput.files ?? [])].map((f) => ({ path: f.webkitRelativePath || f.name, file: f }));
     const got = folderFiles(files);
-    picked = got.files.map((x) => ({ rel: x.rel, file: x.file.file, mime: mimeFor(x.rel, x.file.file.type) }));
-    skipped = got.skipped;
-    entry = got.entry ?? '';
+    void ((picked = got.files.map((x) => ({ rel: x.rel, file: x.file.file, mime: mimeFor(x.rel, x.file.file.type) }))), (skipped = got.skipped), (entry = got.entry ?? ''));
     const pages = picked.filter((p) => /\.html?$/i.test(p.rel)).map((p) => p.rel);
     entrySelect.replaceChildren(...pages.map((p) => h('option', { value: p, selected: p === entry }, p)));
     const bytes = picked.reduce((n, p) => n + p.file.size, 0);
@@ -395,8 +299,6 @@ export function openAddCard(floor: string, create: (ops: Op[], card: string) => 
     say(picked.length && !pages.length ? 'That folder has no .html page to open.' : '');
   });
   entrySelect.addEventListener('change', () => (entry = entrySelect.value));
-
-  /** The files to upload, entry page, and optional format tag, or what's wrong with them. */
   async function prepare(): Promise<{ files: Picked[]; entry: string; format?: CardContent['format'] } | string> {
     if (source === 'markdown') {
       const md = mdArea.value;
@@ -430,12 +332,10 @@ export function openAddCard(floor: string, create: (ops: Op[], card: string) => 
         const pf = posterFile.files?.[0];
         if (pf) {
           const pMime = mimeFor(pf.name, pf.type);
-          posterRel = `poster.${extForMime(pMime, pf.name)}`;
-          list.push({ rel: posterRel, file: pf, mime: pMime });
+          void ((posterRel = `poster.${extForMime(pMime, pf.name)}`), list.push({ rel: posterRel, file: pf, mime: pMime }));
         }
         const html = renderVideoArtifact({ title: cardTitle, videoSrc: videoRel, videoMime: mime, posterSrc: posterRel, caption, sizeBytes: f.size, theme });
-        list.unshift({ rel: 'index.html', file: new Blob([html], { type: 'text/html' }), mime: 'text/html; charset=utf-8' });
-        return { entry: 'index.html', format: 'video', files: list };
+        return list.unshift({ rel: 'index.html', file: new Blob([html], { type: 'text/html' }), mime: 'text/html; charset=utf-8' }), { entry: 'index.html', format: 'video', files: list };
       }
       const dims = await measureImage(f);
       const imgRel = `image.${ext}`;
@@ -461,11 +361,8 @@ export function openAddCard(floor: string, create: (ops: Op[], card: string) => 
       const rel = /^[A-Za-z0-9._ -]+\.html?$/i.test(f.name) && !f.name.startsWith('.') ? f.name : 'index.html';
       return { files: [{ rel, file: f, mime: 'text/html; charset=utf-8' }], entry: rel, format: 'html' };
     }
-    if (!picked.length) return 'Pick a folder first.';
-    if (!entry) return 'That folder has no .html page to open.';
-    return { files: picked, entry, format: 'html' };
+    return !picked.length ? 'Pick a folder first.' : !entry ? 'That folder has no .html page to open.' : { files: picked, entry, format: 'html' };
   }
-
   add.addEventListener('click', async () => {
     say('');
     const got = await prepare();
@@ -479,40 +376,26 @@ export function openAddCard(floor: string, create: (ops: Op[], card: string) => 
     const total = got.files.reduce((n, f) => n + f.file.size, 0);
     if (total > MAX_CARD_BYTES) return say(`That's ${(total / MB).toFixed(1)} MB; a card holds at most ${MAX_CARD_BYTES / MB} MB.`);
     if (!store.whiteboard.up) return say('Uploads need the office connection. Try again once it’s back.');
-    add.disabled = true;
-    progress.classList.remove('hidden');
+    void ((add.disabled = true), progress.classList.remove('hidden'));
     let refs: Record<string, FileRef>;
     try {
-      refs = await uploadPickedFiles(floor, got.files, (done, n) => {
-        progress.textContent = `Uploading ${done} of ${n}…`;
-      });
+      refs = await uploadPickedFiles(floor, got.files, (done, n) => void (progress.textContent = `Uploading ${done} of ${n}…`));
     } catch (err) {
-      add.disabled = false;
-      progress.classList.add('hidden');
-      return say(`The upload failed: ${(err as Error).message}`);
+      return (add.disabled = false), progress.classList.add('hidden'), say(`The upload failed: ${(err as Error).message}`);
     }
     const content: CardContent = { entry: got.entry, files: refs, ...(got.format ? { format: got.format } : {}) };
     const card = newId('c');
     const ok = await create([{ op: 'card.create', card, kind: 'html', title: title.value.trim(), content }], card);
-    add.disabled = false;
-    progress.classList.add('hidden');
+    void ((add.disabled = false), progress.classList.add('hidden'));
     if (ok) modal.close();
     else say('The board refused it. The reason is in the window.');
   });
-
   el.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !add.disabled) {
-      e.preventDefault();
-      add.click();
-    }
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !add.disabled) void (e.preventDefault(), add.click());
   });
-
   const modal = openModal(el, { size: 'lg' });
-  paint();
-  setTimeout(() => (source === 'markdown' ? mdArea : title).focus(), 30);
+  void (paint(), setTimeout(() => (source === 'markdown' ? mdArea : title).focus(), 30));
 }
-
-/** Edit an unlinked Markdown card in place, keeping all existing comments, stickies, pictures, and card state. */
 export function openEditMarkdown(floor: string, card: Card, initialMarkdown: string, save: (ops: Op[]) => Promise<boolean>) {
   const currentTheme: DesignTheme = card.state.theme === 'light' ? 'light' : 'dark';
   let theme: DesignTheme = currentTheme;
@@ -524,16 +407,10 @@ export function openEditMarkdown(floor: string, card: Card, initialMarkdown: str
     h('option', { value: 'dark', selected: currentTheme === 'dark' }, 'Factory Dark (product)'),
     h('option', { value: 'light', selected: currentTheme === 'light' }, 'Factory Light (document)'),
   );
-  themeSelect.addEventListener('change', () => {
-    theme = themeSelect.value === 'light' ? 'light' : 'dark';
-  });
+  themeSelect.addEventListener('change', () => void (theme = themeSelect.value === 'light' ? 'light' : 'dark'));
   const error = h('p.note.bad.hidden');
   const saveBtn = h('button.btn.accent', { type: 'button' }, 'Save Markdown');
-  const say = (text: string) => {
-    error.textContent = text;
-    error.classList.toggle('hidden', !text);
-  };
-
+  const say = (text: string) => void ((error.textContent = text), error.classList.toggle('hidden', !text));
   const commit = async () => {
     say('');
     const md = mdArea.value;
@@ -549,7 +426,6 @@ export function openEditMarkdown(floor: string, card: Card, initialMarkdown: str
         { rel: 'index.html', file: htmlBlob, mime: 'text/html; charset=utf-8' },
         { rel: 'document.md', file: mdBlob, mime: 'text/markdown; charset=utf-8' },
       ]);
-      // Keep any relative image assets already attached to this Markdown card.
       const existingAssets = Object.fromEntries(Object.entries(card.content?.files ?? {}).filter(([k]) => k !== 'index.html' && k !== 'document.md'));
       const content: CardContent = { entry: 'index.html', format: 'markdown', files: { ...existingAssets, ...uploaded } };
       const ops: Op[] = [{ op: 'card.content', card: card.id, content }];
@@ -563,15 +439,10 @@ export function openEditMarkdown(floor: string, card: Card, initialMarkdown: str
       saveBtn.disabled = false;
     }
   };
-
-  mdArea.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-      e.preventDefault();
-      void commit();
-    }
-  });
-  saveBtn.addEventListener('click', () => void commit());
-
+  void (mdArea.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void (e.preventDefault(), void commit());
+  }),
+  saveBtn.addEventListener('click', () => void commit()));
   const el = h(
     'div.modal.wb-add',
     { 'aria-label': 'Edit Markdown' },
@@ -582,42 +453,23 @@ export function openEditMarkdown(floor: string, card: Card, initialMarkdown: str
   const modal = openModal(el, { size: 'lg' });
   setTimeout(() => mdArea.focus(), 30);
 }
-
-/**
- * Edit a card that follows a Markdown file in a worker's card folder: the office writes the file and
- * stamps the change as the owner's. `baseHash` is the sha256 of the file the dialog opened with; a save
- * after the file changed is refused (409), keeping the draft and offering the file as it is now.
- */
 export function openEditLinkedMarkdown(floor: string, card: Card, initialMarkdown: string, baseHash: string, reload: () => Promise<{ markdown: string; hash: string; link: CardLink } | undefined>) {
-  // The file, its author and its hash move together: a save names the link it was drafted against.
   let base = { path: card.link!.path, author: card.link!.author };
   let hash = baseHash;
   const savesTo = h('span', {});
   const seenBy = h('span.grow', {});
-  const showBase = () => {
-    savesTo.textContent = `Saves to ${base.path}, the file the card follows`;
-    seenBy.textContent = `${authorName(base.author)} sees this as your change`;
-    seenBy.title = base.path;
-  };
+  const showBase = () => void ((savesTo.textContent = `Saves to ${base.path}, the file the card follows`), (seenBy.textContent = `${authorName(base.author)} sees this as your change`), (seenBy.title = base.path));
   showBase();
   const mdArea = h('textarea.wb-paste.wb-md-edit', { spellcheck: 'false', 'aria-label': 'Markdown source' });
   mdArea.value = initialMarkdown;
   const error = h('p.note.bad.hidden');
   const reloadBtn = h('button.btn.sm.hidden', { type: 'button' }, 'Load the file as it is now');
   const saveBtn = h('button.btn.accent', { type: 'button' }, 'Save Markdown');
-  const say = (text: string, stale = false) => {
-    error.textContent = text;
-    error.classList.toggle('hidden', !text);
-    reloadBtn.classList.toggle('hidden', !stale);
-  };
+  const say = (text: string, stale = false) => void ((error.textContent = text), error.classList.toggle('hidden', !text), reloadBtn.classList.toggle('hidden', !stale));
   reloadBtn.addEventListener('click', async () => {
     const now = await reload();
     if (!now) return say('The file could not be read again. Close this window and try once the card updates.');
-    mdArea.value = now.markdown;
-    hash = now.hash;
-    base = { path: now.link.path, author: now.link.author };
-    showBase();
-    say('');
+    void ((mdArea.value = now.markdown), (hash = now.hash), (base = { path: now.link.path, author: now.link.author }), showBase(), say(''));
   });
   const commit = async () => {
     say('');
@@ -645,13 +497,10 @@ export function openEditLinkedMarkdown(floor: string, card: Card, initialMarkdow
       saveBtn.disabled = false;
     }
   };
-  mdArea.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-      e.preventDefault();
-      void commit();
-    }
-  });
-  saveBtn.addEventListener('click', () => void commit());
+  void (mdArea.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void (e.preventDefault(), void commit());
+  }),
+  saveBtn.addEventListener('click', () => void commit()));
   const el = h(
     'div.modal.wb-add',
     { 'aria-label': 'Edit Markdown' },

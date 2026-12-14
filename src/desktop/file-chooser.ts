@@ -1,37 +1,13 @@
-// The offscreen page's window is never on screen, so a file chooser Chromium opened for it would be a
-// sheet on an invisible window. PresenterInput intercepts the chooser (Page.setInterceptFileChooserDialog)
-// and the app shows the Finder's open panel on the visible window instead. What the page says about the
-// chooser (its accept list) is the page's word, so it is checked here before it reaches the dialog.
-
-export interface ChooserFilter {
-  name: string;
-  extensions: string[];
-}
-
-export interface ChooserRequest {
-  backendNodeId: number;
-  frameId: string;
-  multiple: boolean;
-}
-
-export interface ChooserOptions {
-  multiple: boolean;
-  directory: boolean;
-  /** Empty for any file. */
-  filters: ChooserFilter[];
-}
-
-/** `Page.fileChooserOpened`'s parameters, or undefined when they aren't what the protocol sends. */
+export type ChooserFilter = { name: string; extensions: string[] };
+export type ChooserRequest = { backendNodeId: number; frameId: string; multiple: boolean };
+export type ChooserOptions = { multiple: boolean; directory: boolean; filters: ChooserFilter[] };
 export function parseChooserOpened(params: Record<string, unknown>): ChooserRequest | undefined {
   const { backendNodeId, frameId, mode } = params;
   if (typeof backendNodeId !== 'number' || !Number.isInteger(backendNodeId) || backendNodeId <= 0) return undefined;
   if (typeof frameId !== 'string' || !frameId || frameId.length > 128) return undefined;
-  if (mode !== 'selectSingle' && mode !== 'selectMultiple') return undefined;
-  return { backendNodeId, frameId, multiple: mode === 'selectMultiple' };
+  return mode !== 'selectSingle' && mode !== 'selectMultiple' ? undefined : { backendNodeId, frameId, multiple: mode === 'selectMultiple' };
 }
-
 const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'heic', 'heif', 'tif', 'tiff', 'bmp', 'svg', 'ico', 'psd', 'jxl', 'jp2', 'tga', 'exr', 'dng', 'cr2', 'cr3', 'nef', 'arw', 'raf', 'orf', 'rw2'];
-/** The MIME types a page in the office asks for, as the name endings the Finder filters by. */
 const MIME_EXTENSIONS: Record<string, string[]> = {
   'image/*': IMAGE_EXTENSIONS,
   'image/png': ['png'],
@@ -46,16 +22,8 @@ const MIME_EXTENSIONS: Record<string, string[]> = {
   'text/html': ['html', 'htm'],
   'application/pdf': ['pdf'],
 };
-const MAX_ACCEPT = 2048;
-const MAX_EXTENSIONS = 100;
-
-/**
- * The Finder filters for an `<input type=file>`'s `accept`: what it asks for first, then all files, so
- * nothing is out of reach (the page still checks what it gets). Empty when it asks for nothing in
- * particular, or for a kind this doesn't know.
- */
 export function chooserFilters(accept: unknown): ChooserFilter[] {
-  if (typeof accept !== 'string' || !accept.trim() || accept.length > MAX_ACCEPT) return [];
+  if (typeof accept !== 'string' || !accept.trim() || accept.length > 2048) return [];
   const extensions = new Set<string>();
   for (const raw of accept.split(',')) {
     const token = raw.trim().toLowerCase();
@@ -70,11 +38,10 @@ export function chooserFilters(accept: unknown): ChooserFilter[] {
     if (!known) return [];
     for (const ext of known) extensions.add(ext);
   }
-  if (!extensions.size || extensions.size > MAX_EXTENSIONS) return [];
+  if (!extensions.size || extensions.size > 100) return [];
   const list = [...extensions];
-  const pictures = list.every((ext) => IMAGE_EXTENSIONS.includes(ext) || ext === 'pdf');
   return [
-    { name: pictures ? 'Pictures' : 'Supported files', extensions: list },
+    { name: list.every((ext) => IMAGE_EXTENSIONS.includes(ext) || ext === 'pdf') ? 'Pictures' : 'Supported files', extensions: list },
     { name: 'All files', extensions: ['*'] },
   ];
 }

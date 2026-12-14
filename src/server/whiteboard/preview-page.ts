@@ -1,11 +1,8 @@
 import { BRIDGE_CHANNEL, CARD_FRAME } from '../../shared/whiteboard-bridge.js';
 import { CANONICAL_WIDTH } from '../../shared/whiteboard.js';
 import type { PinnedCard } from './render-contract.js';
-
 export const MAX_ERRORS = 12;
 export const MAX_MESSAGE = 480;
-
-/** Injected before the app, only in the preview frame. Never intercept the owner's console. */
 export const PREVIEW_DIAGNOSTICS = `(() => {
   const nonce = new URLSearchParams(location.hash.slice(1)).get('wb');
   let count = 0;
@@ -29,7 +26,6 @@ export const PREVIEW_DIAGNOSTICS = `(() => {
     try { report('Console', args.slice(0, 6).join(' ')); } catch { report('Console', 'Unknown error'); }
   };
 })();`;
-
 export function previewPage(pin: PinnedCard, src: string, nonce: string, stale: boolean, expiresAt: number) {
   const { id, title, author, state } = pin.card;
   const config = JSON.stringify({ card: { id, title, author }, state, src, stale, expiresAt }).replaceAll('<', '\\u003c');

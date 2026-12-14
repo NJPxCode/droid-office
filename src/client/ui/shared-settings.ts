@@ -2,39 +2,25 @@ import { appearanceSettings, type AppearanceSectionParts } from './appearance-se
 import { h, openModal } from './dom';
 import { groupRow, windowHeader } from './kit';
 import { SHARED_THREAD_LEVELS, sharedThreadView } from './thread-view-prefs';
-
-const descriptions = {
-  Compact: 'Completed replies and work fold into short summaries.',
-  Balanced: 'Read full replies with completed work folded.',
-  Detailed: 'See each tool call on its own line, with its details closed.',
-};
-
-/** Browser-local settings only. Never mounts the owner's Settings or sends office messages. */
+const descriptions = { Compact: 'Completed replies and work fold into short summaries.', Balanced: 'Read full replies with completed work folded.', Detailed: 'See each tool call on its own line, with its details closed.' };
 export function openSharedSettings() {
   if (document.querySelector('.shared-settings')) return;
   const appearance = appearanceSettings();
   const description = h('span');
   const detail = h(
     'select.select',
-    {
-      'aria-label': 'Thread detail',
-      onchange: (event: Event) => sharedThreadView.set({ level: SHARED_THREAD_LEVELS[(event.currentTarget as HTMLSelectElement).selectedIndex] }),
-    },
+    { 'aria-label': 'Thread detail', onchange: (event: Event) => sharedThreadView.set({ level: SHARED_THREAD_LEVELS[(event.currentTarget as HTMLSelectElement).selectedIndex] }) },
     ...SHARED_THREAD_LEVELS.map((level) => h('option', {}, level)),
   );
   const paint = () => {
     const { level } = sharedThreadView.get();
-    detail.value = level;
-    description.textContent = descriptions[level];
+    void ((detail.value = level), (description.textContent = descriptions[level]));
   };
   paint();
   const off = sharedThreadView.on(paint);
   const appearanceRow = (title: string, parts: AppearanceSectionParts) => {
     const row = groupRow(title, parts.desc, parts.control);
-    if (parts.below?.length) {
-      row.classList.add('block');
-      row.append(...parts.below);
-    }
+    if (parts.below?.length) void (row.classList.add('block'), row.append(...parts.below));
     return row;
   };
   const content = h(
@@ -52,13 +38,12 @@ export function openSharedSettings() {
     ),
   );
   const opener = document.activeElement;
-  openModal(content, {
+  void (openModal(content, {
     size: 'lg',
     onClose: () => {
-      off();
-      appearance.dispose();
+      void (off(), appearance.dispose());
       if (opener instanceof HTMLElement) opener.focus({ preventScroll: true });
     },
-  });
-  detail.focus({ preventScroll: true });
+  }),
+  detail.focus({ preventScroll: true }));
 }

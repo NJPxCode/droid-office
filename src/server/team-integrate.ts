@@ -6,9 +6,7 @@ import { promisify } from 'node:util';
 import type { WorkerInfo } from '../shared/protocol.js';
 import { inspectGit } from './team-inspect.js';
 import type { WorkerResult } from './team.js';
-
 const run = promisify(execFile);
-
 async function git(cwd: string, args: string[]): Promise<string> {
   try {
     const { stdout } = await run('git', args, { cwd, timeout: 120_000, maxBuffer: 2_000_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_MERGE_AUTOEDIT: 'no' } });
@@ -18,40 +16,24 @@ async function git(cwd: string, args: string[]): Promise<string> {
     throw new Error((failure.stderr || failure.stdout || failure.message).trim());
   }
 }
-
 export const workerCwd = (dir: string, worker: WorkerInfo) => (worker.worktree ? path.resolve(dir, worker.worktree.path) : dir);
-
-async function commitAt(cwd: string, ref: string): Promise<string> {
-  return (await git(cwd, ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`])).trim();
-}
-
-/** Read the branch actually checked out, not the worker's last observed branch label. */
+const commitAt = async (cwd: string, ref: string): Promise<string> => (await git(cwd, ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`])).trim();
 export async function workerBranch(dir: string, worker: WorkerInfo): Promise<string> {
   if (!worker.worktree) throw new Error(`${worker.name} has no isolated worktree branch.`);
   return currentBranch(workerCwd(dir, worker));
 }
-
 export async function currentBranch(cwd: string): Promise<string> {
   return (await git(cwd, ['symbolic-ref', '--short', 'HEAD'])).trim();
 }
-
-export function canonicalPath(cwd: string): string {
-  return realpathSync(cwd);
-}
-
-async function registeredWorktrees(dir: string) {
-  return (await git(dir, ['worktree', 'list', '--porcelain', '-z']))
+export const canonicalPath = (cwd: string): string => realpathSync(cwd);
+const registeredWorktrees = async (dir: string) =>
+  (await git(dir, ['worktree', 'list', '--porcelain', '-z']))
     .split('\0\0')
     .filter(Boolean)
     .map((entry) => {
       const fields = entry.split('\0');
-      return {
-        path: fields.find((line) => line.startsWith('worktree '))!.slice(9),
-        branch: fields.find((line) => line.startsWith('branch refs/heads/'))?.slice(18),
-      };
+      return { path: fields.find((line) => line.startsWith('worktree '))!.slice(9), branch: fields.find((line) => line.startsWith('branch refs/heads/'))?.slice(18) };
     });
-}
-
 export async function handoffStart(dir: string, cwd: string, worker?: WorkerInfo) {
   const registered = (await registeredWorktrees(dir)).find((tree) => existsSync(tree.path) && canonicalPath(tree.path) === canonicalPath(cwd));
   if (!registered) throw new Error('The handoff path must name a registered Git worktree of this repository.');
@@ -59,27 +41,18 @@ export async function handoffStart(dir: string, cwd: string, worker?: WorkerInfo
   const branch = registered.branch ?? worker?.worktree?.branch ?? commit.slice(0, 8);
   return { ...(worker ? { worker: worker.id } : {}), name: worker?.name ?? path.basename(registered.path), branch, commit };
 }
-
 export async function verifyPushed(dir: string, worker: WorkerInfo, branch: string) {
   const cwd = workerCwd(dir, worker);
   const head = await commitAt(cwd, 'HEAD');
   const remote = (await git(cwd, ['ls-remote', '--exit-code', 'origin', `refs/heads/${branch}`])).trim().split(/\s/)[0];
   if (remote !== head) throw new Error(`Push ${branch} to origin first: its remote branch does not match local HEAD ${head.slice(0, 8)}.`);
 }
-
 async function midOperations(cwd: string) {
   const names = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'BISECT_LOG', 'sequencer'];
   const paths = (await git(cwd, ['rev-parse', ...names.flatMap((name) => ['--git-path', name])])).trim().split('\n');
   return names.filter((_name, i) => existsSync(path.resolve(cwd, paths[i])));
 }
-
-export interface ConflictFile {
-  path: string;
-  stages: { stage: number; mode: string; sha: string }[];
-  hunks: { header: string; ours: string; theirs: string }[];
-  truncated: boolean;
-}
-
+export type ConflictFile = { path: string; stages: { stage: number; mode: string; sha: string }[]; hunks: { header: string; ours: string; theirs: string }[]; truncated: boolean };
 async function conflicts(cwd: string): Promise<ConflictFile[]> {
   const names = (await git(cwd, ['diff', '--name-only', '--diff-filter=U', '-z'])).split('\0').filter(Boolean);
   return Promise.all(
@@ -97,15 +70,11 @@ async function conflicts(cwd: string): Promise<ConflictFile[]> {
       let side: 'ours' | 'theirs' | undefined;
       for (const line of diff.text.split('\n')) {
         if (line.startsWith('\\ No newline at end of file')) continue;
-        if (line.startsWith('@@')) {
-          header = line;
-          side = undefined;
-        } else if (header) {
+        if (line.startsWith('@@')) void ((header = line), (side = undefined));
+        else if (header) {
           const content = line.slice(2);
-          if (/^<{7,} /.test(content)) {
-            hunks.push({ header, ours: '', theirs: '' });
-            side = 'ours';
-          } else if (/^\|{7,} /.test(content) || /^>{7,} /.test(content)) side = undefined;
+          if (/^<{7,} /.test(content)) void (hunks.push({ header, ours: '', theirs: '' }), (side = 'ours'));
+          else if (/^\|{7,} /.test(content) || /^>{7,} /.test(content)) side = undefined;
           else if (/^={7,}$/.test(content)) side = 'theirs';
           else if (side) hunks[hunks.length - 1][side] += `${content}\n`;
         }
@@ -114,16 +83,7 @@ async function conflicts(cwd: string): Promise<ConflictFile[]> {
     }),
   );
 }
-
-export interface IntegrationOptions {
-  target: string;
-  mode: 'merge' | 'cherry-pick';
-  commits?: string[];
-  lead?: string;
-  workers?: WorkerInfo[];
-}
-
-/** Integrate committed work without switching any existing checkout to another branch. */
+export type IntegrationOptions = { target: string; mode: 'merge' | 'cherry-pick'; commits?: string[]; lead?: string; workers?: WorkerInfo[] };
 export async function integrateWorker(dir: string, worker: WorkerInfo, options: IntegrationOptions) {
   const source = await workerBranch(dir, worker);
   const sourceCwd = workerCwd(dir, worker);
@@ -133,18 +93,7 @@ export async function integrateWorker(dir: string, worker: WorkerInfo, options: 
   const before = await commitAt(dir, `refs/heads/${target}`);
   let cwd = (await registeredWorktrees(dir)).find((tree) => tree.branch === target)?.path;
   const blocked = (summary: string, remaining: string) =>
-    ({
-      status: 'blocked' as const,
-      summary,
-      remaining: [remaining],
-      worktree: cwd ?? dir,
-      source,
-      sourceSha,
-      target,
-      before,
-      head: before,
-      mode: options.mode,
-    }) satisfies WorkerResult & Record<string, unknown>;
+    ({ status: 'blocked' as const, summary, remaining: [remaining], worktree: cwd ?? dir, source, sourceSha, target, before, head: before, mode: options.mode }) satisfies WorkerResult & Record<string, unknown>;
   if (source === target) return blocked(`Cannot integrate ${source} into itself.`, 'Choose a different target branch.');
   if (cwd) {
     const owner = options.workers?.find(
@@ -157,8 +106,7 @@ export async function integrateWorker(dir: string, worker: WorkerInfo, options: 
   const temporary = !cwd;
   if (!cwd) {
     const parent = path.join(dir, '.droid-office', 'worktrees');
-    await mkdir(parent, { recursive: true });
-    cwd = await mkdtemp(path.join(parent, 'integration-'));
+    void (await mkdir(parent, { recursive: true }), (cwd = await mkdtemp(path.join(parent, 'integration-'))));
     try {
       await git(dir, ['worktree', 'add', cwd, target]);
     } catch (err) {
@@ -185,13 +133,12 @@ export async function integrateWorker(dir: string, worker: WorkerInfo, options: 
       const files = await conflicts(cwd);
       retain = files.length > 0;
       const command = options.mode === 'merge' ? 'merge' : 'cherry-pick';
-      if (!retain && (await midOperations(cwd)).length) {
+      if (!retain && (await midOperations(cwd)).length)
         try {
           await git(cwd, [command, '--abort']);
         } catch {
           await git(cwd, [command, '--quit']);
         }
-      }
       const hint = retain ? `Resolve in ${cwd}, git add the files, then git ${command} --continue; or git ${command} --abort.` : `Git's operation was cleared. Correct the Git error before trying again: ${(err as Error).message}`;
       const head = await commitAt(cwd, 'HEAD');
       const landed = (await git(cwd, ['rev-list', '--reverse', `${before}..${head}`])).trim().split('\n').filter(Boolean);

@@ -1,6 +1,4 @@
 #!/usr/bin/env node
-// Reproducible Chromium benchmark and compositor-frame proof harness for wterm #305 and #310.
-// Serves an isolated Vite fixture using either stock node_modules/@wterm/dom or a candidate path.
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
@@ -9,27 +7,20 @@ import { inflateSync } from 'node:zlib';
 import { chromium } from 'playwright-core';
 import { createServer } from 'vite';
 import { browserStatus } from '../src/server/whiteboard-browser.js';
-
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-
 function parseArgs(argv) {
   const args = { suite: 'all', dom: '', trials: 3, headed: false, officeCss: false };
-  for (const arg of argv) {
+  for (const arg of argv)
     if (arg.startsWith('--suite=')) args.suite = arg.slice('--suite='.length);
     else if (arg.startsWith('--dom=')) args.dom = resolve(ROOT, arg.slice('--dom='.length));
     else if (arg.startsWith('--trials=')) args.trials = Math.max(1, Number(arg.slice('--trials='.length)) || 1);
     else if (arg === '--headed') args.headed = true;
     else if (arg === '--office-css') args.officeCss = true;
-  }
   return args;
 }
-
-/** Minimal pure-JS PNG decoder for 8-bit RGB/RGBA screenshots from CDP screencast. */
 function decodePng(buffer) {
   const sig = [137, 80, 78, 71, 13, 10, 26, 10];
-  for (let i = 0; i < 8; i++) {
-    if (buffer[i] !== sig[i]) throw new Error('Invalid PNG signature');
-  }
+  for (let i = 0; i < 8; i++) if (buffer[i] !== sig[i]) throw new Error('Invalid PNG signature');
   let width = 0;
   let height = 0;
   let bitDepth = 0;
@@ -41,20 +32,11 @@ function decodePng(buffer) {
     const type = buffer.toString('ascii', offset + 4, offset + 8);
     const data = buffer.subarray(offset + 8, offset + 8 + length);
     offset += 12 + length;
-    if (type === 'IHDR') {
-      width = data.readUInt32BE(0);
-      height = data.readUInt32BE(4);
-      bitDepth = data[8];
-      colorType = data[9];
-    } else if (type === 'IDAT') {
-      idatChunks.push(data);
-    } else if (type === 'IEND') {
-      break;
-    }
+    if (type === 'IHDR') void ((width = data.readUInt32BE(0)), (height = data.readUInt32BE(4)), (bitDepth = data[8]), (colorType = data[9]));
+    else if (type === 'IDAT') idatChunks.push(data);
+    else if (type === 'IEND') break;
   }
-  if (bitDepth !== 8 || (colorType !== 2 && colorType !== 6)) {
-    throw new Error(`Unsupported PNG format: bitDepth=${bitDepth} colorType=${colorType}`);
-  }
+  if (bitDepth !== 8 || (colorType !== 2 && colorType !== 6)) throw new Error(`Unsupported PNG format: bitDepth=${bitDepth} colorType=${colorType}`);
   const bpp = colorType === 6 ? 4 : 3;
   const stride = width * bpp;
   const raw = inflateSync(Buffer.concat(idatChunks));
@@ -85,8 +67,6 @@ function decodePng(buffer) {
   }
   return { width, height, bpp, data: out };
 }
-
-/** Count foreground (non-background) pixels in a rect and measure leading/trailing blank band height. */
 function analyzeBand(png, rect, bgRgb = [0x1e, 0x1e, 0x1e], threshold = 24) {
   const x0 = Math.max(0, Math.floor(rect.x));
   const y0 = Math.max(0, Math.floor(rect.y));
@@ -118,15 +98,8 @@ function analyzeBand(png, rect, bgRgb = [0x1e, 0x1e, 0x1e], threshold = 24) {
     }
   }
   const height = Math.max(0, y1 - y0);
-  return {
-    topFg,
-    bottomFg,
-    totalFg,
-    leadingBlankPx: firstRowWithFg < 0 ? height : firstRowWithFg,
-    trailingBlankPx: lastRowWithFg < 0 ? height : height - 1 - lastRowWithFg,
-  };
+  return { topFg, bottomFg, totalFg, leadingBlankPx: firstRowWithFg < 0 ? height : firstRowWithFg, trailingBlankPx: lastRowWithFg < 0 ? height : height - 1 - lastRowWithFg };
 }
-
 export async function startFixtureServer(domPath) {
   const cacheDir = await mkdtemp(resolve(tmpdir(), 'wterm-bench-vite-'));
   const alias = domPath
@@ -156,18 +129,13 @@ export async function startFixtureServer(domPath) {
               const entry = fixtures.get(url);
               if (url.endsWith('.js')) {
                 const mod = await srv.transformRequest(url);
-                res.statusCode = 200;
-                res.setHeader('Content-Type', 'application/javascript');
-                res.end(mod ? mod.code : entry);
+                void ((res.statusCode = 200), res.setHeader('Content-Type', 'application/javascript'), res.end(mod ? mod.code : entry));
               } else {
                 const transformed = await srv.transformIndexHtml(url, entry);
-                res.statusCode = 200;
-                res.setHeader('Content-Type', 'text/html');
-                res.end(transformed);
+                void ((res.statusCode = 200), res.setHeader('Content-Type', 'text/html'), res.end(transformed));
               }
             } catch (err) {
-              res.statusCode = 500;
-              res.end(String(err));
+              void ((res.statusCode = 500), res.end(String(err)));
             }
           });
         },
@@ -188,13 +156,9 @@ export async function startFixtureServer(domPath) {
     setFixture(url, content) {
       fixtures.set(url, content);
     },
-    close: async () => {
-      await server.close();
-      await rm(cacheDir, { recursive: true, force: true });
-    },
+    close: async () => void (await server.close(), await rm(cacheDir, { recursive: true, force: true })),
   };
 }
-
 function summarize305Trace(events) {
   let layoutTotal = 0;
   let layoutDurationUs = 0;
@@ -213,38 +177,26 @@ function summarize305Trace(events) {
   for (const ev of events) {
     const dur = ev.dur || 0;
     if (ev.name === 'Layout' && ev.ph === 'X') {
-      layoutTotal++;
-      layoutDurationUs += dur;
+      void (layoutTotal++, (layoutDurationUs += dur));
       const begin = ev.args?.beginData;
       const end = ev.args?.endData;
       if (begin?.partialLayout) partialLayouts++;
       const stack = begin?.stackTrace;
       if (Array.isArray(stack) && stack.length > 0) {
-        forcedLayouts++;
-        forcedDurationUs += dur;
+        void (forcedLayouts++, (forcedDurationUs += dur));
         const top = stack
           .slice(0, 3)
           .map((f) => f.functionName || '(anon)')
           .join(' < ');
         topStacks.set(top, (topStacks.get(top) || 0) + 1);
-        if (stack.some((f) => f.functionName === '_setScrollTop' || f.functionName === '_scrollRender')) {
-          setScrollTopLayouts++;
-          setScrollTopDurationUs += dur;
-        }
+        if (stack.some((f) => f.functionName === '_setScrollTop' || f.functionName === '_scrollRender')) void (setScrollTopLayouts++, (setScrollTopDurationUs += dur));
       } else {
         const root = end?.layoutRoots?.[0]?.nodeId ? 'lifecycle' : 'lifecycle';
         topStacks.set(root, (topStacks.get(root) || 0) + 1);
       }
-    } else if (ev.name === 'UpdateLayoutTree' && ev.ph === 'X') {
-      updateLayoutTreeCount++;
-      updateLayoutTreeUs += dur;
-    } else if (ev.name === 'Paint' && ev.ph === 'X') {
-      paintCount++;
-      paintUs += dur;
-    } else if (ev.name === 'FireAnimationFrame' && ev.ph === 'X') {
-      rafCount++;
-      rafUs += dur;
-    }
+    } else if (ev.name === 'UpdateLayoutTree' && ev.ph === 'X') void (updateLayoutTreeCount++, (updateLayoutTreeUs += dur));
+    else if (ev.name === 'Paint' && ev.ph === 'X') void (paintCount++, (paintUs += dur));
+    else if (ev.name === 'FireAnimationFrame' && ev.ph === 'X') void (rafCount++, (rafUs += dur));
   }
   return {
     layoutTotal,
@@ -263,7 +215,6 @@ function summarize305Trace(events) {
     rafMs: +(rafUs / 1000).toFixed(2),
   };
 }
-
 async function run305Trial(browser, server, { officeCss }) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
   const errors = [];
@@ -336,28 +287,18 @@ window.__ready = true;
   }
 </style>
 <body><script type="module" src="/repro-305.js"></script></body>`;
-  server.setFixture('/repro-305.js', script);
-  server.setFixture('/repro-305.html', html);
-  await page.goto(`http://127.0.0.1:${server.port}/repro-305.html`);
+  void (server.setFixture('/repro-305.js', script), server.setFixture('/repro-305.html', html), await page.goto(`http://127.0.0.1:${server.port}/repro-305.html`));
   await page.waitForFunction(() => window.__ready === true);
   if (errors.length) throw new Error(`pageerror in 305: ${errors.join('; ')}`);
-
   const traceEvents = [];
   cdp.on('Tracing.dataCollected', ({ value }) => {
     for (const ev of value) traceEvents.push(ev);
   });
   const traceDone = new Promise((resolve) => cdp.once('Tracing.tracingComplete', resolve));
-
   const metricsBefore = new Map((await cdp.send('Performance.getMetrics')).metrics.map((m) => [m.name, m.value]));
-  await cdp.send('Tracing.start', {
-    categories: 'devtools.timeline,disabled-by-default-devtools.timeline.stack,blink.user_timing',
-    transferMode: 'ReportEvents',
-  });
-
+  await cdp.send('Tracing.start', { categories: 'devtools.timeline,disabled-by-default-devtools.timeline.stack,blink.user_timing', transferMode: 'ReportEvents' });
   const runResult = await page.evaluate(() => window.__run305(360));
-
-  await cdp.send('Tracing.end');
-  await traceDone;
+  void (await cdp.send('Tracing.end'), await traceDone);
   const metricsAfter = new Map((await cdp.send('Performance.getMetrics')).metrics.map((m) => [m.name, m.value]));
   const delta = (name) => +((metricsAfter.get(name) ?? 0) - (metricsBefore.get(name) ?? 0)).toFixed(4);
   const perf = {
@@ -369,10 +310,8 @@ window.__ready = true;
     taskDurationMs: +(delta('TaskDuration') * 1000).toFixed(2),
   };
   const trace = summarize305Trace(traceEvents);
-  await page.close();
-  return { runResult, perf, trace };
+  return await page.close(), { runResult, perf, trace };
 }
-
 export async function run310Trial(browser, server, { officeCss = false } = {}) {
   const page = await browser.newPage({ viewport: { width: 900, height: 700 }, deviceScaleFactor: 1 });
   const errors = [];
@@ -424,18 +363,11 @@ window.__ready = true;
 <div id="term"></div>
 <div id="stamp">0</div>
 <script type="module" src="/repro-310.js"></script>`;
-  server.setFixture('/repro-310.js', script);
-  server.setFixture('/repro-310.html', html);
-  await page.goto(`http://127.0.0.1:${server.port}/repro-310.html`);
-  await page.waitForFunction(() => window.__ready === true);
-  // Let a few stamped frames tick so the browser finishes initial idle rasterization.
-  await new Promise((r) => setTimeout(r, 200));
+  void (server.setFixture('/repro-310.js', script), server.setFixture('/repro-310.html', html), await page.goto(`http://127.0.0.1:${server.port}/repro-310.html`));
+  void (await page.waitForFunction(() => window.__ready === true), await new Promise((r) => setTimeout(r, 200)));
   if (errors.length) throw new Error(`pageerror in 310: ${errors.join('; ')}`);
-
   const box = await page.locator('#term').boundingBox();
-  // Text area excludes the 14px scrollbar on the right.
   const textRect = { x: box.x + 2, y: box.y + 2, width: box.width - 20, height: box.height - 4 };
-
   const captureGesture = async (fn) => {
     const frames = [];
     const onFrame = async (params) => {
@@ -446,26 +378,20 @@ window.__ready = true;
         // Page closed or screencast stopped.
       }
     };
-    cdp.on('Page.screencastFrame', onFrame);
-    await cdp.send('Page.startScreencast', { format: 'png', everyNthFrame: 1 });
+    void (cdp.on('Page.screencastFrame', onFrame), await cdp.send('Page.startScreencast', { format: 'png', everyNthFrame: 1 }));
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     const beforeScrollTop = await page.evaluate(() => window.__el.scrollTop);
     const maxMountedRows = { peak: 0 };
-    const stopPoll = await page.evaluate(() => {
-      window.__peakRows = 0;
-      window.__polling = true;
+    await page.evaluate(() => {
+      void ((window.__peakRows = 0), (window.__polling = true));
       const tick = () => {
         const count = window.__el.querySelectorAll('.term-scrollback-row').length;
         if (count > window.__peakRows) window.__peakRows = count;
         if (window.__polling) requestAnimationFrame(tick);
       };
-      requestAnimationFrame(tick);
-      return true;
+      return requestAnimationFrame(tick), true;
     });
-    void stopPoll;
-
-    await fn();
-    await page.evaluate(() => new Promise((r) => setTimeout(r, 120)));
+    void (await fn(), await page.evaluate(() => new Promise((r) => setTimeout(r, 120))));
     const afterState = await page.evaluate(() => {
       window.__polling = false;
       return {
@@ -476,10 +402,7 @@ window.__ready = true;
         finalScrollbackRows: window.__el.querySelectorAll('.term-scrollback-row').length,
       };
     });
-    await cdp.send('Page.stopScreencast');
-    cdp.off('Page.screencastFrame', onFrame);
-    maxMountedRows.peak = afterState.peakScrollbackRows;
-
+    void (await cdp.send('Page.stopScreencast'), cdp.off('Page.screencastFrame', onFrame), (maxMountedRows.peak = afterState.peakScrollbackRows));
     const analyses = frames.map((f, idx) => {
       const png = decodePng(Buffer.from(f.data, 'base64'));
       return { idx, ...analyzeBand(png, textRect) };
@@ -504,131 +427,63 @@ window.__ready = true;
       sampleBlankFrames: topBlankFrames.slice(0, 5),
     };
   };
-
-  // 1. Native scrollbar thumb drag upward: 14 moves of 9 CSS px, ~22ms between moves.
-  // Compute actual scrollbar width (offsetWidth - clientWidth) and thumb center near bottom of track.
   const sbMetrics = await page.evaluate(() => {
     const el = window.__el;
-    return {
-      scrollbarWidth: el.offsetWidth - el.clientWidth,
-      scrollHeight: el.scrollHeight,
-      clientHeight: el.clientHeight,
-    };
+    return { scrollbarWidth: el.offsetWidth - el.clientWidth, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight };
   });
   const thumbX = box.x + box.width - Math.max(4, sbMetrics.scrollbarWidth / 2);
   const thumbStartY = box.y + box.height - 8;
   const dragUp = await captureGesture(async () => {
-    await page.mouse.move(thumbX, thumbStartY);
-    await page.mouse.down();
-    for (let step = 1; step <= 14; step++) {
-      await page.mouse.move(thumbX, thumbStartY - step * 9);
-      await new Promise((r) => setTimeout(r, 22));
-    }
+    void (await page.mouse.move(thumbX, thumbStartY), await page.mouse.down());
+    for (let step = 1; step <= 14; step++) void (await page.mouse.move(thumbX, thumbStartY - step * 9), await new Promise((r) => setTimeout(r, 22)));
     await page.mouse.up();
   });
-
-  // 2. Native scrollbar thumb drag back downward.
   const dragDown = await captureGesture(async () => {
     const startY = thumbStartY - 14 * 9;
-    await page.mouse.move(thumbX, startY);
-    await page.mouse.down();
-    for (let step = 1; step <= 10; step++) {
-      await page.mouse.move(thumbX, startY + step * 9);
-      await new Promise((r) => setTimeout(r, 22));
-    }
+    void (await page.mouse.move(thumbX, startY), await page.mouse.down());
+    for (let step = 1; step <= 10; step++) void (await page.mouse.move(thumbX, startY + step * 9), await new Promise((r) => setTimeout(r, 22)));
     await page.mouse.up();
   });
-
-  // Reset to bottom for wheel tests, giving a brief settle so compositor tiles settle.
-  const resetToBottom = async () => {
-    await page.evaluate(() => {
-      window.__el.scrollTop = window.__el.scrollHeight;
-    });
-    await new Promise((r) => setTimeout(r, 200));
-  };
-
-  // 3. Fast upward wheel steps of 420 px (6 steps).
+  const resetToBottom = async () => void (await page.evaluate(() => void (window.__el.scrollTop = window.__el.scrollHeight)), await new Promise((r) => setTimeout(r, 200)));
   await resetToBottom();
   const wheel420 = await captureGesture(async () => {
     await page.mouse.move(box.x + 200, box.y + 200);
-    for (let step = 0; step < 6; step++) {
-      await page.mouse.wheel(0, -420);
-      await new Promise((r) => setTimeout(r, 80));
-    }
+    for (let step = 0; step < 6; step++) void (await page.mouse.wheel(0, -420), await new Promise((r) => setTimeout(r, 80)));
   });
-
-  // 4. Fast upward wheel steps of 680 px (6 steps).
   await resetToBottom();
   const wheel680 = await captureGesture(async () => {
     await page.mouse.move(box.x + 200, box.y + 200);
-    for (let step = 0; step < 6; step++) {
-      await page.mouse.wheel(0, -680);
-      await new Promise((r) => setTimeout(r, 80));
-    }
+    for (let step = 0; step < 6; step++) void (await page.mouse.wheel(0, -680), await new Promise((r) => setTimeout(r, 80)));
   });
-
-  // 5. Native scrollbar thumb drag upward WHILE streaming live output (~90 lines/sec).
-  await resetToBottom();
-  await page.evaluate(() => window.__setStreaming(true));
-  await new Promise((r) => setTimeout(r, 100));
+  void (await resetToBottom(), await page.evaluate(() => window.__setStreaming(true)), await new Promise((r) => setTimeout(r, 100)));
   const dragUpStreaming = await captureGesture(async () => {
-    await page.mouse.move(thumbX, thumbStartY);
-    await page.mouse.down();
-    for (let step = 1; step <= 14; step++) {
-      await page.mouse.move(thumbX, thumbStartY - step * 9);
-      await new Promise((r) => setTimeout(r, 22));
-    }
+    void (await page.mouse.move(thumbX, thumbStartY), await page.mouse.down());
+    for (let step = 1; step <= 14; step++) void (await page.mouse.move(thumbX, thumbStartY - step * 9), await new Promise((r) => setTimeout(r, 22)));
     await page.mouse.up();
   });
-  await page.evaluate(() => window.__setStreaming(false));
-  await new Promise((r) => setTimeout(r, 350));
+  void (await page.evaluate(() => window.__setStreaming(false)), await new Promise((r) => setTimeout(r, 350)));
   const settledScrollbackRows = await page.evaluate(() => window.__el.querySelectorAll('.term-scrollback-row').length);
-
-  await page.close();
-  return { dragUp, dragDown, wheel420, wheel680, dragUpStreaming, settledScrollbackRows };
+  return await page.close(), { dragUp, dragDown, wheel420, wheel680, dragUpStreaming, settledScrollbackRows };
 }
-
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const status = browserStatus();
-  if (!status.installed) {
-    throw new Error(`Chromium not installed at ${status.path}`);
-  }
+  if (!status.installed) throw new Error(`Chromium not installed at ${status.path}`);
   const server = await startFixtureServer(args.dom);
-  const browser = await chromium.launch({
-    executablePath: status.executable,
-    headless: !args.headed,
-    chromiumSandbox: true,
-    ignoreDefaultArgs: ['--hide-scrollbars'],
-  });
+  const browser = await chromium.launch({ executablePath: status.executable, headless: !args.headed, chromiumSandbox: true, ignoreDefaultArgs: ['--hide-scrollbars'] });
   try {
-    const out = {
-      dom: args.dom || 'node_modules/@wterm/dom',
-      chromium: status.version,
-      officeCss: args.officeCss,
-    };
+    const out = { dom: args.dom || 'node_modules/@wterm/dom', chromium: status.version, officeCss: args.officeCss };
     if (args.suite === 'all' || args.suite === '305') {
       out.issue305 = [];
-      for (let i = 0; i < args.trials; i++) {
-        out.issue305.push(await run305Trial(browser, server, { officeCss: args.officeCss }));
-      }
+      for (let i = 0; i < args.trials; i++) out.issue305.push(await run305Trial(browser, server, { officeCss: args.officeCss }));
     }
     if (args.suite === 'all' || args.suite === '310') {
       out.issue310 = [];
-      for (let i = 0; i < args.trials; i++) {
-        out.issue310.push(await run310Trial(browser, server, { officeCss: args.officeCss }));
-      }
+      for (let i = 0; i < args.trials; i++) out.issue310.push(await run310Trial(browser, server, { officeCss: args.officeCss }));
     }
     console.log(JSON.stringify(out, null, 2));
   } finally {
-    await browser.close();
-    await server.close();
+    void (await browser.close(), await server.close());
   }
 }
-
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  main().catch((err) => {
-    console.error(err);
-    process.exit(1);
-  });
-}
+if (process.argv[1] === fileURLToPath(import.meta.url)) main().catch((err) => void (console.error(err), process.exit(1)));

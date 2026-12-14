@@ -1,18 +1,6 @@
 import type { ContextMenuParams, MenuItemConstructorOptions } from 'electron';
-
-/** The page targeted by a context menu or the offscreen presenter's Edit menu. */
-export interface EditTarget {
-  undo(): void;
-  redo(): void;
-  cut(): void;
-  copy(): void;
-  paste(): void;
-  pasteAndMatchStyle(): void;
-  delete(): void;
-  selectAll(): void;
-}
-
-/** The Edit menu, as the Mac app's menus have it, acting on whatever page `target` returns (nothing, before one exists). */
+export type EditTarget = { undo(): void; redo(): void; cut(): void; copy(): void; paste(): void; pasteAndMatchStyle(): void; delete(): void; selectAll(): void };
+export type ContextParams = Pick<ContextMenuParams, 'linkURL' | 'isEditable' | 'selectionText' | 'editFlags'> & Partial<Pick<ContextMenuParams, 'misspelledWord' | 'dictionarySuggestions'>>;
 export function editMenu(target: () => EditTarget | undefined): MenuItemConstructorOptions {
   const run = (act: (t: EditTarget) => void) => () => {
     const t = target();
@@ -33,48 +21,32 @@ export function editMenu(target: () => EditTarget | undefined): MenuItemConstruc
     ],
   };
 }
-
-/** In companion mode let Electron send Edit shortcuts to the actually focused WebContents. */
-export function companionEditMenu(): MenuItemConstructorOptions {
-  return {
-    label: 'Edit',
-    submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'pasteAndMatchStyle' }, { role: 'delete' }, { role: 'selectAll' }],
-  };
-}
-
-/** The part of Electron's `context-menu` params the menu is built from. */
-export type ContextParams = Pick<ContextMenuParams, 'linkURL' | 'isEditable' | 'selectionText' | 'editFlags'> & Partial<Pick<ContextMenuParams, 'misspelledWord' | 'dictionarySuggestions'>>;
-
-/** The menu for a right click the page did not handle: spelling, link actions and editing, as applicable. */
-export function contextMenu(params: ContextParams, target: EditTarget, openLink: (url: string) => void, copyText: (text: string) => void, spell?: { replace(word: string): void; add(word: string): void }): MenuItemConstructorOptions[] {
+export const companionEditMenu = (): MenuItemConstructorOptions => ({
+  label: 'Edit',
+  submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'pasteAndMatchStyle' }, { role: 'delete' }, { role: 'selectAll' }],
+});
+export function contextMenu(params: ContextParams, target: EditTarget, openLink: (url: string) => void, copyText: (text: string) => void, spell?: { replace(w: string): void; add(w: string): void }): MenuItemConstructorOptions[] {
   const items: MenuItemConstructorOptions[] = [];
   const gap = () => {
     if (items.length > 0 && items.at(-1)?.type !== 'separator') items.push({ type: 'separator' });
   };
-  const { misspelledWord, dictionarySuggestions } = params;
-  if (spell && params.isEditable && misspelledWord) {
-    for (const word of dictionarySuggestions?.slice(0, 5) ?? []) items.push({ label: word, click: () => spell.replace(word) });
-    items.push({ label: 'Add to Dictionary', click: () => spell.add(misspelledWord) });
+  if (spell && params.isEditable && params.misspelledWord) {
+    for (const w of params.dictionarySuggestions?.slice(0, 5) ?? []) items.push({ label: w, click: () => spell.replace(w) });
+    items.push({ label: 'Add to Dictionary', click: () => spell.add(params.misspelledWord!) });
   }
-  if (params.linkURL) {
-    gap();
-    items.push({ label: 'Open Link in Browser', click: () => openLink(params.linkURL) }, { label: 'Copy Link Address', click: () => copyText(params.linkURL) });
-  }
-  const flags = params.editFlags;
+  if (params.linkURL) void (gap(), items.push({ label: 'Open Link in Browser', click: () => openLink(params.linkURL) }, { label: 'Copy Link Address', click: () => copyText(params.linkURL) }));
+  const f = params.editFlags;
   if (params.isEditable) {
     gap();
     items.push(
-      { label: 'Undo', enabled: flags.canUndo, click: () => target.undo() },
-      { label: 'Redo', enabled: flags.canRedo, click: () => target.redo() },
+      { label: 'Undo', enabled: f.canUndo, click: () => target.undo() },
+      { label: 'Redo', enabled: f.canRedo, click: () => target.redo() },
       { type: 'separator' },
-      { label: 'Cut', enabled: flags.canCut, click: () => target.cut() },
-      { label: 'Copy', enabled: flags.canCopy, click: () => target.copy() },
-      { label: 'Paste', enabled: flags.canPaste, click: () => target.paste() },
-      { label: 'Select All', enabled: flags.canSelectAll, click: () => target.selectAll() },
+      { label: 'Cut', enabled: f.canCut, click: () => target.cut() },
+      { label: 'Copy', enabled: f.canCopy, click: () => target.copy() },
+      { label: 'Paste', enabled: f.canPaste, click: () => target.paste() },
+      { label: 'Select All', enabled: f.canSelectAll, click: () => target.selectAll() },
     );
-  } else if (params.selectionText) {
-    gap();
-    items.push({ label: 'Copy', enabled: flags.canCopy, click: () => target.copy() });
-  }
+  } else if (params.selectionText) void (gap(), items.push({ label: 'Copy', enabled: f.canCopy, click: () => target.copy() }));
   return items;
 }

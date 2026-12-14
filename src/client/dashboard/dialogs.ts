@@ -8,10 +8,8 @@ import { toast } from '../ui/dom';
 import { OPEN_SETTINGS_EVENT } from '../ui/model-picker';
 import { officePrompt } from '../ui/prompts';
 import type { DashboardConnection } from './connection';
-
 export type WorkerAction = (msg: ClientMsg, id?: string, intendedFloor?: string, done?: string, targetPane?: number) => Promise<string | undefined>;
-
-interface DialogOptions {
+type DialogOptions = {
   connection: DashboardConnection;
   nativeCompanion: boolean;
   action: WorkerAction;
@@ -19,11 +17,10 @@ interface DialogOptions {
   goFloor(id: string): void;
   openBesideHere(id: string): void;
   onCardOpened?(card: string): void;
-}
+};
 export function warn(error: string | undefined) {
   if (error) toast(error, 'warn');
 }
-
 export function createDashboardDialogs({ connection, nativeCompanion, action, canDismiss, goFloor, openBesideHere, onCardOpened }: DialogOptions) {
   const { net, live, status } = connection;
   let terminal: typeof import('../ui/terminal') | undefined;
@@ -34,22 +31,17 @@ export function createDashboardDialogs({ connection, nativeCompanion, action, ca
   let addFloorUi: typeof import('../ui/add-floor') | undefined;
   let folderUi: typeof import('../ui/folder-browser') | undefined;
   async function loadWhiteboard() {
-    if (!whiteboard) {
-      whiteboard = await import('../ui/whiteboard');
+    if (!whiteboard)
+      void ((whiteboard = await import('../ui/whiteboard')),
       whiteboard.onCardOpenedByOwner((floor, card) => {
         if (floor === status.floor) onCardOpened?.(card);
-      });
-    }
+      }));
     return whiteboard;
   }
   async function loadTerminal() {
-    if (!terminal) {
-      terminal = await import('../ui/terminal');
-      terminal.onOpenTeammate((mate) => openBesideHere(mate));
-    }
+    if (!terminal) void ((terminal = await import('../ui/terminal')), terminal.onOpenTeammate((mate) => openBesideHere(mate)));
     return terminal;
   }
-  /** A file a worker made, as a card on this floor's Whiteboard, opened there. */
   async function toBoard(workerId: string, path: string, intended: string) {
     if (!connection.abilities.work || !connection.abilities.whiteboard) return;
     const { sendWorkspaceFile } = await import('../ui/thread-deliverable');
@@ -58,16 +50,13 @@ export function createDashboardDialogs({ connection, nativeCompanion, action, ca
     const card = await sendWorkspaceFile(status.floor, workerId, path);
     if (card && live() && intended === status.floor && store.currentFloor()) ui.openWhiteboard(net, { card, queueOffline: false });
   }
-  /** A worker's Changes window: its changed files and their diff, with a link to its pull request. */
   async function showChanges(id: string) {
     if (!connection.abilities.work) return;
     const w = store.workers.get(id);
     if (!w || w.cloud || w.ssh) return;
     if (w.lost) return toast(`${w.name}'s worktree is missing, so there are no changes to show`, 'warn');
-    changesUi ??= await import('../ui/changes');
-    changesUi.openChanges(net, id, undefined, undefined, { log: connection.abilities.tty });
+    void ((changesUi ??= await import('../ui/changes')), changesUi.openChanges(net, id, undefined, undefined, { log: connection.abilities.tty }));
   }
-
   async function showFloorOrder() {
     if (!connection.abilities.floorAdmin) return;
     const { openFloorOrder } = await import('../ui/floor-reorder');
@@ -109,7 +98,6 @@ export function createDashboardDialogs({ connection, nativeCompanion, action, ca
         );
     });
   }
-  /** The office's Settings, less what only the 3D office has (see SETTINGS_CARDS); the Mac app's companion also gets Phone & web. */
   async function showSettings(pane?: SettingsPane) {
     if (!connection.abilities.owner) {
       if (pane || !status.authorized || !connection.session) return;
@@ -121,14 +109,12 @@ export function createDashboardDialogs({ connection, nativeCompanion, action, ca
     if (!live()) return;
     settingsUi.openSettings(net, { surface: nativeCompanion ? 'mac-companion' : 'companion', first: pane, hireForSetup: hireForWorktreeSetup });
   }
-  // A model picker's "Use your Claude or ChatGPT plan": Settings on that pane, or the open Settings turned to it.
   window.addEventListener(OPEN_SETTINGS_EVENT, (e) => {
     const pane = resolveSettingsPane((e as CustomEvent<{ pane?: string }>).detail?.pane);
     const tab = pane && document.getElementById(`settings-tab-${pane}`);
     if (tab) tab.click();
     else void showSettings(pane);
   });
-  /** Settings' "Have a worker set it up…": the hire window with a task to write this repository's worktree setup and open a pull request. */
   function hireForWorktreeSetup() {
     if (!live() || !store.currentFloor() || !connection.abilities.owner) return;
     const intended = status.floor;
@@ -156,16 +142,10 @@ export function createDashboardDialogs({ connection, nativeCompanion, action, ca
     const ui = await loadWhiteboard();
     if (live() && intended === status.floor && store.currentFloor()) ui.openWhiteboard(net, { ...(card ? { card } : {}), queueOffline: false, readOnly: !connection.abilities.work });
   }
-
   function route(msg: ServerMsg) {
-    terminal?.routeTerminalMessage(msg);
-    whiteboard?.routeWhiteboardMessage(msg);
-    promptUi?.routeWorktreeMessage(msg);
-    addFloorUi?.routeAddFloorMessage(msg);
-    folderUi?.routeFolderMessage(msg);
+    void (terminal?.routeTerminalMessage(msg), whiteboard?.routeWhiteboardMessage(msg), promptUi?.routeWorktreeMessage(msg), addFloorUi?.routeAddFloorMessage(msg), folderUi?.routeFolderMessage(msg));
     changesUi?.routeChangesMessage(msg);
     if (msg.t === 'welcome') {
-      // After a reconnect the office has forgotten which worker's changes were on screen.
       const watching = changesUi?.openChangesFor();
       if (watching && store.workers.has(watching.workerId)) net.send({ t: 'changes.watch', ...watching });
     }

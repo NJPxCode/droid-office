@@ -1,25 +1,14 @@
 import { z } from 'zod';
 import type { RosterEntry, VisitReply } from '../visits.js';
 import { officeAccess, officeError, officeResult, ownFloor, type OfficeMcpDeps, type OfficeMcpServer } from './index.js';
-
 export const instructions = `Visit an independent peer on your floor only to resolve an overlap or get facts only it has. Otherwise keep to your own task. Visits wake sleeping workers or steer after the current tool call, never approve permission prompts, and delivered asks expect visit_reply within 30 minutes.`;
-
 const name = z.string().trim().min(1).describe('Independent worker name or id on your floor (from visit_roster).');
-const peerFields = {
-  worker: name.optional().describe('Independent worker name or id on your floor (from visit_roster).'),
-  name: name.optional().describe('Alias for worker.'),
-};
-const resolvePeer = (a: { worker?: string; name?: string }) => {
-  if (a.worker !== undefined && a.name !== undefined && a.worker.toLowerCase() !== a.name.toLowerCase()) return undefined;
-  return a.worker ?? a.name;
-};
+const peerFields = { worker: name.optional().describe('Independent worker name or id on your floor (from visit_roster).'), name: name.optional().describe('Alias for worker.') };
+const resolvePeer = (a: { worker?: string; name?: string }) => (a.worker !== undefined && a.name !== undefined && a.worker.toLowerCase() !== a.name.toLowerCase() ? undefined : (a.worker ?? a.name));
 const text = z.string().trim().min(1).max(20_000).describe('Plain-text message, question, handoff, or reply.');
 const annotations = { destructiveHint: false, idempotentHint: false, openWorldHint: false };
-
-function result(reply: VisitReply, describe: (body: Record<string, unknown>) => string) {
-  return reply.status >= 400 ? officeError(String(reply.body.error ?? 'The visit could not be completed.')) : officeResult(describe(reply.body), reply.body);
-}
-
+const result = (reply: VisitReply, describe: (body: Record<string, unknown>) => string) =>
+  reply.status >= 400 ? officeError(String(reply.body.error ?? 'The visit could not be completed.')) : officeResult(describe(reply.body), reply.body);
 export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
   server.tool(
     {
@@ -76,7 +65,6 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
       const peer = resolvePeer(args);
       if (!peer) return officeError('Pass worker or name, without conflicting values.');
       const floor = ownFloor(caller);
-      // Visits hold no persistent store, so the noise gate can only block a tell as chatter; any other route delivers it now.
       if (args.kind === 'tell' && !args.urgent && deps.wakeFilter?.active()) {
         const want = peer.toLowerCase();
         const host = floor.workers.list().find((w) => w.id.toLowerCase() === want || w.name.toLowerCase() === want);

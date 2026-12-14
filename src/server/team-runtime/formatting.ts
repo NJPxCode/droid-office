@@ -5,17 +5,13 @@ import type { BlockingToolState, WorkerQueueState } from '../worker-queue.js';
 import type { WorkerInspection } from '../worker-status.js';
 import { cloneWorkerResult, settled, str } from './results.js';
 import { NEWS, PROGRESS_NEWS, WEIGHT, type SubagentRecord, type TeamBoardMember, type TeamDelivery, type TeamEvent, type TeamMember, type TeamNote, type TeamReply } from './types.js';
-
 export { str };
-
 export const ok = (body: Record<string, unknown>): TeamReply => ({ status: 200, body });
 export const no = (status: number, error: string): TeamReply => ({ status, body: { error } });
-
 export const clip = (s: string, n: number) => {
   const flat = s.replace(/\s+/g, ' ').trim();
   return flat.length > n ? `${flat.slice(0, n - 1)}…` : flat;
 };
-
 export const noteAreas = (value: unknown): string[] =>
   Array.isArray(value)
     ? value
@@ -24,16 +20,13 @@ export const noteAreas = (value: unknown): string[] =>
         .filter(Boolean)
         .slice(0, 20)
     : [];
-
-/** A partial broadcast is useful; an entirely failed broadcast is a tool error. */
 export function teamDeliveryReply(results: TeamDelivery[]): TeamReply {
   const sent = results.some((r) => r.delivery);
   const errors = results.map((r) => `${r.name ?? r.id}${r.floor ? ` (${r.floor})` : ''}: ${r.error}`).join('\n');
   return { status: sent ? 200 : 409, body: { results, ...(!sent ? { error: `No messages delivered: every recipient failed.\n${errors}` } : {}) } };
 }
-
-export function teamBoardText(members: TeamBoardMember[]): string {
-  return members
+export const teamBoardText = (members: TeamBoardMember[]): string =>
+  members
     .map((w) =>
       [
         `${w.name} (${w.id}): ${w.state}${w.task ? `, ${w.task}` : ''}${w.branch ? `, branch ${w.branch}` : ''}.`,
@@ -44,9 +37,6 @@ export function teamBoardText(members: TeamBoardMember[]): string {
       ].join(' '),
     )
     .join('\n');
-}
-
-/** One sentence per subagent, its weightiest news: "Pixel reported back. Nova finished its turn." */
 export function newsWords(news: TeamEvent[]): string {
   const latest = new Map<string, TeamEvent>();
   for (const e of news) {
@@ -55,23 +45,19 @@ export function newsWords(news: TeamEvent[]): string {
   }
   return [...latest.values()].map((e) => `${e.name} ${e.progress ? PROGRESS_NEWS : e.watched && e.kind === 'done' ? 'finished its turn' : NEWS[e.kind]}.`).join(' ');
 }
-
-export function formatBoardMember(w: TeamMember, note: TeamNote | undefined): TeamBoardMember {
-  return {
-    id: w.id,
-    name: w.name,
-    status: w.status,
-    state: w.state,
-    ...(w.task ? { task: w.task } : {}),
-    ...(w.activity ? { activity: clip(w.activity, 200) } : {}),
-    ...(w.worktree ? { branch: w.worktree.branch } : {}),
-    areas: [...(note?.areas ?? [])],
-    ...(note?.text ? { note: { text: note.text, at: note.at } } : {}),
-    ...(w.report ? { report: { summary: clip(w.report.result?.summary ?? w.report.text, 300), kind: w.report.question ? 'question' : w.report.progress ? 'progress' : 'report', at: w.report.at } } : {}),
-    ...(w.report?.result ? { result: { status: w.report.result.status, summary: clip(w.report.result.summary, 300) } } : {}),
-  };
-}
-
+export const formatBoardMember = (w: TeamMember, note: TeamNote | undefined): TeamBoardMember => ({
+  id: w.id,
+  name: w.name,
+  status: w.status,
+  state: w.state,
+  ...(w.task ? { task: w.task } : {}),
+  ...(w.activity ? { activity: clip(w.activity, 200) } : {}),
+  ...(w.worktree ? { branch: w.worktree.branch } : {}),
+  areas: [...(note?.areas ?? [])],
+  ...(note?.text ? { note: { text: note.text, at: note.at } } : {}),
+  ...(w.report ? { report: { summary: clip(w.report.result?.summary ?? w.report.text, 300), kind: w.report.question ? 'question' : w.report.progress ? 'progress' : 'report', at: w.report.at } } : {}),
+  ...(w.report?.result ? { result: { status: w.report.result.status, summary: clip(w.report.result.summary, 300) } } : {}),
+});
 export function formatSiblingSnapshot(siblings: TeamBoardMember[]): string | undefined {
   if (!siblings.length) return undefined;
   const lines = siblings.map((w) =>
@@ -89,25 +75,21 @@ export function formatSiblingSnapshot(siblings: TeamBoardMember[]): string | und
   const text = lines.join('\n');
   return `## Siblings at hire time\n${text.length > 2400 ? `${text.slice(0, 2399)}…` : text}\nCurrent context: team_board.`;
 }
-
-export function formatStatusEvent(e: TeamEvent) {
-  return {
-    seq: e.seq,
-    kind: e.kind,
-    worker: e.worker,
-    name: e.name,
-    at: e.at,
-    ...(e.text ? { text: e.text } : {}),
-    ...(e.options ? { options: e.options } : {}),
-    ...(e.pushedSha ? { pushedSha: e.pushedSha } : {}),
-    ...(e.prUrl ? { prUrl: e.prUrl } : {}),
-    ...(e.progress ? { progress: true as const } : {}),
-    ...(e.watched ? { watched: true as const } : {}),
-    ...(e.result ? { result: cloneWorkerResult(e.result) } : {}),
-    ...(e.review ? { review: { ...e.review } } : {}),
-  };
-}
-
+export const formatStatusEvent = (e: TeamEvent) => ({
+  seq: e.seq,
+  kind: e.kind,
+  worker: e.worker,
+  name: e.name,
+  at: e.at,
+  ...(e.text ? { text: e.text } : {}),
+  ...(e.options ? { options: e.options } : {}),
+  ...(e.pushedSha ? { pushedSha: e.pushedSha } : {}),
+  ...(e.prUrl ? { prUrl: e.prUrl } : {}),
+  ...(e.progress ? { progress: true as const } : {}),
+  ...(e.watched ? { watched: true as const } : {}),
+  ...(e.result ? { result: cloneWorkerResult(e.result) } : {}),
+  ...(e.review ? { review: { ...e.review } } : {}),
+});
 function formatReportSummary(last: TeamEvent | undefined): TeamMember['report'] | undefined {
   if (!last?.text) return undefined;
   return {
@@ -123,7 +105,6 @@ function formatReportSummary(last: TeamEvent | undefined): TeamMember['report'] 
     ...(last.review ? { review: { ...last.review } } : {}),
   };
 }
-
 export function formatLiveMember(input: {
   worker: WorkerInfo;
   dir: string;
@@ -185,7 +166,6 @@ export function formatLiveMember(input: {
     ...(blocking ? { blockingTool: blocking } : {}),
   };
 }
-
 export function formatFormerMember(rec: SubagentRecord, dir: string, last: TeamEvent | undefined): TeamMember {
   const report = formatReportSummary(last);
   return {

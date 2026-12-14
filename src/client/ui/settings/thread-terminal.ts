@@ -6,8 +6,6 @@ import { isDefaultTerminalPrefs, onTerminalPrefs, resetTerminalPrefs, setTermina
 import { onTermFontSize, setTermFontSize, termFontSize, TERM_FONT_DEFAULT, TERM_FONT_MAX, TERM_FONT_MIN, TERM_FONT_STEP } from '../term-font';
 import { isDefaultThreadViewPrefs, onThreadViewPrefs, resetThreadViewPrefs, setThreadViewPrefs, threadViewPrefs, type ThreadViewPrefs } from '../thread-view-prefs';
 import { card, desc, group, radios, toggle } from './helpers';
-
-/** The Thread pane: how worker conversations read, saved in this browser and applied live to every open Thread. `dispose` stops listening. */
 export function threadRows() {
   const choose = <K extends keyof ThreadViewPrefs>(key: K, label: string, options: readonly (readonly [ThreadViewPrefs[K], string])[]) =>
     radios<ThreadViewPrefs[K]>(
@@ -79,10 +77,7 @@ export function threadRows() {
           ),
           control: work.row,
         }),
-        card('Tool steps', {
-          desc: desc('When Droid groups tool calls under a statement, show one line you can open instead of each call underneath.'),
-          control: steps.row,
-        }),
+        card('Tool steps', { desc: desc('When Droid groups tool calls under a statement, show one line you can open instead of each call underneath.'), control: steps.row }),
         card('Tool calls', { desc: desc('Whether commands, edits and subagent results start open or folded. A row you open or close yourself stays as you left it.'), control: tools.row }),
         card('Thinking', { desc: desc('Whether a finished thought starts hidden, folded or open. Hidden, a live thought shows only how long it has run.'), control: thinking.row }),
       ),
@@ -91,8 +86,6 @@ export function threadRows() {
     dispose: off,
   };
 }
-
-/** Drawing, scrolling and Option choices update open terminals live. */
 export function terminalRows(net: Net) {
   const choose = <K extends keyof TerminalPrefs>(key: K, label: string, options: readonly (readonly [TerminalPrefs[K], string])[]) =>
     radios<TerminalPrefs[K]>(
@@ -140,34 +133,18 @@ export function terminalRows(net: Net) {
     [true, 'Sends Meta'],
     [false, 'Types characters'],
   ]);
-  const restore = h(
-    'button.btn',
-    {
-      type: 'button',
-      onclick: () => {
-        resetTerminalPrefs();
-        setTermFontSize(TERM_FONT_DEFAULT);
-      },
-    },
-    'Restore defaults',
-  ) as HTMLButtonElement;
+  const restore = h('button.btn', { type: 'button', onclick: () => void (resetTerminalPrefs(), setTermFontSize(TERM_FONT_DEFAULT)) }, 'Restore defaults') as HTMLButtonElement;
   const paint = () => {
     const px = termFontSize();
-    size.value = String(px);
-    size.style.setProperty('--fill', `${((px - TERM_FONT_MIN) / (TERM_FONT_MAX - TERM_FONT_MIN)) * 100}%`);
-    sizeValue.textContent = `${px} px`;
+    void ((size.value = String(px)), size.style.setProperty('--fill', `${((px - TERM_FONT_MIN) / (TERM_FONT_MAX - TERM_FONT_MIN)) * 100}%`), (sizeValue.textContent = `${px} px`));
     for (const choice of [lineHeight, cursorStyle, blink, gpu, speed, option]) choice.paint();
     restore.disabled = isDefaultTerminalPrefs(terminalPrefs()) && px === TERM_FONT_DEFAULT;
   };
   paint();
   const offs = [onTerminalPrefs(paint), onTermFontSize(paint)];
   if (shell) {
-    const paintShell = () => {
-      shell.paint();
-      shell.el.input.disabled = !net.up;
-    };
-    paintShell();
-    offs.push(store.on('shellIntegration', paintShell), net.onStatus(paintShell));
+    const paintShell = () => void (shell.paint(), (shell.el.input.disabled = !net.up));
+    void (paintShell(), offs.push(store.on('shellIntegration', paintShell), net.onStatus(paintShell)));
   }
   return {
     groups: [

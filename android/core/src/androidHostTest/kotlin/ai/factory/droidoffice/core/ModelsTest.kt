@@ -1,10 +1,7 @@
 package ai.factory.droidoffice.core
-
 import org.junit.Assert.assertEquals
 import org.junit.Test
-
 class ModelsTest {
-
     @Test
     fun groupsYourModelsThenFactoryThenLegacy() {
         data class M(val id: String, val custom: Boolean = false, val legacy: Boolean = false)

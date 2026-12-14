@@ -1,36 +1,13 @@
 import * as THREE from 'three';
 import { FLOOR } from '../../shared/layout';
-
-/** A finish changes only Remastered's response to light, not a material's Classic color. */
 export type SurfaceFinish = 'paint' | 'metal';
-const SURFACE_FINISHES: Record<SurfaceFinish, readonly [number, number]> = {
-  paint: [0.04, 0.72],
-  metal: [0.55, 0.3],
-};
-
-export function withFinish<M extends THREE.Material>(material: M, finish: SurfaceFinish): M {
-  material.userData.remasterFinish = finish;
-  return material;
-}
-
+const SURFACE_FINISHES: Record<SurfaceFinish, readonly [number, number]> = { paint: [0.04, 0.72], metal: [0.55, 0.3] };
+export const withFinish = <M extends THREE.Material>(material: M, finish: SurfaceFinish): M => ((material.userData.remasterFinish = finish), material);
 export function surfaceFinish(material: THREE.Material): readonly [number, number] | null {
   const finish = material.userData.remasterFinish as SurfaceFinish | undefined;
   return finish ? (SURFACE_FINISHES[finish] ?? null) : null;
 }
-
-/** Shared controls: changing renderers never rebuilds the materials or their shader programs. */
-export const surfaceUniforms = {
-  rmSurface: { value: 0 },
-  rmContact: { value: 0 },
-  rmContactMap: { value: null as THREE.DataTexture | null },
-};
-
-/**
- * A broad, analytic room reflection, evaluated at vertices rather than at every screen pixel.
- * The soft ceiling lobe and grazing response separate metal from painted surfaces. Its energy
- * follows the existing room fill, so switching off the overheads switches off their reflection.
- * It is disabled during the diffuse GI bake: a view-dependent highlight must not become bounce light.
- */
+export const surfaceUniforms = { rmSurface: { value: 0 }, rmContact: { value: 0 }, rmContactMap: { value: null as THREE.DataTexture | null } };
 export const SURFACE_VERTEX = /* glsl */ `
 vRmSurface = vec3( 0.0 );
 if ( rmSurface > 0.0 ) {
@@ -48,15 +25,12 @@ if ( rmSurface > 0.0 ) {
   vRmSurface = rmEnvironment * rmFresnel * rmRoomEnergy * rmFill * 3.0;
 }
 `;
-
 export const SURFACE_LIGHT = /* glsl */ `
 if ( rmSurface > 0.0 && skyIndoor > 0.0 && rmGIOnly < 0.5 ) {
   vec3 rmTint = mix( vec3( 1.0 ), material.diffuseColor, step( 0.3, rmFinish.x ) );
   reflectedLight.indirectSpecular += vRmSurface * rmTint * skyIndoor;
 }
 `;
-
-/** The room's static wall/floor junctions, evaluated analytically instead of a screen-space AO pass. */
 export const WALL_CONTACT = /* glsl */ `
 if ( rmContact > 0.0 && skyOn > 0.0 ) {
   float rmWallX = min( abs( vSkyWorld.x - ${FLOOR.minX.toFixed(3)} ), abs( vSkyWorld.x - ${FLOOR.maxX.toFixed(3)} ) );
@@ -65,7 +39,6 @@ if ( rmContact > 0.0 && skyOn > 0.0 ) {
   reflectedLight.indirectDiffuse *= mix( 1.0, 0.76 + 0.24 * smoothstep( 0.0, 0.65, rmJunction ), rmContact );
 }
 `;
-
 export const CONTACT_LIGHT = /* glsl */ `
 if ( rmContact > 0.0 && skyOn > 0.0 ) {
   vec2 rmContactUv = vec2(
@@ -76,19 +49,7 @@ if ( rmContact > 0.0 && skyOn > 0.0 ) {
   reflectedLight.indirectDiffuse *= mix( 1.0, rmOcclusion, rmContact );
 }
 `;
-
-export interface ContactFootprint {
-  minX: number;
-  maxX: number;
-  minZ: number;
-  maxZ: number;
-  /** Darkness directly underneath, 0–1. */
-  strength: number;
-  /** Feather distance outside the footprint, in metres. */
-  feather: number;
-}
-
-/** A static ambient-contact atlas, rasterized once. No rays, framebuffer or per-frame work. */
+export type ContactFootprint = { minX: number; maxX: number; minZ: number; maxZ: number; strength: number; feather: number };
 export function contactPixels(bounds: Pick<ContactFootprint, 'minX' | 'maxX' | 'minZ' | 'maxZ'>, footprints: readonly ContactFootprint[], width: number, height: number): Uint8Array {
   const data = new Uint8Array(width * height).fill(255);
   const sx = width / (bounds.maxX - bounds.minX);
@@ -115,18 +76,11 @@ export function contactPixels(bounds: Pick<ContactFootprint, 'minX' | 'maxX' | '
   }
   return data;
 }
-
-/** Every floor has the same fixed furniture. Keep one small, mipmapped, single-channel atlas. */
 export function setContactFootprints(footprints: readonly ContactFootprint[]): void {
   if (surfaceUniforms.rmContactMap.value) return;
   const width = 1024;
   const height = Math.round((width * (FLOOR.maxZ - FLOOR.minZ)) / (FLOOR.maxX - FLOOR.minX));
   const texture = new THREE.DataTexture(contactPixels(FLOOR, footprints, width, height), width, height, THREE.RedFormat);
-  texture.unpackAlignment = 1;
-  texture.generateMipmaps = true;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.magFilter = THREE.LinearFilter;
-  texture.anisotropy = 4;
-  texture.needsUpdate = true;
+  void ((texture.unpackAlignment = 1), (texture.generateMipmaps = true), (texture.minFilter = THREE.LinearMipmapLinearFilter), (texture.magFilter = THREE.LinearFilter), (texture.anisotropy = 4), (texture.needsUpdate = true));
   surfaceUniforms.rmContactMap.value = texture;
 }

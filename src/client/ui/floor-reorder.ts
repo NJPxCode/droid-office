@@ -4,15 +4,8 @@ import { store } from '../state';
 import { claimEscape, h, openModal, toast } from './dom';
 import { windowHeader } from './kit';
 import { confirmDialog } from './prompt';
-
-export function floorDragHandle(name: string): HTMLButtonElement {
-  return h('button.btn.icon.ghost.floor-drag', { type: 'button', 'data-floor-drag': '', 'aria-label': `Reorder ${name}`, title: 'Drag to reorder. Arrow keys move this floor.' }, '⠿');
-}
-
-/**
- * Asks, then takes the floor off the building.
- * [companion]: the web companion has no elevator, so the note on where you go says it plainly.
- */
+export const floorDragHandle = (name: string): HTMLButtonElement =>
+  h('button.btn.icon.ghost.floor-drag', { type: 'button', 'data-floor-drag': '', 'aria-label': `Reorder ${name}`, title: 'Drag to reorder. Arrow keys move this floor.' }, '⠿');
 export function confirmFloorRemove(f: FloorInfo, net: Net, companion = false): void {
   const next = store.floors.find((o) => o.id !== f.id);
   const workers = f.workers ? `${f.workers} worker${f.workers === 1 ? '' : 's'}` : 'workers';
@@ -27,16 +20,11 @@ export function confirmFloorRemove(f: FloorInfo, net: Net, companion = false): v
     'cancel',
   );
 }
-
-/** The 🗑 button that takes a floor off the building (an empty slot for the home floor, so the rows line up). */
 export function floorRemoveButton(f: FloorInfo, net: Net, companion = false): HTMLElement {
   if (f.home) return h('span.floor-off-slot');
   const off = h('button.btn.icon.ghost.floor-off', { type: 'button', title: `Take ${f.name} off the building`, 'aria-label': `Remove ${f.name}` }, '🗑');
-  off.addEventListener('click', () => confirmFloorRemove(f, net, companion));
-  return off;
+  return off.addEventListener('click', () => confirmFloorRemove(f, net, companion)), off;
 }
-
-/** Pointer events work with a mouse, pen and touch, unlike native HTML drag-and-drop. */
 export function floorReorder(list: HTMLElement, net: Net, reversed = false): () => void {
   let drag: { id: string; pointer: number; start: number; x: number; y: number; active: boolean; before?: string | null } | undefined;
   let frame = 0;
@@ -85,21 +73,19 @@ export function floorReorder(list: HTMLElement, net: Net, reversed = false): () 
       if (reversed) ids.reverse();
       drag.before = ids[ids.indexOf(drag.id) + 1] ?? null;
     }
-    rows()
+    void (rows()
       .find((r) => r.dataset.floorId === drag?.id)
-      ?.classList.add('floor-dragging');
-    frame = requestAnimationFrame(tick);
+      ?.classList.add('floor-dragging'),
+    (frame = requestAnimationFrame(tick)));
   };
   const down = (e: PointerEvent) => {
     if (e.button !== 0 || !e.isPrimary || drag) return;
     const handle = (e.target as Element).closest('[data-floor-drag]');
     const row = handle?.closest<HTMLElement>('[data-floor-id]');
     if (!row || !list.contains(row)) return;
-    e.preventDefault();
-    scroller = list;
+    void (e.preventDefault(), (scroller = list));
     while (scroller.parentElement && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement;
-    keyboardFocus = '';
-    drag = { id: row.dataset.floorId!, pointer: e.pointerId, start: e.clientY, x: e.clientX, y: e.clientY, active: false };
+    void ((keyboardFocus = ''), (drag = { id: row.dataset.floorId!, pointer: e.pointerId, start: e.clientY, x: e.clientX, y: e.clientY, active: false }));
     try {
       list.setPointerCapture(e.pointerId);
     } catch {
@@ -108,44 +94,32 @@ export function floorReorder(list: HTMLElement, net: Net, reversed = false): () 
   };
   const move = (e: PointerEvent) => {
     if (!drag || e.pointerId !== drag.pointer) return;
-    drag.x = e.clientX;
-    drag.y = e.clientY;
-    if (!drag.active && Math.abs(drag.y - drag.start) > 4) {
-      drag.active = true;
-      tick();
-    }
+    void ((drag.x = e.clientX), (drag.y = e.clientY));
+    if (!drag.active && Math.abs(drag.y - drag.start) > 4) void ((drag.active = true), tick());
   };
   const up = (e: PointerEvent) => {
     if (!drag || e.pointerId !== drag.pointer) return;
-    drag.x = e.clientX;
-    drag.y = e.clientY;
-    cancelAnimationFrame(frame);
-    tick();
+    void ((drag.x = e.clientX), (drag.y = e.clientY), cancelAnimationFrame(frame), tick());
     const { id, active, before } = drag;
     cancel();
     if (active && before !== undefined) save(id, before);
   };
   const key = (e: KeyboardEvent) => {
     if (e.key === 'Escape' && drag) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      cancel();
+      void (e.preventDefault(), e.stopImmediatePropagation(), cancel());
       return;
     }
     const handle = (e.target as Element).closest('[data-floor-drag]');
     const id = handle?.closest<HTMLElement>('[data-floor-id]')?.dataset.floorId;
     if (!id || !['ArrowUp', 'ArrowDown'].includes(e.key)) return;
-    e.preventDefault();
-    e.stopPropagation();
+    void (e.preventDefault(), e.stopPropagation());
     const ids = rows().map((r) => r.dataset.floorId!);
     const from = ids.indexOf(id);
     const to = from + (e.key === 'ArrowUp' ? -1 : 1);
     if (to < 0 || to >= ids.length) return;
-    ids.splice(from, 1);
-    ids.splice(to, 0, id);
+    void (ids.splice(from, 1), ids.splice(to, 0, id));
     if (reversed) ids.reverse();
-    keyboardFocus = id;
-    save(id, ids[ids.indexOf(id) + 1] ?? null);
+    void ((keyboardFocus = id), save(id, ids[ids.indexOf(id) + 1] ?? null));
   };
   let order = store.floors.map((f) => f.id).join('\n');
   const off = store.on('floors', () => {
@@ -163,34 +137,16 @@ export function floorReorder(list: HTMLElement, net: Net, reversed = false): () 
             ?.focus();
       });
   });
-  const unclaim = claimEscape(list, () => {
-    if (!drag) return false;
-    cancel();
-    return true;
-  });
-  list.addEventListener('pointerdown', down);
-  list.addEventListener('pointermove', move);
-  list.addEventListener('pointerup', up);
-  list.addEventListener('pointercancel', cancel);
-  list.addEventListener('lostpointercapture', cancel);
-  list.addEventListener('keydown', key);
+  const unclaim = claimEscape(list, () => (!drag ? false : (cancel(), true)));
+  void (list.addEventListener('pointerdown', down), list.addEventListener('pointermove', move), list.addEventListener('pointerup', up), list.addEventListener('pointercancel', cancel));
+  void (list.addEventListener('lostpointercapture', cancel), list.addEventListener('keydown', key));
   return () => {
-    cancel();
-    off();
-    unclaim();
-    list.removeEventListener('pointerdown', down);
-    list.removeEventListener('pointermove', move);
-    list.removeEventListener('pointerup', up);
-    list.removeEventListener('pointercancel', cancel);
-    list.removeEventListener('lostpointercapture', cancel);
-    list.removeEventListener('keydown', key);
+    void (cancel(), off(), unclaim(), list.removeEventListener('pointerdown', down), list.removeEventListener('pointermove', move), list.removeEventListener('pointerup', up));
+    void (list.removeEventListener('pointercancel', cancel), list.removeEventListener('lostpointercapture', cancel), list.removeEventListener('keydown', key));
   };
 }
-
 export function openFloorOrder(net: Net): void {
   const list = h('div.list.boxed.floor-order-list', { 'aria-label': 'Floor order' });
-  // The row that last had focus. A removed floor's confirm dialog gives focus back to nothing, so the
-  // next render puts it on the floor in that place (or the new last one) instead of the page.
   let focusAt = -1;
   list.addEventListener('focusin', (e) => {
     const row = (e.target as Element).closest<HTMLElement>('[data-floor-id]');
@@ -223,13 +179,7 @@ export function openFloorOrder(net: Net): void {
   const off = store.on('floors', render);
   const modal = openModal(
     h('div.modal', {}, windowHeader('Reorder floors', 'Drag the handles to reorder. Floor numbers and Command shortcuts change for every device. 🗑 takes a floor off the building; its folder stays on disk.'), h('div.body', {}, list)),
-    {
-      onClose: () => {
-        dispose();
-        off();
-      },
-    },
+    { onClose: () => void (dispose(), off()) },
   );
-  render();
-  modal.el.querySelector<HTMLElement>('[data-floor-drag]')?.focus();
+  void (render(), modal.el.querySelector<HTMLElement>('[data-floor-drag]')?.focus());
 }

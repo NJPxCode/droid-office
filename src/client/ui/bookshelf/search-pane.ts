@@ -2,8 +2,7 @@ import type { DocSearchHit, DocSearchResults } from '../../../shared/docs';
 import { h } from '../dom';
 import { fileIcon, iconSvg } from '../file-icons';
 import { getJson, markSubstring, nameOf, type ShelfScope } from './helpers';
-
-export interface SearchPaneHost {
+export type SearchPaneHost = {
   q: (params: Record<string, string>) => string;
   getScope: () => ShelfScope;
   getCurrent: () => string | null;
@@ -12,29 +11,16 @@ export interface SearchPaneHost {
   setCountText: (text: string) => void;
   onRenderSidebar: () => void;
   onOpenDoc: (path: string, hash?: string) => void;
-}
-
-export interface SearchPane {
-  el: HTMLElement;
-  render: () => void;
-  trigger: () => void;
-  moveSelection: (by: number) => void;
-  activateSelection: () => void;
-  dispose: () => void;
-}
-
-/** Search-inside-files sidebar tab & results rendering. */
+};
+export type SearchPane = { el: HTMLElement; render: () => void; trigger: () => void; moveSelection: (by: number) => void; activateSelection: () => void; dispose: () => void };
 export function createSearchPane(host: SearchPaneHost): SearchPane {
   const grepList = h('div.bs-grep', { role: 'listbox', 'aria-label': 'Search results', hidden: true });
-  /** Which search result ↑ ↓ are on. */
   let grepSel = 0;
   let grepTimer: ReturnType<typeof setTimeout> | null = null;
   let grepSeq = 0;
   let grepResults: DocSearchResults | null = null;
   let grepLoading = false;
-  /** The results the list was last drawn from, so reopening a file keeps your place in it. */
   let grepDrawn: DocSearchResults | null = null;
-
   const grepRows = () => [...grepList.querySelectorAll<HTMLElement>('.bs-grep-row')];
   const setGrepSel = (i: number) => {
     const all = grepRows();
@@ -43,15 +29,12 @@ export function createSearchPane(host: SearchPaneHost): SearchPane {
     for (const [k, r] of all.entries()) r.setAttribute('aria-selected', String(k === grepSel));
     all[grepSel].scrollIntoView({ block: 'nearest' });
   };
-
   const render = () => {
     const scope = host.getScope();
     const current = host.getCurrent();
     const queryText = host.getQuery().trim();
     if (!queryText) {
-      grepDrawn = null;
-      host.setCountText(`Search inside ${scope === 'docs' ? 'the docs' : 'every project file'}`);
-      grepList.replaceChildren(h('div.ft-empty', {}, 'Type a word or phrase to find the lines it is on.'));
+      void ((grepDrawn = null), host.setCountText(`Search inside ${scope === 'docs' ? 'the docs' : 'every project file'}`), grepList.replaceChildren(h('div.ft-empty', {}, 'Type a word or phrase to find the lines it is on.')));
       return;
     }
     if (grepLoading) {
@@ -62,8 +45,7 @@ export function createSearchPane(host: SearchPaneHost): SearchPane {
     const totalMatches = hits.reduce((sum, x) => sum + x.matches.length, 0);
     host.setCountText(hits.length ? `${totalMatches} match${totalMatches === 1 ? '' : 'es'} in ${hits.length}${grepResults?.more ? '+' : ''} file${hits.length === 1 ? '' : 's'}` : 'No matches');
     if (!hits.length) {
-      grepDrawn = null;
-      grepList.replaceChildren(h('div.ft-empty', {}, `Nothing ${scope === 'docs' ? 'in the docs' : 'in the project'} says “${queryText}”.`));
+      void ((grepDrawn = null), grepList.replaceChildren(h('div.ft-empty', {}, `Nothing ${scope === 'docs' ? 'in the docs' : 'in the project'} says “${queryText}”.`)));
       return;
     }
     if (grepDrawn === grepResults) {
@@ -83,8 +65,7 @@ export function createSearchPane(host: SearchPaneHost): SearchPane {
         dir ? h('span.ft-dir', {}, dir) : '',
         h('span.bs-grep-count', {}, String(hit.matches.length)),
       );
-      fileRow.addEventListener('click', () => host.onOpenDoc(hit.path));
-      items.push(fileRow);
+      void (fileRow.addEventListener('click', () => host.onOpenDoc(hit.path)), items.push(fileRow));
       for (const m of hit.matches) {
         const lineRow = h(
           'div.bs-grep-row.bs-grep-line',
@@ -92,43 +73,32 @@ export function createSearchPane(host: SearchPaneHost): SearchPane {
           h('span.bs-grep-ln', {}, String(m.line)),
           h('span.bs-grep-text', {}, ...markSubstring(m.text, queryText)),
         );
-        lineRow.addEventListener('click', () => host.onOpenDoc(hit.path, `L${m.line}`));
-        items.push(lineRow);
+        void (lineRow.addEventListener('click', () => host.onOpenDoc(hit.path, `L${m.line}`)), items.push(lineRow));
       }
     }
-    grepList.replaceChildren(...items);
-    grepSel = -1;
+    void (grepList.replaceChildren(...items), (grepSel = -1));
   };
-
   const trigger = () => {
     if (grepTimer) clearTimeout(grepTimer);
     const queryText = host.getQuery().trim();
     if (!queryText) {
-      grepLoading = false;
-      grepResults = null;
-      host.onRenderSidebar();
+      void ((grepLoading = false), (grepResults = null), host.onRenderSidebar());
       return;
     }
-    grepLoading = true;
-    host.onRenderSidebar();
+    void ((grepLoading = true), host.onRenderSidebar());
     const mySeq = ++grepSeq;
     grepTimer = setTimeout(() => {
       void getJson<DocSearchResults>(`/api/docs/search?${host.q({ q: queryText, all: host.getScope() === 'all' ? '1' : '0' })}`)
         .then((res) => {
           if (mySeq !== grepSeq || !host.isConnected()) return;
-          grepLoading = false;
-          grepResults = res;
-          host.onRenderSidebar();
+          void ((grepLoading = false), (grepResults = res), host.onRenderSidebar());
         })
         .catch(() => {
           if (mySeq !== grepSeq || !host.isConnected()) return;
-          grepLoading = false;
-          grepResults = { query: queryText, hits: [], more: false };
-          host.onRenderSidebar();
+          void ((grepLoading = false), (grepResults = { query: queryText, hits: [], more: false }), host.onRenderSidebar());
         });
     }, 150);
   };
-
   return {
     el: grepList,
     render,

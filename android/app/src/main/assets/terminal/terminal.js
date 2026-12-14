@@ -1,31 +1,22 @@
 import { fitFont, fitGrid, fitScale, RowAccumulator, SGR, swipeInput, URXVT, UTF8 } from './input.js';
-
-const READABLE_PX = 12.5;
-const PAD = 8;
+const [READABLE_PX, PAD] = [12.5, 8];
 const post = (msg) => window.OfficeBridge?.post(JSON.stringify(msg));
 const gridCoordinate = (offset, extent) => Math.max(1, Math.min(1 + Math.floor(offset), Math.ceil(extent)));
-
 async function expandImage({ blob, width, height }) {
-  // Bound the image handed to the Kotlin viewer (and its JavaScript bridge).
   if (Math.max(width, height) > 2048) {
-    const ratio = 2048 / Math.max(width, height);
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(width * ratio));
-    canvas.height = Math.max(1, Math.round(height * ratio));
-    const bitmap = await createImageBitmap(blob, { resizeWidth: canvas.width, resizeHeight: canvas.height });
+    const r = 2048 / Math.max(width, height);
+    const c = Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(width * r)), height: Math.max(1, Math.round(height * r)) });
+    const bmp = await createImageBitmap(blob, { resizeWidth: c.width, resizeHeight: c.height });
     try {
-      canvas.getContext('2d').drawImage(bitmap, 0, 0);
-      blob = await new Promise((done) => canvas.toBlob(done, 'image/png'));
+      void (c.getContext('2d').drawImage(bmp, 0, 0), (blob = await new Promise((done) => c.toBlob(done, 'image/png'))));
     } finally {
-      bitmap.close();
+      bmp.close();
     }
   }
   if (!blob || blob.size > 12 * 1024 * 1024) return;
   const reader = new FileReader();
-  reader.onload = () => post({ t: 'image', width, height, data: reader.result.split(',')[1] });
-  reader.readAsDataURL(blob);
+  void ((reader.onload = () => post({ t: 'image', width, height, data: reader.result.split(',')[1] })), reader.readAsDataURL(blob));
 }
-
 export async function start() {
   const [{ createAndroidTerminal, TERM_THEME, attachWtermClipboard, applyTerminalSnapshot, createWtermSearch, useNativeSearchControls }] = await Promise.all([
     import('./vendor/android-terminal.js'),
@@ -33,263 +24,146 @@ export async function start() {
   ]);
   const host = document.querySelector('#term');
   const { term, expandAtClient } = createAndroidTerminal({ onExpandImage: expandImage });
-  let search;
-  let find;
-  let closingSearch = false;
-  let clipboardWritable = false;
-  let snapshotVersion = 0;
-  let snapshotRejected = false;
-  let snapshotReady = false;
+  let [search, find, closingSearch, clipboardWritable, snapshotVersion, snapshotRejected, snapshotReady] = [undefined, undefined, false, false, 0, false, false];
   useNativeSearchControls(term);
   term.onOpen((native, signal) => {
     search = createWtermSearch(term, native, signal, {
-      onChange: ({ query, activeIndex, count, searching, limited }) => {
-        if (find && query === find.query) post({ t: 'matches', active: activeIndex, count, searching, limited, request: find.request });
-      },
-      onClose: () => {
-        if (!closingSearch && find) post({ t: 'searchClosed', request: find.request });
-        find = undefined;
-      },
+      onChange: ({ query, activeIndex, count, searching, limited }) => find && query === find.query && post({ t: 'matches', active: activeIndex, count, searching, limited, request: find.request }),
+      onClose: () => (!closingSearch && find && post({ t: 'searchClosed', request: find.request }), (find = undefined)),
     });
-    attachWtermClipboard(
-      term,
-      native,
-      signal,
-      () => clipboardWritable,
-      (text) => post({ t: 'clipboardWrite', text }),
-    );
+    const canWrite = () => clipboardWritable;
+    const onWrite = (text) => post({ t: 'clipboardWrite', text });
+    attachWtermClipboard(term, native, signal, canWrite, onWrite);
   });
   await term.open(host);
   const { core, native } = term;
   const root = native.element;
-  term.textarea.readOnly = true;
-  term.textarea.tabIndex = -1;
-  term.textarea.inputMode = 'none';
-  let view = 'desktop';
-  let baseFont = READABLE_PX;
-  let baseW = parseFloat(root.style.getPropertyValue('--term-cell-width'));
-  let baseH = parseFloat(root.style.getPropertyValue('--term-row-height'));
-  let lastFit = '';
-  let lastLayout = '';
-  let cellW = 0;
-  let cellH = 0;
+  Object.assign(term.textarea, { readOnly: true, tabIndex: -1, inputMode: 'none' });
+  const cssNum = (k) => parseFloat(root.style.getPropertyValue(k));
+  let [view, baseFont, baseW, baseH, lastFit, lastLayout, cellW, cellH] = ['desktop', READABLE_PX, cssNum('--term-cell-width'), cssNum('--term-row-height'), '', '', 0, 0];
   function layout(refreshBase = false) {
-    const availW = innerWidth - PAD * 2;
-    const availH = innerHeight - PAD * 2;
+    const [availW, availH] = [innerWidth - PAD * 2, innerHeight - PAD * 2];
     if (!(baseW > 0 && availW > 0 && availH > 0)) return;
-    const dimensions = `${availW},${availH},${term.cols},${term.rows},${view}`;
-    if (dimensions === lastLayout && !refreshBase) return;
-    lastLayout = dimensions;
+    const dim = `${availW},${availH},${term.cols},${term.rows},${view}`;
+    if (dim === lastLayout && !refreshBase) return;
+    lastLayout = dim;
     const restore = term.saveReader();
-    if (refreshBase) {
-      term.options.fontSize = baseFont;
-      baseW = parseFloat(root.style.getPropertyValue('--term-cell-width'));
-      baseH = parseFloat(root.style.getPropertyValue('--term-row-height'));
-    }
-    // Size the actual glyphs rather than transforming their parent. WTerm measures
-    // a rendered glyph in viewport pixels for its cursor, hit targets and rows.
-    const scale = fitScale(view, availW, availH, term.cols * baseW, term.rows * baseH, 24 / READABLE_PX);
-    fitFont(baseFont * scale, (font) => {
-      term.options.fontSize = font;
-      cellW = parseFloat(root.style.getPropertyValue('--term-cell-width'));
-      cellH = parseFloat(root.style.getPropertyValue('--term-row-height'));
-      return cellW * term.cols <= availW && cellH * term.rows <= availH;
-    });
-    // Make the whole pane a native pan surface. Padding keeps the scroll range
-    // and the drawn grid the same size as the shared PTY, even in portrait.
-    host.style.width = `${availW}px`;
-    host.style.height = `${availH}px`;
-    root.style.paddingBottom = `${Math.max(0, availH - term.rows * cellH)}px`;
-    restore?.();
+    if (refreshBase) void ((term.options.fontSize = baseFont), (baseW = cssNum('--term-cell-width')), (baseH = cssNum('--term-row-height')));
+    fitFont(
+      baseFont * fitScale(view, availW, availH, term.cols * baseW, term.rows * baseH, 24 / READABLE_PX),
+      (font) => ((term.options.fontSize = font), (cellW = cssNum('--term-cell-width')), (cellH = cssNum('--term-row-height')), cellW * term.cols <= availW && cellH * term.rows <= availH),
+    );
+    void (Object.assign(host.style, { width: `${availW}px`, height: `${availH}px` }), (root.style.paddingBottom = `${Math.max(0, availH - term.rows * cellH)}px`), restore?.());
     const fit = fitGrid(availW, availH, baseW, baseH);
     const key = `${innerWidth},${innerHeight},${fit.cols},${fit.rows}`;
     if (key !== lastFit) post({ t: 'fit', ...fit, width: innerWidth, height: innerHeight });
     lastFit = key;
   }
-
-  let atBottom = true;
-  const bottom = () => {
-    const at = root.scrollHeight - root.scrollTop - root.clientHeight < 1;
-    if (at !== atBottom) post({ t: 'bottom', at });
-    atBottom = at;
+  let [atBottom, hasMarks, checkMarks, prompts, lastFlags, touch, tap, lastScroll] = [true, false, false, false, -1, null, null, -Infinity];
+  const updatePrompts = (alt) => {
+    const a = hasMarks && !alt;
+    if (a !== prompts) post({ t: 'prompts', available: a });
+    prompts = a;
   };
-  root.addEventListener('scroll', bottom, { passive: true });
-  let hasMarks = false;
-  let checkMarks = false;
-  let prompts = false;
-  function updatePrompts(alternate) {
-    const available = hasMarks && !alternate;
-    if (available !== prompts) post({ t: 'prompts', available });
-    prompts = available;
-  }
-  let lastFlags = -1;
   function modes() {
     const flags = core.kittyKeyboardFlags();
     if (lastFlags !== flags) post({ t: 'kitty', flags });
     lastFlags = flags;
-    const alternate = core.usingAltScreen();
-    if (!alternate && checkMarks) {
-      checkMarks = false;
-      hasMarks ||= term.hasPromptMarks();
-    }
-    root.classList.toggle('program-swipe', alternate || !!core.mouseTracking());
-    updatePrompts(alternate);
+    const alt = core.usingAltScreen();
+    if (!alt && checkMarks) void ((checkMarks = false), (hasMarks ||= term.hasPromptMarks()));
+    void (root.classList.toggle('program-swipe', alt || !!core.mouseTracking()), updatePrompts(alt));
   }
-  term.onWriteParsed(modes);
-  term.onReset(() => {
-    hasMarks = false;
-    checkMarks = true;
-  });
-  modes();
-  native.onShellIntegration = (state) => {
-    hasMarks = state.phase !== 'unknown';
-    updatePrompts(core.usingAltScreen());
-  };
-
-  // History uses WebView's own pan and inertia. Only a program which consumes
-  // swipes takes a gesture away from the browser. Do not send simulated inertia to a TUI.
-  const accumulator = new RowAccumulator();
-  let touch;
-  let tap;
-  let lastScroll = -Infinity;
+  const passive = { passive: true };
   root.addEventListener(
     'scroll',
     () => {
       lastScroll = performance.now();
+      const at = root.scrollHeight - root.scrollTop - root.clientHeight < 1;
+      if (at !== atBottom) post({ t: 'bottom', at });
+      atBottom = at;
     },
-    { passive: true },
+    passive,
   );
+  void (term.onWriteParsed(modes), term.onReset(() => ((hasMarks = false), (checkMarks = true))), modes(), (native.onShellIntegration = (st) => ((hasMarks = st.phase !== 'unknown'), updatePrompts(core.usingAltScreen()))));
+  const acc = new RowAccumulator();
   root.addEventListener(
     'touchstart',
     (e) => {
-      accumulator.reset();
+      acc.reset();
       const p = e.touches[0];
       tap = e.touches.length === 1 && performance.now() - lastScroll > 80 ? { x: p.clientX, y: p.clientY, time: e.timeStamp } : null;
-      touch = snapshotReady && e.touches.length === 1 && root.classList.contains('program-swipe') ? e.touches[0] : null;
+      touch = snapshotReady && e.touches.length === 1 && root.classList.contains('program-swipe') ? p : null;
     },
-    { passive: true },
+    passive,
   );
   root.addEventListener(
     'touchmove',
     (e) => {
-      const pos = e.touches[0];
-      if (tap && (e.touches.length !== 1 || Math.hypot(pos.clientX - tap.x, pos.clientY - tap.y) > 8)) tap = null;
-      if (!snapshotReady || !touch || e.touches.length !== 1) {
-        touch = null;
-        return;
-      }
       const p = e.touches[0];
-      const count = accumulator.add(touch.clientY - p.clientY, cellH);
+      if (tap && (e.touches.length !== 1 || Math.hypot(p.clientX - tap.x, p.clientY - tap.y) > 8)) tap = null;
+      if (!snapshotReady || !touch || e.touches.length !== 1) return void (touch = null);
+      const count = acc.add(touch.clientY - p.clientY, cellH);
       touch = p;
       if (!count) return;
       const rect = root.getBoundingClientRect();
-      const px = p.clientX - rect.left;
-      const py = p.clientY - rect.top;
-      const encoding = core.mouseEncoding();
-      const col = gridCoordinate(px / cellW, term.cols);
-      const row = gridCoordinate(py / cellH, term.rows);
-      if (encoding === 'x10' && core.mouseTracking() && (col > 95 || row > 95)) return;
-      const pixel = encoding === 'sgr-pixels';
-      const state = { mouse: term.modes.mouseTrackingMode, appCursor: core.cursorKeysApp(), encoding: pixel || encoding === 'sgr' ? SGR : encoding === 'utf8' ? UTF8 : encoding === 'urxvt' ? URXVT : 0 };
+      const [px, py, enc] = [p.clientX - rect.left, p.clientY - rect.top, core.mouseEncoding()];
+      const [col, row] = [gridCoordinate(px / cellW, term.cols), gridCoordinate(py / cellH, term.rows)];
+      if (enc === 'x10' && core.mouseTracking() && (col > 95 || row > 95)) return;
+      const pixel = enc === 'sgr-pixels';
+      const state = { mouse: term.modes.mouseTrackingMode, appCursor: core.cursorKeysApp(), encoding: pixel || enc === 'sgr' ? SGR : enc === 'utf8' ? UTF8 : enc === 'urxvt' ? URXVT : 0 };
       post({ t: 'input', data: swipeInput(count, state, pixel ? gridCoordinate(px, term.cols * cellW) : col, pixel ? gridCoordinate(py, term.rows * cellH) : row) });
     },
-    { passive: true },
+    passive,
   );
+  const nonPassive = { passive: false };
   for (const name of ['touchend', 'touchcancel'])
     root.addEventListener(
       name,
       (e) => {
-        if (name === 'touchend' && tap && e.changedTouches.length === 1 && e.timeStamp - tap.time <= 350 && expandAtClient(tap.x, tap.y)) {
-          // Suppress the emulated mouse click after expanding by touch.
-          e.preventDefault();
-        }
-        tap = null;
-        touch = null;
+        if (name === 'touchend' && tap && e.changedTouches.length === 1 && e.timeStamp - tap.time <= 350 && expandAtClient(tap.x, tap.y)) e.preventDefault();
+        tap = touch = null;
       },
-      { passive: false },
+      nonPassive,
     );
-  window.addEventListener('resize', () => layout());
-  term.onResize(() => layout());
-  document.addEventListener('visibilitychange', () => term.setRenderingPaused(document.hidden));
+  void (window.addEventListener('resize', () => layout()), term.onResize(() => layout()), document.addEventListener('visibilitychange', () => term.setRenderingPaused(document.hidden)));
   window.addEventListener('pagehide', () => term.dispose(), { once: true });
-
-  window.office = {
-    receive(msg) {
-      switch (msg.t) {
-        case 'search':
-          find = msg;
-          search.open();
-          search.setQuery(msg.query);
-          break;
-        case 'searchClose':
-          // Compose already closed the field. Only a controller-initiated close needs a reply.
-          closingSearch = true;
-          search.close();
-          closingSearch = false;
-          break;
-        case 'match':
-          if (msg.direction === 1) search.next();
-          else search.previous();
-          break;
-        case 'prompt':
-          term.cancelReaderRestore();
-          native.scrollToPrompt(msg.direction);
-          break;
-        case 'colors': {
-          const theme = { ...TERM_THEME, ...msg.theme };
-          term.options.theme = theme;
-          document.documentElement.style.setProperty('--terminal-ground', theme.background);
-          break;
-        }
-        case 'config':
-          baseFont = READABLE_PX * (msg.fontScale > 0 ? msg.fontScale : 1);
-          view = msg.view;
-          layout(true);
-          break;
-        case 'view':
-          view = msg.view;
+  const handlers = {
+    search: (msg) => ((find = msg), search.open(), search.setQuery(msg.query)),
+    searchClose: () => ((closingSearch = true), search.close(), (closingSearch = false)),
+    match: (msg) => (msg.direction === 1 ? search.next() : search.previous()),
+    prompt: (msg) => (term.cancelReaderRestore(), native.scrollToPrompt(msg.direction)),
+    colors: (msg) => {
+      const theme = { ...TERM_THEME, ...msg.theme };
+      void ((term.options.theme = theme), document.documentElement.style.setProperty('--terminal-ground', theme.background));
+    },
+    config: (msg) => ((baseFont = READABLE_PX * (msg.fontScale > 0 ? msg.fontScale : 1)), (view = msg.view), layout(true)),
+    view: (msg) => ((view = msg.view), layout()),
+    snapshot: (msg) => {
+      const [restore, version, release] = [term.saveReader(), ++snapshotVersion, term.holdSnapshot()];
+      snapshotReady = false;
+      try {
+        applyTerminalSnapshot(term, msg, () => {
+          if (version !== snapshotVersion) return;
           layout();
-          break;
-        case 'snapshot': {
-          const restore = term.saveReader();
-          const version = ++snapshotVersion;
-          snapshotReady = false;
-          const release = term.holdSnapshot();
-          try {
-            applyTerminalSnapshot(term, msg, () => {
-              if (version !== snapshotVersion) return;
-              layout();
-              if (!restore) term.scrollToBottom();
-              term.endSnapshot(restore);
-              snapshotReady = true;
-              post({ t: 'drawn' });
-            });
-            snapshotRejected = false;
-          } catch {
-            snapshotRejected = true;
-            release();
-            post({ t: 'unavailable' });
-          }
-          break;
-        }
-        case 'data':
-          if (snapshotRejected) break;
-          clipboardWritable = msg.writable === true;
-          try {
-            term.write(msg.data);
-          } finally {
-            clipboardWritable = false;
-          }
-          break;
-        case 'size':
-          if (!snapshotRejected) term.resize(msg.cols, msg.rows);
-          break;
-        case 'bottom':
-          term.scrollToBottom();
-          break;
+          if (!restore) term.scrollToBottom();
+          void (term.endSnapshot(restore), (snapshotReady = true), post({ t: 'drawn' }));
+        });
+        snapshotRejected = false;
+      } catch {
+        void ((snapshotRejected = true), release(), post({ t: 'unavailable' }));
       }
     },
+    data: (msg) => {
+      if (snapshotRejected) return;
+      clipboardWritable = msg.writable === true;
+      try {
+        term.write(msg.data);
+      } finally {
+        clipboardWritable = false;
+      }
+    },
+    size: (msg) => !snapshotRejected && term.resize(msg.cols, msg.rows),
+    bottom: () => term.scrollToBottom(),
   };
-  layout();
-  post({ t: 'ready' });
+  void ((window.office = { receive: (msg) => handlers[msg.t]?.(msg) }), layout(), post({ t: 'ready' }));
 }

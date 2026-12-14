@@ -1,5 +1,4 @@
 package ai.factory.droidoffice.core
-
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.int
@@ -12,11 +11,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.random.Random
-
 class WhiteboardTest {
     private val atlas = """{"kind":"agent","id":"w1","name":"Atlas","color":"#ee6018"}"""
     private val owner = """{"kind":"owner"}"""
-
     private val board = """
         {"rev":12,"selection":{"kind":"card","id":"c2"},"reads":{"owner":{"c1":5,"c2":12}},
          "tombstones":[{"kind":"thread","id":"t9","card":"c2","rev":4,"author":$atlas,"at":1}],
@@ -38,11 +35,8 @@ class WhiteboardTest {
             "stamps":{"title":{"rev":2,"author":$owner}}}
          ]}
     """.trimIndent()
-
     private fun decodeBoard(): WbBoard = OfficeJson.decodeFromString(WbBoard.serializer(), board)
-
     private fun obj(s: String): JsonObject = Json.parseToJsonElement(s).jsonObject
-
     @Test
     fun readsAnAppCardsBuild() {
         val card = OfficeJson.decodeFromString(
@@ -60,7 +54,6 @@ class WhiteboardTest {
         assertTrue(WhiteboardView.matchesFilter(b, card, "html"))
         assertEquals(null, WhiteboardView.buildLabel(card.copy(link = card.link?.copy(app = WbApp(build = WbBuild("ok"))))))
     }
-
     @Test
     fun readsASnapshotBoard() {
         val b = decodeBoard()
@@ -71,33 +64,26 @@ class WhiteboardTest {
         assertEquals("broken", c1.link?.status)
         assertEquals("pink", c1.stickies.single().color)
         assertTrue(b.card("c2")!!.isCanvas)
-        // Same createdAt: the later one in the list comes first.
         assertEquals(listOf("c2", "c1"), b.newestFirst().map { it.id })
     }
-
     @Test
     fun changedMeansSomeoneElseChangedItSinceTheOwnerLooked() {
         val b = decodeBoard()
-        // Atlas's reply at rev 8 is past the owner's read point 5.
         assertTrue(b.changed("c1"))
-        // c2 was read at 12; its tombstone (rev 4) and the owner's own title are older or the owner's.
         assertFalse(b.changed("c2"))
         assertEquals(1, b.changedCards())
         val c1 = b.card("c1")!!
         assertTrue(b.threadChanged(c1, c1.threads[1]))
         assertFalse(b.threadChanged(c1, c1.threads[0]))
-        // Held from before the screen moved the read point, it still marks the thread.
         assertTrue(b.threadChangedSince(c1.threads[1], 5))
         assertFalse(b.threadChangedSince(c1.threads[1], 8))
     }
-
     @Test
     fun aRemovalBySomeoneElseCounts() {
         val b = decodeBoard().copy(reads = mapOf(WB_OWNER to mapOf("c1" to 99, "c2" to 3)))
         assertTrue(b.changed("c2"))
         assertFalse(b.changed("c1"))
     }
-
     @Test
     fun theViewLabels() {
         val b = decodeBoard()
@@ -110,7 +96,6 @@ class WhiteboardTest {
         assertEquals("#ff9fc6", WhiteboardView.stickyColor("pink"))
         assertEquals("#ffd866", WhiteboardView.stickyColor("plaid"))
     }
-
     @Test
     fun imagePixelsMapToCanonicalPoints() {
         val html = WbImageInfo(width = 1280, height = 3000)
@@ -119,7 +104,6 @@ class WhiteboardTest {
         assertEquals(WbPoint(-95.0, 60.0), canvas.toCanonical(10.0, 20.0))
         assertEquals(WbPoint(10.0, 20.0), canvas.toImage(canvas.toCanonical(10.0, 20.0)))
     }
-
     @Test
     fun opsAreTheOfficesLiterals() {
         val add = WbOps.commentAdd("c1", "t1", "m1", WbPoint(12.345, 67.891), "Tighten this")
@@ -137,7 +121,6 @@ class WhiteboardTest {
         val id = WbOps.newId("t", Random(1))
         assertTrue(Regex("^[a-z0-9][a-z0-9_-]{0,63}$").matches(id))
     }
-
     private class Wire {
         val sent = mutableListOf<JsonObject>()
         var open = true
@@ -145,14 +128,11 @@ class WhiteboardTest {
         fun of(t: String) = sent.filter { it["t"]!!.jsonPrimitive.content == t }
         fun clear() = sent.clear()
     }
-
     private fun snapshot(floor: String, epoch: String, rev: Int = 12) = obj(
         """{"t":"whiteboard","floor":"$floor","update":{"kind":"snapshot","epoch":"$epoch","board":${board.replace("\"rev\":12,\"selection\"", "\"rev\":$rev,\"selection\"")}},
             "renderer":{"available":false,"reason":"No browser yet"}}""",
     )
-
     private fun update(floor: String, u: String) = obj("""{"t":"whiteboard","floor":"$floor","update":$u}""")
-
     @Test
     fun aSnapshotMakesTheFloorLive() {
         val w = Wire()
@@ -165,7 +145,6 @@ class WhiteboardTest {
         assertEquals("No browser yet", f.renderer.reason)
         assertFalse(w.sync.handle("worker.update", obj("{}")))
     }
-
     @Test
     fun batchesAreNumberedInTheirEpochAndSettledByTheirAck() {
         val w = Wire()
@@ -179,13 +158,11 @@ class WhiteboardTest {
         assertEquals(listOf(1, 2), batches.map { it["envelope"]!!.jsonObject["seq"]!!.jsonPrimitive.int })
         assertEquals("e1", batches[0]["envelope"]!!.jsonObject["epoch"]!!.jsonPrimitive.content)
         assertEquals(2, w.sync.floor("home")!!.pending)
-
         w.sync.handle("whiteboard", update("home", """{"kind":"rejected","epoch":"e1","seq":2,"reason":"invalid","error":{"index":0,"reason":"no such card","message":"x"}}"""))
         w.sync.handle("whiteboard", update("home", """{"kind":"ack","epoch":"e1","seq":1,"rev":13}"""))
         assertEquals(listOf(WbResult.Invalid("no such card"), WbResult.Ok(13)), results)
         assertEquals(0, w.sync.floor("home")!!.pending)
     }
-
     @Test
     fun aBatchNotYetAcknowledgedGoesAgainInItsOwnEpochAfterAReconnect() {
         val w = Wire()
@@ -197,18 +174,15 @@ class WhiteboardTest {
         w.sync.status(false)
         assertFalse(w.sync.floor("home")!!.live)
         w.clear()
-
         w.sync.status(true)
         w.sync.welcome("home")
         w.sync.handle("whiteboard", snapshot("home", "e2"))
         val again = w.of("whiteboard.apply").single()["envelope"]!!.jsonObject
         assertEquals("e1", again["epoch"]!!.jsonPrimitive.content)
         assertEquals(1, again["seq"]!!.jsonPrimitive.int)
-
         w.sync.handle("whiteboard", update("home", """{"kind":"rejected","epoch":"e1","seq":1,"reason":"expired"}"""))
         assertEquals(WbResult.Expired, result)
     }
-
     @Test
     fun leavingTheOfficeEndsWhatIsStillWaiting() {
         val w = Wire()
@@ -220,7 +194,6 @@ class WhiteboardTest {
         assertEquals(WbResult.Expired, result)
         assertTrue(w.sync.all().isEmpty())
     }
-
     @Test
     fun aBatchMadeBeforeTheSnapshotWaitsForItsEpoch() {
         val w = Wire()
@@ -235,7 +208,6 @@ class WhiteboardTest {
         assertEquals(1, env["seq"]!!.jsonPrimitive.int)
         assertEquals("show", env["ops"]!!.jsonArray.single().jsonObject["op"]!!.jsonPrimitive.content)
     }
-
     @Test
     fun aCommittedPatchFetchesAFreshSnapshotOnlyWhileWatchedAndOneAtATime() {
         val w = Wire()
@@ -243,13 +215,10 @@ class WhiteboardTest {
         w.sync.welcome("home")
         w.sync.handle("whiteboard", snapshot("home", "e1"))
         w.clear()
-
         w.sync.handle("whiteboard", update("home", """{"kind":"patch","patch":{"rev":13,"at":1,"actor":$atlas,"ops":[]}}"""))
         assertTrue(w.of("whiteboard.sync").isEmpty())
         w.sync.watching = true
         assertEquals(1, w.of("whiteboard.sync").size)
-
-        // Two more while that snapshot is on its way: one more request once it lands.
         w.sync.handle("whiteboard", update("home", """{"kind":"patch","patch":{"rev":14,"at":1,"actor":$atlas,"ops":[]}}"""))
         w.sync.handle("whiteboard", update("home", """{"kind":"patch","patch":{"rev":15,"at":1,"actor":$atlas,"ops":[]}}"""))
         assertEquals(1, w.of("whiteboard.sync").size)
@@ -257,12 +226,9 @@ class WhiteboardTest {
         assertEquals(2, w.of("whiteboard.sync").size)
         w.sync.handle("whiteboard", snapshot("home", "e1", rev = 15))
         assertEquals(2, w.of("whiteboard.sync").size)
-
-        // A patch the snapshot already has asks for nothing.
         w.sync.handle("whiteboard", update("home", """{"kind":"patch","patch":{"rev":15,"at":1,"actor":$atlas,"ops":[]}}"""))
         assertEquals(2, w.of("whiteboard.sync").size)
     }
-
     @Test
     fun capabilitiesAndTheCardsAsSentAreKeptForTheLivePage() {
         val w = Wire()
@@ -272,27 +238,21 @@ class WhiteboardTest {
         w.sync.handle("whiteboard", capped)
         var f = w.sync.floor("home")!!
         assertEquals(mapOf("c1" to "kOne"), f.caps)
-        // Exactly as sent, fields the app doesn't model included.
         assertEquals("true", f.cards["c1"]!!["future"]!!.jsonPrimitive.content)
         assertEquals(setOf("c1", "c2"), f.cards.keys)
-        // A patch adds the capabilities of the cards it made.
         w.sync.handle("whiteboard", obj("""{"t":"whiteboard","floor":"home","update":{"kind":"patch","patch":{"rev":13,"at":1,"actor":$atlas,"ops":[]}},"caps":{"c3":"kThree"}}"""))
         assertEquals(mapOf("c1" to "kOne", "c3" to "kThree"), w.sync.floor("home")!!.caps)
-        // A snapshot from an office that sends none keeps them.
         w.sync.handle("whiteboard", snapshot("home", "e1", rev = 13))
         f = w.sync.floor("home")!!
         assertEquals("kThree", f.caps["c3"])
     }
-
     @Test
     fun theMarksSomeoneElseChanged() {
         val b = decodeBoard()
         val c1 = b.card("c1")!!
-        // Atlas replied in t2 at rev 8; everything else is the owner's.
         assertEquals(setOf("t2"), b.changedMarks(c1, since = 5))
         assertEquals(emptySet<String>(), b.changedMarks(c1, since = 8))
     }
-
     @Test
     fun theLivePagesOpsAreTheOfficesLiterals() {
         val anchor = obj("""{"kind":"element","point":{"x":1,"y":2},"wbId":"x"}""")
@@ -302,7 +262,6 @@ class WhiteboardTest {
         assertEquals("""{"op":"sticky.edit","card":"c1","id":"s1","color":"blue"}""", WbOps.stickyEdit("c1", "s1", color = "blue").toString())
         assertEquals("""{"op":"sticky.rm","card":"c1","id":"s1"}""", WbOps.stickyRm("c1", "s1").toString())
     }
-
     @Test
     fun rendersAndTheRendererAreKept() {
         val w = Wire()
@@ -315,7 +274,6 @@ class WhiteboardTest {
         assertTrue(f.renders["c1"]!!.current)
         assertTrue(f.renderer.available)
     }
-
     @Test
     fun movingFloorsTakesTheOldOneOffLive() {
         val w = Wire()
@@ -327,10 +285,8 @@ class WhiteboardTest {
         w.sync.handle("whiteboard", snapshot("api", "e2"))
         assertTrue(w.sync.floor("api")!!.live)
     }
-
     private fun worker(status: String, kind: String = "agent", name: String = "Atlas", extra: String = "") =
         OfficeJson.decodeFromString(WorkerInfo.serializer(), """{"id":"${name.lowercase()}","kind":"$kind","name":"$name","status":"$status"$extra}""")
-
     @Test
     fun pingEligibilityFollowsTheOffice() {
         assertEquals(PingCheck.Ok("type"), WhiteboardPing.eligibility(worker("idle")))
@@ -341,14 +297,12 @@ class WhiteboardTest {
         assertTrue((WhiteboardPing.eligibility(worker("idle", kind = "shell")) as PingCheck.No).reason.contains("plain shell"))
         assertTrue((WhiteboardPing.eligibility(worker("idle", extra = ""","lost":{"branch":"droid/atlas"}""")) as PingCheck.No).reason.contains("Rebuild"))
     }
-
     @Test
     fun pingableWorkersComeFirst() {
         val order = WhiteboardPing.order(listOf(worker("needs_input", name = "Ash"), worker("working", kind = "droid", name = "Bolt"), worker("idle", name = "Cleo")))
         assertEquals(listOf("Cleo", "Bolt", "Ash"), order.map { it.first.name })
         assertTrue((order[1].second as PingCheck.No).busy)
     }
-
     @Test
     fun theCardsAuthorComesFirst() {
         val ws = listOf(worker("needs_input", name = "Ash"), worker("idle", name = "Cleo"))
@@ -356,7 +310,6 @@ class WhiteboardTest {
         assertEquals(listOf("Cleo", "Ash"), WhiteboardPing.order(ws, "gone").map { it.first.name })
         assertNull(WhiteboardPing.author(null))
     }
-
     @Test
     fun readsWhatThePingDid() {
         val ok = WbPinged.of(obj("""{"t":"whiteboard.pinged","worker":"w1","ok":true,"how":"queue"}"""))!!
@@ -368,10 +321,8 @@ class WhiteboardTest {
         assertEquals("Atlas is busy", no.error)
         assertEquals("""{"t":"whiteboard.ping","worker":"w1"}""", WbPinged.ping("w1", "home"))
     }
-
     private fun page(by: String) =
         OfficeJson.decodeFromString(WbCard.serializer(), """{"id":"c1","stamps":{"title":{"rev":1,"author":$owner},"content":{"rev":2,"author":$by}}}""")
-
     @Test
     fun buttonsTellWhoeverLastEditedThePage() {
         val atlasPage = page("""{"kind":"worker","id":"atlas","name":"Atlas","color":"#ee6018"}""")
@@ -379,12 +330,10 @@ class WhiteboardTest {
         assertEquals(ButtonTarget.No("Atlas is no longer on this floor."), WhiteboardPing.buttonTarget(atlasPage, listOf(worker("idle", name = "Bolt"))))
         assertTrue((WhiteboardPing.buttonTarget(atlasPage, listOf(worker("idle", kind = "shell"))) as ButtonTarget.No).reason.contains("can't take messages"))
         assertTrue((WhiteboardPing.buttonTarget(atlasPage, listOf(worker("idle", extra = ""","lost":{"branch":"droid/atlas"}"""))) as ButtonTarget.No).reason.contains("Rebuild"))
-        // The owner's own page, or a canvas with no page at all, has nobody to tell.
         assertTrue((WhiteboardPing.buttonTarget(page(owner), listOf(worker("idle"))) as ButtonTarget.No).reason.startsWith("You made this page"))
         val canvas = OfficeJson.decodeFromString(WbCard.serializer(), """{"id":"c2","kind":"canvas"}""")
         assertTrue(WhiteboardPing.buttonTarget(canvas, listOf(worker("idle"))) is ButtonTarget.No)
     }
-
     @Test
     fun saysWhereAButtonPressWent() {
         val to = ButtonTarget.To("atlas", "Atlas")
@@ -395,7 +344,6 @@ class WhiteboardTest {
         assertEquals("Sent “Accept” to Atlas.", WhiteboardPing.sent("Accept", to, worker("offline", extra = ""","remote":true""")))
         assertEquals("Sent “Accept”.", WhiteboardPing.sent("Accept", ButtonTarget.No("Gone."), null))
     }
-
     @Test
     fun formatBadgesFiltersNeighborsAndTimecodesMatchTheOffice() {
         val hash = "a".repeat(64)
@@ -421,7 +369,6 @@ class WhiteboardTest {
         assertEquals("VIDEO", WhiteboardView.formatBadge(multi.card("c2")!!))
         assertEquals("IMG", WhiteboardView.formatBadge(multi.card("c3")!!))
         assertEquals("CANVAS", WhiteboardView.formatBadge(multi.card("c4")!!))
-
         val counts = WhiteboardView.filterCounts(multi)
         assertEquals(4, counts["all"])
         assertEquals(1, counts["changed"])
@@ -431,22 +378,16 @@ class WhiteboardTest {
         assertEquals(1, counts["image"])
         assertEquals(1, counts["canvas"])
         assertEquals(0, counts["html"])
-
         assertEquals(listOf("c4", "c3", "c2", "c1"), WhiteboardView.filterCards(multi).map { it.id })
         assertEquals(listOf("c1"), WhiteboardView.filterCards(multi, filter = "markdown").map { it.id })
         assertEquals(listOf("c2"), WhiteboardView.filterCards(multi, filter = "video").map { it.id })
         assertEquals(listOf("c1"), WhiteboardView.filterCards(multi, query = "atlas").map { it.id })
         assertEquals(listOf("c4"), WhiteboardView.filterCards(multi, query = "pricing").map { it.id })
         assertEquals(listOf("c1"), WhiteboardView.filterCards(multi, query = "01:24").map { it.id })
-
         assertEquals(WbNeighbors(prev = null, next = "c3", index = 0, total = 4), WhiteboardView.neighbors(multi, "c4"))
         assertEquals(WbNeighbors(prev = "c4", next = "c2", index = 1, total = 4), WhiteboardView.neighbors(multi, "c3"))
         assertEquals(WbNeighbors(prev = "c2", next = null, index = 3, total = 4), WhiteboardView.neighbors(multi, "c1"))
         assertNull(WhiteboardView.neighbors(multi, "missing"))
-
-        assertEquals(
-            listOf(WbTimecode("@01:24", 84.0), WbTimecode("@12.5s", 12.5), WbTimecode("@1:02:03", 3723.0)),
-            WhiteboardView.timecodes(multi.card("c1")!!.threads.single().messages.single().text),
-        )
+        assertEquals(listOf(WbTimecode("@01:24", 84.0), WbTimecode("@12.5s", 12.5), WbTimecode("@1:02:03", 3723.0)), WhiteboardView.timecodes(multi.card("c1")!!.threads.single().messages.single().text))
     }
 }

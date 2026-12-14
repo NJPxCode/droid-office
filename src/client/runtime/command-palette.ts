@@ -22,8 +22,7 @@ import { openCompanion } from '../ui/companion';
 import type { createNavigation } from './navigation';
 import type { createOfficeWindows } from './office-windows';
 import type { createWorkerActions } from './worker-actions';
-
-export interface CommandPaletteHost {
+export type CommandPaletteHost = {
   store: typeof store;
   words: typeof words;
   net: Net;
@@ -35,28 +34,20 @@ export interface CommandPaletteHost {
   mission: MissionRoom;
   showSettings(pane?: SettingsPane): void;
   startHanging(): void;
-}
-
-/** Registers the live Ctrl+K / Cmd+K search and its walk-to actions. */
+};
 export function mountCommandPalette(host: CommandPaletteHost) {
   const { store, words, net, office, plainFloor, mission, showSettings, startHanging } = host;
   const { walkThen, missionPose } = host.navigation;
   const { openWorkerTerminal, showOrchestrator, showBot, nearestFreeDesk, hireAtDesk, showSearch, boardActions } = host.workers;
   const { showPipelines, showComputers, showBookshelf, showCi } = host.windows;
   const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
-
-  /** Where you stand to use something of this kind on this floor, like the Issues board. */
   function spotOf(kind: InteractKind): Interactable | undefined {
     return office.interactables.find((it) => it.kind === kind && !it.off);
   }
-
-  /** An entry that walks you over to `kind`'s spot (Shift+Enter) before doing what Enter does. */
   function atSpot(kind: InteractKind, what: string, entry: Omit<PaletteEntry, 'walk'>): PaletteEntry {
     const it = spotOf(kind);
     return { ...entry, walk: it ? () => walkThen(it, what, entry.open) : undefined };
   }
-
-  /** Everything the palette finds, in the order it lists them before you type. */
   function paletteEntries(): PaletteEntry[] {
     const out: PaletteEntry[] = [];
     for (const w of store.workers.values()) {
@@ -73,7 +64,6 @@ export function mountCommandPalette(host: CommandPaletteHost) {
         walk: desk && pose ? () => walkThen(pose.at, `${w.name} at ${desk.label}`, open, pose) : undefined,
       });
     }
-
     const mc = store.missionControl;
     if (mc) {
       const o = orchestratorWorker(mc);
@@ -103,7 +93,6 @@ export function mountCommandPalette(host: CommandPaletteHost) {
         });
       }
     }
-
     const free = nearestFreeDesk();
     const hirePose = free && deskApproach(free);
     const hireAt = (d: DeskDef) => () => hireAtDesk(d.id);
@@ -191,7 +180,7 @@ export function mountCommandPalette(host: CommandPaletteHost) {
     out.push(
       atSpot('bookshelf', 'the bookshelf', { icon: '🏭', kind: 'Board', title: 'AutoWiki', detail: "Factory's wiki of this repository, on the bookshelf", keywords: ['wiki', 'factory', 'documentation'], open: () => showBookshelf('wiki') }),
     );
-    for (const pr of store.pulls.items) {
+    for (const pr of store.pulls.items)
       out.push(
         atSpot('pulls', `the ${prWord} board`, {
           icon: '🔀',
@@ -201,8 +190,7 @@ export function mountCommandPalette(host: CommandPaletteHost) {
           open: () => openPull(pr, net, boardActions()),
         }),
       );
-    }
-    for (const issue of store.issues.items) {
+    for (const issue of store.issues.items)
       out.push(
         atSpot('issues', 'the Issues board', {
           icon: '📌',
@@ -212,12 +200,8 @@ export function mountCommandPalette(host: CommandPaletteHost) {
           open: () => openIssue(issue, net, boardActions()),
         }),
       );
-    }
     return out;
   }
-
-  // Ctrl+K (⌘K on a Mac), from anywhere but a text box or a terminal, where the key is theirs.
-  // In the palette's own box it puts the palette away.
   window.addEventListener('keydown', (e) => {
     if (!isPaletteKey(e, IS_MAC)) return;
     const inPalette = paletteOpen() && !!(e.target as HTMLElement | null)?.closest?.('.modal.palette');

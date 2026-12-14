@@ -3,11 +3,6 @@ import type { DesignTheme } from '../whiteboard-design.js';
 import { FACTORY_ARTIFACT_CSS } from './artifact-css.js';
 import { escapeHtml, type MarkdownArtifactOptions, renderActionButtons } from './artifact-shared.js';
 import { renderMarkdownBlocks, stripFrontmatter } from './markdown-parser.js';
-
-/**
- * Renders GitHub-Flavored Markdown into a complete 1280px Factory-designed HTML artifact.
- * Headings, tables, tasks, callouts, images, and code blocks carry deterministic `data-wb-id` anchors.
- */
 export function renderMarkdownArtifact(markdown: string, opts: MarkdownArtifactOptions): string {
   const theme: DesignTheme = opts.theme === 'light' ? 'light' : 'dark';
   const { meta, body } = stripFrontmatter(markdown);
@@ -16,14 +11,10 @@ export function renderMarkdownArtifact(markdown: string, opts: MarkdownArtifactO
   const { html, toc, taskSeq, taskChecked } = renderMarkdownBlocks(body);
   const blocks = [html];
   if (opts.actions?.length) blocks.push(renderActionButtons(opts.actions, 'actions-card'));
-
   const hasToc = toc.length >= 3;
   const navHtml = hasToc
-    ? `<aside class="md-rail" data-wb-id="outline"><div class="wb-eyebrow"><span class="wb-idx">00</span> INDEX</div><nav>${toc
-        .map((t) => `<a href="#${escapeHtml(t.id)}" data-target="${escapeHtml(t.id)}" class="md-toc-link"><span class="wb-idx">${t.num}</span><span>${escapeHtml(t.label)}</span></a>`)
-        .join('')}</nav></aside>`
+    ? `<aside class="md-rail" data-wb-id="outline"><div class="wb-eyebrow"><span class="wb-idx">00</span> INDEX</div><nav>${toc.map((t) => `<a href="#${escapeHtml(t.id)}" data-target="${escapeHtml(t.id)}" class="md-toc-link"><span class="wb-idx">${t.num}</span><span>${escapeHtml(t.label)}</span></a>`).join('')}</nav></aside>`
     : '';
-
   const hasH1 = /<h1\b/.test(html);
   const titleHeader = hasH1 ? '' : `<h1 class="md-auto-title" data-wb-id="title">${escapeHtml(opts.title)}</h1>`;
   const metaBadges = Object.entries(meta)
@@ -34,7 +25,6 @@ export function renderMarkdownArtifact(markdown: string, opts: MarkdownArtifactO
   const taskBadge = taskSeq > 0 ? `<span id="wb-task-progress" class="wb-badge${taskChecked === taskSeq ? ' accent' : ''}">${taskChecked}/${taskSeq} DONE</span>` : '';
   const embeddedMd = markdown.length <= 131_072 ? `<script type="text/plain" id="wb-md-src">${markdown.replace(/<\/script/gi, '<\\/script')}</script>` : '';
   const bgAttr = solidBackground ? ' data-background="solid"' : '';
-
   return `<!doctype html>
 <html lang="en" data-theme="${effectiveTheme}"${bgAttr}>
 <head>

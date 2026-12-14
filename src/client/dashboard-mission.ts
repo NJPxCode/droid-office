@@ -1,7 +1,3 @@
-// Mission Control at the top of the companion's sidebar, the same on every floor (docs/mission-control.md):
-// the Orchestrator, then each external bot, each with its subagents beneath it across floors, tagged
-// with their floor.
-
 import { missionAgentNeedsOwner, ORCHESTRATOR_ID, type MissionAgent, type MissionControlState, type MissionTeamMember } from '../shared/mission-control';
 import type { WorkerInfo } from '../shared/protocol';
 import { isBusy, statusMark } from '../shared/status';
@@ -13,63 +9,17 @@ import { GUEST_ORCHESTRATOR_BLOCKED } from './dashboard-guest';
 import { h, STATUS_LABEL, timeAgo } from './ui/dom';
 import { grokBotLogo, icon, orchestratorIcon } from './ui/icons';
 import { modelBadgeLabel, modelBadgeNode } from './ui/models';
-
-export interface MissionRosterState {
-  mission: MissionControlState | undefined;
-  /** The floor this page is on: members elsewhere open by going there. */
-  floor: string;
-  focused: string;
-  live: boolean;
-  pane(id: string): number;
-  /** A worker on this floor, for its colour. */
-  here(id: string): WorkerInfo | undefined;
-  /** The Orchestrator's shortcut, shown on its row. */
-  shortcut?: string;
-  /** False on a share link: an Orchestrator that's off is left out rather than pointing at Settings. */
-  owner?: boolean;
-}
-
-export interface MissionRosterHost {
-  /** Opens the Orchestrator or a bot in the workspace. */
-  open(id: string): void;
-  split(id: string): void;
-  /** Opens a subagent, on its own floor. */
-  member(m: MissionTeamMember): void;
-  /** Settings → Orchestrator, from the row that says it's off. */
-  settings(): void;
-}
-
-interface Row {
-  wrap: HTMLElement;
-  open: HTMLButtonElement;
-  split?: HTMLButtonElement;
-  key: string;
-}
-
-/** A row the sidebar's arrow keys walk. A subagent on another floor opens only on Enter or a click, so walking never changes floors. */
-export interface MissionSideRow {
-  id: string;
-  button: HTMLButtonElement;
-  opens: boolean;
-}
-
-interface Block {
-  el: HTMLElement;
-  toggle: HTMLButtonElement;
-  toggleKey: string;
-  children: HTMLElement;
-}
-
-/** Lets a row be dragged onto a pane to open its worker there. */
-function dragsWorker(button: HTMLButtonElement, id: string) {
-  button.addEventListener('dragstart', (e) => {
+export type MissionRosterState = { mission: MissionControlState | undefined; floor: string; focused: string; live: boolean; pane(id: string): number; here(id: string): WorkerInfo | undefined; shortcut?: string; owner?: boolean };
+export type MissionRosterHost = { open(id: string): void; split(id: string): void; member(m: MissionTeamMember): void; settings(): void };
+type Row = { wrap: HTMLElement; open: HTMLButtonElement; split?: HTMLButtonElement; key: string };
+export type MissionSideRow = { id: string; button: HTMLButtonElement; opens: boolean };
+type Block = { el: HTMLElement; toggle: HTMLButtonElement; toggleKey: string; children: HTMLElement };
+const dragsWorker = (button: HTMLButtonElement, id: string) =>
+  void button.addEventListener('dragstart', (e) => {
     e.dataTransfer?.setData(WORKER_MIME, id);
     if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copyMove';
   });
-}
-
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
-
 export function createMissionRoster(el: HTMLElement, host: MissionRosterHost) {
   const rows = new Map<string, Row>();
   const blocks = new Map<string, Block>();
@@ -86,11 +36,8 @@ export function createMissionRoster(el: HTMLElement, host: MissionRosterHost) {
       'aria-controls': content.id,
       'aria-label': 'Collapse Mission Control',
       onclick: () => {
-        sectionOpen = !sectionOpen;
-        head.setAttribute('aria-expanded', String(sectionOpen));
-        head.setAttribute('aria-label', `${sectionOpen ? 'Collapse' : 'Expand'} Mission Control`);
-        body.classList.toggle('collapsed', !sectionOpen);
-        body.inert = !sectionOpen;
+        void ((sectionOpen = !sectionOpen), head.setAttribute('aria-expanded', String(sectionOpen)), head.setAttribute('aria-label', `${sectionOpen ? 'Collapse' : 'Expand'} Mission Control`));
+        void (body.classList.toggle('collapsed', !sectionOpen), (body.inert = !sectionOpen));
       },
     },
     h('span.dash-mission-title', {}, orchestratorIcon(12, { animated: false }), h('span', {}, 'Mission Control')),
@@ -106,36 +53,24 @@ export function createMissionRoster(el: HTMLElement, host: MissionRosterHost) {
   ) as HTMLButtonElement;
   let state: MissionRosterState | undefined;
   let visible: MissionSideRow[] = [];
-
   function agentRow(id: string): Row {
     let r = rows.get(id);
     if (r) return r;
     const open = h('button.dash-row-open', { type: 'button', 'data-worker': id, draggable: 'true', onclick: () => host.open(id) }) as HTMLButtonElement;
     dragsWorker(open, id);
     const split = h('button.btn.icon.sm.ghost.dash-row-split', { type: 'button', title: 'Open in a new pane', onclick: () => host.split(id) }, icon('paneAdd', 13)) as HTMLButtonElement;
-    r = { wrap: h('div.dash-row.dash-mission-row', {}, open, split), open, split, key: '' };
-    rows.set(id, r);
-    return r;
+    return (r = { wrap: h('div.dash-row.dash-mission-row', {}, open, split), open, split, key: '' }), rows.set(id, r), r;
   }
-
   function memberRow(m: MissionTeamMember, agent: MissionAgent, s: MissionRosterState): Row {
     const id = `member:${m.id}`;
     let r = rows.get(id);
     if (!r) {
       const open = h('button.dash-row-open', { type: 'button', 'data-member': m.id }) as HTMLButtonElement;
-      dragsWorker(open, m.id);
-      r = { wrap: h('div.dash-row.dash-subworker.dash-mission-member', {}, open), open, key: '' };
-      rows.set(id, r);
+      void (dragsWorker(open, m.id), (r = { wrap: h('div.dash-row.dash-subworker.dash-mission-member', {}, open), open, key: '' }), rows.set(id, r));
     }
     const here = m.floor === s.floor ? s.here(m.id) : undefined;
-    r.open.onclick = () => host.member(m);
-    // Only a subagent on this floor can be dragged into a pane; one elsewhere opens by going to its floor.
-    r.open.draggable = !!here;
-    r.open.disabled = !s.live;
-    r.wrap.classList.toggle('on', m.id === s.focused);
-    r.open.setAttribute('aria-current', String(m.id === s.focused));
-    r.wrap.classList.toggle('attn', m.status === 'needs_input');
-    r.wrap.classList.toggle('elsewhere', m.floor !== s.floor);
+    void ((r.open.onclick = () => host.member(m)), (r.open.draggable = !!here), (r.open.disabled = !s.live), r.wrap.classList.toggle('on', m.id === s.focused), r.open.setAttribute('aria-current', String(m.id === s.focused)));
+    void (r.wrap.classList.toggle('attn', m.status === 'needs_input'), r.wrap.classList.toggle('elsewhere', m.floor !== s.floor));
     const status = STATUS_LABEL[m.status] ?? m.status;
     const doing = m.activity ?? m.title ?? status;
     const key = JSON.stringify([m, here?.color, s.pane(m.id), s.floor === m.floor, agent.worker.color]);
@@ -163,20 +98,14 @@ export function createMissionRoster(el: HTMLElement, host: MissionRosterHost) {
     }
     return r;
   }
-
-  /** A building agent's row; with no session the Orchestrator's is its stand-in from `buildingAgent`. */
   function paintAgent(agent: MissionAgent, s: MissionRosterState): HTMLElement {
     const w = agent.worker;
     const orchestrator = w.id === ORCHESTRATOR_ID;
     const r = agentRow(w.id);
     const waits = orchestrator && missionAgentNeedsOwner(agent);
     const blocked = orchestrator ? orchestratorBlocked(s.mission) : undefined;
-    r.wrap.classList.toggle('on', w.id === s.focused);
-    r.wrap.classList.toggle('attn', orchestrator && w.status === 'needs_input');
-    r.wrap.classList.toggle('blocked', !!blocked);
-    r.wrap.classList.toggle('dash-mission-bot', !orchestrator);
-    r.open.setAttribute('aria-current', String(w.id === s.focused));
-    r.open.disabled = !s.live;
+    void (r.wrap.classList.toggle('on', w.id === s.focused), r.wrap.classList.toggle('attn', orchestrator && w.status === 'needs_input'), r.wrap.classList.toggle('blocked', !!blocked));
+    void (r.wrap.classList.toggle('dash-mission-bot', !orchestrator), r.open.setAttribute('aria-current', String(w.id === s.focused)), (r.open.disabled = !s.live));
     if (r.split) r.split.disabled = !s.live;
     const team = agent.team;
     const model = w.activeModel ?? w.model;
@@ -190,8 +119,7 @@ export function createMissionRoster(el: HTMLElement, host: MissionRosterHost) {
       r.key = key;
       const role = orchestrator ? 'Orchestrator' : agent.grokBot ? 'Grok Bot' : 'External bot';
       const meta = orchestrator ? [modelBadgeLabel(model, effort) ?? 'Office default model', team.length ? plural(team.length, 'subagent') : ''] : [agent.grokBot ? 'Webhook push' : 'Runs externally', lastUsed];
-      r.open.title = [w.name, role, status, line, ...meta].filter(Boolean).join(' · ');
-      r.open.setAttribute('aria-label', `Open ${w.name}, ${role}, ${status}: ${line}`);
+      void ((r.open.title = [w.name, role, status, line, ...meta].filter(Boolean).join(' · ')), r.open.setAttribute('aria-label', `Open ${w.name}, ${role}, ${status}: ${line}`));
       r.split?.setAttribute('aria-label', `Open ${w.name} in a new pane`);
       let mark: Element;
       if (orchestrator) mark = orchestratorIcon(13, { animated: !blocked });
@@ -235,21 +163,14 @@ export function createMissionRoster(el: HTMLElement, host: MissionRosterHost) {
           if (state) update(state);
         },
       }) as HTMLButtonElement;
-      block = { el: h('section.dash-mission-agent'), toggle, toggleKey: '', children: list };
-      blocks.set(w.id, block);
+      void ((block = { el: h('section.dash-mission-agent'), toggle, toggleKey: '', children: list }), blocks.set(w.id, block));
     }
-    block.el.setAttribute('aria-label', orchestrator ? 'The Orchestrator and its team' : `${w.name} and its team`);
-    block.el.classList.toggle('has-focus', w.id === s.focused || team.some((m) => m.id === s.focused));
-    if (!team.length) {
-      reconcileChildren(block.el, [r.wrap]);
-      return block.el;
-    }
+    void (block.el.setAttribute('aria-label', orchestrator ? 'The Orchestrator and its team' : `${w.name} and its team`), block.el.classList.toggle('has-focus', w.id === s.focused || team.some((m) => m.id === s.focused)));
+    if (!team.length) return reconcileChildren(block.el, [r.wrap]), block.el;
     const expanded = !collapsed.has(w.id);
     const counts = teamCounts(team.map((m) => ({ status: m.status, acked: true, lead: w.id })));
     const floors = new Set(team.map((m) => m.floor)).size;
-    block.children.setAttribute('aria-label', `${w.name}'s subagents`);
-    block.children.hidden = !expanded;
-    block.toggle.setAttribute('aria-expanded', String(expanded));
+    void (block.children.setAttribute('aria-label', `${w.name}'s subagents`), (block.children.hidden = !expanded), block.toggle.setAttribute('aria-expanded', String(expanded)));
     block.toggle.setAttribute('aria-label', `${expanded ? 'Collapse' : 'Expand'} ${w.name}'s ${plural(team.length, 'subagent')}`);
     const toggleKey = JSON.stringify([team.length, floors, counts.attention, counts.working]);
     if (toggleKey !== block.toggleKey) {
@@ -262,65 +183,46 @@ export function createMissionRoster(el: HTMLElement, host: MissionRosterHost) {
     }
     const children = team.map((m) => memberRow(m, agent, s));
     if (expanded) team.forEach((m, i) => visible.push({ id: m.id, button: children[i]!.open, opens: m.floor === s.floor }));
-    reconcileChildren(
-      block.children,
-      children.map((c) => c.wrap),
+    return (
+      reconcileChildren(
+        block.children,
+        children.map((c) => c.wrap),
+      ),
+      reconcileChildren(block.el, [r.wrap, block.toggle, block.children]),
+      block.el
     );
-    reconcileChildren(block.el, [r.wrap, block.toggle, block.children]);
-    return block.el;
   }
-
   function update(next: MissionRosterState) {
     state = next;
     const mc = next.mission;
-    el.hidden = !mc;
-    visible = [];
+    void ((el.hidden = !mc), (visible = []));
     if (!mc) {
-      el.replaceChildren();
-      rows.clear();
-      blocks.clear();
+      void (el.replaceChildren(), rows.clear(), blocks.clear());
       return;
     }
     const focused = document.activeElement instanceof HTMLElement && el.contains(document.activeElement) ? document.activeElement : undefined;
     const children: HTMLElement[] = [];
     const seen = new Set<string>();
     const orchestrator = buildingAgent(mc, ORCHESTRATOR_ID);
-    if (orchestrator) {
-      children.push(paintAgent(orchestrator, next));
-      seen.add(ORCHESTRATOR_ID);
-    } else if (next.owner !== false) {
-      off.disabled = !next.live;
-      children.push(off);
-    }
-    for (const bot of mc.bots) {
-      children.push(paintAgent(bot, next));
-      seen.add(bot.worker.id);
-    }
+    if (orchestrator) void (children.push(paintAgent(orchestrator, next)), seen.add(ORCHESTRATOR_ID));
+    else if (next.owner !== false) void ((off.disabled = !next.live), children.push(off));
+    for (const bot of mc.bots) void (children.push(paintAgent(bot, next)), seen.add(bot.worker.id));
     const agents = [...(orchestrator ? [orchestrator] : []), ...mc.bots];
     const team = agents.flatMap((a) => a.team);
     for (const m of team) seen.add(`member:${m.id}`);
     for (const id of rows.keys()) if (!seen.has(id)) rows.delete(id);
-    for (const id of blocks.keys())
-      if (!seen.has(id)) {
-        blocks.delete(id);
-        collapsed.delete(id);
-      }
+    for (const id of blocks.keys()) if (!seen.has(id)) void (blocks.delete(id), collapsed.delete(id));
     const attention = (orchestrator && missionAgentNeedsOwner(orchestrator) ? 1 : 0) + team.filter((m) => m.status === 'needs_input').length;
     const working = agents.filter((a) => isBusy(a.worker.status)).length + team.filter((m) => isBusy(m.status) && m.status !== 'needs_input').length;
-    caption.classList.toggle('dash-team-attention', !!attention);
-    caption.textContent = attention ? `${attention} need${attention === 1 ? 's' : ''} you` : working ? `${working} working` : 'Every floor';
-    reconcileChildren(content, children);
-    reconcileChildren(el, [head, body]);
+    void (caption.classList.toggle('dash-team-attention', !!attention), (caption.textContent = attention ? `${attention} need${attention === 1 ? 's' : ''} you` : working ? `${working} working` : 'Every floor'));
+    void (reconcileChildren(content, children), reconcileChildren(el, [head, body]));
     if (focused?.isConnected && document.activeElement !== focused) focused.focus({ preventScroll: true });
   }
-
   return {
     update,
-    /** Each building agent, followed by its expanded team, in display order. */
     visible: () => (sectionOpen ? visible : []),
     button(id: string) {
-      if (!sectionOpen) return head;
-      return rows.get(id)?.open ?? rows.get(`member:${id}`)?.open;
+      return !sectionOpen ? head : (rows.get(id)?.open ?? rows.get(`member:${id}`)?.open);
     },
     scrollTo(id: string) {
       if (sectionOpen) (rows.get(id) ?? rows.get(`member:${id}`))?.wrap.scrollIntoView({ block: 'nearest' });

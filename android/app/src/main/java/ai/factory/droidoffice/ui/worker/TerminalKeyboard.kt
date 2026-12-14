@@ -1,26 +1,13 @@
 package ai.factory.droidoffice.ui.worker
-
-import ai.factory.droidoffice.core.DirectInput
-import ai.factory.droidoffice.core.Keys
-import ai.factory.droidoffice.core.KittyEventType
-import ai.factory.droidoffice.core.KittyKeyKind
-import ai.factory.droidoffice.core.KittyKeys
+import ai.factory.droidoffice.core.*
 import android.content.Context
 import android.graphics.Rect
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ViewConfiguration
-import android.view.inputmethod.BaseInputConnection
-import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputConnection
-import android.view.inputmethod.InputMethodManager
+import android.view.inputmethod.*
 import android.webkit.WebView
-
-/**
- * The native keyboard goes straight to term.input, never through WebView output callbacks (which also emits
- * terminal-query replies). The WebView remains a read-only renderer and keeps its swipe handling.
- */
 internal class TerminalKeyboard(context: Context, private val onInput: (String) -> Unit) : WebView(context) {
     private val ime get() = context.getSystemService(InputMethodManager::class.java)
     private var typing = false
@@ -29,32 +16,18 @@ internal class TerminalKeyboard(context: Context, private val onInput: (String) 
     private var downY = 0f
     private var dragged = false
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
-
     @Volatile var kittyFlags: Int = 0
     @Volatile var csiEnter: Boolean = false
-
     fun typeDirectly(enabled: Boolean) {
         if (typing == enabled) return
         typing = enabled
         connection = null
         isFocusable = enabled
         isFocusableInTouchMode = enabled
-        if (enabled) {
-            openKeyboard()
-        } else {
-            ime.hideSoftInputFromWindow(windowToken, 0)
-            clearFocus()
-        }
+        if (enabled) { openKeyboard() } else { ime.hideSoftInputFromWindow(windowToken, 0); clearFocus() }
     }
-
-    private fun openKeyboard() {
-        if (!typing) return
-        requestFocus()
-        post { if (typing && hasFocus()) ime.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT) }
-    }
-
+    private fun openKeyboard() { if (!typing) return; requestFocus(); post { if (typing && hasFocus()) ime.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT) } }
     override fun onCheckIsTextEditor(): Boolean = typing
-
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
         if (!typing) return null
         outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
@@ -64,52 +37,27 @@ internal class TerminalKeyboard(context: Context, private val onInput: (String) 
         outAttrs.initialSelEnd = 0
         return KeyboardConnection().also { connection = it }
     }
-
-    override fun onFocusChanged(focused: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
-        if (!focused) connection = null
-        super.onFocusChanged(focused, direction, previouslyFocusedRect)
-    }
-
+    override fun onFocusChanged(focused: Boolean, direction: Int, previouslyFocusedRect: Rect?) { if (!focused) connection = null; super.onFocusChanged(focused, direction, previouslyFocusedRect) }
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                downX = event.x
-                downY = event.y
-                dragged = false
-            }
+            MotionEvent.ACTION_DOWN -> { downX = event.x; downY = event.y; dragged = false }
             MotionEvent.ACTION_MOVE -> if (kotlin.math.abs(event.x - downX) > slop || kotlin.math.abs(event.y - downY) > slop) dragged = true
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> dragged = true
         }
         val handled = super.onTouchEvent(event)
-        if (event.actionMasked == MotionEvent.ACTION_UP && !dragged && typing) {
-            performClick()
-            openKeyboard()
-        }
+        if (event.actionMasked == MotionEvent.ACTION_UP && !dragged && typing) { performClick(); openKeyboard() }
         return handled
     }
-
     override fun performClick(): Boolean = super.performClick()
-
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (!typing || !hasFocus()) return super.dispatchKeyEvent(event)
-        // Let Meta/Cmd shortcuts pass to Android / system.
         if (event.isMetaPressed) return super.dispatchKeyEvent(event)
         val kitty = kittyKeyBytes(event)
-        if (kitty != null) {
-            if (kitty.isNotEmpty()) {
-                connection?.input?.finish()
-                onInput(kitty)
-            }
-            return true
-        }
+        if (kitty != null) { if (kitty.isNotEmpty()) { connection?.input?.finish(); onInput(kitty) }; return true }
         val bytes = keyBytes(event) ?: return super.dispatchKeyEvent(event)
-        if (event.action == KeyEvent.ACTION_DOWN) {
-            connection?.input?.finish()
-            onInput(bytes)
-        }
+        if (event.action == KeyEvent.ACTION_DOWN) { connection?.input?.finish(); onInput(bytes) }
         return true
     }
-
     private fun kittyKeyBytes(event: KeyEvent): String? {
         if (event.action != KeyEvent.ACTION_DOWN && event.action != KeyEvent.ACTION_UP) return null
         val evType = when {
@@ -147,17 +95,7 @@ internal class TerminalKeyboard(context: Context, private val onInput: (String) 
             KeyEvent.KEYCODE_F12 -> KittyKeyKind.F12
             else -> null
         }
-        if (kind != null) {
-            return KittyKeys.encodeKey(
-                kind = kind,
-                flags = kittyFlags,
-                shift = event.isShiftPressed,
-                alt = event.isAltPressed,
-                ctrl = event.isCtrlPressed,
-                eventType = evType,
-                csiEnter = csiEnter,
-            )
-        }
+        if (kind != null) { return KittyKeys.encodeKey(kind = kind, flags = kittyFlags, shift = event.isShiftPressed, alt = event.isAltPressed, ctrl = event.isCtrlPressed, eventType = evType, csiEnter = csiEnter) }
         if (kittyFlags == 0) return null
         val baseMask = event.metaState and KeyEvent.META_CTRL_MASK.inv() and KeyEvent.META_ALT_MASK.inv() and KeyEvent.META_SHIFT_MASK.inv()
         val shiftMask = event.metaState and KeyEvent.META_CTRL_MASK.inv() and KeyEvent.META_ALT_MASK.inv()
@@ -165,18 +103,8 @@ internal class TerminalKeyboard(context: Context, private val onInput: (String) 
         val shiftedCp = event.getUnicodeChar(shiftMask)
         val cp = if (baseCp > 0 && (baseCp and Int.MIN_VALUE) == 0) baseCp else shiftedCp
         if (cp <= 0 || (cp and Int.MIN_VALUE) != 0) return null
-        return KittyKeys.encodeKey(
-            kind = KittyKeyKind.Character,
-            flags = kittyFlags,
-            shift = event.isShiftPressed,
-            alt = event.isAltPressed,
-            ctrl = event.isCtrlPressed,
-            eventType = evType,
-            baseCodePoint = cp,
-            shiftedCodePoint = if (shiftedCp > 0 && (shiftedCp and Int.MIN_VALUE) == 0) shiftedCp else cp,
-        )
+        return KittyKeys.encodeKey(kind = KittyKeyKind.Character, flags = kittyFlags, shift = event.isShiftPressed, alt = event.isAltPressed, ctrl = event.isCtrlPressed, eventType = evType, baseCodePoint = cp, shiftedCodePoint = if (shiftedCp > 0 && (shiftedCp and Int.MIN_VALUE) == 0) shiftedCp else cp)
     }
-
     private fun keyBytes(event: KeyEvent): String? {
         val special = when (event.keyCode) {
             KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> Keys.ENTER
@@ -197,51 +125,24 @@ internal class TerminalKeyboard(context: Context, private val onInput: (String) 
         if (special != null) return special
         val code = event.getUnicodeChar(event.metaState and KeyEvent.META_CTRL_MASK.inv() and KeyEvent.META_ALT_MASK.inv())
         if (code == 0 || code and Int.MIN_VALUE != 0) return null
-        val text = if (event.isCtrlPressed && code in 32..126) {
-            if (code == 63) Keys.BACKSPACE else (code and 31).toChar().toString()
-        } else String(Character.toChars(code))
+        val text = if (event.isCtrlPressed && code in 32..126) { if (code == 63) Keys.BACKSPACE else (code and 31).toChar().toString() } else String(Character.toChars(code))
         return (if (event.isAltPressed) Keys.ESC else "") + text
     }
-
     private inner class KeyboardConnection : BaseInputConnection(this@TerminalKeyboard, false) {
         val input = DirectInput()
         private val active get() = typing && hasFocus() && connection === this
-
-        private fun send(bytes: () -> String): Boolean {
-            if (!active) return false
-            bytes().takeIf { it.isNotEmpty() }?.let(onInput)
-            return true
-        }
-
-        override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean = send {
-            val raw = text?.toString().orEmpty()
-            if ((kittyFlags and KittyKeys.REPORT_ALL) != 0 && input.composing.isEmpty()) {
-                KittyKeys.encodeCommittedText(raw, kittyFlags)
-            } else {
-                input.commit(raw)
-            }
-        }
-
+        private fun send(bytes: () -> String): Boolean { if (!active) return false; bytes().takeIf { it.isNotEmpty() }?.let(onInput); return true }
+        override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean = send { val raw = text?.toString().orEmpty(); if ((kittyFlags and KittyKeys.REPORT_ALL) != 0 && input.composing.isEmpty()) { KittyKeys.encodeCommittedText(raw, kittyFlags) } else { input.commit(raw) } }
         override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean = send { input.compose(text?.toString().orEmpty()) }
-        override fun finishComposingText(): Boolean {
-            input.finish()
-            return true
-        }
+        override fun finishComposingText(): Boolean { input.finish(); return true }
         override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean = send { input.delete(beforeLength, afterLength) }
         override fun deleteSurroundingTextInCodePoints(beforeLength: Int, afterLength: Int): Boolean = send { input.delete(beforeLength, afterLength, codePoints = true) }
         override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence = input.composing.takeLast(n.coerceAtLeast(0))
         override fun getTextAfterCursor(n: Int, flags: Int): CharSequence = ""
         override fun getSelectedText(flags: Int): CharSequence = ""
         override fun getCursorCapsMode(reqModes: Int): Int = 0
-        override fun performEditorAction(actionCode: Int): Boolean = send {
-            input.finish()
-            KittyKeys.encodeQuickKey(Keys.ENTER, kittyFlags)
-        }
+        override fun performEditorAction(actionCode: Int): Boolean = send { input.finish(); KittyKeys.encodeQuickKey(Keys.ENTER, kittyFlags) }
         override fun sendKeyEvent(event: KeyEvent): Boolean = active && dispatchKeyEvent(event)
-        override fun closeConnection() {
-            if (connection === this) connection = null
-            input.finish()
-            super.closeConnection()
-        }
+        override fun closeConnection() { if (connection === this) connection = null; input.finish(); super.closeConnection() }
     }
 }

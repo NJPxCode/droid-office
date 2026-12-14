@@ -1,5 +1,4 @@
 package ai.factory.droidoffice.core
-
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.int
@@ -10,13 +9,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-
 class DroidQueueTest {
     private val fixture = OfficeJson.parseToJsonElement(javaClass.classLoader!!.getResource("droid-queue-golden.json")!!.readText()).jsonObject
-
-    private fun row(o: kotlinx.serialization.json.JsonObject) =
-        DroidQueue.Row(o.getValue("text").jsonPrimitive.content, o.getValue("cut").jsonPrimitive.boolean, o.getValue("more").jsonPrimitive.int)
-
+    private fun row(o: kotlinx.serialization.json.JsonObject) = DroidQueue.Row(o.getValue("text").jsonPrimitive.content, o.getValue("cut").jsonPrimitive.boolean, o.getValue("more").jsonPrimitive.int)
     @Test
     fun readsTheSameScreensAsTheWeb() {
         for (case in fixture.getValue("cases").jsonArray.map { it.jsonObject }) {
@@ -25,14 +20,12 @@ class DroidQueueTest {
             assertEquals(case.getValue("name").jsonPrimitive.content, expected, DroidQueue.read(rows))
         }
     }
-
     @Test
     fun matchesWholeMessagesToTheirRowsAsTheWebDoes() {
         for (m in fixture.getValue("matches").jsonArray.map { it.jsonObject }) {
             assertEquals(m.toString(), m.getValue("shows").jsonPrimitive.boolean, DroidQueue.showsAs(row(m.getValue("row").jsonObject), m.getValue("text").jsonPrimitive.content))
         }
     }
-
     @Test
     fun theQueueShowsDroidsRowsWithTheWholeTextSentFromHere() {
         val q = ThreadQueue()
@@ -42,13 +35,11 @@ class DroidQueueTest {
         val shown = q.shown(droid, now = 2_500)
         assertEquals(listOf("From the desktop", "Line one of a multi-line queued message\nline two of it", "not drawn yet"), shown.map { it.text })
         assertEquals(listOf(false, false, false), shown.map { it.preview })
-        // Droid drained the first of them: the other stays a few seconds for the conversation to catch up, then goes.
         assertEquals(2, q.shown(emptyList(), now = 5_000).size)
         assertEquals(listOf("Line one of a multi-line queued message\nline two of it"), q.shown(emptyList(), now = 6_100).map { it.text })
         assertTrue(q.shown(emptyList(), now = 6_600).isEmpty())
         assertTrue(q.pending.isEmpty())
     }
-
     @Test
     fun withoutTheScreenEverythingSentShows() {
         val q = ThreadQueue()
@@ -56,7 +47,6 @@ class DroidQueueTest {
         assertEquals(listOf("a"), q.shown(null, now = 60_000).map { it.text })
         assertEquals(1, q.pending.size)
     }
-
     @Test
     fun aCutRowSaysItIsAPreview() {
         val shown = ThreadQueue().shown(listOf(DroidQueue.Row("Long", cut = true, more = 0), DroidQueue.Row("Two", cut = false, more = 2)), now = 0)
@@ -64,10 +54,8 @@ class DroidQueueTest {
         assertEquals(listOf(0, 2), shown.map { it.more })
     }
 }
-
 class DroidPendingTest {
     private val box = listOf("╭──────────╮", "│ > draft  │", "╰──────────╯")
-
     @Test
     fun readsSteeringThenQueuedInReviewOrder() {
         val rows = listOf(
@@ -89,13 +77,11 @@ class DroidPendingTest {
         assertFalse(snap.reviewActive)
         assertEquals(listOf("Then open a PR", "Write notes"), DroidQueue.read(rows)!!.map { it.text })
     }
-
     @Test
     fun knowsWhenReviewIsOpen() {
         val rows = listOf("Queued messages:", "One", "↑↓ scroll · Enter send now · Ctrl+D delete · Esc/Ctrl+R exit", "Press ESC to stop") + box
         assertTrue(DroidQueue.readPending(rows)!!.reviewActive)
     }
-
     @Test
     fun overflowedCountsCannotCrashAQueuePreview() {
         val rows = listOf(
@@ -112,34 +98,19 @@ class DroidPendingTest {
         assertEquals(0, pending.moreQueued)
         assertEquals(listOf(DroidQueue.Row("Next prompt", false, 0)), DroidQueue.read(rows))
     }
-
     @Test
     fun theNearestHintWinsAndClearTakesPriorityOnTheSameRow() {
-        val rows = listOf(
-            "Steering messages:", "First",
-            "Queued messages:", "Second",
-            "Enter send now · Ctrl+D delete · Esc/Ctrl+R exit",
-            "Ctrl+X to clear queue", "Press ESC to stop",
-        ) + box
+        val rows = listOf("Steering messages:", "First", "Queued messages:", "Second", "Enter send now · Ctrl+D delete · Esc/Ctrl+R exit", "Ctrl+X to clear queue", "Press ESC to stop") + box
         val pending = DroidQueue.readPending(rows)!!
         assertFalse(pending.reviewActive)
         assertEquals(listOf("First", "Second"), pending.items.map { it.row.text })
-        assertFalse(DroidQueue.readPending(listOf(
-            "Queued messages:", "One",
-            "Enter send now · Ctrl+D delete · Ctrl+X to clear queue",
-            "Press ESC to stop",
-        ) + box)!!.reviewActive)
-        assertTrue(DroidQueue.readPending(listOf(
-            "Queued messages:", "One", "Ctrl+X to clear queue",
-            "Enter send now · Ctrl+D delete · Esc/Ctrl+R exit", "Press ESC to stop",
-        ) + box)!!.reviewActive)
+        assertFalse(DroidQueue.readPending(listOf("Queued messages:", "One", "Enter send now · Ctrl+D delete · Ctrl+X to clear queue", "Press ESC to stop") + box)!!.reviewActive)
+        assertTrue(DroidQueue.readPending(listOf("Queued messages:", "One", "Ctrl+X to clear queue", "Enter send now · Ctrl+D delete · Esc/Ctrl+R exit", "Press ESC to stop") + box)!!.reviewActive)
     }
-
     @Test
     fun nothingPendingOrNotDroid() {
         assertEquals(0, DroidQueue.readPending(listOf("hello") + box)!!.total)
         assertEquals(null, DroidQueue.readPending(listOf("no box here")))
-        // A quoted heading in a reply at rest isn't a queue.
         assertEquals(0, DroidQueue.readPending(listOf("Queued messages:", "x", "Ctrl+X to clear queue") + box)!!.total)
     }
 }

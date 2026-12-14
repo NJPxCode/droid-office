@@ -12,8 +12,7 @@ import type { Visits } from './visits.js';
 import type { GrokBotInput, RemoteMessage, RemoteWorkers } from './remote-workers.js';
 import type { WorkerManager } from './workers.js';
 import type { WhiteboardStore } from './whiteboard.js';
-
-export interface RemoteFloor {
+export type RemoteFloor = {
   id: string;
   def: { name: string };
   dir: string;
@@ -21,9 +20,7 @@ export interface RemoteFloor {
   team: Pick<Team, 'handle' | 'inbox' | 'onWorkerGone' | 'cannotHire' | 'hasNews' | 'leadRested' | TeamViews> & Partial<Pick<Team, 'formerMatches' | 'eventBySeq'>>;
   visits: Pick<Visits, 'handle' | 'onWorkerGone' | 'cannotVisit'>;
   whiteboard: WhiteboardStore;
-}
-
-/** The open floor a reference names (its id, its checkout's path, or its name in any case), or why it names none. */
+};
 export function floorNamed<F extends { id: string; def: { name: string }; dir: string }>(floors: readonly F[], ref: string): F | string {
   const want = ref.trim();
   const exact = floors.find((f) => f.id === want) ?? floors.find((f) => path.isAbsolute(want) && path.resolve(f.dir) === path.resolve(want));
@@ -33,27 +30,18 @@ export function floorNamed<F extends { id: string; def: { name: string }; dir: s
   if (named.length) return `Several open floors are called ${want}. Use the floor id: ${named.map((f) => f.id).join(', ')}.`;
   return `No open floor ${want}. office_floors lists them: ${floors.map((f) => `${f.def.name} (${f.id})`).join(', ') || 'none open'}.`;
 }
-
-export interface RemoteOfficeOptions {
+export type RemoteOfficeOptions = {
   fetchImpl?: typeof fetch;
-  /** Debounce window (ms) for coalescing automatic floor hook events before POSTing to a Grok Bot's webhook. */
   webhookDelayMs?: number;
   webhookTimeoutMs?: number;
   deepLinkBase?: () => string | undefined;
   now?: () => number;
   images?: OfficeImageStore;
   imageOrigin?: () => string | undefined;
-}
-
+};
 type PendingPush = { type: 'team'; id: string; floor: RemoteFloor; event: TeamEvent } | { type: 'inbox'; id: string; message: RemoteMessage } | { type: 'direct'; id: string; item: GrokWebhookItem };
-
 const WEBHOOK_DELAY_MS = 1500;
 const PUSHED_HISTORY_MAX = 1000;
-
-/**
- * The building agents' side of every floor: Mission Control has no desks, so a building agent's teams,
- * inbox and hires span every open floor, and each hire names its floor.
- */
 export class RemoteOffice {
   private readonly unsubs = new Map<RemoteFloor, () => void>();
   private readonly pending = new Map<string, Map<string, PendingPush>>();
@@ -63,22 +51,17 @@ export class RemoteOffice {
   private readonly webhookDeliveries = new Map<string, { leadId: string; ackIds: string[] }>();
   readonly images: OfficeImageStore;
   private stopped = false;
-
   constructor(
     readonly store: RemoteWorkers,
-    /** Every open floor, where a building agent's teams may be. */
     readonly floors: () => RemoteFloor[],
     private readonly opts: RemoteOfficeOptions = {},
   ) {
     this.images = opts.images ?? new OfficeImageStore(store.dataDir, { origin: opts.imageOrigin });
     if (this.store.hasGrokBots()) this.syncWatches();
   }
-
   setImageOrigin(origin: (() => string | undefined) | undefined): void {
     this.images.setOrigin(origin);
   }
-
-  /** Keeps floor team subscriptions aligned with open floors whenever at least one Grok Bot is configured. */
   syncWatches() {
     if (this.stopped || !this.store.hasGrokBots()) {
       for (const unsub of this.unsubs.values()) unsub();
@@ -86,12 +69,7 @@ export class RemoteOffice {
       return;
     }
     const open = new Set(this.floors());
-    for (const [floor, unsub] of this.unsubs) {
-      if (!open.has(floor)) {
-        unsub();
-        this.unsubs.delete(floor);
-      }
-    }
+    for (const [floor, unsub] of this.unsubs) if (!open.has(floor)) void (unsub(), this.unsubs.delete(floor));
     for (const floor of open) {
       if (this.unsubs.has(floor)) continue;
       this.unsubs.set(
@@ -103,54 +81,32 @@ export class RemoteOffice {
       );
     }
   }
-
   stop() {
     this.stopped = true;
     for (const unsub of this.unsubs.values()) unsub();
     this.unsubs.clear();
     for (const timer of this.timers.values()) clearTimeout(timer);
-    this.timers.clear();
-    this.pending.clear();
+    void (this.timers.clear(), this.pending.clear());
   }
-
   add(name: string, grokBot?: GrokBotInput) {
     const added = this.store.add(name, grokBot);
-    this.syncWatches();
-    return added;
+    return this.syncWatches(), added;
   }
-
   setGrokBot(id: string, grokBot: GrokBotInput | null) {
     this.store.setGrokBot(id, grokBot);
     if (grokBot === null) this.clearLeadQueue(id);
     this.syncWatches();
   }
-
-  /** The bot's key stops working, and its subagents carry on as independent workers. */
   revoke(id: string) {
-    this.clearLeadQueue(id);
-    this.store.remove(id);
-    this.syncWatches();
-    for (const floor of this.floors()) {
-      floor.workers.releaseLead(id);
-      floor.team.onWorkerGone(id);
-      floor.visits.onWorkerGone(id);
-      floor.whiteboard.forgetReader(id);
-    }
+    void (this.clearLeadQueue(id), this.store.remove(id), this.syncWatches());
+    for (const floor of this.floors()) void (floor.workers.releaseLead(id), floor.team.onWorkerGone(id), floor.visits.onWorkerGone(id), floor.whiteboard.forgetReader(id));
   }
-
-  /** Queues a message in an external bot's inbox and, if it is a Grok Bot, schedules a webhook push. */
   tell(id: string, text: string, floor?: string): string | undefined {
     const { message, error } = this.store.enqueueMessage(id, text, floor);
     if (error || !message) return error;
-    if (this.store.isGrokBot(id)) {
-      this.syncWatches();
-      this.queuePush(id, { type: 'inbox', id: message.id, message });
-      this.scheduleFlush(id);
-    }
+    if (this.store.isGrokBot(id)) void (this.syncWatches(), this.queuePush(id, { type: 'inbox', id: message.id, message }), this.scheduleFlush(id));
     return undefined;
   }
-
-  /** Flushes a subagent's report, progress or question immediately to its Grok Bot lead's webhook. */
   async pushTeamReport(floorId: string, leadId: string, event?: TeamEvent): Promise<GrokWebhookResult | undefined> {
     if (!this.store.isGrokBot(leadId)) return undefined;
     this.syncWatches();
@@ -158,22 +114,17 @@ export class RemoteOffice {
       const floor = this.floors().find((f) => f.id === floorId);
       const id = `team:${floorId}:${event.seq}`;
       if (floor && !this.pushedIds.has(id)) this.queuePush(leadId, { type: 'team', id, floor, event });
-      // Held or silent: it rides along with the lead's next push instead of waking it now.
       if (event.gate) return undefined;
     }
     return this.flushLeadPush(leadId);
   }
-
-  /** Sends a direct mid-turn update, question, blocker or connectivity test from a subagent to its Grok Bot lead. */
   async notifyLead(
     caller: { worker: WorkerInfo; floor: { id: string; name: string; dir: string } },
     input: { kind: 'update' | 'question' | 'blocker' | 'test'; text: string; options?: string[]; prUrl?: string; pushedSha?: string; images?: readonly StoredImageMeta[]; quiet?: boolean },
   ): Promise<{ ok: boolean; status?: number; error?: string; ackId?: string; lead: string; images?: OfficeImageRef[]; deferred?: true }> {
     const leadId = caller.worker.lead;
     const lead = leadId ? this.store.identity(leadId) : undefined;
-    if (!leadId || !lead || !this.store.isGrokBot(leadId)) {
-      return { ok: false, error: 'Your lead does not have a Grok Bot push webhook configured.', lead: lead?.name ?? leadId ?? 'unknown' };
-    }
+    if (!leadId || !lead || !this.store.isGrokBot(leadId)) return { ok: false, error: 'Your lead does not have a Grok Bot push webhook configured.', lead: lead?.name ?? leadId ?? 'unknown' };
     this.syncWatches();
     const now = (this.opts.now ?? Date.now)();
     const floor = this.floors().find((f) => f.id === caller.floor.id);
@@ -200,9 +151,7 @@ export class RemoteOffice {
     const workerSnapshot = webhookWorkerFromMember(member, caller.worker);
     if (workerSnapshot && linkBase) workerSnapshot.deepLink = workerDeepLink(caller.worker.id, caller.floor.id, linkBase);
     let deepLink: string | undefined;
-    if (linkBase && input.kind !== 'test') {
-      deepLink = input.kind === 'question' ? questionDeepLink(caller.worker.id, caller.floor.id, undefined, linkBase) : workerDeepLink(caller.worker.id, caller.floor.id, linkBase);
-    }
+    if (linkBase && input.kind !== 'test') deepLink = input.kind === 'question' ? questionDeepLink(caller.worker.id, caller.floor.id, undefined, linkBase) : workerDeepLink(caller.worker.id, caller.floor.id, linkBase);
     const item: GrokWebhookItem = {
       id,
       ...(ackId ? { ackId } : {}),
@@ -224,7 +173,6 @@ export class RemoteOffice {
             : `Check this worker's status or send guidance on this floor if needed.${ackNote}`,
     };
     this.queuePush(leadId, { type: 'direct', id, item });
-    // A routine update the noise gate recorded silently: saved in office_inbox, sent with the next push.
     if (input.quiet && ackId) return { ok: true, ackId, ...(imageRefs ? { images: imageRefs } : {}), lead: lead.name, deferred: true };
     const receipt = await this.flushLeadPush(leadId);
     return {
@@ -236,8 +184,6 @@ export class RemoteOffice {
       lead: lead.name,
     };
   }
-
-  /** Sends a clearly marked test event from Settings → Tailscale MCP to verify a Grok Bot's webhook. */
   async testWebhook(id: string, note = 'Connectivity test from Droid Office Settings.'): Promise<GrokWebhookResult> {
     const bot = this.store.identity(id);
     const target = this.store.grokWebhook(id);
@@ -258,26 +204,21 @@ export class RemoteOffice {
       now,
     );
     const result = await sendGrokWebhook(target, payload, { fetchImpl: this.opts.fetchImpl, timeoutMs: this.opts.webhookTimeoutMs });
-    this.store.recordDelivery(id, { at: now, ok: result.ok, ...(result.status !== undefined ? { status: result.status } : {}), event: 'test', ...(result.error ? { error: result.error } : {}) });
-    return result;
+    return this.store.recordDelivery(id, { at: now, ok: result.ok, ...(result.status !== undefined ? { status: result.status } : {}), event: 'test', ...(result.error ? { error: result.error } : {}) }), result;
   }
-
   flushLeadPush(leadId: string): Promise<GrokWebhookResult | undefined> {
     const timer = this.timers.get(leadId);
-    if (timer) {
-      clearTimeout(timer);
-      this.timers.delete(leadId);
-    }
+    if (timer) void (clearTimeout(timer), this.timers.delete(leadId));
     const prev = this.inFlight.get(leadId) ?? Promise.resolve(undefined);
     const next = prev.catch(() => undefined).then(() => this.deliverPending(leadId));
-    this.inFlight.set(leadId, next);
-    void next.finally(() => {
-      if (this.inFlight.get(leadId) === next) this.inFlight.delete(leadId);
-    });
-    return next;
+    return (
+      this.inFlight.set(leadId, next),
+      void next.finally(() => {
+        if (this.inFlight.get(leadId) === next) this.inFlight.delete(leadId);
+      }),
+      next
+    );
   }
-
-  /** The noise gate routed a team event: woken ones push now, held or silent ones wait for the next push. */
   private onTeamGate(floor: RemoteFloor, event: TeamEvent, traffic: WakeTraffic) {
     if (this.stopped || !this.store.isGrokBot(event.lead)) return;
     if (event.kind === 'done') {
@@ -289,7 +230,6 @@ export class RemoteOffice {
     this.queuePush(event.lead, { type: 'team', id, floor, event });
     if (traffic === 'wake_immediately') this.scheduleFlush(event.lead);
   }
-
   private onTeamEvent(floor: RemoteFloor, event: TeamEvent) {
     if (this.stopped || !this.store.isGrokBot(event.lead)) return;
     if (event.gate) return;
@@ -299,48 +239,31 @@ export class RemoteOffice {
     }
     const id = `team:${floor.id}:${event.seq}`;
     if (this.pushedIds.has(id)) return;
-    this.queuePush(event.lead, { type: 'team', id, floor, event });
-    this.scheduleFlush(event.lead);
+    void (this.queuePush(event.lead, { type: 'team', id, floor, event }), this.scheduleFlush(event.lead));
   }
-
   private queuePush(leadId: string, entry: PendingPush) {
     let map = this.pending.get(leadId);
-    if (!map) {
-      map = new Map();
-      this.pending.set(leadId, map);
-    }
+    if (!map) void ((map = new Map()), this.pending.set(leadId, map));
     const existing = map.get(entry.id);
     if (!existing) map.set(entry.id, entry);
     else if (existing.type === 'team' && entry.type === 'team') existing.event = entry.event;
   }
-
   private scheduleFlush(leadId: string) {
     if (this.stopped || this.timers.has(leadId)) return;
     const delay = this.opts.webhookDelayMs ?? WEBHOOK_DELAY_MS;
-    const timer = setTimeout(() => {
-      this.timers.delete(leadId);
-      void this.flushLeadPush(leadId);
-    }, delay);
-    timer.unref?.();
-    this.timers.set(leadId, timer);
+    const timer = setTimeout(() => void (this.timers.delete(leadId), void this.flushLeadPush(leadId)), delay);
+    void (timer.unref?.(), this.timers.set(leadId, timer));
   }
-
   private clearLeadQueue(leadId: string) {
     const timer = this.timers.get(leadId);
     if (timer) clearTimeout(timer);
-    this.timers.delete(leadId);
-    this.pending.delete(leadId);
-    for (const [deliveryId, rec] of this.webhookDeliveries) {
-      if (rec.leadId === leadId) this.webhookDeliveries.delete(deliveryId);
-    }
+    void (this.timers.delete(leadId), this.pending.delete(leadId));
+    for (const [deliveryId, rec] of this.webhookDeliveries) if (rec.leadId === leadId) this.webhookDeliveries.delete(deliveryId);
   }
-
-  /** Resolves the exact item ackIds delivered in one Grok Bot webhook POST for payload-scoped reads and acks. */
   deliveryAckIds(leadId: string, deliveryId: string): string[] | undefined {
     const found = this.webhookDeliveries.get(deliveryId);
     return found?.leadId === leadId ? [...found.ackIds] : undefined;
   }
-
   private async deliverPending(leadId: string): Promise<GrokWebhookResult | undefined> {
     const queued = this.pending.get(leadId);
     if (!queued?.size) return undefined;
@@ -369,16 +292,8 @@ export class RemoteOffice {
     const now = (this.opts.now ?? Date.now)();
     const payload = buildGrokWebhookPayload({ id: bot.id, name: bot.name }, items, now, deliveryId);
     const result = await sendGrokWebhook(target, payload, { fetchImpl: this.opts.fetchImpl, timeoutMs: this.opts.webhookTimeoutMs });
-    this.store.recordDelivery(leadId, {
-      at: now,
-      ok: result.ok,
-      ...(result.status !== undefined ? { status: result.status } : {}),
-      event: payload.event,
-      ...(result.error ? { error: result.error } : {}),
-    });
-    return result;
+    return this.store.recordDelivery(leadId, { at: now, ok: result.ok, ...(result.status !== undefined ? { status: result.status } : {}), event: payload.event, ...(result.error ? { error: result.error } : {}) }), result;
   }
-
   private materializeItem(leadId: string, entry: PendingPush): GrokWebhookItem {
     if (entry.type === 'direct') {
       const refreshed = entry.item.images?.length ? this.images.withUrls(entry.item.images) : undefined;
@@ -400,32 +315,15 @@ export class RemoteOffice {
       };
     }
     const { floor } = entry;
-    // Held events may wait a while; the log entry carries the released gate and any later review or seen state.
     const event = floor.team.eventBySeq?.(entry.event.seq) ?? entry.event;
     const member = floor.team.roster(leadId).find((m) => m.id === event.worker);
     const worker = floor.workers.get(event.worker);
     const openQuestion = event.kind === 'needs_input' && worker ? terminalQuestion(floor, worker) : undefined;
-    return buildTeamWebhookItem({
-      event,
-      floor: { id: floor.id, name: floor.def.name, cwd: floor.dir },
-      member,
-      worker,
-      openQuestion,
-      imageOrigin: this.images.origin(),
-      deepLinkBase: normalizeDeepLinkBase(this.opts.deepLinkBase?.()),
-    });
+    return buildTeamWebhookItem({ event, floor: { id: floor.id, name: floor.def.name, cwd: floor.dir }, member, worker, openQuestion, imageOrigin: this.images.origin(), deepLinkBase: normalizeDeepLinkBase(this.opts.deepLinkBase?.()) });
   }
-
   list(id: string) {
-    return this.floors().map((f) => ({
-      id: f.id,
-      name: f.def.name,
-      cwd: f.dir,
-      subagents: f.workers.list().filter((w) => w.lead === id).length,
-      unreadTeam: f.team.inbox(id).length,
-    }));
+    return this.floors().map((f) => ({ id: f.id, name: f.def.name, cwd: f.dir, subagents: f.workers.list().filter((w) => w.lead === id).length, unreadTeam: f.team.inbox(id).length }));
   }
-
   inbox(id: string, ack: readonly string[] = [], limit = 50, own = true, filter?: { ids?: readonly string[]; deliveryId?: string; origin?: string }) {
     const deliveryIds = filter?.deliveryId !== undefined ? (this.deliveryAckIds(id, filter.deliveryId) ?? []) : undefined;
     const scopedList = filter?.ids !== undefined || filter?.deliveryId !== undefined ? [...(deliveryIds ?? []), ...(filter?.ids ?? [])] : undefined;
@@ -444,11 +342,7 @@ export class RemoteOffice {
       ? this.store.inbox(id, effectiveAck, storeLimit, onlyIds).messages.map((m) => {
           const { images: _raw, ...rest } = m;
           const images = this.images.withUrls(m.images, filter?.origin);
-          return {
-            ...rest,
-            kind: 'message',
-            ...(images ? { images } : {}),
-          };
+          return { ...rest, kind: 'message', ...(images ? { images } : {}) };
         })
       : [];
     for (const floor of this.floors()) {
@@ -471,9 +365,8 @@ export class RemoteOffice {
           ...(images ? { images } : {}),
         };
       };
-      if (!onlyIds) {
-        for (const e of unacked) messages.push(formatTeamInboxEvent(e));
-      } else {
+      if (!onlyIds) for (const e of unacked) messages.push(formatTeamInboxEvent(e));
+      else {
         const wantedSeqs = new Set(
           [...onlyIds]
             .filter((s) => s.startsWith(prefix))
@@ -496,17 +389,8 @@ export class RemoteOffice {
     const missingIds = [...onlyIds].filter((want) => !foundIds.has(want));
     const totalUnacked = messages.filter((m) => !m.acked).length;
     const shownUnacked = shown.filter((m) => !m.acked).length;
-    return {
-      messages: shown,
-      remaining: Math.max(0, totalUnacked - shownUnacked),
-      filtered: true as const,
-      ...(missingIds.length ? { missingIds } : {}),
-      ...(ignoredAck.length ? { ignoredAck } : {}),
-      floors: this.list(id),
-    };
+    return { messages: shown, remaining: Math.max(0, totalUnacked - shownUnacked), filtered: true as const, ...(missingIds.length ? { missingIds } : {}), ...(ignoredAck.length ? { ignoredAck } : {}), floors: this.list(id) };
   }
-
-  /** `since` holds a status cursor per floor; a floor it leaves out reports everything it keeps. */
   async team(worker: WorkerInfo, args: { action: string; worker?: string; lines?: number; text?: string; floor?: string; since?: Record<string, number>; kinds?: string[]; [key: string]: unknown }): Promise<TeamReply> {
     if (args.action === 'send' && !args.text?.trim()) return { status: 400, body: { error: 'Provide text for team_message.' } };
     const all = this.floors();
@@ -532,18 +416,11 @@ export class RemoteOffice {
         const results = replies.flatMap(({ floor, reply }) => ((reply.body.results as Record<string, unknown>[] | undefined) ?? []).map((r) => ({ ...r, floor })));
         return {
           status: 200,
-          body: {
-            watch: enable,
-            results,
-            watching,
-            ...(!results.length ? { note: enable ? 'No independent workers on the selected floor(s) to watch.' : 'You were not watching any workers on the selected floor(s).' } : {}),
-          },
+          body: { watch: enable, results, watching, ...(!results.length ? { note: enable ? 'No independent workers on the selected floor(s) to watch.' : 'You were not watching any workers on the selected floor(s).' } : {}) },
         };
       }
       const refs = Array.isArray(args.workers) ? (args.workers as string[]) : args.worker ? [args.worker] : [];
-      if (!refs.length || (args.worker !== undefined && args.workers !== undefined)) {
-        return { status: 400, body: { error: 'Choose exactly one of worker, workers, or all: true.' } };
-      }
+      if (!refs.length || (args.worker !== undefined && args.workers !== undefined)) return { status: 400, body: { error: 'Choose exactly one of worker, workers, or all: true.' } };
       const results: Record<string, unknown>[] = [];
       const seen = new Set<string>();
       for (const ref of refs) {
@@ -570,9 +447,7 @@ export class RemoteOffice {
         const err = String(results[0].error);
         return { status: err.startsWith('No worker called') ? 404 : 409, body: { error: err, results } };
       }
-      if (!okAny) {
-        return { status: 409, body: { error: results.map((r) => `${r.name ?? r.id}: ${r.error}`).join('\n'), results } };
-      }
+      if (!okAny) return { status: 409, body: { error: results.map((r) => `${r.name ?? r.id}: ${r.error}`).join('\n'), results } };
       const watching = floors.flatMap((f) =>
         f.team
           .roster(worker.id)
@@ -633,10 +508,7 @@ export class RemoteOffice {
       if (matches.length !== 1) return { status: matches.length ? 409 : 404, body: { error: matches.length ? 'That name occurs on several floors; use the worker id or specify floor' : 'No such subagent in your teams' } };
       const { f, w } = matches[0];
       const result = await f.team.handle(worker, { ...args, worker: w.id, since: args.since ? args.since[f.id] : undefined });
-      if (args.action !== 'status' || result.status >= 400) {
-        return result.status < 400 && !('floor' in result.body) ? { ...result, body: { ...result.body, floor: f.id } } : result;
-      }
-      // Every floor's position, so this cursor also serves a later status of the whole building.
+      if (args.action !== 'status' || result.status >= 400) return result.status < 400 && !('floor' in result.body) ? { ...result, body: { ...result.body, floor: f.id } } : result;
       const latest = Object.fromEntries(floors.map((x) => [x.id, x === f ? result.body.latest : x.team.latest()]));
       return { status: 200, body: { ...result.body, ...merged([{ floor: f.id, result }]), latest } };
     }
@@ -645,8 +517,6 @@ export class RemoteOffice {
     return { status: 200, body: merged(snapshots) };
   }
 }
-
-/** Floor snapshots as one status, each subagent and event tagged with its floor, and each floor's latest event seq. */
 function merged(snapshots: { floor: string; result: TeamReply }[]): Record<string, unknown> {
   const otherWorkers = snapshots.flatMap(({ floor, result }) => ((result.body.otherWorkers as Record<string, unknown>[] | undefined) ?? []).map((w) => ({ ...w, floor })));
   return {

@@ -1,22 +1,9 @@
 import type { FactoryState } from './factory.js';
-
 export type FactoryModelTier = 'standard' | 'core';
 export type FactoryOveragePreference = 'droidCore' | 'extraUsage';
-
-export interface FactoryLimitWindow {
-  usedPercent: number;
-  windowEnd: string | null;
-  secondsRemaining: number | null;
-}
-
-export interface FactoryLimitWindows {
-  fiveHour: FactoryLimitWindow;
-  weekly: FactoryLimitWindow;
-  monthly: FactoryLimitWindow;
-}
-
-/** The billing API's raw windows, with the office's read status. Null means not known yet. */
-export interface FactoryLimitsState {
+export type FactoryLimitWindow = { usedPercent: number; windowEnd: string | null; secondsRemaining: number | null };
+export type FactoryLimitWindows = { fiveHour: FactoryLimitWindow; weekly: FactoryLimitWindow; monthly: FactoryLimitWindow };
+export type FactoryLimitsState = {
   usesTokenRateLimitsBilling: boolean | null;
   hasActiveSubscription: boolean | null;
   limits: { standard?: FactoryLimitWindows; core?: FactoryLimitWindows };
@@ -26,17 +13,19 @@ export interface FactoryLimitsState {
   extraUsageAllowed: boolean;
   fetchedAt: number | null;
   error: string | null;
-}
-
-export function emptyLimits(): FactoryLimitsState {
-  return { usesTokenRateLimitsBilling: null, hasActiveSubscription: null, limits: {}, overagePreference: null, canManageOverage: false, extraUsageBalanceCents: 0, extraUsageAllowed: false, fetchedAt: null, error: null };
-}
-
-export function factoryLimitsActive(s: FactoryLimitsState): boolean {
-  return s.usesTokenRateLimitsBilling === true && !!s.limits.standard;
-}
-
-/** Factory.app 1.11.0 model catalog billingPool=Core, including its OSS aliases. Router is Standard. */
+};
+export const emptyLimits = (): FactoryLimitsState => ({
+  usesTokenRateLimitsBilling: null,
+  hasActiveSubscription: null,
+  limits: {},
+  overagePreference: null,
+  canManageOverage: false,
+  extraUsageBalanceCents: 0,
+  extraUsageAllowed: false,
+  fetchedAt: null,
+  error: null,
+});
+export const factoryLimitsActive = (s: FactoryLimitsState): boolean => s.usesTokenRateLimitsBilling === true && !!s.limits.standard;
 export const FACTORY_CORE_MODELS: ReadonlySet<string> = new Set([
   'glm-4.6',
   'glm-4.7',
@@ -71,23 +60,9 @@ export const FACTORY_CORE_MODELS: ReadonlySet<string> = new Set([
   'oss-latest-fast',
   'glm-5p2-fast',
 ]);
-
 type Model = { id: string; custom?: boolean; displayName?: string };
-
-export function factoryModelTier(model: Model): FactoryModelTier | undefined {
-  if (model.custom || !model.id || model.id.startsWith('custom:')) return undefined;
-  return FACTORY_CORE_MODELS.has(model.id) ? 'core' : 'standard';
-}
-
-export interface FactoryModelAvailability {
-  state: 'ok' | 'exhausted' | 'unavailable';
-  tier: FactoryModelTier;
-  reason: string;
-  overageHint: string;
-  until: number | null;
-  window: string;
-}
-
+export const factoryModelTier = (model: Model): FactoryModelTier | undefined => (model.custom || !model.id || model.id.startsWith('custom:') ? undefined : FACTORY_CORE_MODELS.has(model.id) ? 'core' : 'standard');
+export type FactoryModelAvailability = { state: 'ok' | 'exhausted' | 'unavailable'; tier: FactoryModelTier; reason: string; overageHint: string; until: number | null; window: string };
 export function factoryWindows(s: FactoryLimitsState, tier: FactoryModelTier): { name: string; usedPercent: number; resetsAt: number | null }[] {
   const windows = s.limits[tier];
   if (!windows) return [];
@@ -107,15 +82,11 @@ export function factoryWindows(s: FactoryLimitsState, tier: FactoryModelTier): {
     return { name, usedPercent: w.usedPercent, resetsAt };
   });
 }
-
 export function factoryOverageWords(s: FactoryLimitsState): string {
   const balance = `$${(s.extraUsageBalanceCents / 100).toFixed(2)}`;
   if (s.overagePreference === 'droidCore') return `Droid Core fallback is active; Extra Usage balance ${balance}.`;
-  if (s.overagePreference === 'extraUsage') return `Extra Usage ${s.extraUsageAllowed ? 'enabled' : 'not allowed'}, ${balance} remaining.`;
-  return `No overage preference selected; Extra Usage balance ${balance}.`;
+  return s.overagePreference === 'extraUsage' ? `Extra Usage ${s.extraUsageAllowed ? 'enabled' : 'not allowed'}, ${balance} remaining.` : `No overage preference selected; Extra Usage balance ${balance}.`;
 }
-
-/** Unknown, failed, disconnected and Enterprise reads never deny a hosted model. */
 export function factoryModelAvailability(factory: FactoryState, model: Model, now: number): FactoryModelAvailability | undefined {
   const tier = factoryModelTier(model);
   const s = factory.limits;
@@ -133,11 +104,7 @@ export function factoryModelAvailability(factory: FactoryState, model: Model, no
   const reset = first.resetsAt === null ? '' : ` Recheck in ${Math.max(1, Math.ceil((first.resetsAt - now) / 60_000))}m.`;
   return { ...base, state: 'exhausted', window: first.name, until: first.resetsAt, reason: `Factory ${label} ${exhausted.map((w) => w.name).join(', ')} limit reached.${reset} ${overageHint}` };
 }
-
-/** A short refusal for a spawn or model change; the pickers and Settings keep the reset, overage and runnable models. */
 export function factoryModelGate(factory: FactoryState, model: Model, now: number): string | undefined {
   const availability = factoryModelAvailability(factory, model, now);
-  if (!availability || availability.state === 'ok') return undefined;
-  if (availability.state === 'unavailable') return availability.reason;
-  return `Factory ${availability.window.toLowerCase()} limit reached.`;
+  return !availability || availability.state === 'ok' ? undefined : availability.state === 'unavailable' ? availability.reason : `Factory ${availability.window.toLowerCase()} limit reached.`;
 }

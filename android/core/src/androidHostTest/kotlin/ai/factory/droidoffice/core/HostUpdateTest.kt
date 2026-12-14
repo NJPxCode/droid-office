@@ -1,11 +1,9 @@
 package ai.factory.droidoffice.core
-
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-
 class HostUpdateTest {
     @Test
     fun readsHostProgressWithoutConfusingItWithAnApkUpdate() {
@@ -17,7 +15,6 @@ class HostUpdateTest {
         assertTrue(state.busy)
         assertFalse(state.canInstall)
     }
-
     @Test
     fun unavailableOrFutureStatesNeverInventAnInstallAction() {
         val state = OfficeJson.decodeFromString<HostUpdateState>("""{"supported":false,"phase":"unavailable","title":"Host updates unavailable","busy":false,"canInstall":false}""")

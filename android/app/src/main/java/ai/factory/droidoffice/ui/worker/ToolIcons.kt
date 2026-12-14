@@ -1,37 +1,18 @@
 package ai.factory.droidoffice.ui.worker
-
 import ai.factory.droidoffice.core.ToolCards
 import ai.factory.droidoffice.ui.theme.OfficeIcons
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.dp
-
-/**
- * The tool icons the app's transcript draws beside each row (Lucide shapes on the 24 grid), stroked
- * like [OfficeIcons] so they sit with its set.
- */
 internal object ToolIcons {
     private fun icon(name: String, vararg strokes: String): ImageVector {
         val b = ImageVector.Builder(name = name, defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
-        for (d in strokes) {
-            b.addPath(
-                pathData = PathParser().parsePathString(d).toNodes(),
-                stroke = SolidColor(Color.Black),
-                strokeLineWidth = 1.75f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round,
-            )
-        }
+        for (d in strokes) { b.addPath(pathData = PathParser().parsePathString(d).toNodes(), stroke = SolidColor(Color.Black), strokeLineWidth = 1.75f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) }
         return b.build()
     }
-
     private const val SHEET = "M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7z"
     private const val FOLD = "M14 2v4a2 2 0 0 0 2 2h4"
-
     val BookOpen = icon("BookOpen", "M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z", "M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z")
     val FileSearch = icon("FileSearch", FOLD, "M4 7V4a2 2 0 0 1 2-2h9l5 5v13a2 2 0 0 1-2 2H9", "M2 15a3 3 0 1 0 6 0a3 3 0 1 0-6 0", "M7.5 17.5L9 19")
     val ListTree = icon("ListTree", "M21 12h-8", "M21 6H8", "M21 18h-8", "M3 6v4c0 1.1.9 2 2 2h3", "M3 10v6c0 1.1.9 2 2 2h3")
@@ -52,7 +33,6 @@ internal object ToolIcons {
     val TriangleAlert = icon("TriangleAlert", "M10.3 3.7L2.6 17a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 3.7a2 2 0 0 0-3.4 0z", "M12 9v4", "M12 17h.01")
     val CircleAlert = icon("CircleAlert", "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z", "M12 8v4", "M12 16h.01")
     val MoreHorizontal = icon("MoreHorizontal", "M5 12h.01", "M12 12h.01", "M19 12h.01")
-
     fun of(glyph: ToolCards.Glyph): ImageVector = when (glyph) {
         ToolCards.Glyph.Read -> BookOpen
         ToolCards.Glyph.Search -> OfficeIcons.Search

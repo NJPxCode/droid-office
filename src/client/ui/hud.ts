@@ -8,10 +8,8 @@ import { cloudLine } from './factory-cloud';
 import { TEAM_MARK, teamStanding, teamSummary, workersByTeam } from '../../shared/team';
 import { creditsNote } from '../../shared/factory-sessions';
 import { workerActivity } from '../../shared/status';
-
 let lastWorkersKey = '';
 let openWorkerHandler: (id: string) => void = () => {};
-
 export function renderWorkers(onOpen: (id: string) => void) {
   openWorkerHandler = onOpen;
   const ul = $('workers');
@@ -44,33 +42,22 @@ export function renderWorkers(onOpen: (id: string) => void) {
   });
   const key = rows.map((r) => `${r.w.id}\0${r.w.name}\0${r.w.color}\0${r.w.status}\0${r.w.lost ? 1 : 0}\0${r.model ?? ''}\0${r.roleClass}\0${r.leadColor}\0${r.title}\0${r.sub}`).join('\n');
   if (key === lastWorkersKey && ul.childElementCount > 0) return;
-  lastWorkersKey = key;
-  ul.replaceChildren();
-  for (const { w, model, sub, roleClass, leadColor, title } of rows) {
+  void ((lastWorkersKey = key), ul.replaceChildren());
+  for (const { w, model, sub, roleClass, leadColor, title } of rows)
     ul.append(
       h(
         'li',
-        {
-          onclick: () => openWorkerHandler(w.id),
-          title,
-          class: roleClass || undefined,
-          style: leadColor ? `--lead:${leadColor}` : undefined,
-        },
+        { onclick: () => openWorkerHandler(w.id), title, class: roleClass || undefined, style: leadColor ? `--lead:${leadColor}` : undefined },
         h('span.dot', { style: `background:${w.color}` }),
         h('span.name', {}, w.name, sub ? h('span.sub', {}, model ? modelLogo({ id: model, name: droidDisplayName(model) }) : null, withoutGlyph(sub)) : null),
         w.lost ? h('span.pill.lost', { title: 'Its worktree was deleted outside droid-office: open it to fix it' }, 'worktree deleted') : h('span.pill', { class: w.status }, STATUS_LABEL[w.status] ?? w.status),
       ),
     );
-  }
   if (!workers.length) ul.append(h('li.empty', {}, 'Walk up to a desk and press E to hire one'));
   const hired = workers.length;
   $('worker-count').textContent = hired ? String(hired) : '';
 }
-
-/** A row of the help sheet: what it does, a line more about it, and its keys ('or' between two that each do it). */
 type HelpRow = [what: string, more: string, keys: string[]];
-
-/** `sidearm` is what `7` puts in your hand (Settings → You), so its row says what it does. */
 export function openHelp(sidearm: Sidearm = 'wand') {
   const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
   const seven: HelpRow =

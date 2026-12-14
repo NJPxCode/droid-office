@@ -8,10 +8,8 @@ import { formatFilePreviewBytes } from './ui/file-preview';
 import { shareControls } from './ui/guest-links';
 import { icon } from './ui/icons';
 import { openImageLightbox, type LightboxImage } from './ui/thread-md-lightbox';
-
 const GALLERY_PREVIEWS = 4;
 type DraftFile = { file: File; url?: string };
-
 function face(person: ChatPerson, picture?: string) {
   const initials = person.name
     .trim()
@@ -22,7 +20,6 @@ function face(person: ChatPerson, picture?: string) {
   const color = Array.from(person.id).reduce((hash, ch) => hash + ch.charCodeAt(0), 0) % 4;
   return h('span.fc-face', { title: person.name, 'aria-hidden': 'true', 'data-color': person.id === 'owner' ? 'owner' : color }, picture ? h('img', { src: picture, alt: '' }) : initials);
 }
-
 export function dashboardChat(net: Net, workspace: HTMLElement, guest: boolean) {
   let room = '';
   let you: ChatPerson | undefined;
@@ -64,19 +61,7 @@ export function dashboardChat(net: Net, workspace: HTMLElement, guest: boolean) 
     h('span.fc-toggle-label', {}, 'Chat'),
     count,
   );
-  const close = h(
-    'button.btn.sm.icon.ghost',
-    {
-      type: 'button',
-      'aria-label': 'Close floor chat',
-      title: 'Close floor chat',
-      onclick: () => {
-        togglePanel();
-        toggle.focus();
-      },
-    },
-    icon('x', 14),
-  );
+  const close = h('button.btn.sm.icon.ghost', { type: 'button', 'aria-label': 'Close floor chat', title: 'Close floor chat', onclick: () => void (togglePanel(), toggle.focus()) }, icon('x', 14));
   const panel = h(
     'aside.floor-chat',
     { id: 'floor-chat', 'aria-label': 'Floor chat', 'aria-hidden': 'true', inert: true },
@@ -88,48 +73,28 @@ export function dashboardChat(net: Net, workspace: HTMLElement, guest: boolean) 
     invites,
   );
   workspace.append(h('div.fc-slot', {}, panel));
-
   function showInvites(show: boolean) {
-    if (show && !guest && !sharing) {
-      sharing = shareControls(net, room);
-      invites.replaceChildren(sharing.el);
-      invites.scrollTop = 0;
-    } else if (!show && sharing) {
-      sharing.dispose();
-      sharing = undefined;
-      invites.replaceChildren();
-    }
+    if (show && !guest && !sharing) void ((sharing = shareControls(net, room)), invites.replaceChildren(sharing.el), (invites.scrollTop = 0));
+    else if (!show && sharing) void (sharing.dispose(), (sharing = undefined), invites.replaceChildren());
     invites.classList.toggle('hidden', !sharing);
     for (const el of [log, typing, footer]) el.classList.toggle('hidden', !!sharing);
-    messagesBtn.classList.toggle('on', !sharing);
-    invitesBtn.classList.toggle('on', !!sharing);
-    messagesBtn.setAttribute('aria-pressed', String(!sharing));
-    invitesBtn.setAttribute('aria-pressed', String(!!sharing));
+    void (messagesBtn.classList.toggle('on', !sharing), invitesBtn.classList.toggle('on', !!sharing), messagesBtn.setAttribute('aria-pressed', String(!sharing)), invitesBtn.setAttribute('aria-pressed', String(!!sharing)));
   }
-
   function layout() {
     const wasOpen = workspace.classList.contains('with-chat');
     toggle.hidden = !available || !room;
     const isOpen = !toggle.hidden && (open ?? (guest || together));
-    workspace.classList.toggle('with-chat', isOpen);
-    panel.inert = !isOpen;
-    panel.setAttribute('aria-hidden', String(!isOpen));
-    toggle.setAttribute('aria-expanded', String(isOpen));
-    if (!wasOpen && isOpen) {
-      showInvites(!guest && !together && log.contains(empty) && !input.value && !draft.length);
-      log.scrollTop = log.scrollHeight;
-    } else if (wasOpen && !isOpen) showInvites(false);
+    void (workspace.classList.toggle('with-chat', isOpen), (panel.inert = !isOpen), panel.setAttribute('aria-hidden', String(!isOpen)), toggle.setAttribute('aria-expanded', String(isOpen)));
+    if (!wasOpen && isOpen) void (showInvites(!guest && !together && log.contains(empty) && !input.value && !draft.length), (log.scrollTop = log.scrollHeight));
+    else if (wasOpen && !isOpen) showInvites(false);
   }
   function togglePanel() {
-    open = !workspace.classList.contains('with-chat');
-    layout();
+    void ((open = !workspace.classList.contains('with-chat')), layout());
     if (open) (sharing ? invitesBtn : input).focus({ preventScroll: true });
     else net.send({ t: 'chat.typing', floor: room, typing: false });
   }
   function controls() {
-    send.disabled = busy || (!input.value.trim() && !draft.length);
-    input.readOnly = attach.disabled = busy;
-    preview.inert = busy;
+    void ((send.disabled = busy || (!input.value.trim() && !draft.length)), (input.readOnly = attach.disabled = busy), (preview.inert = busy));
   }
   function imageButton(images: readonly LightboxImage[], index: number, sent = false, more = 0) {
     const { src, alt } = images[index];
@@ -163,9 +128,7 @@ export function dashboardChat(net: Net, workspace: HTMLElement, guest: boolean) 
               onclick: () => {
                 draft.splice(i, 1);
                 if (url) URL.revokeObjectURL(url);
-                error.textContent = '';
-                renderDraft();
-                input.focus();
+                void ((error.textContent = ''), renderDraft(), input.focus());
               },
             },
             icon('x', 14),
@@ -191,21 +154,9 @@ export function dashboardChat(net: Net, workspace: HTMLElement, guest: boolean) 
     renderDraft();
   }
   function reset() {
-    viewer?.close();
-    viewer = undefined;
-    room = '';
-    you = undefined;
-    owner = undefined;
-    together = busy = false;
-    generation++;
-    upload?.abort();
-    upload = undefined;
-    input.value = pick.value = error.textContent = typing.textContent = progress.textContent = '';
-    clearDraft();
-    log.replaceChildren();
-    faces.replaceChildren();
-    count.textContent = online.textContent = identity.textContent = '';
-    layout();
+    void (viewer?.close(), (viewer = undefined), (room = ''), (you = undefined), (owner = undefined), (together = busy = false), generation++, upload?.abort(), (upload = undefined));
+    void ((input.value = pick.value = error.textContent = typing.textContent = progress.textContent = ''), clearDraft(), log.replaceChildren(), faces.replaceChildren());
+    void ((count.textContent = online.textContent = identity.textContent = ''), layout());
   }
   function append(message: ChatMessage) {
     const { from, at, attachments } = message;
@@ -239,18 +190,14 @@ export function dashboardChat(net: Net, workspace: HTMLElement, guest: boolean) 
       files.push(a);
     }
     if (images.length === 1) body.append(imageButton(images, 0, true));
-    else if (images.length > 1) {
+    else if (images.length > 1)
       body.append(h('div.fc-gallery', { 'aria-label': `${images.length} images` }, ...images.slice(0, GALLERY_PREVIEWS).map((_, i) => imageButton(images, i, true, i === GALLERY_PREVIEWS - 1 ? images.length - GALLERY_PREVIEWS : 0))));
-    }
-    body.append(...files);
-    empty.remove();
-    log.append(h('article.fc-message', { 'data-owner': isOwner }, face(person, isOwner ? owner?.picture : undefined), body));
+    void (body.append(...files), empty.remove(), log.append(h('article.fc-message', { 'data-owner': isOwner }, face(person, isOwner ? owner?.picture : undefined), body)));
     if (log.childElementCount > CHAT_MESSAGES_MAX) log.firstElementChild?.remove();
   }
   pick.addEventListener('change', () => {
     const files = [...(pick.files ?? [])];
-    pick.value = '';
-    chooseFiles(files);
+    void ((pick.value = ''), chooseFiles(files));
   });
   input.addEventListener('paste', (e) => {
     const clipboard = e.clipboardData;
@@ -265,10 +212,7 @@ export function dashboardChat(net: Net, workspace: HTMLElement, guest: boolean) 
     }
     chooseFiles(images);
   });
-  input.addEventListener('input', () => {
-    controls();
-    net.send({ t: 'chat.typing', floor: room, typing: !!input.value.trim() });
-  });
+  input.addEventListener('input', () => void (controls(), net.send({ t: 'chat.typing', floor: room, typing: !!input.value.trim() })));
   input.addEventListener('blur', () => {
     if (room) net.send({ t: 'chat.typing', floor: room, typing: false });
   });
@@ -281,9 +225,7 @@ export function dashboardChat(net: Net, workspace: HTMLElement, guest: boolean) 
     e.preventDefault();
     if (!room || send.disabled) return;
     const started = generation;
-    busy = true;
-    controls();
-    error.textContent = '';
+    void ((busy = true), controls(), (error.textContent = ''));
     try {
       let attachment: string | undefined;
       if (draft.length) {
@@ -302,39 +244,25 @@ export function dashboardChat(net: Net, workspace: HTMLElement, guest: boolean) 
       const result = await net.request({ t: 'chat.send', floor: room, text: input.value, attachment });
       if (generation !== started) return;
       if (!result.ok) throw new Error(result.error ?? 'Message not sent.');
-      input.value = '';
-      clearDraft();
-      log.scrollTop = log.scrollHeight;
-      input.focus();
+      void ((input.value = ''), clearDraft(), (log.scrollTop = log.scrollHeight), input.focus());
     } catch (err) {
       if (generation === started) error.textContent = err instanceof Error ? err.message : 'Message not sent.';
     } finally {
-      if (generation === started) {
-        busy = false;
-        upload = undefined;
-        progress.textContent = '';
-        controls();
-      }
+      if (generation === started) void ((busy = false), (upload = undefined), (progress.textContent = ''), controls());
     }
   });
   return {
     toggle,
     reset,
     available(value: boolean) {
-      available = value;
-      layout();
+      void ((available = value), layout());
     },
     receive(msg: ServerMsg, floorName: string) {
       if (msg.t === 'chat.snapshot') {
-        reset();
-        room = msg.floor;
-        you = msg.you;
-        title.textContent = title.title = `Floor chat · ${floorName}`;
-        identity.textContent = `Chatting as ${you.name}`;
+        void (reset(), (room = msg.floor), (you = msg.you), (title.textContent = title.title = `Floor chat · ${floorName}`), (identity.textContent = `Chatting as ${you.name}`));
         for (const message of msg.messages) append(message);
         if (!msg.messages.length) log.append(empty);
-        layout();
-        log.scrollTop = log.scrollHeight;
+        void (layout(), (log.scrollTop = log.scrollHeight));
       } else if (msg.t === 'chat.owner' && msg.floor === room) {
         owner = msg.profile;
         const person = { id: 'owner', name: owner.name };
@@ -351,14 +279,10 @@ export function dashboardChat(net: Net, workspace: HTMLElement, guest: boolean) 
       } else if (msg.t === 'chat.presence' && msg.floor === room) {
         together = msg.members.length > 1;
         const names = msg.members.map((p) => p.name).join(', ');
-        faces.replaceChildren(...msg.members.slice(0, 5).map((p) => face(p, p.id === 'owner' ? owner?.picture : undefined)));
-        online.title = toggle.title = names;
-        online.textContent = `${msg.members.length} online`;
-        online.setAttribute('aria-label', `${online.textContent}: ${names}`);
-        count.textContent = String(msg.members.length);
+        void (faces.replaceChildren(...msg.members.slice(0, 5).map((p) => face(p, p.id === 'owner' ? owner?.picture : undefined))), (online.title = toggle.title = names), (online.textContent = `${msg.members.length} online`));
+        void (online.setAttribute('aria-label', `${online.textContent}: ${names}`), (count.textContent = String(msg.members.length)));
         const active = msg.members.filter((p) => p.typing && p.id !== you?.id).map((p) => p.name);
-        typing.textContent = active.length ? `${active.join(', ')} ${active.length === 1 ? 'is' : 'are'} typing…` : '';
-        layout();
+        void ((typing.textContent = active.length ? `${active.join(', ')} ${active.length === 1 ? 'is' : 'are'} typing…` : ''), layout());
       }
     },
   };

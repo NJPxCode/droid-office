@@ -4,36 +4,19 @@ import { type PendingPanelItem, ThreadQueue } from '../../../shared/thread-queue
 import { h } from '../dom';
 import { icon } from '../icons';
 import { localQueues, type ThreadContext } from './types';
-
-export interface QueuePanelDeps {
-  ctx: ThreadContext;
-  screen: (() => readonly string[] | undefined) | undefined;
-  onEditMessage: (text: string) => void;
-  updateControls: () => void;
-}
-
-export interface QueuePanelController {
-  element: HTMLElement;
-  busy: () => boolean;
-  sequence: () => number;
-  recordSent: (text: string, hasImage: boolean, after: number, group?: DroidPendingGroup) => void;
-  paint: () => void;
-}
-
-/** Pending steering (Enter mid-turn) and queued (Ctrl+Enter after-turn) messages docked above the composer. */
+export type QueuePanelDeps = { ctx: ThreadContext; screen: (() => readonly string[] | undefined) | undefined; onEditMessage: (text: string) => void; updateControls: () => void };
+export type QueuePanelController = { element: HTMLElement; busy: () => boolean; sequence: () => number; recordSent: (text: string, hasImage: boolean, after: number, group?: DroidPendingGroup) => void; paint: () => void };
 export function mountQueuePanel(deps: QueuePanelDeps): QueuePanelController {
   const { ctx, screen } = deps;
   let queueKey = '';
   let queueActionBusy = false;
   const expanded = new Set<string>();
-
   let savedQueue: unknown;
   try {
     savedQueue = JSON.parse(sessionStorage.getItem(ctx.opts.queueKey) ?? 'null');
   } catch {}
   const queued = localQueues.get(ctx.opts.queueKey) ?? new ThreadQueue(savedQueue);
   const queuedBox = h('div.wt-queued', { hidden: true, role: 'region', 'aria-label': 'Pending messages' });
-
   const persistLocal = () => {
     if (queued.pending.length) localQueues.set(ctx.opts.queueKey, queued);
     else localQueues.delete(ctx.opts.queueKey);
@@ -42,102 +25,67 @@ export function mountQueuePanel(deps: QueuePanelDeps): QueuePanelController {
       else sessionStorage.removeItem(ctx.opts.queueKey);
     } catch {}
   };
-
   const queueAction = async (action: 'promote' | 'delete' | 'clear', item?: { key: string; index: number; group: DroidPendingGroup; text?: string }) => {
     if (queueActionBusy || !ctx.connected() || ctx.cloud) return '';
-    queueActionBusy = true;
-    deps.updateControls();
+    void ((queueActionBusy = true), deps.updateControls());
     let why: string | undefined;
     try {
       const worker = ctx.worker();
-      const msg = {
-        t: 'worker.queue',
-        id: worker.id,
-        workerId: worker.id,
-        action,
-        ...(item ? { index: item.index, group: item.group, ...(item.text ? { text: item.text } : {}) } : {}),
-      } as unknown as ClientMsg;
+      const msg = { t: 'worker.queue', id: worker.id, workerId: worker.id, action, ...(item ? { index: item.index, group: item.group, ...(item.text ? { text: item.text } : {}) } : {}) } as unknown as ClientMsg;
       why = await ctx.opts.send(msg);
       if (!why) {
-        if (action === 'clear') {
-          queued.clear();
-          expanded.clear();
-        } else if (action === 'delete' && item) {
-          queued.removeKey(item.key);
-        } else if (action === 'promote' && item) {
-          queued.promoteKey(item.key);
-        }
+        if (action === 'clear') void (queued.clear(), expanded.clear());
+        else if (action === 'delete' && item) queued.removeKey(item.key);
+        else if (action === 'promote' && item) queued.promoteKey(item.key);
         persistLocal();
       }
     } finally {
       queueActionBusy = false;
     }
-    ctx.setTold(why ?? '');
-    queueKey = '';
-    paint();
-    deps.updateControls();
-    return why;
+    return ctx.setTold(why ?? ''), (queueKey = ''), paint(), deps.updateControls(), why;
   };
   const clearQueue = () => void queueAction('clear');
-
-  // Droid's steering and queued lists are the truth; our receipts fill in text the narrow TUI cut short.
   const paint = () => {
     queued.sync(ctx.worker().sessionId, ctx.history.entries);
     const rows = screen?.();
     const pending = rows ? readDroidPending(rows) : undefined;
     const panel = queued.panel(pending);
     persistLocal();
-
     const steeringTotal = panel.steering.length + panel.moreSteering;
     const queuedTotal = panel.queued.length + panel.moreQueued;
     const total = steeringTotal + queuedTotal;
     const hasBoth = steeringTotal > 0 && queuedTotal > 0;
     const canClear = ctx.connected() && !ctx.cloud && total > 0;
-
     const liveKeys = new Set([...panel.steering, ...panel.queued].map((m) => m.key));
     for (const k of expanded) if (!liveKeys.has(k)) expanded.delete(k);
-
     const key = JSON.stringify([panel, canClear, queueActionBusy, [...expanded]]);
     if (key === queueKey) return;
-    queueKey = key;
-    queuedBox.hidden = total === 0;
+    void ((queueKey = key), (queuedBox.hidden = total === 0));
     if (!total) {
       queuedBox.replaceChildren();
       return;
     }
-
     const clearButton = () => (canClear ? h('button.wt-queue-clear', { type: 'button', title: 'Clear all pending messages', disabled: queueActionBusy, onclick: clearQueue }, 'Clear all') : null);
-
     const renderRow = (item: PendingPanelItem) => {
       const { group, index } = item;
       const isExpanded = expanded.has(item.key);
       const isExpandable = item.text.includes('\n') || item.text.length > 96;
-      // Image-only rows (local empty-text receipts or terminal "Image 1: ..." previews) have no verifiable caption text.
       const imageOnly = (item.hasImage && !item.text) || (!item.key.startsWith('sent:') && /^Image 1: (?:\/|[A-Za-z]:[\\/]).+/.test(item.text));
       const target = { key: item.key, index, group, ...(!item.preview && item.text ? { text: item.text } : {}) };
       const meta: string[] = [];
       if (item.hasImage && item.text) meta.push('Image');
       if (item.more > 0) meta.push(`+${item.more} line${item.more === 1 ? '' : 's'}`);
       else if (item.preview) meta.push('Shortened');
-
       const iconBtn = (label: string, glyph: 'pencil' | 'x', cls: string, onclick: () => void) => h(`button.wt-queue-action${cls}`, { type: 'button', 'aria-label': label, title: label, disabled: queueActionBusy, onclick }, icon(glyph, 12));
-
       const promoteBtn =
         group === 'queued' && !imageOnly
           ? h(
               'button.wt-queue-action.wt-queue-promote',
-              {
-                type: 'button',
-                'aria-label': 'Steer now',
-                title: 'Promote to steering (send at next step)',
-                disabled: queueActionBusy,
-                onclick: () => void queueAction('promote', target),
-              },
+              { type: 'button', 'aria-label': 'Steer now', title: 'Promote to steering (send at next step)', disabled: queueActionBusy, onclick: () => void queueAction('promote', target) },
               icon('arrowUp', 12),
               h('span.wt-queue-action-label', {}, 'Steer'),
             )
           : null;
-
       const actions =
         ctx.cloud || imageOnly
           ? null
@@ -146,16 +94,19 @@ export function mountQueuePanel(deps: QueuePanelDeps): QueuePanelController {
               {},
               promoteBtn,
               !item.preview && !item.hasImage
-                ? iconBtn('Edit message', 'pencil', '', () => {
-                    void queueAction('delete', target).then((why) => {
-                      if (why) return;
-                      deps.onEditMessage(item.text);
-                    });
-                  })
+                ? iconBtn(
+                    'Edit message',
+                    'pencil',
+                    '',
+                    () =>
+                      void void queueAction('delete', target).then((why) => {
+                        if (why) return;
+                        deps.onEditMessage(item.text);
+                      }),
+                  )
                 : null,
               iconBtn(group === 'steering' ? 'Remove steering message' : 'Remove queued message', 'x', '.wt-queue-remove', () => void queueAction('delete', target)),
             );
-
       const textEl = h(
         'div.wt-queue-text',
         {
@@ -183,9 +134,7 @@ export function mountQueuePanel(deps: QueuePanelDeps): QueuePanelController {
         },
         item.text || 'Image attached',
       );
-
       const marker = group === 'steering' ? h('span.wt-queue-marker.is-steering', { 'aria-hidden': 'true' }) : h('span.wt-queue-marker.is-queued', { 'aria-hidden': 'true' }, String(index));
-
       return h(
         `div.wt-queued-message.is-${group}${isExpanded ? '.is-expanded' : ''}`,
         { 'data-queued': item.key, 'data-group': group },
@@ -194,7 +143,6 @@ export function mountQueuePanel(deps: QueuePanelDeps): QueuePanelController {
         actions,
       );
     };
-
     const section = (group: DroidPendingGroup, rowsInGroup: PendingPanelItem[], moreCount: number, showClear: boolean) => {
       const groupTotal = rowsInGroup.length + moreCount;
       if (!groupTotal) return null;
@@ -215,7 +163,6 @@ export function mountQueuePanel(deps: QueuePanelDeps): QueuePanelController {
         moreCount > 0 ? h('div.wt-queued-more', {}, `+${moreCount} more ${group}`) : null,
       );
     };
-
     const summary = hasBoth ? `${steeringTotal} steering · ${queuedTotal} queued` : '';
     queuedBox.replaceChildren(
       ...[
@@ -225,15 +172,5 @@ export function mountQueuePanel(deps: QueuePanelDeps): QueuePanelController {
       ].filter((node): node is HTMLElement => !!node),
     );
   };
-
-  return {
-    element: queuedBox,
-    busy: () => queueActionBusy,
-    sequence: () => queued.sequence,
-    recordSent: (text, hasImage, after, group = 'queued') => {
-      queued.sent(text, hasImage, after, Date.now(), group);
-      persistLocal();
-    },
-    paint,
-  };
+  return { element: queuedBox, busy: () => queueActionBusy, sequence: () => queued.sequence, recordSent: (text, hasImage, after, group = 'queued') => void (queued.sent(text, hasImage, after, Date.now(), group), persistLocal()), paint };
 }

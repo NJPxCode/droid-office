@@ -5,33 +5,26 @@ import type { TeamModel } from '../../team.js';
 import { formatProviderQuotas, modelPlanName, shortIso, type ProviderQuotaSummary } from '../../worker-status.js';
 import { officeAccess, officeError, officeResult, type OfficeMcpCaller, type OfficeMcpDeps, type OfficeMcpServer } from '../index.js';
 import { readOnly, reply } from './shared.js';
-
 const MODEL_GUIDE_POINTER = 'See MCP instructions for model-selection rules; use worker_model to switch an existing worker.';
 const BENCHMARK_ATTRIBUTION = 'Benchmark source: Artificial Analysis (artificialanalysis.ai)';
-
-/** Drops unmeasured ("learning") pace and windows with too little measured use to project. */
 function prunePace(pace: UsagePace | undefined): UsagePace | undefined {
   if (pace?.state !== 'measured') return undefined;
   const windows = pace.windows.filter((w) => w.hoursLeft !== null);
   return windows.length ? { ...pace, windows } : undefined;
 }
-
-function pruneQuotaPace(quotas: readonly ProviderQuotaSummary[]): ProviderQuotaSummary[] {
-  return quotas.map((q) => {
+const pruneQuotaPace = (quotas: readonly ProviderQuotaSummary[]): ProviderQuotaSummary[] =>
+  quotas.map((q) => {
     if (!q.pace) return q;
     const pace = prunePace(q.pace);
     if (pace) return { ...q, pace };
     const { pace: _dropped, ...rest } = q;
     return rest;
   });
-}
-
 function effortWords(efforts: readonly string[] | undefined, defaultEffort: string | undefined): string | undefined {
   if (!efforts?.length) return defaultEffort ? `default effort ${defaultEffort}` : undefined;
   const list = `effort ${efforts.map((e) => (e === defaultEffort ? `${e}*` : e)).join('/')}`;
   return defaultEffort && !efforts.includes(defaultEffort) ? `${list}, default effort ${defaultEffort}` : list;
 }
-
 function modelText(model: TeamModel): string {
   const plan = modelPlanName(model);
   const facts = [
@@ -48,7 +41,6 @@ function modelText(model: TeamModel): string {
   const modelPace = model.usage?.pace?.state === 'measured' && model.usage.pace.basis === 'model' ? prunePace(model.usage.pace) : undefined;
   return [
     `${model.id}${model.default ? ' (default)' : ''}${model.name && model.name !== model.id ? `: ${model.name}` : ''} · ${facts}`,
-    // The provider's own pace is on its quota line; a model only adds one measured on itself.
     ...(modelPace && model.usage ? [`Pace on this model: ${paceWords(modelPace, model.usage.provider)}`] : []),
     ...(model.benchmarks ? [`Benchmarks: ${benchmarkWords(model.benchmarks, model.efforts, model.defaultEffort)}`] : []),
     ...(model.note ? [`Owner's note: ${model.note}`] : []),
@@ -56,10 +48,7 @@ function modelText(model: TeamModel): string {
     ...(model.cooldown?.until ? [`Cooldown resets at: ${shortIso(model.cooldown.until)} (${model.cooldown.window})`] : []),
   ].join('\n');
 }
-
-/** The team that answers for the office's models: the caller's floor, or for a building agent the first open one. */
 const modelsTeam = (deps: OfficeMcpDeps, caller: OfficeMcpCaller) => caller.floor?.team ?? deps.remote?.floors()[0]?.team;
-
 export function registerModelsList(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
   server.tool(
     {
@@ -84,7 +73,6 @@ export function registerModelsList(server: OfficeMcpServer, deps: OfficeMcpDeps)
     },
   );
 }
-
 export function registerTeamModels(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
   server.tool(
     {

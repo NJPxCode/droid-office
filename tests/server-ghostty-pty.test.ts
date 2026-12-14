@@ -8,14 +8,10 @@ import { PTY_PROTOCOL, PtyHost, type Pty, type PtyExit } from '../src/server/pty
 import { ServerTerminal } from '../src/server/screen.js';
 import { WorkerManager } from '../src/server/workers.js';
 import { TERMINAL_CHECKPOINT_FORMAT } from '../src/shared/terminal-snapshot.js';
-
 function tmpDir(t: { after(fn: () => void): void }) {
   const dir = mkdtempSync(path.join(tmpdir(), 'droid-office-ghostty-pty-'));
-  mkdirSync(path.join(dir, '.droid-office'), { recursive: true });
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  return dir;
+  return mkdirSync(path.join(dir, '.droid-office'), { recursive: true }), t.after(() => rmSync(dir, { recursive: true, force: true })), dir;
 }
-
 class FakeHostedPty implements Pty {
   readonly id = 'hosted-1';
   readonly pid = 4242;
@@ -23,7 +19,6 @@ class FakeHostedPty implements Pty {
   private resizeCbs: ((cols: number, rows: number) => void)[] = [];
   private exitCbs: ((e: PtyExit) => void)[] = [];
   readonly resizeCalls: [number, number][] = [];
-
   write(_data: string) {}
   resize(cols: number, rows: number) {
     this.resizeCalls.push([cols, rows]);
@@ -45,13 +40,11 @@ class FakeHostedPty implements Pty {
     for (const cb of this.resizeCbs) cb(cols, rows);
   }
 }
-
 class FakeLocalPty implements Pty {
   readonly pid = 4243;
   private dataCbs: ((data: string) => void)[] = [];
   private exitCbs: ((e: PtyExit) => void)[] = [];
   readonly resizeCalls: [number, number][] = [];
-
   write(_data: string) {}
   resize(cols: number, rows: number) {
     this.resizeCalls.push([cols, rows]);
@@ -67,22 +60,9 @@ class FakeLocalPty implements Pty {
     for (const cb of this.dataCbs) cb(data);
   }
 }
-
-function fakeHost(pty: Pty): PtyHost {
-  return {
-    ready: async () => {},
-    spawn: () => pty,
-    attach: async () => undefined,
-    close: () => {},
-  } as unknown as PtyHost;
-}
-
-test('PTY_PROTOCOL is bumped to 7 for binary ghostty-v1 checkpoints and ordered resized framing', () => {
-  assert.equal(PTY_PROTOCOL, 7);
-});
-
+const fakeHost = (pty: Pty): PtyHost => ({ ready: async () => {}, spawn: () => pty, attach: async () => undefined, close: () => {} }) as unknown as PtyHost;
+test('PTY_PROTOCOL is bumped to 7 for binary ghostty-v1 checkpoints and ordered resized framing', () => void assert.equal(PTY_PROTOCOL, 7));
 test('WorkerManager orders hosted mirror resize and events.resize at the host resized boundary, while local PTYs stay synchronous', async (t) => {
-  // 1. Hosted PTY: old-grid output arriving after resize() but before host `resized` lands at the old grid.
   const hostedDir = tmpDir(t);
   const hostedPty = new FakeHostedPty();
   const hostedLog: string[] = [];
@@ -105,9 +85,7 @@ test('WorkerManager orders hosted mirror resize and events.resize at the host re
     undefined,
     true,
   );
-  t.mock.method(hostedMgr.terminals, 'spawn', () => hostedPty);
-  t.after(() => hostedMgr.shutdown());
-
+  void (t.mock.method(hostedMgr.terminals, 'spawn', () => hostedPty), t.after(() => hostedMgr.shutdown()));
   const info = hostedMgr.spawn('desk-1', 'owner', undefined, false, 'shell');
   assert.notEqual(typeof info, 'string');
   if (typeof info === 'string') return;
@@ -115,24 +93,11 @@ test('WorkerManager orders hosted mirror resize and events.resize at the host re
   assert.equal(initialSnap?.format, TERMINAL_CHECKPOINT_FORMAT);
   const oldCols = initialSnap!.cols;
   const oldRows = initialSnap!.rows;
-
-  // Request resize: host receives resize command, but mirror and clients wait for ordered `resized`.
-  hostedMgr.resize(info.id, 90, 24);
-  assert.deepEqual(hostedPty.resizeCalls, [[90, 24]]);
-  assert.deepEqual(hostedLog, [], 'hosted resize does not emit before host resized acknowledgement');
-  assert.equal(hostedMgr.attach(info.id, 'client-b')?.cols, oldCols, 'mirror keeps old grid until host ack arrives');
-
-  // Pre-resize output arrives first, then host ack, then post-resize output.
-  hostedPty.pushData('before');
-  hostedPty.pushResized(90, 24);
-  hostedPty.pushData('after');
-
+  void (hostedMgr.resize(info.id, 90, 24), assert.deepEqual(hostedPty.resizeCalls, [[90, 24]]), assert.deepEqual(hostedLog, [], 'hosted resize does not emit before host resized acknowledgement'));
+  void (assert.equal(hostedMgr.attach(info.id, 'client-b')?.cols, oldCols, 'mirror keeps old grid until host ack arrives'), hostedPty.pushData('before'), hostedPty.pushResized(90, 24), hostedPty.pushData('after'));
   assert.deepEqual(hostedLog, ['data:before:client-a,client-b', 'resize:90x24:client-a,client-b', 'data:after:client-a,client-b']);
   const afterSnap = hostedMgr.attach(info.id, 'client-c');
-  assert.equal(afterSnap?.format, TERMINAL_CHECKPOINT_FORMAT);
-  assert.deepEqual([afterSnap?.cols, afterSnap?.rows], [90, 24]);
-
-  // 2. Local PTY (no onResize): mirror resizes and emits synchronously before future data.
+  void (assert.equal(afterSnap?.format, TERMINAL_CHECKPOINT_FORMAT), assert.deepEqual([afterSnap?.cols, afterSnap?.rows], [90, 24]));
   const localDir = tmpDir(t);
   const localPty = new FakeLocalPty();
   const localLog: string[] = [];
@@ -155,34 +120,21 @@ test('WorkerManager orders hosted mirror resize and events.resize at the host re
     undefined,
     true,
   );
-  t.mock.method(localMgr.terminals, 'spawn', () => localPty);
-  t.after(() => localMgr.shutdown());
-
+  void (t.mock.method(localMgr.terminals, 'spawn', () => localPty), t.after(() => localMgr.shutdown()));
   const localInfo = localMgr.spawn('desk-1', 'owner', undefined, false, 'shell');
   assert.notEqual(typeof localInfo, 'string');
   if (typeof localInfo === 'string') return;
-  localMgr.attach(localInfo.id, 'client-1');
-  localMgr.resize(localInfo.id, 88, 22);
-  localPty.pushData('post');
-  assert.deepEqual(localLog, ['resize:88x22:client-1', 'data:post:client-1']);
-  assert.equal(localMgr.attach(localInfo.id, 'client-2')?.cols, 88);
-  assert.equal(localMgr.attach(localInfo.id, 'client-2')?.rows, 22);
-  assert.equal(oldRows > 0, true);
+  void (localMgr.attach(localInfo.id, 'client-1'), localMgr.resize(localInfo.id, 88, 22), localPty.pushData('post'), assert.deepEqual(localLog, ['resize:88x22:client-1', 'data:post:client-1']));
+  void (assert.equal(localMgr.attach(localInfo.id, 'client-2')?.cols, 88), assert.equal(localMgr.attach(localInfo.id, 'client-2')?.rows, 22), assert.equal(oldRows > 0, true));
 });
-
 test('real PtyHost delivers binary ghostty-v1 checkpoints on adopt and streams ordered resized events', async (t) => {
   const dir = tmpDir(t);
   const dataDir = path.join(dir, '.droid-office');
   const host1 = new PtyHost(dataDir, () => {});
   let host2: PtyHost | undefined;
-  t.after(() => {
-    host2?.stop();
-    host1.stop();
-  });
+  t.after(() => void (host2?.stop(), host1.stop()));
   const ok1 = await host1.connect();
   assert.equal(ok1, true, 'connected to live ptyhost');
-
-  // Keep a small node process alive reading stdin so we can resize and emit distinct before/after markers.
   const script = `
     process.stdout.write('\\x1b[?1006hREADY\\r\\n');
     process.stdin.setEncoding('utf8');
@@ -200,65 +152,38 @@ test('real PtyHost delivers binary ghostty-v1 checkpoints on adopt and streams o
     rows: 20,
   });
   assert.ok(pty1.id, 'hosted PTY has a persistent session id');
-
   const events: string[] = [];
   let sawReady!: () => void;
-  const readyP = new Promise<void>((r) => {
-    sawReady = r;
-  });
+  const readyP = new Promise<void>((r) => void (sawReady = r));
   let sawResized!: () => void;
-  const resizedP = new Promise<void>((r) => {
-    sawResized = r;
-  });
-
-  pty1.onResize?.((cols, rows) => {
-    events.push(`resized:${cols}x${rows}`);
-    sawResized();
-  });
+  const resizedP = new Promise<void>((r) => void (sawResized = r));
+  void (pty1.onResize?.((cols, rows) => void (events.push(`resized:${cols}x${rows}`), sawResized())),
   pty1.onData((d) => {
     events.push(`data:${d}`);
     if (d.includes('READY')) sawReady();
-  });
-
-  await readyP;
-  pty1.resize(92, 26);
-  await resizedP;
-  assert.ok(events.includes('resized:92x26'), 'real PtyHost emits ordered resized acknowledgement');
-
-  // Disconnect first client (leaving the detached PTY host alive), then adopt from a fresh PtyHost client.
+  }),
+  await readyP);
+  void (pty1.resize(92, 26), await resizedP, assert.ok(events.includes('resized:92x26'), 'real PtyHost emits ordered resized acknowledgement'));
   const id = pty1.id!;
-  host1.detach();
-
-  host2 = new PtyHost(dataDir, () => {});
+  void (host1.detach(), (host2 = new PtyHost(dataDir, () => {})));
   const ok2 = await host2.connect();
   assert.equal(ok2, true, 'reconnected to existing detached ptyhost');
   const adopted = await host2.attach(id);
-  assert.ok(adopted, 'session survives reconnect');
-  assert.equal(adopted.snapshot.format, TERMINAL_CHECKPOINT_FORMAT);
-  assert.deepEqual([adopted.cols, adopted.rows], [92, 26]);
+  void (assert.ok(adopted, 'session survives reconnect'), assert.equal(adopted.snapshot.format, TERMINAL_CHECKPOINT_FORMAT), assert.deepEqual([adopted.cols, adopted.rows], [92, 26]));
   assert.deepEqual([adopted.snapshot.cols, adopted.snapshot.rows], [92, 26]);
-
   const mirror = new ServerTerminal({ cols: adopted.cols, rows: adopted.rows });
-  t.after(() => mirror.dispose());
-  mirror.restore(adopted.snapshot);
-  assert.equal(mirror.core.getMode(1006), true, 'SGR mouse mode survives real PtyHost binary checkpoint');
-
+  void (t.after(() => mirror.dispose()), mirror.restore(adopted.snapshot), assert.equal(mirror.core.getMode(1006), true, 'SGR mouse mode survives real PtyHost binary checkpoint'));
   let sawEcho!: () => void;
-  const echoP = new Promise<void>((r) => {
-    sawEcho = r;
-  });
+  const echoP = new Promise<void>((r) => void (sawEcho = r));
   let suffix = '';
-  adopted.pty.onData((d) => {
-    suffix += d;
-    mirror.write(d);
+  void (adopted.pty.onData((d) => {
+    void ((suffix += d), mirror.write(d));
     if (suffix.includes('ECHO:PING')) sawEcho();
-  });
-  adopted.pty.write('PING\n');
-  await echoP;
-  assert.equal(suffix.includes('READY'), false, 'suffix contains only post-checkpoint bytes with zero duplicate gap');
-  adopted.pty.write('EXIT\n');
+  }),
+  adopted.pty.write('PING\n'),
+  await echoP);
+  void (assert.equal(suffix.includes('READY'), false, 'suffix contains only post-checkpoint bytes with zero duplicate gap'), adopted.pty.write('EXIT\n'));
 });
-
 test('OfficeShell orders hosted mirror resize and events.resize at the host resized boundary, while local PTYs stay synchronous', async (t) => {
   const hostedDir = tmpDir(t);
   const hostedPty = new FakeHostedPty();
@@ -268,24 +193,12 @@ test('OfficeShell orders hosted mirror resize and events.resize at the host resi
     data: (data, targets) => hostedLog.push(`data:${data}:${targets.join(',')}`),
     resize: (cols, rows, targets) => hostedLog.push(`resize:${cols}x${rows}:${targets.join(',')}`),
   });
-  t.after(() => hostedShell.shutdown());
-  await hostedShell.start();
-
+  void (t.after(() => hostedShell.shutdown()), await hostedShell.start());
   const snap0 = hostedShell.attach('c1');
   assert.equal(snap0?.format, TERMINAL_CHECKPOINT_FORMAT);
   const startCols = snap0!.cols;
-
-  hostedShell.resize(100, 30);
-  assert.deepEqual(hostedPty.resizeCalls, [[100, 30]]);
-  assert.deepEqual(hostedLog, []);
-  assert.equal(hostedShell.attach('c2')?.cols, startCols);
-
-  hostedPty.pushData('old');
-  hostedPty.pushResized(100, 30);
-  hostedPty.pushData('new');
-  assert.deepEqual(hostedLog, ['data:old:c1,c2', 'resize:100x30:c1,c2', 'data:new:c1,c2']);
-  assert.equal(hostedShell.attach('c3')?.cols, 100);
-
+  void (hostedShell.resize(100, 30), assert.deepEqual(hostedPty.resizeCalls, [[100, 30]]), assert.deepEqual(hostedLog, []), assert.equal(hostedShell.attach('c2')?.cols, startCols), hostedPty.pushData('old'));
+  void (hostedPty.pushResized(100, 30), hostedPty.pushData('new'), assert.deepEqual(hostedLog, ['data:old:c1,c2', 'resize:100x30:c1,c2', 'data:new:c1,c2']), assert.equal(hostedShell.attach('c3')?.cols, 100));
   const localDir = tmpDir(t);
   const localPty = new FakeLocalPty();
   const localLog: string[] = [];
@@ -294,12 +207,6 @@ test('OfficeShell orders hosted mirror resize and events.resize at the host resi
     data: (data, targets) => localLog.push(`data:${data}:${targets.join(',')}`),
     resize: (cols, rows, targets) => localLog.push(`resize:${cols}x${rows}:${targets.join(',')}`),
   });
-  t.after(() => localShell.shutdown());
-  await localShell.start();
-
-  localShell.attach('c1');
-  localShell.resize(96, 28);
-  localPty.pushData('next');
-  assert.deepEqual(localLog, ['resize:96x28:c1', 'data:next:c1']);
+  void (t.after(() => localShell.shutdown()), await localShell.start(), localShell.attach('c1'), localShell.resize(96, 28), localPty.pushData('next'), assert.deepEqual(localLog, ['resize:96x28:c1', 'data:next:c1']));
   assert.equal(localShell.attach('c2')?.cols, 96);
 });

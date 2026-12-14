@@ -15,13 +15,10 @@ import { WhiteboardStore } from '../src/server/whiteboard.js';
 import { buildWorkerInspection, factoryModelUsage, formatProviderQuotas, inspectTerminalRetry, summarizeFactoryQuotas, type ProviderQuotaSummary } from '../src/server/worker-status.js';
 import { emptyFactoryState } from '../src/shared/factory.js';
 import { SUBAGENT_DEFAULTS, type WorkerInfo } from '../src/shared/protocol.js';
-
 const NOW = Date.parse('2026-11-14T05:45:39.724Z');
 const STANDARD = 'gpt-6.1-sol';
 const CORE = 'glm-5.3-flash';
 const CUSTOM = 'custom:droidproxy:gpt-6.1-sol';
-
-// DOFF-930's real-account /limits capture, with no account or key fields.
 function capturedFactory() {
   const factory = emptyFactoryState();
   factory.connection = { connected: true, capabilities: [] };
@@ -49,56 +46,56 @@ function capturedFactory() {
   };
   return factory;
 }
-
-function worker(id: string, extra: Partial<WorkerInfo> = {}): WorkerInfo {
-  return { id, name: id, kind: 'agent', deskId: 'desk-1', color: '#ee6018', status: 'working', acked: true, createdBy: 'test', createdAt: NOW, cols: 100, rows: 30, open: false, ...extra };
-}
-
+const worker = (id: string, extra: Partial<WorkerInfo> = {}): WorkerInfo => ({
+  id,
+  name: id,
+  kind: 'agent',
+  deskId: 'desk-1',
+  color: '#ee6018',
+  status: 'working',
+  acked: true,
+  createdBy: 'test',
+  createdAt: NOW,
+  cols: 100,
+  rows: 30,
+  open: false,
+  ...extra,
+});
 test('Factory summaries include both tiers without model picks, three windows and overage metadata', () => {
   const factory = capturedFactory();
   const quotas = summarizeFactoryQuotas(factory, [], NOW);
-  assert.deepEqual(
+  void (assert.deepEqual(
     quotas.map((q) => q.name),
     ['Factory Standard', 'Factory Droid Core'],
-  );
+  ),
   assert.deepEqual(
     quotas[0].windows.map((w) => w.leftPercent),
     [39, 14, 44],
-  );
-  assert.deepEqual(
+  ));
+  void (assert.deepEqual(
     quotas[1].windows.map((w) => w.leftPercent),
     [100, 80, 85],
-  );
-  assert.equal(quotas[1].windows[0].resetsAt, null);
-  assert.equal(quotas[0].overagePreference, 'droidCore');
+  ),
+  assert.equal(quotas[1].windows[0].resetsAt, null),
+  assert.equal(quotas[0].overagePreference, 'droidCore'));
   assert.equal(quotas[0].extraUsageBalanceCents, 0);
   const text = formatProviderQuotas(quotas);
-  assert.match(text, /5-hour 39% left.*Weekly 14% left.*Monthly 44% left/);
-  assert.match(text, /Droid Core/);
-  assert.match(text, /\$0\.00/);
+  void (assert.match(text, /5-hour 39% left.*Weekly 14% left.*Monthly 44% left/), assert.match(text, /Droid Core/), assert.match(text, /\$0\.00/));
   assert.equal(factoryModelUsage(factory, { id: CUSTOM, custom: true }, NOW), undefined);
 });
-
 test('worker quota and 402/retry inspection reports Factory resets and leaves custom models untouched', () => {
   const factory = capturedFactory();
   factory.limits.limits.standard!.fiveHour.usedPercent = 100;
   const inspection = buildWorkerInspection({ worker: worker('hosted', { model: STANDARD }), factory, now: NOW });
-  assert.equal(inspection.modelStatus?.state, 'cooldown');
-  assert.equal(inspection.modelStatus?.resetsAt, '2026-11-14T06:06:30.724Z');
-  assert.ok(inspection.modelStatus?.resetsIn);
-  assert.ok(inspection.modelStatus?.overageHint);
-  assert.equal(inspection.modelStatus?.windows?.length, 3);
+  void (assert.equal(inspection.modelStatus?.state, 'cooldown'), assert.equal(inspection.modelStatus?.resetsAt, '2026-11-14T06:06:30.724Z'), assert.ok(inspection.modelStatus?.resetsIn));
+  void (assert.ok(inspection.modelStatus?.overageHint), assert.equal(inspection.modelStatus?.windows?.length, 3));
   const retry = ['Retrying the model request (attempt 2/5)...'];
   const core = buildWorkerInspection({ worker: worker('core', { model: CORE }), factory, runtime: { screenRows: retry }, now: NOW });
-  assert.equal(core.modelStatus?.state, 'retrying');
-  assert.equal(core.modelStatus?.providerName, 'Factory Droid Core');
-  assert.match(core.modelStatus!.summary, /Monthly 85% left/);
+  void (assert.equal(core.modelStatus?.state, 'retrying'), assert.equal(core.modelStatus?.providerName, 'Factory Droid Core'), assert.match(core.modelStatus!.summary, /Monthly 85% left/));
   assert.equal(buildWorkerInspection({ worker: worker('custom', { model: CUSTOM }), factory, now: NOW }).modelStatus, undefined);
-  assert.equal(inspectTerminalRetry(['402 Usage exhausted for this subscription'], 'idle')?.retrying, false);
-  factory.limits.error = 'Limits could not be read';
+  void (assert.equal(inspectTerminalRetry(['402 Usage exhausted for this subscription'], 'idle')?.retrying, false), (factory.limits.error = 'Limits could not be read'));
   assert.notEqual(buildWorkerInspection({ worker: worker('hosted', { model: STANDARD }), factory, now: NOW }).modelStatus?.state, 'cooldown');
 });
-
 test('MCP Factory quotas, model discovery, hire gates and retry rechecks share the actual tool entry points', async (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'office-factory-limits-mcp-'));
   const factory = capturedFactory();
@@ -117,10 +114,7 @@ test('MCP Factory quotas, model discovery, hire gates and retry rechecks share t
     authenticate: (id, token) => (token === 'test-token' ? people.get(id) : undefined),
     deskOccupied: (id) => [...people.values()].some((w) => w.deskId === id),
     officeDefault: { model: STANDARD },
-    hire: () => {
-      hires++;
-      return worker('hired');
-    },
+    hire: () => (hires++, worker('hired')),
     prompt: () => undefined,
     resume: () => undefined,
     kill: async () => ({}),
@@ -137,9 +131,7 @@ test('MCP Factory quotas, model discovery, hire gates and retry rechecks share t
     toast: () => {},
     now: () => NOW,
     factory: () => factory,
-    recheckFactoryLimits: async () => {
-      rechecks++;
-    },
+    recheckFactoryLimits: async () => void rechecks++,
     models: async () => ({
       defaultModel: STANDARD,
       models: [
@@ -153,51 +145,31 @@ test('MCP Factory quotas, model discovery, hire gates and retry rechecks share t
   const whiteboard = new WhiteboardStore(dir);
   const floor: OfficeMcpFloor = { id: 'test', name: 'test', dir, workers, team, visits, whiteboard };
   const mcp = createOfficeMcp({ hookUrl: 'http://127.0.0.1:0', answers: new Answers(), settings: () => settings, floor: () => floor });
-  const server = createServer((req, res) => {
-    void mcp.handle(req, res);
-  });
+  const server = createServer((req, res) => void void mcp.handle(req, res));
   const client = new Client({ name: 'Factory limits test', version: '1' });
   t.after(async () => {
-    await client.close();
-    server.closeAllConnections();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-    team.stop();
-    visits.stop();
-    whiteboard.stop();
+    void (await client.close(), server.closeAllConnections(), await new Promise<void>((resolve) => server.close(() => resolve())), team.stop(), visits.stop(), whiteboard.stop());
     rmSync(dir, { recursive: true, force: true });
   });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
+  void (server.listen(0, '127.0.0.1'), await once(server, 'listening'));
   await client.connect(
     new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${(server.address() as AddressInfo).port}${OFFICE_MCP_PATH}`), { requestInit: { headers: { authorization: 'Bearer test-token', [OFFICE_MCP_WORKER_HEADER]: lead.id } } }),
   );
   const quotas = await client.callTool({ name: 'team_models', arguments: { only: 'quotas' } });
   const quotaBody = quotas.structuredContent as { quotas: ProviderQuotaSummary[]; models: TeamModel[] };
-  assert.equal(quotaBody.models.length, 0);
-  assert.equal(quotaBody.quotas[0].state, 'cooldown');
-  assert.equal(quotaBody.quotas[1].state, 'ok');
-  assert.equal(rechecks, 1);
+  void (assert.equal(quotaBody.models.length, 0), assert.equal(quotaBody.quotas[0].state, 'cooldown'), assert.equal(quotaBody.quotas[1].state, 'ok'), assert.equal(rechecks, 1));
   const all = await client.callTool({ name: 'models_list', arguments: {} });
   const model = (all.structuredContent as { models: TeamModel[] }).models.find((m) => m.id === STANDARD)!;
-  assert.ok(model.cannotRun);
-  assert.ok(model.cooldown?.resetsIn);
-  assert.equal(model.factoryUsage?.windows.length, 3);
+  void (assert.ok(model.cannotRun), assert.ok(model.cooldown?.resetsIn), assert.equal(model.factoryUsage?.windows.length, 3));
   const allText = (all.content as { text: string }[]).map((c) => c.text).join('\n');
-  assert.match(allText, /- Factory Standard \(COOLDOWN, 0\/1 runnable\):.*Monthly 44% left/);
-  assert.match(allText, /gpt-6\.1-sol \(default\): GPT 6\.1 Sol · .*plan: Factory Standard\n/);
+  void (assert.match(allText, /- Factory Standard \(COOLDOWN, 0\/1 runnable\):.*Monthly 44% left/), assert.match(allText, /gpt-6\.1-sol \(default\): GPT 6\.1 Sol · .*plan: Factory Standard\n/));
   assert.doesNotMatch(allText, /Factory usage:/, 'the plan numbers are in the summary only');
   const blocked = await client.callTool({ name: 'team_hire', arguments: { title: 'Quota test', brief: 'No network work', model: STANDARD, worktree: false } });
-  assert.equal(blocked.isError, true);
-  assert.equal(hires, 0);
-  assert.match((blocked.content as { text: string }[]).map((c) => c.text).join('\n'), /glm-5\.3-flash|custom:droidproxy/);
+  void (assert.equal(blocked.isError, true), assert.equal(hires, 0), assert.match((blocked.content as { text: string }[]).map((c) => c.text).join('\n'), /glm-5\.3-flash|custom:droidproxy/));
   const status = await client.callTool({ name: 'team_status', arguments: {} });
   assert.match(JSON.stringify(status.structuredContent), /"modelStatus":\{"state":"cooldown"/);
   const log = await client.callTool({ name: 'worker_log', arguments: { worker: 'sub', tail: 0 } });
-  assert.match(JSON.stringify(log.structuredContent), /2026-11-14T06:06:30.724Z/);
-  factory.connection.connected = false;
-  assert.equal(await team.refuseSpawnModel(lead, STANDARD), undefined);
-  factory.connection.connected = true;
-  factory.limits.hasActiveSubscription = false;
-  assert.match((await team.refuseSpawnModel(lead, STANDARD))!, /subscription/i);
+  void (assert.match(JSON.stringify(log.structuredContent), /2026-11-14T06:06:30.724Z/), (factory.connection.connected = false), assert.equal(await team.refuseSpawnModel(lead, STANDARD), undefined));
+  void ((factory.connection.connected = true), (factory.limits.hasActiveSubscription = false), assert.match((await team.refuseSpawnModel(lead, STANDARD))!, /subscription/i));
   assert.equal(await team.refuseSpawnModel(lead, CUSTOM), undefined);
 });

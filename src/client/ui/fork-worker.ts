@@ -3,8 +3,6 @@ import { store } from '../state';
 import { forkRefusal } from '../../shared/worker-fork';
 import { h, openModal, toast } from './dom';
 import { field, windowHeader } from './kit';
-
-/** The source keeps running; only the optional new direction is sent to the twin. */
 export function openForkWorker(net: Net, workerId: string) {
   const source = store.workers.get(workerId);
   if (!source) return;
@@ -37,39 +35,20 @@ export function openForkWorker(net: Net, workerId: string) {
   const paint = () => {
     const w = store.workers.get(workerId);
     const why = !net.up ? 'Disconnected. Nothing can be sent.' : w ? forkRefusal(w) : 'The source worker has left';
-    submit.disabled = pending || !!why;
-    submit.title = why ?? 'Create an independent twin';
-    if (!pending) {
-      error.textContent = why ?? '';
-      error.classList.toggle('hidden', !why);
-    }
+    void ((submit.disabled = pending || !!why), (submit.title = why ?? 'Create an independent twin'));
+    if (!pending) void ((error.textContent = why ?? ''), error.classList.toggle('hidden', !why));
   };
   const offWorkers = store.on('workers', paint);
   const offStatus = net.onStatus(paint);
-  const modal = openModal(el, {
-    onClose: () => {
-      offWorkers();
-      offStatus();
-    },
-  });
+  const modal = openModal(el, { onClose: () => void (offWorkers(), offStatus()) });
   cancel.onclick = () => modal.close();
   submit.onclick = async () => {
     if (pending || submit.disabled) return;
-    pending = true;
-    submit.textContent = 'Forking…';
-    paint();
+    void ((pending = true), (submit.textContent = 'Forking…'), paint());
     const result = await net.request({ t: 'worker.fork', workerId, prompt: prompt.value.trim() || undefined });
-    pending = false;
-    submit.textContent = 'Fork worker';
-    if (result.ok) {
-      modal.close();
-      toast('Fork created at the nearest free seat', 'info');
-    } else {
-      paint();
-      error.textContent = result.error ?? 'The fork could not be confirmed. Check the floor before trying again.';
-      error.classList.remove('hidden');
-    }
+    void ((pending = false), (submit.textContent = 'Fork worker'));
+    if (result.ok) void (modal.close(), toast('Fork created at the nearest free seat', 'info'));
+    else void (paint(), (error.textContent = result.error ?? 'The fork could not be confirmed. Check the floor before trying again.'), error.classList.remove('hidden'));
   };
-  paint();
-  prompt.focus();
+  void (paint(), prompt.focus());
 }

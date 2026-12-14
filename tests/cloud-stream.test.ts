@@ -15,20 +15,14 @@ import { cloudEntries } from '../src/shared/cloud-thread.js';
 import { messageOf, TEXT_MAX, type FactoryMessage } from '../src/shared/factory-sessions.js';
 import { DESKS } from '../src/shared/layout.js';
 import { presentThread } from '../src/shared/thread-presentation.js';
-
 const KEY = 'fk-test-stream-1234';
 const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
 const jitter = () => new Promise<void>((resolve) => setTimeout(resolve, Math.random() * 4));
 function deferred() {
   let resolve = () => {};
-  const promise = new Promise<void>((r) => {
-    resolve = r;
-  });
+  const promise = new Promise<void>((r) => void (resolve = r));
   return { promise, resolve };
 }
-
-// Real Mac Mini relay events from /tmp/stream-spike/bridge-live-events.json (2026-11-01),
-// identifiers replaced, metadata omitted, directory output trimmed to its non-private exit line.
 const USER = { id: 'user-message', role: 'user', createdAt: 1793516009543, seq: 4, content: [{ type: 'text', text: 'Run `ls` once in the current directory, then reply with: ok. Do not read file contents or do anything else.' }] };
 const TOOL = { type: 'tool_use', id: 'tool-use', input: { command: 'ls', summary: 'List files in current directory', riskLevel: 'low' }, name: 'Execute' };
 const CALL = { id: 'tool-message', role: 'assistant', createdAt: 1793516010615, seq: 5, content: [TOOL] };
@@ -49,7 +43,6 @@ const COMPUTER = {
   computerIdentity: { publicKey: 'GtSzvU7iBsjXE/Hi8VyK52xPMo2Z3DJ0SLzNwIkvDUc=', keyId: 'test-key-id', algorithm: 'X25519' },
 };
 const parsed = (raw: readonly unknown[]) => raw.map(messageOf).filter((m): m is FactoryMessage => !!m);
-
 class Client implements CloudStreamClient {
   message: (message: unknown) => void = () => {};
   closed: () => void = () => {};
@@ -63,20 +56,14 @@ class Client implements CloudStreamClient {
   duringLoad?: () => void;
   snapshot: Record<string, unknown> = { session: { messages: [USER] }, workingState: 'idle', hasOlderMessages: false };
   async connect(url: string) {
-    this.urls.push(url);
-    await jitter();
+    void (this.urls.push(url), await jitter());
     if (this.failure) throw new Error('Failed to send secure-channel hello');
   }
   async authenticate(params: unknown) {
-    this.auth = params;
-    await jitter();
+    void ((this.auth = params), await jitter());
   }
   async loadSession(params: { sessionId: string }) {
-    this.loads.push(params.sessionId);
-    this.duringLoad?.();
-    await this.gate;
-    await jitter();
-    return this.snapshot;
+    return this.loads.push(params.sessionId), this.duringLoad?.(), await this.gate, await jitter(), this.snapshot;
   }
   onTransportMessage(handler: (message: unknown) => void) {
     this.message = handler;
@@ -98,7 +85,6 @@ class Client implements CloudStreamClient {
     this.message({ type: 'notification', method: 'daemon.session_notification', params: { sessionId, notification } });
   }
 }
-
 function rig(t: test.TestContext) {
   let key: string | undefined = KEY;
   let connected = true;
@@ -112,11 +98,7 @@ function rig(t: test.TestContext) {
   const notifications: string[] = [];
   let reset = 0;
   let prepare: (client: Client) => void = () => {};
-  const api = new FactoryApi(KEY, (async (url: string) => {
-    discoveries.push(String(url));
-    await jitter();
-    return json(computer);
-  }) as typeof fetch);
+  const api = new FactoryApi(KEY, (async (url: string) => (discoveries.push(String(url)), await jitter(), json(computer))) as typeof fetch);
   const reader = new CloudThreadReader(() => (connected ? api : undefined), { now: () => now, streaming: (id) => stream.healthy(id) });
   const stream = new CloudStream({
     api: () => (connected ? api : undefined),
@@ -124,28 +106,14 @@ function rig(t: test.TestContext) {
     sources: () => sources,
     now: () => now,
     client: (c, k, refresh) => {
-      assert.equal(c.id, 'computer');
-      assert.equal(k, key);
-      assert.equal(c.computerIdentity?.keyId, COMPUTER.computerIdentity.keyId);
-      assert.equal(typeof refresh, 'function');
+      void (assert.equal(c.id, 'computer'), assert.equal(k, key), assert.equal(c.computerIdentity?.keyId, COMPUTER.computerIdentity.keyId), assert.equal(typeof refresh, 'function'));
       const client = new Client();
-      prepare(client);
-      clients.push(client);
-      return client;
+      return prepare(client), clients.push(client), client;
     },
-    reset: () => {
-      reset++;
-      reader.clear();
-    },
+    reset: () => void (reset++, reader.clear()),
     warn: (m) => warnings.push(m),
-    snapshot: (id, s) => {
-      snapshots.push(id);
-      reader.streamSnapshot(id, (s.session as { messages: unknown[] }).messages);
-    },
-    notification: (id, n) => {
-      notifications.push(String(n.type));
-      reader.streamEvent(id, n);
-    },
+    snapshot: (id, s) => void (snapshots.push(id), reader.streamSnapshot(id, (s.session as { messages: unknown[] }).messages)),
+    notification: (id, n) => void (notifications.push(String(n.type)), reader.streamEvent(id, n)),
   });
   t.after(() => stream.stop());
   return {
@@ -156,105 +124,59 @@ function rig(t: test.TestContext) {
     discoveries,
     snapshots,
     notifications,
-    key: (value?: string) => {
-      key = value;
-    },
-    connected: (value: boolean) => {
-      connected = value;
-    },
-    sources: (value: CloudStreamSource[]) => {
-      sources = value;
-    },
-    clock: (ms: number) => {
-      now += ms;
-    },
-    computer: (value: unknown) => {
-      computer = value;
-    },
-    prepare: (fn: (client: Client) => void) => {
-      prepare = fn;
-    },
+    key: (value?: string) => void (key = value),
+    connected: (value: boolean) => void (connected = value),
+    sources: (value: CloudStreamSource[]) => void (sources = value),
+    clock: (ms: number) => void (now += ms),
+    computer: (value: unknown) => void (computer = value),
+    prepare: (fn: (client: Client) => void) => void (prepare = fn),
     resets: () => reset,
   };
 }
-
 test('live messages: text/thinking deltas, final upsert, seq adoption and late REST protection', () => {
   const messages = new CloudStreamMessages(parsed([USER]));
   messages.event({ ...DELTA, textDelta: 'o' });
   const provisional = cloudEntries(messages.values()).at(-1)!;
-  assert.equal(provisional.text, 'o');
-  messages.event({ ...DELTA, textDelta: 'k' });
-  assert.equal(cloudEntries(messages.values()).at(-1)!.text, 'ok');
-  messages.event({ type: 'create_message', message: ASSISTANT });
-  messages.event({ type: 'create_message', message: ASSISTANT });
-  messages.event({ ...DELTA, textDelta: 'not duplicated' });
-  messages.snapshot([{ ...ASSISTANT, content: [{ type: 'text', text: 'o' }] }]);
+  void (assert.equal(provisional.text, 'o'), messages.event({ ...DELTA, textDelta: 'k' }), assert.equal(cloudEntries(messages.values()).at(-1)!.text, 'ok'));
+  void (messages.event({ type: 'create_message', message: ASSISTANT }), messages.event({ type: 'create_message', message: ASSISTANT }), messages.event({ ...DELTA, textDelta: 'not duplicated' }));
+  void (messages.snapshot([{ ...ASSISTANT, content: [{ type: 'text', text: 'o' }] }]),
   assert.deepEqual(
     cloudEntries(messages.values()).map((e) => e.text),
     [USER.content[0].text, 'ok'],
-  );
-  assert.equal(cloudEntries(messages.values()).at(-1)!.id, provisional.id);
-  assert.equal(cloudEntries(messages.values()).at(-1)!.seq, 9 * 256);
-  // Mutation of the measured delta shape exercises the equivalent thinking event and block index.
-  messages.event({ ...DELTA, type: 'thinking_text_delta', messageId: 'thinking', textDelta: 'Considering' });
-  messages.event({ ...DELTA, type: 'thinking_text_delta', messageId: 'thinking', textDelta: ' a plan' });
-  assert.equal(cloudEntries(messages.values()).at(-1)!.kind, 'thinking');
-  assert.equal(cloudEntries(messages.values()).at(-1)!.text, 'Considering a plan');
-  messages.event({ type: 'assistant_message_retracted', messageId: 'thinking' });
-  messages.snapshot([{ ...ASSISTANT, id: 'thinking' }]);
-  assert.equal(cloudEntries(messages.values()).length, 2);
+  ));
+  void (assert.equal(cloudEntries(messages.values()).at(-1)!.id, provisional.id), assert.equal(cloudEntries(messages.values()).at(-1)!.seq, 9 * 256));
+  void (messages.event({ ...DELTA, type: 'thinking_text_delta', messageId: 'thinking', textDelta: 'Considering' }), messages.event({ ...DELTA, type: 'thinking_text_delta', messageId: 'thinking', textDelta: ' a plan' }));
+  void (assert.equal(cloudEntries(messages.values()).at(-1)!.kind, 'thinking'), assert.equal(cloudEntries(messages.values()).at(-1)!.text, 'Considering a plan'));
+  void (messages.event({ type: 'assistant_message_retracted', messageId: 'thinking' }), messages.snapshot([{ ...ASSISTANT, id: 'thinking' }]), assert.equal(cloudEntries(messages.values()).length, 2));
   const pending = new CloudStreamMessages();
-  pending.event({ ...DELTA, textDelta: 'o' });
-  pending.snapshot([ASSISTANT]);
-  pending.event({ ...DELTA, textDelta: '!' });
-  assert.equal(cloudEntries(pending.values()).at(-1)!.text, 'ok!');
+  void (pending.event({ ...DELTA, textDelta: 'o' }), pending.snapshot([ASSISTANT]), pending.event({ ...DELTA, textDelta: '!' }), assert.equal(cloudEntries(pending.values()).at(-1)!.text, 'ok!'));
 });
-
 test('thread cache: sessions the stream fills are never evicted by others', () => {
   const reader = new CloudThreadReader(() => undefined);
   for (let i = 0; i < 9; i++) reader.streamSnapshot(`live-${i}`, [{ ...USER, id: `user-${i}` }]);
-  reader.streamEvent('live-0', { ...DELTA, textDelta: 'o' });
-  reader.streamEvent('live-0', { ...DELTA, textDelta: 'k' });
+  void (reader.streamEvent('live-0', { ...DELTA, textDelta: 'o' }), reader.streamEvent('live-0', { ...DELTA, textDelta: 'k' }));
   for (let i = 0; i < 9; i++) assert.equal(reader.messages(`live-${i}`).length, i === 0 ? 2 : 1, `live-${i} kept its held messages`);
-  assert.equal(cloudEntries(reader.messages('live-0')).at(-1)?.text, 'ok', 'deltas build on the snapshot, not on an empty base');
-  reader.forget('live-3');
-  assert.equal(reader.messages('live-3').length, 0);
+  void (assert.equal(cloudEntries(reader.messages('live-0')).at(-1)?.text, 'ok', 'deltas build on the snapshot, not on an empty base'), reader.forget('live-3'), assert.equal(reader.messages('live-3').length, 0));
 });
-
 test('live messages: tool arguments grow, canonical calls dedupe, results correlate and REST enriches seq', () => {
   const messages = new CloudStreamMessages(parsed([USER]));
-  messages.event({ type: 'tool_call', toolUse: { ...TOOL, input: {} } });
-  messages.event({ type: 'tool_call', toolUse: TOOL });
+  void (messages.event({ type: 'tool_call', toolUse: { ...TOOL, input: {} } }), messages.event({ type: 'tool_call', toolUse: TOOL }));
   const provisional = cloudEntries(messages.values()).find((e) => e.kind === 'tool')!;
-  assert.equal(JSON.parse(provisional.input!).command, 'ls');
-  messages.event({ type: 'create_message', message: CALL });
-  messages.event(RESULT);
-  messages.event(RESULT);
+  void (assert.equal(JSON.parse(provisional.input!).command, 'ls'), messages.event({ type: 'create_message', message: CALL }), messages.event(RESULT), messages.event(RESULT));
   messages.snapshot([CALL, { id: RESULT.messageId, role: 'tool', createdAt: 1793516011000, seq: 8, content: [RESULT] }]);
   const tools = cloudEntries(messages.values()).filter((e) => e.kind === 'tool');
-  assert.equal(tools.length, 1);
-  assert.equal(tools[0].id, provisional.id);
-  assert.equal(tools[0].seq, 5 * 256);
-  assert.equal(tools[0].resultSeq, tools[0].seq + 1);
-  assert.equal(tools[0].output, RESULT.content);
-  assert.equal(tools[0].error, false);
-  messages.event({ ...RESULT, isError: true });
-  assert.equal(cloudEntries(messages.values()).find((e) => e.kind === 'tool')!.error, true);
+  void (assert.equal(tools.length, 1), assert.equal(tools[0].id, provisional.id), assert.equal(tools[0].seq, 5 * 256), assert.equal(tools[0].resultSeq, tools[0].seq + 1), assert.equal(tools[0].output, RESULT.content));
+  void (assert.equal(tools[0].error, false), messages.event({ ...RESULT, isError: true }), assert.equal(cloudEntries(messages.values()).find((e) => e.kind === 'tool')!.error, true));
 });
-
 test('live messages: an interrupted streamed tool result presents as cancelled, not failed', () => {
   const messages = new CloudStreamMessages(parsed([USER]));
-  messages.event({ type: 'create_message', message: CALL });
-  // The cancellation text is the real interrupted Mac Mini Execute result in cloud-thread.test.ts.
-  messages.event({ ...RESULT, content: 'Tool execution cancelled by user', isError: true });
+  void (messages.event({ type: 'create_message', message: CALL }), messages.event({ ...RESULT, content: 'Tool execution cancelled by user', isError: true }));
   const entries = cloudEntries(messages.values());
   const tool = entries.find((e) => e.kind === 'tool')!;
   assert.equal(tool.resultSeq, tool.seq + 1);
   const activity = presentThread(entries, false).find((row) => row.kind === 'activity');
-  assert.ok(activity?.kind === 'activity');
-  assert.equal(activity.state, 'cancelled');
+  void (assert.ok(activity?.kind === 'activity'), assert.equal(activity.state, 'cancelled'));
 });
-
 test('live messages: snapshots without seq, hidden context, invalid deltas and bounded output', () => {
   const messages = new CloudStreamMessages();
   messages.snapshot([
@@ -262,177 +184,78 @@ test('live messages: snapshots without seq, hidden context, invalid deltas and b
     { ...ASSISTANT, seq: undefined },
   ]);
   const seq = messages.values().at(-1)!.seq;
-  messages.event({ ...DELTA, textDelta: ' again' });
-  assert.equal(cloudEntries(messages.values()).at(-1)!.text, 'ok again');
-  assert.equal(messages.values().at(-1)!.seq, seq);
-  messages.event({ type: 'create_message', message: { ...ASSISTANT, visibility: 'llm_only' } });
-  assert.equal(messages.values().length, 1);
+  void (messages.event({ ...DELTA, textDelta: ' again' }), assert.equal(cloudEntries(messages.values()).at(-1)!.text, 'ok again'), assert.equal(messages.values().at(-1)!.seq, seq));
+  void (messages.event({ type: 'create_message', message: { ...ASSISTANT, visibility: 'llm_only' } }), assert.equal(messages.values().length, 1));
   for (const n of [null, { ...DELTA, blockIndex: -1 }, { ...DELTA, blockIndex: 256 }, { ...DELTA, textDelta: null }, { type: 'tool_call' }, { type: 'tool_result' }]) messages.event(n);
-  messages.event({ ...DELTA, messageId: 'bounded', textDelta: 'x'.repeat(TEXT_MAX + 1000) });
-  assert.equal(messages.values().at(-1)!.blocks[0].type, 'text');
-  assert.equal((messages.values().at(-1)!.blocks[0] as { text: string }).text.length, TEXT_MAX);
-  messages.merge(parsed(Array.from({ length: 1505 }, (_, i) => ({ ...ASSISTANT, id: `bounded-${i}`, seq: i + 20 }))));
-  assert.equal(messages.values().length, 1500);
-  assert.equal(messages.takeTrimmed(), true);
-  assert.equal(messages.takeTrimmed(), false);
-  // Older history past the limit gives way itself: the newest stay.
-  messages.merge(parsed([USER]), true);
-  assert.equal(messages.values().length, 1500);
-  assert.equal(messages.values().at(-1)!.id, 'bounded-1504');
-  assert.equal(messages.takeTrimmed(), false);
+  void (messages.event({ ...DELTA, messageId: 'bounded', textDelta: 'x'.repeat(TEXT_MAX + 1000) }), assert.equal(messages.values().at(-1)!.blocks[0].type, 'text'));
+  void (assert.equal((messages.values().at(-1)!.blocks[0] as { text: string }).text.length, TEXT_MAX), messages.merge(parsed(Array.from({ length: 1505 }, (_, i) => ({ ...ASSISTANT, id: `bounded-${i}`, seq: i + 20 })))));
+  void (assert.equal(messages.values().length, 1500), assert.equal(messages.takeTrimmed(), true), assert.equal(messages.takeTrimmed(), false), messages.merge(parsed([USER]), true));
+  void (assert.equal(messages.values().length, 1500), assert.equal(messages.values().at(-1)!.id, 'bounded-1504'), assert.equal(messages.takeTrimmed(), false));
 });
-
 test('relay: one pinned connection serves multiple sessions; no permission or AskUser responses', async (t) => {
   const r = rig(t);
-  r.sources([
+  void (r.sources([
     { computerId: 'computer', sessionId: 'session' },
     { computerId: 'computer', sessionId: 'second' },
-  ]);
-  r.prepare((client) => {
-    client.duringLoad = () => client.notify(DELTA);
-  });
-  await r.stream.sync();
-  assert.equal(r.clients.length, 1);
-  assert.deepEqual(r.clients[0].urls, [COMPUTER.relayClientUrl]);
-  assert.deepEqual(r.clients[0].loads, ['session', 'second']);
-  assert.equal(r.stream.healthy('session'), true);
-  assert.equal(r.stream.healthy('second'), true);
-  assert.equal(r.stream.healthy('other'), false);
-  assert.deepEqual(r.snapshots, ['session', 'second']);
+  ]),
+  r.prepare((client) => void (client.duringLoad = () => client.notify(DELTA))));
+  void (await r.stream.sync(), assert.equal(r.clients.length, 1), assert.deepEqual(r.clients[0].urls, [COMPUTER.relayClientUrl]), assert.deepEqual(r.clients[0].loads, ['session', 'second']));
+  void (assert.equal(r.stream.healthy('session'), true), assert.equal(r.stream.healthy('second'), true), assert.equal(r.stream.healthy('other'), false), assert.deepEqual(r.snapshots, ['session', 'second']));
   assert.ok(r.notifications.includes('assistant_text_delta'));
   const before = r.notifications.length;
   r.clients[0].message({ type: 'request', method: 'daemon.request_permission', params: { sessionId: 'session' } });
-  r.clients[0].message({ type: 'request', method: 'daemon.ask_user', params: { sessionId: 'session' } });
-  r.clients[0].notify(DELTA, 'unrelated');
-  assert.equal(r.notifications.length, before);
-  assert.deepEqual(r.clients[0].responses, []);
-  await r.stream.sync();
-  assert.equal(r.clients[0].loads.length, 2);
-  r.clients[0].notify({ type: 'session_unsubscribed' });
-  assert.equal(r.stream.healthy('session'), false);
-  await r.stream.sync();
-  assert.equal(r.stream.healthy('session'), true);
-  assert.equal(r.clients[0].loads.length, 3);
-  r.sources([{ computerId: 'computer', sessionId: 'second' }]);
-  await r.stream.sync();
-  assert.equal(r.stream.healthy('session'), false);
-  assert.equal(r.clients[0].disconnected, 0);
-  r.sources([]);
-  await r.stream.sync();
-  assert.equal(r.clients[0].disconnected, 1);
+  void (r.clients[0].message({ type: 'request', method: 'daemon.ask_user', params: { sessionId: 'session' } }), r.clients[0].notify(DELTA, 'unrelated'), assert.equal(r.notifications.length, before));
+  void (assert.deepEqual(r.clients[0].responses, []), await r.stream.sync(), assert.equal(r.clients[0].loads.length, 2), r.clients[0].notify({ type: 'session_unsubscribed' }));
+  void (assert.equal(r.stream.healthy('session'), false), await r.stream.sync(), assert.equal(r.stream.healthy('session'), true), assert.equal(r.clients[0].loads.length, 3));
+  void (r.sources([{ computerId: 'computer', sessionId: 'second' }]), await r.stream.sync(), assert.equal(r.stream.healthy('session'), false), assert.equal(r.clients[0].disconnected, 0), r.sources([]));
+  void (await r.stream.sync(), assert.equal(r.clients[0].disconnected, 1));
 });
-
 test('relay: failure keeps REST usable, logs once, backs off 30s to 5min and recovers', async (t) => {
   const r = rig(t);
-  r.prepare((client) => {
-    client.failure = true;
-  });
-  await r.stream.sync();
-  assert.equal(r.stream.healthy('session'), false);
-  assert.equal(r.warnings.length, 1);
-  assert.ok(!r.warnings[0].includes(KEY));
-  await r.stream.sync();
-  assert.equal(r.clients.length, 1);
+  void (r.prepare((client) => void (client.failure = true)), await r.stream.sync(), assert.equal(r.stream.healthy('session'), false), assert.equal(r.warnings.length, 1), assert.ok(!r.warnings[0].includes(KEY)));
+  void (await r.stream.sync(), assert.equal(r.clients.length, 1));
   for (const wait of [30_000, 60_000, 120_000, 240_000, 300_000]) {
     r.clock(wait - 1);
     const count = r.clients.length;
-    await r.stream.sync();
-    assert.equal(r.clients.length, count);
-    r.clock(1);
-    await r.stream.sync();
-    assert.equal(r.clients.length, count + 1);
+    void (await r.stream.sync(), assert.equal(r.clients.length, count), r.clock(1), await r.stream.sync(), assert.equal(r.clients.length, count + 1));
   }
-  assert.equal(r.warnings.length, 1);
-  r.prepare(() => {});
-  r.clock(300_000);
-  await r.stream.sync();
-  assert.equal(r.stream.healthy('session'), true);
-  r.clients.at(-1)!.error(new Error(`Untrusted error containing ${KEY}`));
-  assert.equal(r.stream.healthy('session'), false);
-  assert.equal(r.warnings.length, 2);
-  assert.ok(r.warnings.every((m) => !m.includes(KEY)));
-  r.clock(30_000);
-  await r.stream.sync();
-  r.clients.at(-1)!.closed();
-  assert.equal(r.stream.healthy('session'), false);
-  // A REST reader still works after this connection failure.
+  void (assert.equal(r.warnings.length, 1), r.prepare(() => {}), r.clock(300_000), await r.stream.sync(), assert.equal(r.stream.healthy('session'), true));
+  void (r.clients.at(-1)!.error(new Error(`Untrusted error containing ${KEY}`)), assert.equal(r.stream.healthy('session'), false), assert.equal(r.warnings.length, 2));
+  void (assert.ok(r.warnings.every((m) => !m.includes(KEY))), r.clock(30_000), await r.stream.sync(), r.clients.at(-1)!.closed(), assert.equal(r.stream.healthy('session'), false));
   const api = new FactoryApi(KEY, (async () => json({ messages: [ASSISTANT] })) as typeof fetch);
   const reader = new CloudThreadReader(() => api);
   assert.equal((await reader.read({ sessionId: 'session', busy: true, createdAt: 0 })).entries[0].text, 'ok');
 });
-
 test('relay: credential replacement/rejection and shutdown discard in-flight events and snapshots', async (t) => {
   const r = rig(t);
   const gate = deferred();
   const loading = deferred();
-  r.prepare((client) => {
-    client.gate = gate.promise;
-    client.duringLoad = loading.resolve;
-  });
+  r.prepare((client) => void ((client.gate = gate.promise), (client.duringLoad = loading.resolve)));
   const pending = r.stream.sync();
-  await loading.promise;
-  r.key(undefined);
-  await r.stream.sync();
+  void (await loading.promise, r.key(undefined), await r.stream.sync());
   const count = r.notifications.length;
-  r.clients[0].notify(DELTA);
-  gate.resolve();
-  await pending;
-  assert.equal(r.snapshots.length, 0);
-  assert.equal(r.notifications.length, count);
-  assert.equal(r.clients[0].disconnected, 1);
-  r.prepare(() => {});
-  r.key('fk-test-replacement');
-  await r.stream.sync();
-  assert.equal(r.stream.healthy('session'), true);
-  r.connected(false);
-  await r.stream.sync();
-  assert.equal(r.stream.healthy('session'), false);
-  assert.ok(r.resets() >= 4);
-  r.stream.stop();
-  r.connected(true);
-  r.stream.start();
-  await r.stream.sync();
-  assert.equal(r.clients.length, 2);
+  void (r.clients[0].notify(DELTA), gate.resolve(), await pending, assert.equal(r.snapshots.length, 0), assert.equal(r.notifications.length, count), assert.equal(r.clients[0].disconnected, 1), r.prepare(() => {}));
+  void (r.key('fk-test-replacement'), await r.stream.sync(), assert.equal(r.stream.healthy('session'), true), r.connected(false), await r.stream.sync(), assert.equal(r.stream.healthy('session'), false));
+  void (assert.ok(r.resets() >= 4), r.stream.stop(), r.connected(true), r.stream.start(), await r.stream.sync(), assert.equal(r.clients.length, 2));
 });
-
 test('relay: invalid discovery cannot downgrade a published pin or send credentials to another host', async (t) => {
   for (const computer of [{ ...COMPUTER, relayClientUrl: 'wss://untrusted.example/client' }, { ...COMPUTER, computerIdentity: { keyId: 'broken' } }, {}]) {
     const r = rig(t);
-    r.computer(computer);
-    await r.stream.sync();
-    assert.equal(r.clients.length, 0);
-    assert.equal(r.stream.healthy('session'), false);
-    assert.equal(r.warnings.length, 1);
+    void (r.computer(computer), await r.stream.sync(), assert.equal(r.clients.length, 0), assert.equal(r.stream.healthy('session'), false), assert.equal(r.warnings.length, 1));
   }
 });
-
 test('reader: healthy streams slow REST reads and stale pages never clobber deltas or canonical results', async () => {
   let now = 1000;
   let reads = 0;
   let healthy = true;
-  const api = new FactoryApi(KEY, (async () => {
-    reads++;
-    await jitter();
-    return json({ messages: [USER, { ...ASSISTANT, content: [{ type: 'text', text: 'o' }] }] });
-  }) as typeof fetch);
+  const api = new FactoryApi(KEY, (async () => (reads++, await jitter(), json({ messages: [USER, { ...ASSISTANT, content: [{ type: 'text', text: 'o' }] }] }))) as typeof fetch);
   const reader = new CloudThreadReader(() => api, { now: () => now, streaming: () => healthy, busyEveryMs: 0 });
   const source = { sessionId: 'session', busy: true, createdAt: 0 };
-  reader.streamSnapshot('session', [USER]);
-  reader.streamEvent('session', DELTA);
-  assert.equal((await reader.read(source)).entries.at(-1)!.text, 'ok');
-  assert.equal(reads, 0);
-  reader.absorb('session', [USER, { ...ASSISTANT, content: [{ type: 'text', text: 'o' }] }]);
-  assert.equal((await reader.read(source)).entries.at(-1)!.text, 'ok');
-  now += 60_001;
-  assert.equal((await reader.read(source)).entries.at(-1)!.text, 'ok');
-  assert.equal(reads, 1);
-  healthy = false;
-  await reader.read(source);
-  assert.equal(reads, 1, 'fallback shares the background reconciliation already in flight');
-  await reader.read(source);
-  assert.equal(reads, 2);
+  void (reader.streamSnapshot('session', [USER]), reader.streamEvent('session', DELTA), assert.equal((await reader.read(source)).entries.at(-1)!.text, 'ok'), assert.equal(reads, 0));
+  void (reader.absorb('session', [USER, { ...ASSISTANT, content: [{ type: 'text', text: 'o' }] }]), assert.equal((await reader.read(source)).entries.at(-1)!.text, 'ok'), (now += 60_001));
+  void (assert.equal((await reader.read(source)).entries.at(-1)!.text, 'ok'), assert.equal(reads, 1), (healthy = false), await reader.read(source));
+  void (assert.equal(reads, 1, 'fallback shares the background reconciliation already in flight'), await reader.read(source), assert.equal(reads, 2));
 });
-
 test('cloud feature: stream events drive busy/tool/completion, stale REST cannot rewind them, and removal disconnects', async (t) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'cloud-stream-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -442,59 +265,24 @@ test('cloud feature: stream events drive busy/tool/completion, stale REST cannot
   const pollStarted = deferred();
   const pollAnswer = deferred();
   const client = new Client();
-  const api = new FactoryApi(KEY, (async (url: string) => {
-    if (String(url).includes('/computers/')) return json(COMPUTER);
-    pollStarted.resolve();
-    await pollAnswer.promise;
-    return json({ sessionId: 'session', status: 'running', messageCount: 0, updatedAt: 1 });
-  }) as typeof fetch);
+  const api = new FactoryApi(KEY, (async (url: string) =>
+    String(url).includes('/computers/') ? json(COMPUTER) : (pollStarted.resolve(), await pollAnswer.promise, json({ sessionId: 'session', status: 'running', messageCount: 0, updatedAt: 1 }))) as typeof fetch);
   const feature = new CloudFeature(
     { api: () => (connected ? api : undefined), changed: () => {}, pollSoon: () => {}, toast: () => {} },
-    {
-      floors: () => [{ id: 'floor', name: 'project', cloud, unstage: () => {} }],
-      computers: () => undefined,
-      agentArgs: [],
-      toast: () => {},
-      key: () => (connected ? KEY : undefined),
-      streamClient: () => client,
-    },
+    { floors: () => [{ id: 'floor', name: 'project', cloud, unstage: () => {} }], computers: () => undefined, agentArgs: [], toast: () => {}, key: () => (connected ? KEY : undefined), streamClient: () => client },
   );
-  t.after(() => feature.stop());
-  await feature.stream!.sync();
-  client.notify({ type: 'droid_working_state_changed', newState: 'thinking' });
-  assert.equal(cloud.get(worker.id)!.status, 'working');
-  client.notify({ type: 'droid_working_state_changed', newState: 'waiting_for_tool_confirmation' });
-  assert.equal(cloud.get(worker.id)!.status, 'needs_input');
-  client.notify({ type: 'droid_working_state_changed', newState: 'executing_tool' });
-  client.notify({ type: 'tool_call', toolUse: TOOL });
-  assert.match(cloud.get(worker.id)!.activity!, /ls|List files/);
+  void (t.after(() => feature.stop()), await feature.stream!.sync(), client.notify({ type: 'droid_working_state_changed', newState: 'thinking' }), assert.equal(cloud.get(worker.id)!.status, 'working'));
+  void (client.notify({ type: 'droid_working_state_changed', newState: 'waiting_for_tool_confirmation' }), assert.equal(cloud.get(worker.id)!.status, 'needs_input'));
+  void (client.notify({ type: 'droid_working_state_changed', newState: 'executing_tool' }), client.notify({ type: 'tool_call', toolUse: TOOL }), assert.match(cloud.get(worker.id)!.activity!, /ls|List files/));
   const poll = feature.poll(api);
-  await pollStarted.promise;
-  client.notify({ type: 'create_message', message: CALL });
-  client.notify(RESULT);
-  client.notify(DELTA);
-  client.notify({ type: 'create_message', message: ASSISTANT });
-  client.notify(COMPLETE);
-  assert.equal(cloud.get(worker.id)!.status, 'done');
-  assert.deepEqual(cloud.turn(worker.id), {});
-  assert.equal(cloud.get(worker.id)!.activity, 'ok');
-  pollAnswer.resolve();
-  await poll;
+  void (await pollStarted.promise, client.notify({ type: 'create_message', message: CALL }), client.notify(RESULT), client.notify(DELTA), client.notify({ type: 'create_message', message: ASSISTANT }));
+  void (client.notify(COMPLETE), assert.equal(cloud.get(worker.id)!.status, 'done'), assert.deepEqual(cloud.turn(worker.id), {}), assert.equal(cloud.get(worker.id)!.activity, 'ok'), pollAnswer.resolve(), await poll);
   assert.equal(cloud.get(worker.id)!.status, 'done');
   const page = await feature.thread(worker.id);
-  assert.ok(page!.entries.some((e) => e.kind === 'tool' && e.output === RESULT.content));
-  // A turn that ended badly is over too: done, so the next message can go, with why in its activity.
-  client.notify({ ...COMPLETE, reason: 'error' });
-  assert.equal(cloud.get(worker.id)!.status, 'done');
-  assert.equal(cloud.get(worker.id)!.activity, 'Factory session ended: error');
-  connected = false;
-  feature.connectionChanged();
-  assert.equal(feature.stream!.healthy('session'), false);
-  assert.equal(feature.threads.messages('session').length, 0);
-  assert.equal(client.disconnected, 1);
-  feature.reset();
+  void (assert.ok(page!.entries.some((e) => e.kind === 'tool' && e.output === RESULT.content)), client.notify({ ...COMPLETE, reason: 'error' }), assert.equal(cloud.get(worker.id)!.status, 'done'));
+  void (assert.equal(cloud.get(worker.id)!.activity, 'Factory session ended: error'), (connected = false), feature.connectionChanged(), assert.equal(feature.stream!.healthy('session'), false));
+  void (assert.equal(feature.threads.messages('session').length, 0), assert.equal(client.disconnected, 1), feature.reset());
 });
-
 function featureRig(t: test.TestContext, answer: (url: string, init: RequestInit) => Promise<Response>, credential = true, options: Partial<CloudOptions> = {}) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'cloud-stream-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -504,10 +292,7 @@ function featureRig(t: test.TestContext, answer: (url: string, init: RequestInit
   let connected = credential;
   const toasts: { floor: string; text: string; level?: string }[] = [];
   const client = new Client();
-  const api = new FactoryApi(KEY, (async (url: string, init: RequestInit) => {
-    await jitter();
-    return String(url).includes('/computers/') ? json(COMPUTER) : answer(String(url), init);
-  }) as typeof fetch);
+  const api = new FactoryApi(KEY, (async (url: string, init: RequestInit) => (await jitter(), String(url).includes('/computers/') ? json(COMPUTER) : answer(String(url), init))) as typeof fetch);
   const feature = new CloudFeature(
     { api: () => api, changed: () => {}, pollSoon: () => {}, toast: () => {} },
     {
@@ -521,244 +306,107 @@ function featureRig(t: test.TestContext, answer: (url: string, init: RequestInit
       ...options,
     },
   );
-  t.after(() => feature.stop());
-  return {
-    cloud,
-    dir,
-    toasts,
-    worker,
-    feature,
-    client,
-    api,
-    clock: (ms = 1) => {
-      now += ms;
-    },
-    connect: () => {
-      connected = true;
-    },
-  };
+  return t.after(() => feature.stop()), { cloud, dir, toasts, worker, feature, client, api, clock: (ms = 1) => void (now += ms), connect: () => void (connected = true) };
 }
-
 test('cloud feature: a stream starting during a delayed REST tail cannot rewind live state', async (t) => {
   const started = deferred();
   const answer = deferred();
-  const r = featureRig(
-    t,
-    async (url) => {
-      if (!url.endsWith('/messages?limit=20')) return json({ status: 'idle', messageCount: 2, updatedAt: 1 });
-      started.resolve();
-      await answer.promise;
-      return json({ messages: [USER, ASSISTANT] });
-    },
-    false,
-  );
-  r.cloud.setStatus(r.worker.id, 'working');
-  r.cloud.update(r.worker.id, (_, w) => {
-    w.turn = { seenBusy: true };
-  });
+  const r = featureRig(t, async (url) => (!url.endsWith('/messages?limit=20') ? json({ status: 'idle', messageCount: 2, updatedAt: 1 }) : (started.resolve(), await answer.promise, json({ messages: [USER, ASSISTANT] }))), false);
+  void (r.cloud.setStatus(r.worker.id, 'working'), r.cloud.update(r.worker.id, (_, w) => void (w.turn = { seenBusy: true })));
   const polling = r.feature.poll(r.api);
-  await started.promise;
-  r.connect();
-  await r.feature.stream!.sync();
-  r.client.notify({ type: 'droid_working_state_changed', newState: 'executing_tool' });
-  r.client.notify({ type: 'tool_call', toolUse: TOOL });
-  answer.resolve();
-  await polling;
-  assert.equal(r.cloud.get(r.worker.id)!.status, 'working');
-  assert.match(r.cloud.get(r.worker.id)!.activity!, /ls|List files/);
+  void (await started.promise, r.connect(), await r.feature.stream!.sync(), r.client.notify({ type: 'droid_working_state_changed', newState: 'executing_tool' }), r.client.notify({ type: 'tool_call', toolUse: TOOL }));
+  void (answer.resolve(), await polling, assert.equal(r.cloud.get(r.worker.id)!.status, 'working'), assert.match(r.cloud.get(r.worker.id)!.activity!, /ls|List files/));
 });
-
 test('cloud feature: prior completion cannot finish a newer prompt awaiting acceptance', async (t) => {
   const r = featureRig(t, async () => json({ status: 'running' }));
-  await r.feature.stream!.sync();
-  r.client.notify({ type: 'create_message', message: USER });
-  r.clock();
-  await r.feature.send(r.worker.id, 'Another harmless prompt', []);
-  r.client.notify(COMPLETE);
-  r.client.notify({ type: 'droid_working_state_changed', newState: 'idle' });
-  assert.equal(r.cloud.get(r.worker.id)!.status, 'working');
-  r.clock();
-  r.client.notify({ type: 'create_message', message: { ...USER, id: 'next-user' } });
-  r.client.notify({ type: 'droid_working_state_changed', newState: 'thinking' });
-  r.client.notify({ ...COMPLETE, turnId: 'next-user' });
-  assert.equal(r.cloud.get(r.worker.id)!.status, 'done');
+  void (await r.feature.stream!.sync(), r.client.notify({ type: 'create_message', message: USER }), r.clock(), await r.feature.send(r.worker.id, 'Another harmless prompt', []), r.client.notify(COMPLETE));
+  void (r.client.notify({ type: 'droid_working_state_changed', newState: 'idle' }), assert.equal(r.cloud.get(r.worker.id)!.status, 'working'), r.clock());
+  void (r.client.notify({ type: 'create_message', message: { ...USER, id: 'next-user' } }), r.client.notify({ type: 'droid_working_state_changed', newState: 'thinking' }));
+  void (r.client.notify({ ...COMPLETE, turnId: 'next-user' }), assert.equal(r.cloud.get(r.worker.id)!.status, 'done'));
 });
-
 test('cloud feature: after a reconnect, a prompt queued behind the running turn outlasts that turn’s completion', async (t) => {
   const r = featureRig(t, async () => json({ status: 'running' }));
-  r.client.snapshot = { session: { messages: [{ ...USER, createdAt: 1 }] }, workingState: 'thinking', hasOlderMessages: false };
-  await r.feature.stream!.sync();
-  assert.equal(r.cloud.get(r.worker.id)!.status, 'working');
-  r.clock();
-  await r.feature.send(r.worker.id, 'Another harmless prompt', []);
-  r.client.notify(COMPLETE);
-  r.client.notify({ type: 'droid_working_state_changed', newState: 'idle' });
-  assert.equal(r.cloud.get(r.worker.id)!.status, 'working');
-  r.clock();
-  r.client.notify({ type: 'create_message', message: { ...USER, id: 'next-user' } });
-  r.client.notify({ type: 'droid_working_state_changed', newState: 'thinking' });
-  r.client.notify({ ...COMPLETE, turnId: 'next-user' });
-  assert.equal(r.cloud.get(r.worker.id)!.status, 'done');
-
-  // A snapshot that already holds the prompt counts as its arrival.
+  void ((r.client.snapshot = { session: { messages: [{ ...USER, createdAt: 1 }] }, workingState: 'thinking', hasOlderMessages: false }), await r.feature.stream!.sync());
+  void (assert.equal(r.cloud.get(r.worker.id)!.status, 'working'), r.clock(), await r.feature.send(r.worker.id, 'Another harmless prompt', []), r.client.notify(COMPLETE));
+  void (r.client.notify({ type: 'droid_working_state_changed', newState: 'idle' }), assert.equal(r.cloud.get(r.worker.id)!.status, 'working'), r.clock());
+  void (r.client.notify({ type: 'create_message', message: { ...USER, id: 'next-user' } }), r.client.notify({ type: 'droid_working_state_changed', newState: 'thinking' }));
+  void (r.client.notify({ ...COMPLETE, turnId: 'next-user' }), assert.equal(r.cloud.get(r.worker.id)!.status, 'done'));
   const late = featureRig(t, async () => json({ status: 'running' }), false);
-  await late.feature.send(late.worker.id, 'A harmless prompt', []);
-  late.client.snapshot = { session: { messages: [USER] }, workingState: 'thinking', hasOlderMessages: false };
-  late.connect();
-  await late.feature.stream!.sync();
-  late.client.notify(COMPLETE);
-  assert.equal(late.cloud.get(late.worker.id)!.status, 'done');
-
-  // Should the stream never show the prompt arrive, REST takes its turn over after a while.
+  void (await late.feature.send(late.worker.id, 'A harmless prompt', []), (late.client.snapshot = { session: { messages: [USER] }, workingState: 'thinking', hasOlderMessages: false }), late.connect());
+  void (await late.feature.stream!.sync(), late.client.notify(COMPLETE), assert.equal(late.cloud.get(late.worker.id)!.status, 'done'));
   const lost = featureRig(t, async (url) => (url.includes('/messages') ? json({ messages: [ASSISTANT, USER] }) : json({ status: 'idle', messageCount: 2, updatedAt: 2 })));
-  lost.client.snapshot = { session: { messages: [{ ...USER, createdAt: 1 }] }, workingState: 'thinking', hasOlderMessages: false };
-  await lost.feature.stream!.sync();
-  lost.clock();
-  await lost.feature.send(lost.worker.id, 'A harmless prompt', []);
-  lost.client.notify({ type: 'droid_working_state_changed', newState: 'executing_tool' });
-  lost.client.notify(COMPLETE);
-  await lost.feature.poll(lost.api);
-  assert.equal(lost.cloud.get(lost.worker.id)!.status, 'working');
-  lost.clock(30_000);
-  await lost.feature.poll(lost.api);
+  void ((lost.client.snapshot = { session: { messages: [{ ...USER, createdAt: 1 }] }, workingState: 'thinking', hasOlderMessages: false }), await lost.feature.stream!.sync(), lost.clock());
+  void (await lost.feature.send(lost.worker.id, 'A harmless prompt', []), lost.client.notify({ type: 'droid_working_state_changed', newState: 'executing_tool' }), lost.client.notify(COMPLETE));
+  void (await lost.feature.poll(lost.api), assert.equal(lost.cloud.get(lost.worker.id)!.status, 'working'), lost.clock(30_000), await lost.feature.poll(lost.api));
   assert.equal(lost.cloud.get(lost.worker.id)!.status, 'done');
 });
-
 test('cloud feature: idle snapshots finish restored turns but cannot rewind notifications during load', async (t) => {
   const restored = featureRig(t, async () => json({}));
-  restored.cloud.setStatus(restored.worker.id, 'working');
-  restored.cloud.update(restored.worker.id, (_, w) => {
-    w.turn = { seenBusy: true };
-  });
-  await restored.feature.stream!.sync();
+  void (restored.cloud.setStatus(restored.worker.id, 'working'), restored.cloud.update(restored.worker.id, (_, w) => void (w.turn = { seenBusy: true })), await restored.feature.stream!.sync());
   assert.equal(restored.cloud.get(restored.worker.id)!.status, 'done');
   const active = featureRig(t, async () => json({}));
-  active.client.duringLoad = () => active.client.notify({ type: 'droid_working_state_changed', newState: 'thinking' });
-  await active.feature.stream!.sync();
+  void ((active.client.duringLoad = () => active.client.notify({ type: 'droid_working_state_changed', newState: 'thinking' })), await active.feature.stream!.sync());
   assert.equal(active.cloud.get(active.worker.id)!.status, 'working');
 });
-
 test('cloud feature: a turn that ended before the stream subscribed is finished through REST', async (t) => {
   const r = featureRig(t, async (url) => (url.includes('/messages') ? json({ messages: [ASSISTANT, USER] }) : json({ status: 'idle', messageCount: 2, updatedAt: 1 })), false);
-  await r.feature.send(r.worker.id, 'A harmless prompt', []);
-  r.connect();
-  await r.feature.stream!.sync();
-  assert.equal(r.feature.stream!.healthy('session'), true);
-  assert.equal(r.cloud.get(r.worker.id)!.status, 'working', 'an idle snapshot alone cannot say the turn ran');
-  await r.feature.poll(r.api);
-  assert.equal(r.cloud.get(r.worker.id)!.status, 'done');
+  void (await r.feature.send(r.worker.id, 'A harmless prompt', []), r.connect(), await r.feature.stream!.sync(), assert.equal(r.feature.stream!.healthy('session'), true));
+  void (assert.equal(r.cloud.get(r.worker.id)!.status, 'working', 'an idle snapshot alone cannot say the turn ran'), await r.feature.poll(r.api), assert.equal(r.cloud.get(r.worker.id)!.status, 'done'));
   assert.equal(r.cloud.get(r.worker.id)!.activity, 'ok');
 });
-
 test('cloud feature: content during a load keeps the snapshot model; a settings update during it wins', async (t) => {
   const content = featureRig(t, async () => json({}));
-  content.client.snapshot = { ...content.client.snapshot, settings: { modelId: 'gpt-6-sol' } };
-  content.client.duringLoad = () => content.client.notify(DELTA);
-  await content.feature.stream!.sync();
+  void ((content.client.snapshot = { ...content.client.snapshot, settings: { modelId: 'gpt-6-sol' } }), (content.client.duringLoad = () => content.client.notify(DELTA)), await content.feature.stream!.sync());
   assert.equal(content.cloud.get(content.worker.id)!.activeModel, 'gpt-6-sol');
   const settings = featureRig(t, async () => json({}));
   settings.client.snapshot = { ...settings.client.snapshot, settings: { modelId: 'gpt-6-sol' } };
-  settings.client.duringLoad = () => settings.client.notify({ type: 'settings_updated', settings: { modelId: 'glm-5.3-flash' } });
-  await settings.feature.stream!.sync();
+  void ((settings.client.duringLoad = () => settings.client.notify({ type: 'settings_updated', settings: { modelId: 'glm-5.3-flash' } })), await settings.feature.stream!.sync());
   assert.equal(settings.cloud.get(settings.worker.id)!.activeModel, 'glm-5.3-flash');
-  // A new title during the load stands, and the snapshot's model still does.
   const title = featureRig(t, async () => json({}));
   title.client.snapshot = { ...title.client.snapshot, session: { messages: [USER], title: 'Old title' }, settings: { modelId: 'gpt-6-sol', reasoningEffort: 'high' } };
-  title.client.duringLoad = () => title.client.notify({ type: 'session_title_updated', title: 'New title' });
-  await title.feature.stream!.sync();
-  assert.equal(title.cloud.get(title.worker.id)!.title, 'New title');
-  assert.equal(title.cloud.get(title.worker.id)!.activeModel, 'gpt-6-sol');
-  assert.equal(title.cloud.get(title.worker.id)!.activeEffort, 'high');
+  void ((title.client.duringLoad = () => title.client.notify({ type: 'session_title_updated', title: 'New title' })), await title.feature.stream!.sync(), assert.equal(title.cloud.get(title.worker.id)!.title, 'New title'));
+  void (assert.equal(title.cloud.get(title.worker.id)!.activeModel, 'gpt-6-sol'), assert.equal(title.cloud.get(title.worker.id)!.activeEffort, 'high'));
 });
-
 test('cloud feature: model substitutions warn once with catalogue names and keep the reported model', async (t) => {
   const names: Record<string, string> = { 'gpt-6-sol': 'GPT 6 Sol', 'deepseek-v4.1-flash-1017': 'DeepSeek V4.1 Flash 1017' };
   const r = featureRig(t, async () => json({}), true, { modelName: (id) => names[id] });
-  r.cloud.update(r.worker.id, (i) => {
-    i.model = 'deepseek-v4.1-flash-1017';
-  });
-  r.client.snapshot = { ...r.client.snapshot, settings: { modelId: 'gpt-6-sol', reasoningEffort: 'high' } };
-  await r.feature.stream!.sync();
-  assert.equal(r.cloud.get(r.worker.id)!.model, 'deepseek-v4.1-flash-1017');
-  assert.equal(r.cloud.get(r.worker.id)!.activeModel, 'gpt-6-sol');
-  assert.equal(r.cloud.get(r.worker.id)!.activeEffort, 'high');
-  assert.deepEqual(r.toasts, [{ floor: 'floor', text: '☁ Factory runs Ada on GPT 6 Sol, not DeepSeek V4.1 Flash 1017', level: 'warn' }]);
-  r.client.notify({ type: 'settings_updated', settings: { modelId: 'gpt-6-sol' } });
-  r.client.notify({ type: 'settings_updated', settings: { modelId: 'glm-5.3-flash' } });
-  assert.equal(r.cloud.get(r.worker.id)!.activeModel, 'glm-5.3-flash');
-  r.feature.stream!.reset();
-  await r.feature.stream!.sync();
-  assert.equal(r.toasts.length, 1, 'reconnecting does not repeat the warning');
+  void (r.cloud.update(r.worker.id, (i) => void (i.model = 'deepseek-v4.1-flash-1017')), (r.client.snapshot = { ...r.client.snapshot, settings: { modelId: 'gpt-6-sol', reasoningEffort: 'high' } }));
+  void (await r.feature.stream!.sync(), assert.equal(r.cloud.get(r.worker.id)!.model, 'deepseek-v4.1-flash-1017'), assert.equal(r.cloud.get(r.worker.id)!.activeModel, 'gpt-6-sol'));
+  void (assert.equal(r.cloud.get(r.worker.id)!.activeEffort, 'high'), assert.deepEqual(r.toasts, [{ floor: 'floor', text: '☁ Factory runs Ada on GPT 6 Sol, not DeepSeek V4.1 Flash 1017', level: 'warn' }]));
+  void (r.client.notify({ type: 'settings_updated', settings: { modelId: 'gpt-6-sol' } }), r.client.notify({ type: 'settings_updated', settings: { modelId: 'glm-5.3-flash' } }));
+  void (assert.equal(r.cloud.get(r.worker.id)!.activeModel, 'glm-5.3-flash'), r.feature.stream!.reset(), await r.feature.stream!.sync(), assert.equal(r.toasts.length, 1, 'reconnecting does not repeat the warning'));
   const restored = new CloudWorkers(r.dir, { deskTaken: () => false, names: () => [], pool: { names: ['Ada'], colors: ['#fff'] } }, { update: () => {}, remove: () => {} });
   assert.equal(restored.get(r.worker.id)!.cloud?.modelMismatchWarned, true, 'the warning survives an office restart');
 });
-
 test('cloud feature: matching or missing models do not warn; REST substitutions warn with ids', async (t) => {
   const r = featureRig(t, async () => json({ status: 'idle', messageCount: 0, sessionSettings: { model: 'gpt-6-sol', reasoningEffort: 'high' } }), false);
-  r.cloud.update(r.worker.id, (i) => {
-    i.model = 'gpt-6-sol';
-  });
-  await r.feature.poll(r.api);
-  assert.equal(r.toasts.length, 0);
-  r.cloud.update(r.worker.id, (i) => {
-    i.model = 'deepseek-v4.1-flash-1017';
-  });
-  r.feature.recheck(r.worker.id);
-  await r.feature.poll(r.api);
-  assert.equal(r.toasts[0].text, '☁ Factory runs Ada on gpt-6-sol, not deepseek-v4.1-flash-1017');
-  assert.equal(r.cloud.get(r.worker.id)!.activeModel, 'gpt-6-sol');
-  r.connect();
-  await r.feature.stream!.sync();
-  r.client.notify({ type: 'settings_updated', settings: {} });
-  r.client.notify({ type: 'settings_updated', settings: { modelId: ' ' } });
-  assert.equal(r.cloud.get(r.worker.id)!.activeModel, 'gpt-6-sol');
-  assert.equal(r.toasts.length, 1);
+  void (r.cloud.update(r.worker.id, (i) => void (i.model = 'gpt-6-sol')), await r.feature.poll(r.api), assert.equal(r.toasts.length, 0), r.cloud.update(r.worker.id, (i) => void (i.model = 'deepseek-v4.1-flash-1017')));
+  void (r.feature.recheck(r.worker.id), await r.feature.poll(r.api), assert.equal(r.toasts[0].text, '☁ Factory runs Ada on gpt-6-sol, not deepseek-v4.1-flash-1017'));
+  void (assert.equal(r.cloud.get(r.worker.id)!.activeModel, 'gpt-6-sol'), r.connect(), await r.feature.stream!.sync(), r.client.notify({ type: 'settings_updated', settings: {} }));
+  void (r.client.notify({ type: 'settings_updated', settings: { modelId: ' ' } }), assert.equal(r.cloud.get(r.worker.id)!.activeModel, 'gpt-6-sol'), assert.equal(r.toasts.length, 1));
 });
-
 test('reader: healthy text keeps growing while the minute REST reconciliation is delayed', async (t) => {
   let now = 1000;
   const started = deferred();
   const answer = deferred();
   t.after(answer.resolve);
-  const api = new FactoryApi(KEY, (async () => {
-    await jitter();
-    started.resolve();
-    await answer.promise;
-    return json({ messages: [USER, ASSISTANT] });
-  }) as typeof fetch);
+  const api = new FactoryApi(KEY, (async () => (await jitter(), started.resolve(), await answer.promise, json({ messages: [USER, ASSISTANT] }))) as typeof fetch);
   const reader = new CloudThreadReader(() => api, { now: () => now, streaming: () => true });
   const source = { sessionId: 'session', createdAt: 0, busy: true };
-  reader.streamSnapshot('session', [USER]);
-  // Same block-1 delta shape as the real 2,442-delta Mac Mini reply (thinking occupied block 0).
-  reader.streamEvent('session', { ...DELTA, blockIndex: 1 });
-  now += 60_001;
+  void (reader.streamSnapshot('session', [USER]), reader.streamEvent('session', { ...DELTA, blockIndex: 1 }), (now += 60_001));
   let answered = false;
-  const first = reader.read(source).then((page) => {
-    answered = true;
-    return page;
-  });
-  await started.promise;
-  assert.equal(answered, true, 'a healthy stream must not wait for REST while live text arrives');
-  assert.equal((await first).entries.at(-1)!.text, 'ok');
-  reader.streamEvent('session', { ...DELTA, blockIndex: 1, textDelta: ' growing' });
-  assert.equal((await reader.read(source)).entries.at(-1)!.text, 'ok growing');
+  const first = reader.read(source).then((page) => ((answered = true), page));
+  void (await started.promise, assert.equal(answered, true, 'a healthy stream must not wait for REST while live text arrives'), assert.equal((await first).entries.at(-1)!.text, 'ok'));
+  void (reader.streamEvent('session', { ...DELTA, blockIndex: 1, textDelta: ' growing' }), assert.equal((await reader.read(source)).entries.at(-1)!.text, 'ok growing'));
 });
-
 test('reader: a long block-1 reply grows with every delta and has no completion jump', async () => {
-  const api = new FactoryApi(KEY, (async () => {
-    assert.fail('a healthy hydrated stream does not need REST before its reconciliation deadline');
-  }) as typeof fetch);
+  const api = new FactoryApi(KEY, (async () => void assert.fail('a healthy hydrated stream does not need REST before its reconciliation deadline')) as typeof fetch);
   const reader = new CloudThreadReader(() => api, { now: () => 1000, streaming: () => true });
   const source = { sessionId: 'session', createdAt: 0, busy: true };
   reader.streamSnapshot('session', [USER]);
   let text = '';
-  // Reproduce the long live run's event count and text block index, using scrubbed fixture text.
-  for (let i = 0; i < 2442; i++) {
-    text += DELTA.textDelta;
-    reader.streamEvent('session', { ...DELTA, blockIndex: 1 });
-    assert.equal((await reader.read(source)).entries.at(-1)!.text, text);
-  }
-  reader.streamEvent('session', {
+  for (let i = 0; i < 2442; i++) void ((text += DELTA.textDelta), reader.streamEvent('session', { ...DELTA, blockIndex: 1 }), assert.equal((await reader.read(source)).entries.at(-1)!.text, text));
+  void (reader.streamEvent('session', {
     type: 'create_message',
     message: {
       ...ASSISTANT,
@@ -767,31 +415,22 @@ test('reader: a long block-1 reply grows with every delta and has no completion 
         { type: 'text', text },
       ],
     },
-  });
-  reader.streamEvent('session', COMPLETE);
-  assert.equal((await reader.read({ ...source, busy: false })).entries.at(-1)!.text, text);
-  reader.absorb('session', [USER, ASSISTANT]);
+  }),
+  reader.streamEvent('session', COMPLETE));
+  void (assert.equal((await reader.read({ ...source, busy: false })).entries.at(-1)!.text, text), reader.absorb('session', [USER, ASSISTANT]));
   assert.equal((await reader.read(source)).entries.at(-1)!.text, text, 'a delayed short REST page cannot shrink the completed reply');
 });
-
 test('reader: a streamed snapshot with older history obtains a REST cursor and pages back', async () => {
   const requests: string[] = [];
   const api = new FactoryApi(KEY, (async (url: string) => {
-    await jitter();
-    requests.push(String(url));
+    void (await jitter(), requests.push(String(url)));
     return json(String(url).includes('cursor=older') ? { messages: [{ ...USER, id: 'older-user', seq: 1 }], pagination: { hasMore: false } } : { messages: [USER, ASSISTANT], pagination: { hasMore: true, nextCursor: 'older' } });
   }) as typeof fetch);
   const reader = new CloudThreadReader(() => api, { streaming: () => true });
   reader.streamSnapshot('session', [USER, ASSISTANT], true);
   const page = await reader.read({ sessionId: 'session', createdAt: 0, busy: true }, 4 * 256);
-  assert.equal(page.entries[0].id, 'older-user:0');
-  assert.equal(page.hasMore, false);
-  assert.equal(requests.length, 2);
-  assert.ok(requests[1].includes('cursor=older'));
+  void (assert.equal(page.entries[0].id, 'older-user:0'), assert.equal(page.hasMore, false), assert.equal(requests.length, 2), assert.ok(requests[1].includes('cursor=older')));
 });
-
-// Pixel's AskUser on the Mac Mini relay (2026-11-15), from daemon.ask_user and its loadSession
-// snapshot: option descriptions trimmed. The snapshot copy carries no descriptions.
 const ASK_REQUEST = {
   type: 'request',
   id: 'f84fdf41-17a4-4f4c-adb3-4fa3a7e1a457',
@@ -811,28 +450,20 @@ const ASK_REQUEST = {
     ],
   },
 };
-const PENDING = {
-  requestId: ASK_REQUEST.id,
-  toolCallId: ASK_REQUEST.params.toolCallId,
-  questions: ASK_REQUEST.params.questions.map(({ optionDescriptions: _, ...q }) => q),
-};
-
+const PENDING = { requestId: ASK_REQUEST.id, toolCallId: ASK_REQUEST.params.toolCallId, questions: ASK_REQUEST.params.questions.map(({ optionDescriptions: _, ...q }) => q) };
 test('cloud feature: an AskUser held from the relay is answered one question at a time and sent together', async (t) => {
   const r = featureRig(t, async () => json({}));
-  r.client.snapshot = { session: { messages: [USER] }, workingState: 'waiting_for_tool_confirmation', pendingAskUserRequests: [PENDING] };
-  // The daemon hands its waiting request to a client as it subscribes, before the snapshot returns.
-  r.client.duringLoad = () => r.client.message(ASK_REQUEST);
+  void ((r.client.snapshot = { session: { messages: [USER] }, workingState: 'waiting_for_tool_confirmation', pendingAskUserRequests: [PENDING] }), (r.client.duringLoad = () => r.client.message(ASK_REQUEST)));
   await r.feature.stream!.sync();
   const asked = () => r.cloud.get(r.worker.id)!;
   assert.equal(asked().status, 'needs_input');
   const ask = asked().ask;
-  assert.equal(ask?.kind, 'question');
+  void (assert.equal(ask?.kind, 'question'),
   assert.deepEqual(
     ask?.kind === 'question' ? ask.questions.map((q) => q.question) : [],
     PENDING.questions.map((q) => q.question),
-  );
+  ));
   const first = asked().cloud!.menu!;
-  // The snapshot's copy came after the live request, without its descriptions: they stay.
   assert.deepEqual(first, {
     question: PENDING.questions[0].question,
     choices: [
@@ -841,35 +472,17 @@ test('cloud feature: an AskUser held from the relay is answered one question at 
     ],
     freeText: true,
   });
-  assert.equal(workerMenu(asked(), undefined), first);
-  assert.equal(canAnswer(asked(), undefined), true);
-  // A live request repeats the same AskUser: its descriptions show, and nothing goes back unasked.
-  r.client.message(ASK_REQUEST);
-  assert.equal(asked().cloud!.menu!.choices[0].description, 'One overlay for the whole AskUser call.');
-  assert.deepEqual(r.client.responses, []);
-
+  void (assert.equal(workerMenu(asked(), undefined), first), assert.equal(canAnswer(asked(), undefined), true), r.client.message(ASK_REQUEST));
+  void (assert.equal(asked().cloud!.menu!.choices[0].description, 'One overlay for the whole AskUser call.'), assert.deepEqual(r.client.responses, []));
   assert.match((await r.feature.answer(r.worker.id, { ...first, question: 'Another question' }, { choice: 1 }))!, /changed or was already answered/);
   assert.match((await r.feature.answer(r.worker.id, asked().cloud!.menu!, { choice: 3 }))!, /no longer available/);
-  assert.equal(await r.feature.answer(r.worker.id, asked().cloud!.menu!, { choice: 1 }), undefined);
-  assert.equal(asked().status, 'needs_input');
-  assert.equal(asked().cloud!.menu!.question, PENDING.questions[1].question);
-  assert.deepEqual(r.client.responses, [], 'the session sees only the finished questionnaire');
-
-  // A reload of the same AskUser keeps the answers given so far.
-  r.client.notify({ type: 'session_process_exited' });
-  r.client.notify({ type: 'droid_working_state_changed', newState: 'idle' });
-  assert.equal(asked().cloud!.menu!.question, PENDING.questions[1].question);
-  r.client.snapshot.workingState = 'idle';
-  r.client.duringLoad = () => r.client.notify({ type: 'session_process_exited' });
-  await r.feature.stream!.sync();
-  assert.equal(r.feature.stream!.healthy('session'), false, 'an interrupted load does not certify the relay');
-  r.client.duringLoad = undefined;
-  r.client.snapshot.pendingAskUserRequests = [{ ...PENDING, requestId: 'reissued' }];
-  await r.feature.stream!.sync();
-  assert.equal(r.feature.stream!.healthy('session'), true);
-  assert.equal(asked().cloud!.menu!.question, PENDING.questions[1].question);
-
-  assert.equal(await r.feature.answer(r.worker.id, asked().cloud!.menu!, { text: '  Keep it, but show a summary  ' }), undefined);
+  void (assert.equal(await r.feature.answer(r.worker.id, asked().cloud!.menu!, { choice: 1 }), undefined), assert.equal(asked().status, 'needs_input'));
+  void (assert.equal(asked().cloud!.menu!.question, PENDING.questions[1].question), assert.deepEqual(r.client.responses, [], 'the session sees only the finished questionnaire'));
+  void (r.client.notify({ type: 'session_process_exited' }), r.client.notify({ type: 'droid_working_state_changed', newState: 'idle' }), assert.equal(asked().cloud!.menu!.question, PENDING.questions[1].question));
+  void ((r.client.snapshot.workingState = 'idle'), (r.client.duringLoad = () => r.client.notify({ type: 'session_process_exited' })), await r.feature.stream!.sync());
+  void (assert.equal(r.feature.stream!.healthy('session'), false, 'an interrupted load does not certify the relay'), (r.client.duringLoad = undefined));
+  void ((r.client.snapshot.pendingAskUserRequests = [{ ...PENDING, requestId: 'reissued' }]), await r.feature.stream!.sync(), assert.equal(r.feature.stream!.healthy('session'), true));
+  void (assert.equal(asked().cloud!.menu!.question, PENDING.questions[1].question), assert.equal(await r.feature.answer(r.worker.id, asked().cloud!.menu!, { text: '  Keep it, but show a summary  ' }), undefined));
   assert.deepEqual(r.client.responses, [
     {
       requestId: 'reissued',
@@ -882,132 +495,62 @@ test('cloud feature: an AskUser held from the relay is answered one question at 
       },
     },
   ]);
-  assert.equal(asked().status, 'working');
-  assert.equal(asked().ask, undefined);
-  assert.equal(asked().cloud!.menu, undefined);
+  void (assert.equal(asked().status, 'working'), assert.equal(asked().ask, undefined), assert.equal(asked().cloud!.menu, undefined));
   assert.match((await r.feature.answer(r.worker.id, first, { choice: 1 }))!, /changed or was already answered/);
 });
-
 test('cloud feature: queued questions never displace a blocker and only its own resolution dismisses it', async (t) => {
   const r = featureRig(t, async () => json({}));
   const queued = { ...PENDING, requestId: 'queued', blocking: false, questions: [{ ...PENDING.questions[0], question: 'Later?' }] };
-  r.client.snapshot = { session: { messages: [USER] }, workingState: 'waiting_for_tool_confirmation', pendingAskUserRequests: [PENDING, queued] };
-  await r.feature.stream!.sync();
+  void ((r.client.snapshot = { session: { messages: [USER] }, workingState: 'waiting_for_tool_confirmation', pendingAskUserRequests: [PENDING, queued] }), await r.feature.stream!.sync());
   const asked = () => r.cloud.get(r.worker.id)!;
-  assert.equal(asked().cloud!.menu!.question, PENDING.questions[0].question);
-  r.client.message({ ...ASK_REQUEST, id: queued.requestId, params: { ...queued, sessionId: 'session' } });
-  r.client.notify({ type: 'ask_user_resolved', requestIds: [queued.requestId] });
-  r.client.notify({ type: 'ask_user_resolved', requestIds: [ASK_REQUEST.id] }, 'other-session');
-  assert.equal(asked().cloud!.menu!.question, PENDING.questions[0].question);
-  r.client.notify({ type: 'ask_user_resolved', requestIds: ['another', ASK_REQUEST.id] });
-  assert.equal(asked().cloud!.menu, undefined);
-  assert.equal(asked().status, 'working');
-  assert.deepEqual(r.client.responses, []);
-
-  // An older daemon may send only the working-state change.
-  r.client.message(ASK_REQUEST);
-  r.client.notify({ type: 'droid_working_state_changed', newState: 'executing_tool' });
-  assert.equal(asked().status, 'working');
-  assert.equal(asked().ask, undefined);
-  assert.equal(asked().cloud!.menu, undefined);
-
-  // A snapshot without the AskUser means it's gone.
-  r.client.message(ASK_REQUEST);
-  r.client.closed();
-  r.client.snapshot = { session: { messages: [USER] }, workingState: 'idle' };
-  r.clock(300_000);
-  await r.feature.stream!.sync();
-  assert.equal(asked().ask, undefined);
-  assert.equal(asked().cloud!.menu, undefined);
+  void (assert.equal(asked().cloud!.menu!.question, PENDING.questions[0].question), r.client.message({ ...ASK_REQUEST, id: queued.requestId, params: { ...queued, sessionId: 'session' } }));
+  void (r.client.notify({ type: 'ask_user_resolved', requestIds: [queued.requestId] }), r.client.notify({ type: 'ask_user_resolved', requestIds: [ASK_REQUEST.id] }, 'other-session'));
+  void (assert.equal(asked().cloud!.menu!.question, PENDING.questions[0].question), r.client.notify({ type: 'ask_user_resolved', requestIds: ['another', ASK_REQUEST.id] }), assert.equal(asked().cloud!.menu, undefined));
+  void (assert.equal(asked().status, 'working'), assert.deepEqual(r.client.responses, []), r.client.message(ASK_REQUEST), r.client.notify({ type: 'droid_working_state_changed', newState: 'executing_tool' }));
+  void (assert.equal(asked().status, 'working'), assert.equal(asked().ask, undefined), assert.equal(asked().cloud!.menu, undefined), r.client.message(ASK_REQUEST), r.client.closed());
+  void ((r.client.snapshot = { session: { messages: [USER] }, workingState: 'idle' }), r.clock(300_000), await r.feature.stream!.sync(), assert.equal(asked().ask, undefined), assert.equal(asked().cloud!.menu, undefined));
   assert.equal(asked().status, 'done');
 });
-
 test('cloud feature: resolving a question during load wins over its pending snapshot', async (t) => {
   const r = featureRig(t, async () => json({}));
   r.client.snapshot = { session: { messages: [USER] }, workingState: 'waiting_for_tool_confirmation', pendingAskUserRequests: [PENDING] };
-  r.client.duringLoad = () => {
-    r.client.message({ ...ASK_REQUEST, id: 'reissued' });
-    r.client.notify({ type: 'ask_user_resolved', requestIds: ['reissued'] });
-    r.client.message({ ...ASK_REQUEST, id: 'reissued' });
-  };
-  await r.feature.stream!.sync();
-  assert.equal(r.cloud.get(r.worker.id)!.cloud!.menu, undefined);
-  assert.notEqual(r.cloud.get(r.worker.id)!.status, 'needs_input');
-
-  // The question is gone, but Factory can still be waiting on a different kind of prompt.
-  r.client.closed();
-  r.client.snapshot.pendingPermissions = [{ requestId: 'permission', toolUses: [TOOL] }];
-  r.clock(300_000);
-  await r.feature.stream!.sync();
-  assert.equal(r.cloud.get(r.worker.id)!.cloud!.menu, undefined);
-  assert.equal(r.cloud.get(r.worker.id)!.status, 'needs_input');
-  r.client.message(ASK_REQUEST);
-  r.client.notify({ type: 'ask_user_resolved', requestIds: [PENDING.requestId] });
-  assert.equal(r.cloud.get(r.worker.id)!.cloud!.menu, undefined);
-  assert.equal(r.cloud.get(r.worker.id)!.status, 'needs_input', 'answering the question does not resolve the permission');
-  r.client.notify({ type: 'permission_resolved', requestId: 'permission' });
-  assert.equal(r.cloud.get(r.worker.id)!.status, 'working');
-  assert.deepEqual(r.client.responses, []);
+  r.client.duringLoad = () => void (r.client.message({ ...ASK_REQUEST, id: 'reissued' }), r.client.notify({ type: 'ask_user_resolved', requestIds: ['reissued'] }), r.client.message({ ...ASK_REQUEST, id: 'reissued' }));
+  void (await r.feature.stream!.sync(), assert.equal(r.cloud.get(r.worker.id)!.cloud!.menu, undefined), assert.notEqual(r.cloud.get(r.worker.id)!.status, 'needs_input'), r.client.closed());
+  void ((r.client.snapshot.pendingPermissions = [{ requestId: 'permission', toolUses: [TOOL] }]), r.clock(300_000), await r.feature.stream!.sync(), assert.equal(r.cloud.get(r.worker.id)!.cloud!.menu, undefined));
+  void (assert.equal(r.cloud.get(r.worker.id)!.status, 'needs_input'), r.client.message(ASK_REQUEST), r.client.notify({ type: 'ask_user_resolved', requestIds: [PENDING.requestId] }));
+  void (assert.equal(r.cloud.get(r.worker.id)!.cloud!.menu, undefined), assert.equal(r.cloud.get(r.worker.id)!.status, 'needs_input', 'answering the question does not resolve the permission'));
+  void (r.client.notify({ type: 'permission_resolved', requestId: 'permission' }), assert.equal(r.cloud.get(r.worker.id)!.status, 'working'), assert.deepEqual(r.client.responses, []));
 });
-
 test('cloud feature: a resolved replacement permission supersedes the snapshot for its tool', async (t) => {
   const r = featureRig(t, async () => json({}));
   const toolUses = [{ toolUse: TOOL }];
   r.client.snapshot = { session: { messages: [USER] }, workingState: 'waiting_for_tool_confirmation', pendingPermissions: [{ requestId: 'old', toolUses }] };
-  r.client.duringLoad = () => {
-    r.client.message({ type: 'request', method: 'daemon.request_permission', id: 'new', params: { sessionId: 'session', toolUses } });
-    r.client.notify({ type: 'permission_resolved', requestId: 'new' });
-  };
-  await r.feature.stream!.sync();
-  assert.notEqual(r.cloud.get(r.worker.id)!.status, 'needs_input');
-  assert.deepEqual(r.client.responses, []);
-
-  // A parent can relay requests from two different children that used the same tool ID.
-  r.client.closed();
-  r.clock(300_000);
+  r.client.duringLoad = () => void (r.client.message({ type: 'request', method: 'daemon.request_permission', id: 'new', params: { sessionId: 'session', toolUses } }), r.client.notify({ type: 'permission_resolved', requestId: 'new' }));
+  void (await r.feature.stream!.sync(), assert.notEqual(r.cloud.get(r.worker.id)!.status, 'needs_input'), assert.deepEqual(r.client.responses, []), r.client.closed(), r.clock(300_000));
   r.client.snapshot.pendingPermissions = [{ requestId: 'old', workerSessionId: 'child-1', toolUses }];
   r.client.duringLoad = () => {
     r.client.message({ type: 'request', method: 'daemon.request_permission', id: 'new', params: { sessionId: 'session', workerSessionId: 'child-2', toolUses } });
     r.client.notify({ type: 'permission_resolved', requestId: 'new' });
   };
-  await r.feature.stream!.sync();
-  assert.equal(r.cloud.get(r.worker.id)!.status, 'needs_input');
-  r.client.notify({ type: 'permission_resolved', requestId: 'old' });
+  void (await r.feature.stream!.sync(), assert.equal(r.cloud.get(r.worker.id)!.status, 'needs_input'), r.client.notify({ type: 'permission_resolved', requestId: 'old' }));
   assert.equal(r.cloud.get(r.worker.id)!.status, 'working');
 });
-
 test('cloud feature: a disconnected relay sends the complete owner answer once by REST, even during reconnect', async (t) => {
   const started = deferred();
   const release = deferred();
   const writes: unknown[] = [];
-  const r = featureRig(t, async (url, init) => {
-    writes.push([new URL(url).pathname, init.method, JSON.parse(String(init.body))]);
-    started.resolve();
-    await release.promise;
-    return json({ requestId: PENDING.requestId });
-  });
-  r.client.snapshot = { session: { messages: [USER] }, workingState: 'waiting_for_tool_confirmation', pendingAskUserRequests: [PENDING] };
-  await r.feature.stream!.sync();
+  const r = featureRig(t, async (url, init) => (writes.push([new URL(url).pathname, init.method, JSON.parse(String(init.body))]), started.resolve(), await release.promise, json({ requestId: PENDING.requestId })));
+  void ((r.client.snapshot = { session: { messages: [USER] }, workingState: 'waiting_for_tool_confirmation', pendingAskUserRequests: [PENDING] }), await r.feature.stream!.sync());
   const asked = () => r.cloud.get(r.worker.id)!;
   const submit = (choice: number) => r.feature.answer(r.worker.id, asked().cloud!.menu!, { choice });
-  assert.equal(await submit(2), undefined);
-  r.client.closed();
+  void (assert.equal(await submit(2), undefined), r.client.closed());
   const sending = submit(1);
-  await started.promise;
-  assert.match((await submit(1))!, /already sending/);
+  void (await started.promise, assert.match((await submit(1))!, /already sending/));
   const loading = deferred();
   const snapshot = deferred();
-  r.client.gate = snapshot.promise;
-  r.client.duringLoad = loading.resolve;
-  r.clock(300_000);
+  void ((r.client.gate = snapshot.promise), (r.client.duringLoad = loading.resolve), r.clock(300_000));
   const reconnect = r.feature.stream!.sync();
-  await loading.promise;
-  release.resolve();
-  assert.equal(await sending, undefined);
-  r.client.message(ASK_REQUEST);
-  snapshot.resolve();
-  await reconnect;
-  assert.equal(asked().cloud!.menu, undefined);
+  void (await loading.promise, release.resolve(), assert.equal(await sending, undefined), r.client.message(ASK_REQUEST), snapshot.resolve(), await reconnect, assert.equal(asked().cloud!.menu, undefined));
   assert.equal(asked().status, 'working');
   assert.deepEqual(writes, [
     [
@@ -1023,84 +566,49 @@ test('cloud feature: a disconnected relay sends the complete owner answer once b
   ]);
   assert.deepEqual(r.client.responses, []);
 });
-
 test('cloud feature: a relay that reported process exit during load cannot take a live answer', async (t) => {
   const loading = deferred();
   const snapshot = deferred();
   let posts = 0;
-  const r = featureRig(t, async () => {
-    posts++;
-    return new Response(null, { status: 503 });
-  });
-  r.client.gate = snapshot.promise;
-  r.client.duringLoad = () => {
-    r.client.message(ASK_REQUEST);
-    r.client.notify({ type: 'session_process_exited' });
-    loading.resolve();
-  };
+  const r = featureRig(t, async () => (posts++, new Response(null, { status: 503 })));
+  void ((r.client.gate = snapshot.promise), (r.client.duringLoad = () => void (r.client.message(ASK_REQUEST), r.client.notify({ type: 'session_process_exited' }), loading.resolve())));
   const sync = r.feature.stream!.sync();
   await loading.promise;
   const menu = () => r.cloud.get(r.worker.id)!.cloud!.menu!;
   try {
-    await r.feature.answer(r.worker.id, menu(), { choice: 1 });
-    assert.match((await r.feature.answer(r.worker.id, menu(), { choice: 2 }))!, /Answer in Factory/);
-    assert.equal(menu().question, PENDING.questions[1].question);
-    assert.equal(posts, 1);
-    assert.deepEqual(r.client.responses, []);
+    void (await r.feature.answer(r.worker.id, menu(), { choice: 1 }), assert.match((await r.feature.answer(r.worker.id, menu(), { choice: 2 }))!, /Answer in Factory/));
+    void (assert.equal(menu().question, PENDING.questions[1].question), assert.equal(posts, 1), assert.deepEqual(r.client.responses, []));
   } finally {
-    snapshot.resolve();
-    await sync;
+    void (snapshot.resolve(), await sync);
   }
 });
-
 test('cloud feature: unconfirmed answers keep the last question; Factory conflict dismisses it', async (t) => {
   let response = new Response(null, { status: 503 });
   const r = featureRig(t, async () => response);
-  await r.feature.stream!.sync();
-  r.client.message(ASK_REQUEST);
+  void (await r.feature.stream!.sync(), r.client.message(ASK_REQUEST));
   const menu = () => r.cloud.get(r.worker.id)!.cloud!.menu;
-  await r.feature.answer(r.worker.id, menu()!, { choice: 1 });
-  r.client.closed();
+  void (await r.feature.answer(r.worker.id, menu()!, { choice: 1 }), r.client.closed());
   const last = menu()!;
   const send = () => r.feature.answer(r.worker.id, last, { choice: 2 });
-  assert.match((await send())!, /Answer in Factory/);
-  assert.deepEqual(menu(), last);
-  response = json({ requestId: 'not-this-question' });
-  assert.match((await send())!, /did not confirm/);
-  assert.deepEqual(menu(), last);
-  response = new Response(null, { status: 409 });
-  assert.match((await send())!, /no longer pending/);
-  assert.equal(menu(), undefined);
-  assert.deepEqual(r.client.responses, []);
+  void (assert.match((await send())!, /Answer in Factory/), assert.deepEqual(menu(), last), (response = json({ requestId: 'not-this-question' })), assert.match((await send())!, /did not confirm/));
+  void (assert.deepEqual(menu(), last), (response = new Response(null, { status: 409 })), assert.match((await send())!, /no longer pending/), assert.equal(menu(), undefined), assert.deepEqual(r.client.responses, []));
 });
-
 test('cloud ask: checkbox answers join their labels and a typed one; malformed requests are not shown', () => {
   const ask = cloudAsk('request', { toolCallId: 'call', questions: [{ index: 1, header: 'Areas', question: 'Which flows?', options: ['Single', 'Multiple'], multiSelect: true }] })!;
   assert.equal(ask.questions[0].topic, 'Areas');
   const menu = askMenu(ask.questions[0]);
-  assert.equal(menu.multiSelect, true);
-  assert.deepEqual(askAnswer(menu, menu, { choices: [2, 1], text: 'Review' }), { answer: 'Single, Multiple, Review' });
+  void (assert.equal(menu.multiSelect, true), assert.deepEqual(askAnswer(menu, menu, { choices: [2, 1], text: 'Review' }), { answer: 'Single, Multiple, Review' }));
   assert.deepEqual(askAnswer(menu, menu, { choices: [] }), { error: 'Select at least one answer.' });
   assert.deepEqual(askAnswer(menu, menu, { choice: 1 }), { error: 'Select the answers, then submit them together.' });
   assert.deepEqual(askAnswer(menu, menu, { choices: [1, 1] }), { error: 'Those choices are no longer available.' });
   const single = askMenu({ ...ask.questions[0], multiSelect: false });
-  assert.deepEqual(askAnswer(single, single, { choices: [1] }), { error: 'Pick one answer.' });
-  assert.deepEqual(askAnswer(single, single, { text: '   ' }), { error: 'Write an answer, or pick one.' });
-  assert.equal(cloudAsk('request', { questions: [] }), undefined);
-  assert.equal(cloudAsk('request', { questions: [{ question: 'No options?', options: [''] }] }), undefined);
+  void (assert.deepEqual(askAnswer(single, single, { choices: [1] }), { error: 'Pick one answer.' }), assert.deepEqual(askAnswer(single, single, { text: '   ' }), { error: 'Write an answer, or pick one.' }));
+  void (assert.equal(cloudAsk('request', { questions: [] }), undefined), assert.equal(cloudAsk('request', { questions: [{ question: 'No options?', options: [''] }] }), undefined));
   assert.equal(cloudAsk(undefined, ASK_REQUEST.params), undefined);
 });
-
 test('cloud feature: a REST poll that only says running keeps a held AskUser waiting on the owner', async (t) => {
   const r = featureRig(t, async (url) => (url.includes('/messages') ? json({ messages: [USER] }) : json({ status: 'running', messageCount: 40, updatedAt: 2 })));
-  // Restored with a turn whose prompt the snapshot no longer holds: the stream can't vouch for it, so REST polls.
-  r.cloud.update(r.worker.id, (_, w) => {
-    w.turn = { sentAt: 1_000_000 - 120_000, countAtSend: 0, seenBusy: true };
-  });
-  r.client.snapshot = { session: { messages: [] }, workingState: 'waiting_for_tool_confirmation', pendingAskUserRequests: [PENDING] };
-  await r.feature.stream!.sync();
-  assert.equal(r.cloud.get(r.worker.id)!.status, 'needs_input');
-  await r.feature.poll(r.api);
-  assert.equal(r.cloud.get(r.worker.id)!.status, 'needs_input');
-  assert.ok(r.cloud.get(r.worker.id)!.cloud!.menu);
+  r.cloud.update(r.worker.id, (_, w) => void (w.turn = { sentAt: 1_000_000 - 120_000, countAtSend: 0, seenBusy: true }));
+  void ((r.client.snapshot = { session: { messages: [] }, workingState: 'waiting_for_tool_confirmation', pendingAskUserRequests: [PENDING] }), await r.feature.stream!.sync());
+  void (assert.equal(r.cloud.get(r.worker.id)!.status, 'needs_input'), await r.feature.poll(r.api), assert.equal(r.cloud.get(r.worker.id)!.status, 'needs_input'), assert.ok(r.cloud.get(r.worker.id)!.cloud!.menu));
 });

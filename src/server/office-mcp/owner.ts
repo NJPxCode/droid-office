@@ -12,86 +12,35 @@ import { floorDeepLink, mcpDeepLinkBase, workerDeepLink } from './deep-links.js'
 import { officeError, officeResult, type OfficeMcpAccess, type OfficeMcpCaller, type OfficeMcpDeps, type OfficeMcpServer } from './index.js';
 import { floorRef, resolveWorkerTarget, WORKER_TARGET_ERROR, workerTarget } from './owner-schemas.js';
 import { registerOwnerTools } from './owner-tools.js';
-
-/** Owner actions used by the remote worker tools, including dismissal's worktree inspection. */
 export const OWNER_ACTIONS = ['worker.spawn', 'worker.prompt', 'worker.answer', 'worker.interrupt', 'thread.read', 'worker.kill', 'worker.worktree'] as const satisfies readonly ClientMsg['t'][];
 export type OwnerAction = (typeof OWNER_ACTIONS)[number];
-
-/** The message that answers an action, for the actions that have one: the caller gets it back. */
-export const OWNER_REPLIES: Partial<Record<OwnerAction, ServerMsg['t']>> = {
-  'worker.worktree': 'worker.worktree',
-  'thread.read': 'thread.snapshot',
-};
-
-/** What an owner action came to, as the owner's own window would have seen it. */
-export interface OwnerReply {
-  error?: string;
-  /** Started, but neither finished nor refused within the wait: read the office before repeating it. */
-  pending?: boolean;
-  /** Neither refused nor confirmed: the handler may have ignored it (an unknown id), or its outcome comes later as a toast. */
-  unconfirmed?: boolean;
-  workerId?: string;
-  /** Toasts it raised. */
-  notes: string[];
-  /** The message that answers it (see OWNER_REPLIES). */
-  reply?: ServerMsg;
-}
-
-/** The floors in the order the elevator numbers them. */
-export interface OwnerFloor {
-  id: string;
-  name: string;
-  dir?: string;
-  branch?: string;
-  baseBranch?: string;
-  plain?: boolean;
-  watchedBy?(leadId: string, workerId: string): boolean;
-  workers: WorkerInfo[];
-}
-
-/** The owner's window, for building agents. The server sends each action through its own message handler. */
-export interface OwnerOffice {
+export const OWNER_REPLIES: Partial<Record<OwnerAction, ServerMsg['t']>> = { 'worker.worktree': 'worker.worktree', 'thread.read': 'thread.snapshot' };
+export type OwnerReply = { error?: string; pending?: boolean; unconfirmed?: boolean; workerId?: string; notes: string[]; reply?: ServerMsg };
+export type OwnerFloor = { id: string; name: string; dir?: string; branch?: string; baseBranch?: string; plain?: boolean; watchedBy?(leadId: string, workerId: string): boolean; workers: WorkerInfo[] };
+export type OwnerOffice = {
   floors(): OwnerFloor[];
-  /** Mission Control's building agents: no floor, no desk, and never controllable through the Office MCP. */
   mission(): MissionAgent[];
-  /** The end of a worker's terminal, or of a floor's boss shell (OFFICE_SHELL_ID with its floor). */
   tail(workerId: string, lines: number, floor?: string): string | undefined;
-  /** Structured worker telemetry (plan, current/last tool, model cooldown, PR/CI, label provenance). */
   inspect?(workerId: string, floor?: string): Promise<WorkerInspection | undefined> | WorkerInspection | undefined;
-  /** Whether background worker labels are currently enabled in Settings. */
   labelsOn?(): boolean;
-  /** Live pending-message queue and active blocking command on a local floor worker, when present. */
   workerMeta?(workerId: string): { queuedMessages?: WorkerQueueState; blockingTool?: BlockingToolState } | undefined;
-  /** Registers images from a `thread.snapshot` page into the shared office image store so leads can download them by URL/id. */
   threadImages?(workerId: string, entries: readonly ThreadEntry[], floor?: string): Promise<StoredImageMeta[]>;
-  /** `owner`: the owner's own choice (a Settings pick), so the model list for building agents doesn't apply. */
   act(by: WorkerInfo, msg: { t: OwnerAction } & Record<string, unknown>, opts?: { floor?: string; signal?: AbortSignal; owner?: boolean }): Promise<OwnerReply>;
-}
-
-/** A building agent named exactly by id or name; a name shared with a floor worker needs the id. */
+};
 export function findMissionAgent(owner: OwnerOffice, ref: string): MissionAgent | undefined {
   const want = ref.trim().toLowerCase();
   const all = owner.mission();
   return all.find((a) => a.worker.id.toLowerCase() === want) ?? all.find((a) => a.worker.name.toLowerCase() === want);
 }
-
-/** What a controlling owner tool says about a building agent, which may only be read. */
-export function missionControlRefusal(agent: MissionAgent, tool: string): string {
-  return `${agent.worker.name} (${agent.worker.id}) is a building agent in Mission Control, not a floor worker: ${tool} is not available for building agents. Nothing was sent.`;
-}
-
-/** Why an external bot has nothing here to read: its session runs on its own machine. */
-export function outsideOffice(agent: MissionAgent, what: 'terminal' | 'conversation'): string {
-  return `${agent.worker.name} runs outside this office, so it has no ${what} to read. Use team_status or office_inbox.`;
-}
-
-export interface RosterWorker {
+export const missionControlRefusal = (agent: MissionAgent, tool: string): string =>
+  `${agent.worker.name} (${agent.worker.id}) is a building agent in Mission Control, not a floor worker: ${tool} is not available for building agents. Nothing was sent.`;
+export const outsideOffice = (agent: MissionAgent, what: 'terminal' | 'conversation'): string => `${agent.worker.name} runs outside this office, so it has no ${what} to read. Use team_status or office_inbox.`;
+export type RosterWorker = {
   id: string;
   name: string;
   kind: WorkerInfo['kind'];
   floor: string;
   floorName: string;
-  /** 1-based, as the elevator numbers floors. */
   floorNumber: number;
   desk: string;
   status: WorkerInfo['status'];
@@ -102,9 +51,7 @@ export interface RosterWorker {
   model?: string;
   effort?: string;
   lead?: { id: string; name: string };
-  /** One of the caller's own subagents. */
   yours: boolean;
-  /** An independent (or other lead's) floor worker the caller follows via team_watch. */
   watching?: true;
   you: boolean;
   remote?: true;
@@ -118,21 +65,13 @@ export interface RosterWorker {
   queuedMessages?: WorkerQueueState;
   blockingTool?: BlockingToolState;
   deepLink?: string;
-}
-
+};
 export const ownerInstructions = `You have owner-level access across floors via office_* tools. Act only within the owner's request. Use team_hire and team_* for delegated work; use office_worker_spawn only when explicitly asked for a standalone, shell, or cloud worker. Inspect workers with office_roster, office_look and office_worker_thread before steering with office_worker_prompt (steers the running turn at its next step; urgent: true interrupts a running turn or blocking command); interrupt or answer AskUser menus with office_worker_interrupt and office_worker_answer (leave terminal permission prompts untouched and tell the owner). Keep worktrees, branches and cloud sessions unless asked to delete them, and check state before retrying pending/unconfirmed actions.`;
-
 const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
-/** Building agents have the owner's access whenever the office provides its owner bridge. */
-export function hasOwnerAccess(caller: Pick<OfficeMcpCaller, 'building'>, owner: OwnerOffice | undefined): boolean {
-  return caller.building && !!owner;
-}
-
+export const hasOwnerAccess = (caller: Pick<OfficeMcpCaller, 'building'>, owner: OwnerOffice | undefined): boolean => caller.building && !!owner;
 export const buildingOnly: OfficeMcpAccess = (c) => (c.building ? undefined : 'Only building agents have owner access through the Office MCP');
 const REPLY_MAX = 60_000;
 const TERMINAL_MAX = 48_000;
-
-/** A floor by id, elevator number or name. */
 export function pickFloor(floors: OwnerFloor[], ref: string): { floor: OwnerFloor; number: number } | string {
   const want = ref.trim().toLowerCase();
   const n = /^\d+$/.test(want) ? Number(want) : undefined;
@@ -144,10 +83,8 @@ export function pickFloor(floors: OwnerFloor[], ref: string): { floor: OwnerFloo
   let at = names[0] ?? -1;
   if (numbered >= 0) at = numbered;
   if (id >= 0) at = id;
-  if (at < 0) return `No floor ${ref}. Floors: ${floors.map((f, x) => `${x + 1} ${f.name} (${f.id})`).join(', ') || 'none open'}`;
-  return { floor: floors[at], number: at + 1 };
+  return at < 0 ? `No floor ${ref}. Floors: ${floors.map((f, x) => `${x + 1} ${f.name} (${f.id})`).join(', ') || 'none open'}` : { floor: floors[at], number: at + 1 };
 }
-
 export function roster(
   floors: OwnerFloor[],
   caller: string,
@@ -204,8 +141,6 @@ export function roster(
           }),
   );
 }
-
-/** One worker anywhere in the building, by id or name; a name on several floors needs `floor`. */
 export function findWorker(floors: OwnerFloor[], ref: string, floor?: string): { worker: WorkerInfo; floor: OwnerFloor; number: number } | string {
   let scope = floors.map((f, i) => ({ floor: f, number: i + 1 }));
   if (floor) {
@@ -220,8 +155,7 @@ export function findWorker(floors: OwnerFloor[], ref: string, floor?: string): {
   if (found.length > 1) return `${ref} is on several floors (${found.map((m) => `${m.number} ${m.floor.name}: ${m.worker.id}`).join(', ')}). Use the worker id or floor.`;
   return `No worker called ${ref}${floor ? ' on that floor' : ' in the building'}. office_roster lists everyone.`;
 }
-
-export interface CompactRosterWorker {
+export type CompactRosterWorker = {
   id: string;
   name: string;
   kind: WorkerInfo['kind'];
@@ -243,8 +177,7 @@ export interface CompactRosterWorker {
   queuedCount?: number;
   blockingTool?: BlockingToolState;
   deepLink?: string;
-}
-
+};
 function compactRosterWorker(w: RosterWorker, opts: { paths: boolean; links: boolean; deepLink?: string }): CompactRosterWorker {
   const shownBranch = w.branch ?? w.worktree?.branch;
   return {
@@ -270,7 +203,6 @@ function compactRosterWorker(w: RosterWorker, opts: { paths: boolean; links: boo
     ...(opts.links && opts.deepLink ? { deepLink: opts.deepLink } : {}),
   };
 }
-
 function rosterLine(w: RosterWorker, opts?: { full?: boolean; paths?: boolean }): string {
   const full = opts?.full === true;
   const paths = full || opts?.paths === true;
@@ -300,13 +232,10 @@ function rosterLine(w: RosterWorker, opts?: { full?: boolean; paths?: boolean })
     ...(w.warnings?.length ? [`    Warning: ${w.warnings.join('; ')}`] : []),
   ].join('\n');
 }
-
 function missionLine(agent: MissionAgent, caller: string, labelsOn = true, full = false): string {
   const w = agent.worker;
   const tags = [w.id === caller ? 'you' : '', w.id === ORCHESTRATOR_ID ? 'orchestrator' : 'external'].filter(Boolean);
-  if (!full) {
-    return `  ${w.name} (${w.id}) [${tags.join(', ')}], Mission Control, ${w.status}${agent.team.length ? `, ${agent.team.length} subagent${agent.team.length === 1 ? '' : 's'}` : ''}`;
-  }
+  if (!full) return `  ${w.name} (${w.id}) [${tags.join(', ')}], Mission Control, ${w.status}${agent.team.length ? `, ${agent.team.length} subagent${agent.team.length === 1 ? '' : 's'}` : ''}`;
   const taskLabel = describeTaskLabel(w, labelsOn);
   return [
     `  ${w.name} (${w.id}) [${tags.join(', ')}], Mission Control, ${w.status}${w.model ? `, ${w.model}${w.effort ? ` ${w.effort}` : ''}` : ''}`,
@@ -315,37 +244,24 @@ function missionLine(agent: MissionAgent, caller: string, labelsOn = true, full 
     ...(agent.team.length ? [`    Team: ${agent.team.map((m) => `${m.name} on ${m.floorName} (${m.status})`).join(', ')}`] : []),
   ].join('\n');
 }
-
 function worktreeWords(s: WorktreeState): string {
   if (s.error) return `The office could not read its worktree (${s.error}).`;
   if (!s.exists) return 'Its worktree folder was already gone.';
   const parts = [s.dirty ? `${s.dirty} uncommitted file${s.dirty === 1 ? '' : 's'}` : '', s.unpushed ? `${s.unpushed} commit${s.unpushed === 1 ? '' : 's'} on no remote` : ''].filter(Boolean);
   return parts.length ? `Its worktree had ${parts.join(' and ')}.` : 'Its worktree held no unsaved or unpushed work.';
 }
-
 function outcomeText(r: OwnerReply): string {
   if (r.pending) return 'started; no outcome yet. Read the office before repeating it.';
-  if (r.unconfirmed) return 'sent. The office neither refused nor confirmed it; check the notes or the office before repeating it.';
-  return 'done.';
+  return r.unconfirmed ? 'sent. The office neither refused nor confirmed it; check the notes or the office before repeating it.' : 'done.';
 }
-
-function terminalText(text: string): { text: string; truncated?: true } {
-  return text.length > TERMINAL_MAX ? { text: text.slice(-TERMINAL_MAX), truncated: true } : { text };
-}
-
+const terminalText = (text: string): { text: string; truncated?: true } => (text.length > TERMINAL_MAX ? { text: text.slice(-TERMINAL_MAX), truncated: true } : { text });
 function replyText(r: OwnerReply): { text: string; truncated: boolean } {
   const json = r.reply ? JSON.stringify(r.reply, null, 1) : '';
   const truncated = json.length > REPLY_MAX;
   const shown = truncated ? `${json.slice(0, REPLY_MAX)}\n[Truncated: ${json.length - REPLY_MAX} more characters]` : json;
   return { text: [...r.notes, ...(r.workerId ? [`Worker: ${r.workerId}`] : []), ...(r.reply ? [`Reply (${r.reply.t}):\n${shown}`] : [])].join('\n'), truncated };
 }
-
-function outcomeStatus(result: OwnerReply): 'pending' | 'unconfirmed' | 'done' {
-  if (result.pending) return 'pending';
-  if (result.unconfirmed) return 'unconfirmed';
-  return 'done';
-}
-
+const outcomeStatus = (result: OwnerReply): 'pending' | 'unconfirmed' | 'done' => (result.pending ? 'pending' : result.unconfirmed ? 'unconfirmed' : 'done');
 export function ownerResult(name: string, result: OwnerReply, extra?: { floor?: string; linkBase?: string }) {
   if (result.error) return officeError(`${name} refused: ${result.error}${result.notes.length ? `\n${result.notes.join('\n')}` : ''}`);
   const details = replyText(result);
@@ -361,7 +277,6 @@ export function ownerResult(name: string, result: OwnerReply, extra?: { floor?: 
     ...(result.reply ? (details.truncated ? { replyType: result.reply.t, replyTruncated: true } : { reply: result.reply }) : {}),
   });
 }
-
 function renderLookWithTerminal(title: string, shown: { text: string; truncated?: true }, emptyLabel: string, state?: WorkerInspection | SlimWorkerInspection, opts?: { includeSteps?: boolean; detail?: 'compact' | 'full' }): string {
   const truncBanner = shown.truncated ? '[Truncated: latest 48,000 characters]\n' : '';
   if (!state) return `${title}:\n\n${truncBanner}${shown.text || emptyLabel}`;
@@ -372,7 +287,6 @@ function renderLookWithTerminal(title: string, shown: { text: string; truncated?
   const out = `${prefix}${body || emptyLabel}`;
   return out.length > TERMINAL_MAX ? out.slice(-TERMINAL_MAX) : out;
 }
-
 export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
   const owner = deps.owner;
   if (!owner) return;
@@ -383,8 +297,7 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
     if (!f) return undefined;
     const queue = f.workers.queueState?.(workerId);
     const blocking = f.workers.blockingTool?.(workerId);
-    if (!queue?.count && !blocking) return undefined;
-    return { ...(queue?.count ? { queuedMessages: queue } : {}), ...(blocking ? { blockingTool: blocking } : {}) };
+    return !queue?.count && !blocking ? undefined : { ...(queue?.count ? { queuedMessages: queue } : {}), ...(blocking ? { blockingTool: blocking } : {}) };
   };
   server.tool(
     {
@@ -435,14 +348,7 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
         }))
         .filter((f) => !only || f.id === only);
       const rawMission = only ? [] : owner.mission();
-      const mission = full
-        ? rawMission
-        : rawMission.map((a) => ({
-            id: a.worker.id,
-            name: a.worker.name,
-            status: a.worker.status,
-            teamCount: a.team.length,
-          }));
+      const mission = full ? rawMission : rawMission.map((a) => ({ id: a.worker.id, name: a.worker.name, status: a.worker.status, teamCount: a.team.length }));
       const floorText =
         shown
           .map((f) => {

@@ -1,7 +1,3 @@
-/**
- * Reusable Factory design stylesheet for 1280px Whiteboard artifacts.
- * Supports dark product surfaces by default and light marketing/doc surfaces via `data-theme="light"`.
- */
 export const FACTORY_ARTIFACT_CSS = `:root {
   --bg: #020202;
   --surface: #0a0a0a;

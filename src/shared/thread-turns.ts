@@ -1,13 +1,5 @@
-// The conversation as Droid's /copy and prompt history see it: each user prompt and the replies to it.
-// Pure ES2022, shared by the web Thread; the Android Thread mirrors it in core/ThreadTurns.kt.
 import type { ThreadEntry } from './worker-thread.js';
-
-export interface ThreadTurn {
-  prompt: string;
-  replies: string[];
-}
-
-/** Each user prompt and the assistant's text replies until the next one. Replies before any prompt form a turn of their own. */
+export type ThreadTurn = { prompt: string; replies: string[] };
 export function threadTurns(entries: readonly ThreadEntry[]): ThreadTurn[] {
   const turns: ThreadTurn[] = [];
   for (const entry of entries) {
@@ -21,8 +13,6 @@ export function threadTurns(entries: readonly ThreadEntry[]): ThreadTurn[] {
   }
   return turns;
 }
-
-/** The prompts sent in this conversation, newest first, each once: what Up recalls in the composer. */
 export function threadPrompts(entries: readonly ThreadEntry[], max = 50): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
@@ -30,21 +20,12 @@ export function threadPrompts(entries: readonly ThreadEntry[], max = 50): string
     const entry = entries[i];
     const text = entry.role === 'user' && entry.kind === 'text' ? entry.text?.trim() : '';
     if (!text || seen.has(text)) continue;
-    seen.add(text);
-    out.push(text);
+    void (seen.add(text), out.push(text));
   }
   return out;
 }
-
-/** Droid's /copy choices. */
 export type ThreadCopyChoice = 'reply' | 'prompt' | 'session' | 'transcript' | 'turns';
-
 const turnText = (turn: ThreadTurn) => [turn.prompt ? `User: ${turn.prompt}` : '', ...turn.replies.map((reply) => `Droid: ${reply}`)].filter(Boolean).join('\n\n');
-
-/**
- * The text a /copy choice copies, or undefined when there is nothing to copy: the last reply or prompt,
- * the session id, the whole conversation, or its last `turns` turns.
- */
 export function threadCopyText(entries: readonly ThreadEntry[], choice: ThreadCopyChoice, opts: { sessionId?: string; turns?: number } = {}): string | undefined {
   if (choice === 'session') return opts.sessionId || undefined;
   const turns = threadTurns(entries);

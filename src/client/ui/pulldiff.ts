@@ -2,19 +2,10 @@ import type { GhReviewComment } from '../../shared/protocol';
 import type { DiffFile } from './diffparse';
 import { h, timeAgo } from './dom';
 import { markdown } from './markdown';
-
 export { parseDiff, type DiffFile, type DiffLine } from './diffparse';
-
-// The Files tab draws a PR's unified diff (parsed in diffparse.ts): each file's lines with inline
-// review comments, the file list/tree, and which files you've reviewed.
-
-// ---- Which files you've reviewed, per PR, kept in this browser --------------------------------
-
 const REVIEWED_KEY = 'droid-office.reviewed';
 const KEEP_PRS = 60;
-
 type ReviewedStore = Record<string, { at: number; files: Record<string, string> }>;
-
 function loadReviewed(): ReviewedStore {
   try {
     const v = JSON.parse(localStorage.getItem(REVIEWED_KEY) ?? '{}');
@@ -23,29 +14,22 @@ function loadReviewed(): ReviewedStore {
     return {};
   }
 }
-
 export type ReviewMark = 'none' | 'reviewed' | 'stale';
-
-/** Your review marks for one PR (keyed by its URL): reviewed, or reviewed but changed since. */
 export class Reviewed {
   private files: Record<string, string>;
-
   constructor(private pr: string) {
     this.files = { ...(loadReviewed()[pr]?.files ?? {}) };
   }
-
   mark(f: DiffFile): ReviewMark {
     const h = this.files[f.path];
     return h === undefined ? 'none' : h === f.hash ? 'reviewed' : 'stale';
   }
-
   set(f: DiffFile, on: boolean) {
     if (on) this.files[f.path] = f.hash;
     else delete this.files[f.path];
     const all = loadReviewed();
     if (Object.keys(this.files).length) all[this.pr] = { at: Date.now(), files: this.files };
     else delete all[this.pr];
-    // Forget the PRs looked at longest ago.
     const keys = Object.keys(all).sort((a, b) => all[b].at - all[a].at);
     for (const k of keys.slice(KEEP_PRS)) delete all[k];
     try {
@@ -55,15 +39,8 @@ export class Reviewed {
     }
   }
 }
-
-// ---- Drawing a file's diff ------------------------------------------------------------------------
-
 export const STATUS_WORD: Record<DiffFile['status'], string> = { A: 'added', D: 'deleted', M: 'modified', R: 'renamed' };
-
-/** Lock files and build output: collapsed until asked for, like GitHub does. */
 export { looksGeneratedPath as looksGenerated } from '../../shared/thread-diff';
-
-/** A line comment and its replies. */
 export function renderThread(root: GhReviewComment, replies: Map<number, GhReviewComment[]>, itemUrl: string): HTMLElement {
   const all = [root, ...(replies.get(root.id) ?? [])];
   return h(
@@ -79,8 +56,6 @@ export function renderThread(root: GhReviewComment, replies: Map<number, GhRevie
     ),
   );
 }
-
-/** Line comments on this file that are still on a line, keyed "RIGHT:12" / "LEFT:7". */
 function threadsByLine(comments: GhReviewComment[], path: string): Map<string, GhReviewComment[]> {
   const out = new Map<string, GhReviewComment[]>();
   for (const c of comments) {
@@ -90,24 +65,15 @@ function threadsByLine(comments: GhReviewComment[], path: string): Map<string, G
   }
   return out;
 }
-
 export function repliesOf(comments: GhReviewComment[]): Map<number, GhReviewComment[]> {
   const out = new Map<number, GhReviewComment[]>();
   for (const c of comments) if (c.replyTo) out.set(c.replyTo, [...(out.get(c.replyTo) ?? []), c]);
   return out;
 }
-
-/** The lines of one file's diff, with its line comments under the lines they're on. */
 export function renderFileDiff(f: DiffFile, comments: GhReviewComment[], itemUrl: string): HTMLElement {
   const out = h('div.pd-lines');
-  if (f.binary) {
-    out.append(h('div.pd-note', {}, 'Binary file — not shown.'));
-    return out;
-  }
-  if (!f.lines.length) {
-    out.append(h('div.pd-note', {}, f.status === 'R' ? 'Renamed without changes.' : 'No changes to show (file mode or empty file).'));
-    return out;
-  }
+  if (f.binary) return out.append(h('div.pd-note', {}, 'Binary file — not shown.')), out;
+  if (!f.lines.length) return out.append(h('div.pd-note', {}, f.status === 'R' ? 'Renamed without changes.' : 'No changes to show (file mode or empty file).')), out;
   const threads = threadsByLine(comments, f.path);
   const replies = repliesOf(comments);
   for (const l of f.lines) {
@@ -129,17 +95,7 @@ export function renderFileDiff(f: DiffFile, comments: GhReviewComment[], itemUrl
   }
   return out;
 }
-
-// ---- The file list as a folder tree --------------------------------------------------------------
-
-export interface TreeDir {
-  name: string;
-  path: string;
-  dirs: TreeDir[];
-  files: DiffFile[];
-}
-
-/** Folders with their files, single-child folder chains squashed ("src/client/ui"), like GitHub. */
+export type TreeDir = { name: string; path: string; dirs: TreeDir[]; files: DiffFile[] };
 export function buildTree(files: DiffFile[]): TreeDir {
   const root: TreeDir = { name: '', path: '', dirs: [], files: [] };
   for (const f of files) {
@@ -159,14 +115,8 @@ export function buildTree(files: DiffFile[]): TreeDir {
       const only = d.dirs[0];
       d = { name: `${d.name}/${only.name}`, path: only.path, dirs: only.dirs, files: only.files };
     }
-    d.dirs.sort((a, b) => a.name.localeCompare(b.name));
-    d.files.sort((a, b) => a.path.localeCompare(b.path));
-    return d;
+    return d.dirs.sort((a, b) => a.name.localeCompare(b.name)), d.files.sort((a, b) => a.path.localeCompare(b.path)), d;
   };
   return squash(root);
 }
-
-/** Files in the order the tree shows them, so the diff pane matches the sidebar. */
-export function treeOrder(d: TreeDir): DiffFile[] {
-  return [...d.dirs.flatMap(treeOrder), ...d.files];
-}
+export const treeOrder = (d: TreeDir): DiffFile[] => [...d.dirs.flatMap(treeOrder), ...d.files];

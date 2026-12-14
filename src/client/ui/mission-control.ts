@@ -10,18 +10,7 @@ import { h, openModal, STATUS_LABEL, toast } from './dom';
 import { grokBotLogo, orchestratorIcon } from './icons';
 import { colorDot, emptyState, windowHeader } from './kit';
 import { openPrompt } from './prompt';
-
-// The windows of Mission Control's building agents: the Orchestrator's prompt box (with its terminal, Stop
-// and New conversation), what to do while it's off or can't start, and an external bot's card.
-
-export interface OrchestratorActions {
-  /** Its terminal, from any floor. */
-  terminal(): void;
-  /** Settings on its own pane, or on the one named. */
-  settings(pane?: SettingsPane): void;
-}
-
-/** E at the Orchestrator, M, the ☰ menu or the palette: talk to it, or say why you can't and how to fix it. */
+export type OrchestratorActions = { terminal(): void; settings(pane?: SettingsPane): void };
 export function openOrchestrator(net: Net, actions: OrchestratorActions) {
   const state = store.missionControl;
   if (!state) {
@@ -34,30 +23,9 @@ export function openOrchestrator(net: Net, actions: OrchestratorActions) {
   if (phase === 'blocked') return orchestratorBlocked(o.blocked ?? '', orchestratorSettingsPane(state), actions);
   const w = o.agent?.worker;
   const busy = !!w && isBusy(w.status);
-  // Asleep, its terminal would only bring this box back: the prompt wakes it.
   const terminal = orchestratorAwake(state) ? h('button.btn.sm', { type: 'button', title: 'Its terminal and conversation (O at the Orchestrator)', onclick: () => actions.terminal() }, 'Terminal') : null;
-  const stop = busy
-    ? h(
-        'button.btn.sm',
-        {
-          type: 'button',
-          title: 'Stop its turn (X at the Orchestrator)',
-          onclick: () => stopOrchestrator(net, w.name),
-        },
-        'Stop',
-      )
-    : null;
-  const fresh = w
-    ? h(
-        'button.btn.sm.ghost',
-        {
-          type: 'button',
-          title: 'Start its conversation over. Its team stays its team.',
-          onclick: () => newOrchestratorConversation(net),
-        },
-        'New conversation',
-      )
-    : null;
+  const stop = busy ? h('button.btn.sm', { type: 'button', title: 'Stop its turn (X at the Orchestrator)', onclick: () => stopOrchestrator(net, w.name) }, 'Stop') : null;
+  const fresh = w ? h('button.btn.sm.ghost', { type: 'button', title: 'Start its conversation over. Its team stays its team.', onclick: () => newOrchestratorConversation(net) }, 'New conversation') : null;
   openPrompt({
     icon: orchestratorIcon(15),
     title: w?.name ?? ORCHESTRATOR_NAME,
@@ -71,7 +39,6 @@ export function openOrchestrator(net: Net, actions: OrchestratorActions) {
     onSubmit: (text, opts) => net.send({ t: 'orchestrator.prompt', prompt: text, images: opts.images.length ? opts.images : undefined, queue: opts.queue || undefined }),
   });
 }
-
 function orchestratorOff(net: Net, actions: OrchestratorActions) {
   const on = h('button.btn.accent', { type: 'button' }, 'Turn it on');
   const settings = h('button.btn.ghost', { type: 'button' }, 'Settings');
@@ -83,22 +50,17 @@ function orchestratorOff(net: Net, actions: OrchestratorActions) {
     h('footer', {}, h('span.grow'), settings, on),
   );
   const modal = openModal(el, { size: 'sm' });
-  settings.addEventListener('click', () => {
-    modal.close();
-    actions.settings();
-  });
+  settings.addEventListener('click', () => void (modal.close(), actions.settings()));
   on.addEventListener('click', () => {
     const settingsNow = store.missionControl?.orchestrator.settings;
     if (!net.send({ t: 'orchestrator.set', settings: { ...settingsNow, on: true } })) {
       toast('Disconnected. The Orchestrator is still off.', 'error');
       return;
     }
-    modal.close();
-    toast('The Orchestrator is on. Press E at it, or M anywhere, to talk to it');
+    void (modal.close(), toast('The Orchestrator is on. Press E at it, or M anywhere, to talk to it'));
   });
   setTimeout(() => on.focus(), 30);
 }
-
 function orchestratorBlocked(why: string, pane: SettingsPane, actions: OrchestratorActions) {
   const settings = h('button.btn.primary', { type: 'button' }, 'Open Settings');
   const close = h('button.btn.ghost', { type: 'button' }, 'Close');
@@ -110,20 +72,9 @@ function orchestratorBlocked(why: string, pane: SettingsPane, actions: Orchestra
     h('footer', {}, h('span.grow'), close, settings),
   );
   const modal = openModal(el, { size: 'sm' });
-  close.addEventListener('click', () => modal.close());
-  settings.addEventListener('click', () => {
-    modal.close();
-    actions.settings(pane);
-  });
-  setTimeout(() => settings.focus(), 30);
+  void (close.addEventListener('click', () => modal.close()), settings.addEventListener('click', () => void (modal.close(), actions.settings(pane))), setTimeout(() => settings.focus(), 30));
 }
-
-export interface BotActions {
-  /** One of its subagents, here or on its floor. */
-  openMember(m: MissionTeamMember): void;
-}
-
-/** E at a bot at the table: it runs elsewhere, so this says what it last reported and who is on its team. */
+export type BotActions = { openMember(m: MissionTeamMember): void };
 export function openBot(id: string, actions: BotActions) {
   const bot = () => store.missionControl?.bots.find((b) => b.worker.id === id);
   const first = bot();
@@ -138,8 +89,7 @@ export function openBot(id: string, actions: BotActions) {
       return;
     }
     const w = b.worker;
-    mark.classList.toggle('is-grokbot', !!b.grokBot);
-    mark.replaceChildren(b.grokBot ? grokBotLogo(22) : colorDot(w.color));
+    void (mark.classList.toggle('is-grokbot', !!b.grokBot), mark.replaceChildren(b.grokBot ? grokBotLogo(22) : colorDot(w.color)));
     sub.textContent = `${b.grokBot ? 'Grok Bot · runs externally' : 'Runs externally'} · last used ${lastUsedWords(b.lastUsedAt, Date.now())}`;
     const status = h('div.row', {}, h('span.pill', { class: w.status }, STATUS_LABEL[w.status] ?? w.status), h('span.grow', {}, botLine(b)));
     const team = b.team.length

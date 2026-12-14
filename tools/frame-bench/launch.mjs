@@ -1,6 +1,3 @@
-// Starts a packaged Droid Office on its own userData, shown
-// against a clone of the owner's office, with a DevTools port to drive it. It never touches the installed app, the
-// owner's data or the owner's office on :4600.
 import { spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -8,19 +5,13 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { getJson } from './cdp.mjs';
 import { nativeClonePage } from '../../.agents/skills/office-clone/scripts/office-run-options.mjs';
-
 const OWNER_DATA = path.join(os.homedir(), 'Library/Application Support/com.nikships.droid-office');
-
 const canonicalPath = (input) => {
   const missing = [];
   let parent = path.resolve(input);
-  while (!existsSync(parent)) {
-    missing.unshift(path.basename(parent));
-    parent = path.dirname(parent);
-  }
+  while (!existsSync(parent)) void (missing.unshift(path.basename(parent)), (parent = path.dirname(parent)));
   return path.join(realpathSync(parent), ...missing);
 };
-
 export function isolatedProfile(userData, ownerData = OWNER_DATA) {
   const resolved = path.resolve(userData),
     canonical = canonicalPath(resolved),
@@ -29,8 +20,6 @@ export function isolatedProfile(userData, ownerData = OWNER_DATA) {
   if (existsSync(resolved) && readdirSync(resolved).length) throw new Error(`refusing nonempty userData ${resolved}: choose a fresh profile directory`);
   return resolved;
 }
-
-/** The port a clone's start.sh serves on. Refuses anything that is not a clone, and :4600. */
 export function clonePort(clone) {
   const start = path.join(clone, 'start.sh');
   if (!existsSync(start)) throw new Error(`${clone} is not an office clone (no start.sh): make one with .agents/skills/office-clone/scripts/clone-office.sh`);
@@ -38,7 +27,6 @@ export function clonePort(clone) {
   if (!port || port === 4600) throw new Error(`refusing port ${port || '?'}: this only drives a clone, never the owner's office`);
   return port;
 }
-
 export function appCommand({ app, source }) {
   if ((!app && !source) || (app && source)) throw new Error('supply exactly one of app or source');
   const appPath = path.resolve(source ?? app);
@@ -53,7 +41,6 @@ export function appCommand({ app, source }) {
   if (!existsSync(exe)) throw new Error(`no app at ${exe}`);
   return { exe, prefix: source ? [actual] : [] };
 }
-
 export async function launchApp({ app, source, clone, userData, debugPort, log, signal }) {
   signal?.throwIfAborted();
   const port = clonePort(clone);
@@ -63,9 +50,7 @@ export async function launchApp({ app, source, clone, userData, debugPort, log, 
     .then((r) => r.ok)
     .catch(() => false);
   if (!office) throw new Error(`the clone is not running on :${port}: start ${path.join(clone, 'start.sh')} first`);
-  signal?.throwIfAborted();
-  mkdirSync(resolved, { recursive: true });
-  writeFileSync(path.join(resolved, 'settings.json'), `${JSON.stringify({ officeDir: path.join(clone, 'office'), port })}\n`);
+  void (signal?.throwIfAborted(), mkdirSync(resolved, { recursive: true }), writeFileSync(path.join(resolved, 'settings.json'), `${JSON.stringify({ officeDir: path.join(clone, 'office'), port })}\n`));
   const out = log ?? path.join(resolved, 'app.log');
   const logFd = (await import('node:fs')).openSync(out, 'a');
   const env = { ...process.env };
@@ -81,16 +66,8 @@ export async function launchApp({ app, source, clone, userData, debugPort, log, 
   };
   let interrupted = false,
     spawnError;
-  const interrupt = () => {
-    interrupted = true;
-    quit();
-  };
-  child.once('error', (error) => {
-    spawnError = error;
-  });
-  process.once('SIGINT', interrupt);
-  process.once('SIGTERM', interrupt);
-  signal?.addEventListener('abort', interrupt, { once: true });
+  const interrupt = () => void ((interrupted = true), quit());
+  void (child.once('error', (error) => void (spawnError = error)), process.once('SIGINT', interrupt), process.once('SIGTERM', interrupt), signal?.addEventListener('abort', interrupt, { once: true }));
   const deadline = Date.now() + 60_000;
   try {
     for (;;) {
@@ -108,20 +85,10 @@ export async function launchApp({ app, source, clone, userData, debugPort, log, 
     quit();
     throw error;
   } finally {
-    process.removeListener('SIGINT', interrupt);
-    process.removeListener('SIGTERM', interrupt);
-    signal?.removeEventListener('abort', interrupt);
+    void (process.removeListener('SIGINT', interrupt), process.removeListener('SIGTERM', interrupt), signal?.removeEventListener('abort', interrupt));
   }
-  return {
-    port,
-    url: `http://localhost:${port}`,
-    pid: child.pid,
-    quit,
-  };
+  return { port, url: `http://localhost:${port}`, pid: child.pid, quit };
 }
-
-// node tools/frame-bench/launch.mjs --app <Droid Office.app> --clone <dir> [--user-data <dir>] [--debug-port 9333]
-// Starts the app and keeps it up until this process is stopped, for driving it by hand through the DevTools port.
 if (import.meta.url === `file://${process.argv[1]}`) {
   const arg = (name, fallback) => {
     const i = process.argv.indexOf(`--${name}`);
@@ -130,17 +97,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const app = arg('app');
   const source = arg('source');
   const clone = arg('clone');
-  if ((!app && !source) || (app && source) || !clone) {
-    console.error('usage: launch.mjs (--app <Droid Office.app> | --source <built checkout>) --clone <office clone> [--user-data <fresh dir>] [--debug-port 9333]');
-    process.exit(1);
-  }
+  if ((!app && !source) || (app && source) || !clone) void (console.error('usage: launch.mjs (--app <Droid Office.app> | --source <built checkout>) --clone <office clone> [--user-data <fresh dir>] [--debug-port 9333]'), process.exit(1));
   const running = await launchApp({ app, source, clone, userData: arg('user-data') ?? mkdtempSync(path.join(os.tmpdir(), 'droid-office-bench-userdata-')), debugPort: Number(arg('debug-port', '9333')) });
   console.log(`running ${running.url} (pid ${running.pid}); stop this process to quit it`);
-  const stop = () => {
-    running.quit();
-    process.exit(0);
-  };
-  process.on('SIGINT', stop);
-  process.on('SIGTERM', stop);
-  setInterval(() => {}, 1 << 30);
+  const stop = () => void (running.quit(), process.exit(0));
+  void (process.on('SIGINT', stop), process.on('SIGTERM', stop), setInterval(() => {}, 1 << 30));
 }

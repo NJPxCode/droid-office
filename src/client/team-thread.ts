@@ -1,8 +1,6 @@
 import type { ClientMsg, ServerMsg, WorkerInfo } from '../shared/protocol';
 import type { ThreadEntry } from '../shared/worker-thread';
 import { rowsWithin, ThreadHistory } from './thread-history';
-
-// Leave the server reader's other two cache slots for the lead and history/drilldown.
 export const TEAM_THREAD_WORKERS = 6;
 export const TEAM_THREAD_ENTRIES = 40;
 export const TEAM_THREAD_CHARACTERS = 96_000;
@@ -10,42 +8,19 @@ export const TEAM_RECONCILE_INTERVAL = 15_000;
 const FIELD_CHARACTERS = 16_000;
 const READ_INTERVAL = 1000;
 const READ_TIMEOUT = 8000;
-
 export type TeamWatchSend = (msg: Extract<ClientMsg, { t: 'thread.watch' }>) => boolean;
-
-export interface TeamThreadMember {
-  worker: WorkerInfo;
-  history: ThreadHistory;
-  received: boolean;
-  error: string;
-  pending?: { request: string; at: number };
-  forceFull?: boolean;
-  nextReadAt: number;
-  lastAttemptAt: number;
-}
-
-export function teamThreadVisible(active: boolean, connected: boolean, visible: boolean, expanded: boolean): boolean {
-  return active && connected && visible && expanded;
-}
-
-/** Hidden views keep their last paint key so becoming visible catches up once, not every tick. */
+export type TeamThreadMember = { worker: WorkerInfo; history: ThreadHistory; received: boolean; error: string; pending?: { request: string; at: number }; forceFull?: boolean; nextReadAt: number; lastAttemptAt: number };
+export const teamThreadVisible = (active: boolean, connected: boolean, visible: boolean, expanded: boolean): boolean => active && connected && visible && expanded;
 export class TeamThreadPaint {
   private key = '';
-
   changed(revision: number, connected: boolean, expanded: boolean, visible: boolean, force = false): boolean {
     if (!visible) return false;
     const key = `${revision}:${connected}:${expanded}`;
-    if (!force && key === this.key) return false;
-    this.key = key;
-    return true;
+    return !force && key === this.key ? false : ((this.key = key), true);
   }
 }
-
-/** Only office-owned local Droid children have JSONL threads. Team badges aren't ownership. */
-export function teamThreadChildren(lead: string, workers: readonly WorkerInfo[]): WorkerInfo[] {
-  return workers.filter((worker) => worker.id !== lead && worker.lead === lead && worker.kind === 'agent' && !worker.cloud).sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
-}
-
+export const teamThreadChildren = (lead: string, workers: readonly WorkerInfo[]): WorkerInfo[] =>
+  workers.filter((worker) => worker.id !== lead && worker.lead === lead && worker.kind === 'agent' && !worker.cloud).sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
 function boundedEntries(entries: readonly ThreadEntry[]): ThreadEntry[] {
   let remaining = TEAM_THREAD_CHARACTERS - 2;
   const kept: ThreadEntry[] = [];
@@ -57,13 +32,10 @@ function boundedEntries(entries: readonly ThreadEntry[]): ThreadEntry[] {
     }
     const size = JSON.stringify(bounded).length + 1;
     if (size > remaining) break;
-    kept.push(bounded);
-    remaining -= size;
+    void (kept.push(bounded), (remaining -= size));
   }
   return kept.reverse();
 }
-
-/** Pure request routing/cache policy. The mounted view owns the clock and the one listener. */
 export class TeamThread {
   readonly members = new Map<string, TeamThreadMember>();
   readonly watched = new Set<string>();
@@ -75,14 +47,9 @@ export class TeamThread {
   private disposed = false;
   private nextWorker = 0;
   private nextReadAt = 0;
-
   sync(scope: string, lead: string, workers: readonly WorkerInfo[], sendWatch?: TeamWatchSend) {
     if (this.disposed) return;
-    if (scope !== this.scope || lead !== this.lead) {
-      this.clear();
-      this.scope = scope;
-      this.lead = lead;
-    }
+    if (scope !== this.scope || lead !== this.lead) void (this.clear(), (this.scope = scope), (this.lead = lead));
     const children = teamThreadChildren(lead, workers);
     if (this.total !== children.length) this.revision++;
     this.total = children.length;
@@ -91,15 +58,7 @@ export class TeamThread {
       keep.add(worker.id);
       let member = this.members.get(worker.id);
       if (!member || member.worker.sessionId !== worker.sessionId) {
-        member = {
-          worker,
-          history: new ThreadHistory(),
-          received: false,
-          error: '',
-          nextReadAt: member?.nextReadAt ?? 0,
-          lastAttemptAt: member?.lastAttemptAt ?? 0,
-        };
-        this.members.set(worker.id, member);
+        void ((member = { worker, history: new ThreadHistory(), received: false, error: '', nextReadAt: member?.nextReadAt ?? 0, lastAttemptAt: member?.lastAttemptAt ?? 0 }), this.members.set(worker.id, member));
         this.revision++;
       } else if (
         member.worker.name !== worker.name ||
@@ -108,64 +67,40 @@ export class TeamThread {
         member.worker.title !== worker.title ||
         member.worker.task !== worker.task ||
         !!member.worker.lost !== !!worker.lost
-      ) {
+      )
         this.revision++;
-      }
       member.worker = worker;
     }
-    for (const id of this.members.keys()) {
-      if (!keep.has(id)) {
-        this.members.delete(id);
-        this.revision++;
-      }
-    }
+    for (const id of this.members.keys()) if (!keep.has(id)) void (this.members.delete(id), this.revision++);
     if (sendWatch) this.syncWatches(sendWatch);
   }
-
   enable(on: boolean, sendWatch?: TeamWatchSend) {
     this.enabled = on && !this.disposed;
     if (!this.enabled) for (const member of this.members.values()) member.pending = undefined;
     if (sendWatch) this.syncWatches(sendWatch);
   }
-
   syncWatches(send: TeamWatchSend) {
     const desired = new Set<string>();
-    if (this.enabled && !this.disposed) {
-      for (const member of this.members.values()) {
-        if (!member.worker.lost && member.worker.sessionId) desired.add(member.worker.id);
-      }
-    }
-    for (const id of [...this.watched]) {
-      if (!desired.has(id)) {
-        send({ t: 'thread.watch', workerId: id, on: false });
-        this.watched.delete(id);
-      }
-    }
+    if (this.enabled && !this.disposed) for (const member of this.members.values()) if (!member.worker.lost && member.worker.sessionId) desired.add(member.worker.id);
+    for (const id of [...this.watched]) if (!desired.has(id)) void (send({ t: 'thread.watch', workerId: id, on: false }), this.watched.delete(id));
     for (const id of desired) {
       const member = this.members.get(id);
       const have = member && member.history.sessionId === member.worker.sessionId ? member.history.rev : undefined;
-      if (!this.watched.has(id) && send({ t: 'thread.watch', workerId: id, on: true, ...(have ? { have } : {}) })) {
-        this.watched.add(id);
-      }
+      if (!this.watched.has(id) && send({ t: 'thread.watch', workerId: id, on: true, ...(have ? { have } : {}) })) this.watched.add(id);
     }
   }
-
-  /** Drops local watch bookkeeping after disconnect or server-side floor reset. */
   resetWatches() {
     this.watched.clear();
   }
-
   read(now: number, send: (msg: Extract<ClientMsg, { t: 'thread.read' }>) => boolean, request: () => string) {
     if (!this.enabled) return;
     const members = [...this.members.values()];
-    for (const member of members) {
+    for (const member of members)
       if (member.pending && now - member.pending.at >= READ_TIMEOUT) {
         member.pending = undefined;
         if (member.error !== 'The office did not return this conversation.') this.revision++;
-        member.error = 'The office did not return this conversation.';
-        member.nextReadAt = now + READ_INTERVAL;
+        void ((member.error = 'The office did not return this conversation.'), (member.nextReadAt = now + READ_INTERVAL));
       }
-    }
     if (now < this.nextReadAt) return;
     for (let offset = 0; offset < members.length; offset++) {
       const index = (this.nextWorker + offset) % members.length;
@@ -175,20 +110,13 @@ export class TeamThread {
       const readyAt = member.forceFull ? member.nextReadAt : Math.max(member.nextReadAt, member.lastAttemptAt ? member.lastAttemptAt + interval : 0);
       if (now < readyAt) continue;
       const id = request();
-      this.nextReadAt = now + READ_INTERVAL;
-      this.nextWorker = (index + 1) % members.length;
-      member.nextReadAt = now + READ_INTERVAL;
+      void ((this.nextReadAt = now + READ_INTERVAL), (this.nextWorker = (index + 1) % members.length), (member.nextReadAt = now + READ_INTERVAL));
       const have = !member.forceFull && member.history.sessionId === member.worker.sessionId ? member.history.rev : undefined;
-      if (send({ t: 'thread.read', workerId: member.worker.id, request: id, ...(have ? { have } : {}) })) {
-        member.lastAttemptAt = now;
-        member.pending = { request: id, at: now };
-      } else {
-        member.lastAttemptAt = 0;
-      }
+      if (send({ t: 'thread.read', workerId: member.worker.id, request: id, ...(have ? { have } : {}) })) void ((member.lastAttemptAt = now), (member.pending = { request: id, at: now }));
+      else member.lastAttemptAt = 0;
       return;
     }
   }
-
   receive(msg: ServerMsg, now?: number): boolean {
     if (!this.enabled || (msg.t !== 'thread.snapshot' && msg.t !== 'thread.delta') || msg.before !== undefined) return false;
     const member = this.members.get(msg.workerId);
@@ -208,50 +136,31 @@ export class TeamThread {
     member.error = msgError ?? '';
     if (!msgError) {
       if (msg.t === 'thread.snapshot' && msg.unchanged) {
-        if (!member.history.apply(msg)) {
-          member.forceFull = true;
-          member.nextReadAt = 0;
-          return true;
-        }
+        if (!member.history.apply(msg)) return (member.forceFull = true), (member.nextReadAt = 0), true;
         member.forceFull = false;
         if (!member.received) this.revision++;
-        member.received = true;
-        return true;
+        return (member.received = true), true;
       }
       const previous = JSON.stringify([member.history.sessionId, member.history.entries, member.history.rows, member.history.hasMore]);
       if (msg.t === 'thread.delta') {
         const res = member.history.applyDelta(msg);
-        if (!res.ok) {
-          member.forceFull = true;
-          member.nextReadAt = 0;
-          return true;
-        }
-      } else {
-        member.history.apply(msg);
-      }
+        if (!res.ok) return (member.forceFull = true), (member.nextReadAt = 0), true;
+      } else member.history.apply(msg);
       member.forceFull = false;
       const entries = boundedEntries(member.history.entries);
-      member.history.hasMore = msg.hasMore || entries.length < member.history.entries.length;
-      member.history.entries = entries;
-      member.history.rows = rowsWithin(member.history.rows, entries);
+      void ((member.history.hasMore = msg.hasMore || entries.length < member.history.entries.length), (member.history.entries = entries), (member.history.rows = rowsWithin(member.history.rows, entries)));
       if (!member.received || previous !== JSON.stringify([member.history.sessionId, member.history.entries, member.history.rows, member.history.hasMore])) this.revision++;
       member.received = true;
     }
     return true;
   }
-
   clear(sendWatch?: TeamWatchSend) {
     if (this.members.size || this.total) this.revision++;
-    this.members.clear();
-    this.total = 0;
-    this.nextWorker = 0;
+    void (this.members.clear(), (this.total = 0), (this.nextWorker = 0));
     if (sendWatch) this.syncWatches(sendWatch);
   }
-
   dispose(sendWatch?: TeamWatchSend) {
-    this.enable(false);
-    this.clear();
-    this.disposed = true;
+    void (this.enable(false), this.clear(), (this.disposed = true));
     if (sendWatch) this.syncWatches(sendWatch);
     else this.watched.clear();
   }

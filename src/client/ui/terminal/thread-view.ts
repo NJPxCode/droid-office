@@ -5,8 +5,7 @@ import { guestTokenOn } from '../../token';
 import { h } from '../dom';
 import { mountWorkerThread, type WorkerThread } from '../worker-thread';
 import { openTeammate, THREAD_VIEW_KEY, threadDrafts } from './state';
-
-export interface DeskThreadController {
+export type DeskThreadController = {
   viewSwitch: HTMLElement | null;
   threadHost: HTMLElement | null;
   isThreadView(): boolean;
@@ -15,8 +14,7 @@ export interface DeskThreadController {
   update(w: WorkerInfo, up: boolean): void;
   refreshQuestion(w: WorkerInfo): void;
   dispose(): void;
-}
-
+};
 export function createDeskThreadController(canThread: boolean): DeskThreadController {
   let thread: WorkerThread | undefined;
   let threadView: boolean | undefined;
@@ -25,7 +23,6 @@ export function createDeskThreadController(canThread: boolean): DeskThreadContro
   const rawButton = canThread ? h('button.btn.sm', { type: 'button', onclick: () => switchFn('raw') }, 'Raw TTY') : null;
   const viewSwitch = canThread ? h('span.seg.term-view', { role: 'group', 'aria-label': 'Worker view' }, threadButton, rawButton) : null;
   const threadHost = canThread ? h('div.term-thread-host', { hidden: true }) : null;
-
   return {
     viewSwitch,
     threadHost,
@@ -53,9 +50,7 @@ export function createDeskThreadController(canThread: boolean): DeskThreadContro
         team: () => [...store.workers.values()],
         floor: store.floor ?? undefined,
       });
-      threadHost.append(thread.element);
-      thread.dropZone(threadHost);
-      // A guest's socket carries no terminal stream, so Thread is all it has to open on.
+      void (threadHost.append(thread.element), thread.dropZone(threadHost));
       const fallback = guestTokenOn() ? 'thread' : 'raw';
       let saved = fallback;
       try {
@@ -63,23 +58,13 @@ export function createDeskThreadController(canThread: boolean): DeskThreadContro
       } catch {}
       switchFn = (next, focus = true) => {
         if (!thread || !threadHost || threadView === (next === 'thread')) return;
-        threadView = next === 'thread';
-        threadHost.hidden = !threadView;
-        host.hidden = threadView;
-        threadButton?.classList.toggle('on', threadView);
-        rawButton?.classList.toggle('on', !threadView);
-        threadButton?.setAttribute('aria-pressed', String(threadView));
-        rawButton?.setAttribute('aria-pressed', String(!threadView));
+        void ((threadView = next === 'thread'), (threadHost.hidden = !threadView), (host.hidden = threadView), threadButton?.classList.toggle('on', threadView), rawButton?.classList.toggle('on', !threadView));
+        void (threadButton?.setAttribute('aria-pressed', String(threadView)), rawButton?.setAttribute('aria-pressed', String(!threadView)));
         try {
           localStorage.setItem(`${THREAD_VIEW_KEY}${workerId}`, next);
         } catch {}
-        if (threadView) {
-          onEnterThread();
-          thread.activate(true);
-        } else {
-          thread.activate(false);
-          onEnterRaw(focus);
-        }
+        if (threadView) void (onEnterThread(), thread.activate(true));
+        else void (thread.activate(false), onEnterRaw(focus));
         onAfterSwitch();
       };
       switchFn(saved === 'raw' || saved === 'thread' ? saved : fallback, false);
@@ -93,7 +78,7 @@ export function createDeskThreadController(canThread: boolean): DeskThreadContro
       const question = thread.element.querySelector<HTMLElement>('.dash-question');
       if (!question) return;
       question.hidden = !asking;
-      if (asking && !question.childElementCount) {
+      if (asking && !question.childElementCount)
         question.replaceChildren(
           h(
             'div.dash-question-card.quiet',
@@ -103,7 +88,7 @@ export function createDeskThreadController(canThread: boolean): DeskThreadContro
             h('button.btn.sm', { type: 'button', onclick: () => switchFn('raw') }, 'Open Raw TTY'),
           ),
         );
-      } else if (!asking) question.replaceChildren();
+      else if (!asking) question.replaceChildren();
     },
     dispose() {
       thread?.dispose();

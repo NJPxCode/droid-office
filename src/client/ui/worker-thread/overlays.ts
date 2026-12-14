@@ -8,14 +8,8 @@ import { icon } from '../icons';
 import { openThreadCopy } from '../thread-copy';
 import { openThreadRewind, type ThreadRewindRestore } from '../thread-rewind';
 import type { ThreadContext } from './types';
-
-export interface OverlaysDeps {
-  ctx: ThreadContext;
-  onRetry: () => void;
-  updateControls: () => void;
-}
-
-export interface OverlaysController {
+export type OverlaysDeps = { ctx: ThreadContext; onRetry: () => void; updateControls: () => void };
+export type OverlaysController = {
   sidePanel: HTMLElement;
   feedbackBar: HTMLElement;
   limitsBar: HTMLElement;
@@ -29,15 +23,11 @@ export interface OverlaysController {
   openCopy: () => void;
   updateControls: () => void;
   dispose: () => void;
-}
-
-/** Side chat (/btw), question auto-scroll, error/retry/resume/limits/blocked banners, and rewind/copy dialogs. */
+};
 export function mountThreadOverlays(deps: OverlaysDeps): OverlaysController {
   const { ctx } = deps;
   let resuming = false;
   let waitingShown = false;
-
-  // Droid's side chat (/btw): its question and answer, over the composer until it is closed.
   const sideText = h('div.wt-side-text');
   const sideClose = h('button.btn.icon.sm.ghost', { type: 'button', 'aria-label': 'Close side chat', title: 'Close side chat  Esc', onclick: () => void closeSide() }, icon('x', 14));
   const sidePanel = h(
@@ -53,26 +43,11 @@ export function mountThreadOverlays(deps: OverlaysDeps): OverlaysController {
   };
   const closeSide = async () => {
     const why = await ctx.opts.send({ t: 'worker.side', workerId: ctx.worker().id, close: true });
-    if (why) {
-      ctx.setTold(why);
-      deps.updateControls();
-    }
+    if (why) void (ctx.setTold(why), deps.updateControls());
   };
-
-  // Feedback, limits, and blocked banners.
   const notice = h('p.wt-notice', { role: 'status' });
   const limitsBar = h('div.wt-limits.row', { hidden: true }, h('button.btn.sm.ghost', { type: 'button', onclick: () => openFactoryLimits() }, 'Factory limits'));
-  const retry = h(
-    'button.btn.sm.hidden',
-    {
-      type: 'button',
-      onclick: () => {
-        ctx.setError('');
-        deps.onRetry();
-      },
-    },
-    'Retry',
-  );
+  const retry = h('button.btn.sm.hidden', { type: 'button', onclick: () => void (ctx.setError(''), deps.onRetry()) }, 'Retry');
   const raw = ctx.opts.raw && !ctx.cloud ? h('button.btn.sm', { type: 'button', onclick: ctx.opts.raw }, 'Open Raw TTY') : null;
   const resume = h(
     'button.btn.wt-resume',
@@ -80,11 +55,7 @@ export function mountThreadOverlays(deps: OverlaysDeps): OverlaysController {
       type: 'button',
       onclick: async () => {
         if (resume.disabled) return;
-        resuming = true;
-        deps.updateControls();
-        ctx.setError((await ctx.opts.send({ t: 'worker.resume', workerId: ctx.worker().id })) ?? '');
-        resuming = false;
-        deps.updateControls();
+        void ((resuming = true), deps.updateControls(), ctx.setError((await ctx.opts.send({ t: 'worker.resume', workerId: ctx.worker().id })) ?? ''), (resuming = false), deps.updateControls());
       },
     },
     'Resume',
@@ -92,7 +63,6 @@ export function mountThreadOverlays(deps: OverlaysDeps): OverlaysController {
   const feedbackBar = h('div.wt-feedback', {}, notice, retry, raw, resume);
   const blockedText = h('p.wt-blocked-text');
   const blockedNote = h('div.wt-blocked.note.warn', { role: 'status', hidden: true }, icon('lock', 15), blockedText, ctx.opts.blockedAction ?? null);
-
   let questionContent = '';
   const questionChanges = new MutationObserver(() => {
     const content = ctx.opts.question.textContent ?? '';
@@ -101,7 +71,6 @@ export function mountThreadOverlays(deps: OverlaysDeps): OverlaysController {
     if (ctx.active() && needsOwnerInput(ctx.worker()) && !ctx.opts.question.hidden) requestAnimationFrame(() => ctx.opts.question.scrollIntoView({ block: 'nearest' }));
   });
   questionChanges.observe(ctx.opts.question, { childList: true, subtree: true });
-
   const rewindConversation = (entryId: string) => {
     const worker = ctx.worker();
     openThreadRewind({
@@ -114,7 +83,6 @@ export function mountThreadOverlays(deps: OverlaysDeps): OverlaysController {
       },
     });
   };
-
   const updateControls = () => {
     const worker = ctx.worker();
     const active = ctx.active();
@@ -124,25 +92,19 @@ export function mountThreadOverlays(deps: OverlaysDeps): OverlaysController {
     const blocked = ctx.opts.blocked?.();
     const waiting = worker.status === 'needs_input';
     const factoryOnline = store.factory.connection.connected && !store.factory.connection.rejected;
-    limitsBar.hidden = ctx.readOnly || !waiting || !active || disposed || !connected || !!worker.lost || !!broken || !!blocked || !factoryOnline;
-    blockedNote.hidden = !blocked;
+    void ((limitsBar.hidden = ctx.readOnly || !waiting || !active || disposed || !connected || !!worker.lost || !!broken || !!blocked || !factoryOnline), (blockedNote.hidden = !blocked));
     blockedText.textContent = blocked ?? '';
     if (needsOwnerInput(worker) && !waitingShown) requestAnimationFrame(() => ctx.opts.question.scrollIntoView({ block: 'nearest' }));
     waitingShown = waiting;
     const error = ctx.error();
     const pending = ctx.pending();
-    retry.classList.toggle('hidden', !error);
-    retry.disabled = !connected || !!pending;
+    void (retry.classList.toggle('hidden', !error), (retry.disabled = !connected || !!pending));
     notice.textContent = connected
       ? error || ctx.told() || (broken && !ctx.opts.cloudErrorShown ? `${worker.name} can’t work: ${broken}` : '') || (isAsleep(worker.status) && !ctx.opts.promptWakes && !ctx.readOnly ? 'Resume this worker to send another message.' : '')
       : '';
-    raw?.classList.toggle('hidden', !connected || !error);
-    // A cloud worker's Resume reads its Factory session again, which is also how one that broke is checked.
-    resume.hidden = ctx.readOnly || ((!isAsleep(worker.status) || !!ctx.opts.promptWakes) && !broken);
-    resume.disabled = !active || !connected || !!worker.lost || resuming;
-    resume.textContent = broken ? (resuming ? 'Checking…' : 'Check again') : resuming ? 'Resuming…' : 'Resume';
+    void (raw?.classList.toggle('hidden', !connected || !error), (resume.hidden = ctx.readOnly || ((!isAsleep(worker.status) || !!ctx.opts.promptWakes) && !broken)));
+    void ((resume.disabled = !active || !connected || !!worker.lost || resuming), (resume.textContent = broken ? (resuming ? 'Checking…' : 'Check again') : resuming ? 'Resuming…' : 'Resume'));
   };
-
   return {
     sidePanel,
     feedbackBar,
@@ -156,8 +118,6 @@ export function mountThreadOverlays(deps: OverlaysDeps): OverlaysController {
     openLimits: () => openFactoryLimits(),
     openCopy: () => openThreadCopy({ entries: ctx.history.entries, sessionId: ctx.worker().sessionId }),
     updateControls,
-    dispose: () => {
-      questionChanges.disconnect();
-    },
+    dispose: () => void questionChanges.disconnect(),
   };
 }

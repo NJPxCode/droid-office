@@ -3,21 +3,17 @@ import { toast } from '../dom';
 import { buildDroppedCard } from '../whiteboard-dialogs';
 import type { Surface } from '../whiteboard-surface';
 import type { ApplyBoardOps } from './types';
-
 export function createBoardUploads(floor: string, viewOnly: boolean, apply: ApplyBoardOps, go: (id: string) => void, alive: () => boolean) {
   let dropDepth = 0;
   function wireGridDrop(wrap: HTMLElement): HTMLElement {
     if (viewOnly) return wrap;
     wrap.addEventListener('dragenter', (e) => {
       if (!e.dataTransfer?.types.includes('Files')) return;
-      e.preventDefault();
-      dropDepth++;
-      wrap.classList.add('dropping');
+      void (e.preventDefault(), dropDepth++, wrap.classList.add('dropping'));
     });
     wrap.addEventListener('dragover', (e) => {
       if (!e.dataTransfer?.types.includes('Files')) return;
-      e.preventDefault();
-      e.dataTransfer.dropEffect = 'copy';
+      void (e.preventDefault(), (e.dataTransfer.dropEffect = 'copy'));
     });
     wrap.addEventListener('dragleave', () => {
       dropDepth = Math.max(0, dropDepth - 1);
@@ -25,30 +21,24 @@ export function createBoardUploads(floor: string, viewOnly: boolean, apply: Appl
     });
     wrap.addEventListener('drop', (e) => {
       if (!e.dataTransfer?.files.length) return;
-      e.preventDefault();
-      dropDepth = 0;
-      wrap.classList.remove('dropping');
-      void handleDroppedFiles([...e.dataTransfer.files]);
+      void (e.preventDefault(), (dropDepth = 0), wrap.classList.remove('dropping'), void handleDroppedFiles([...e.dataTransfer.files]));
     });
     return wrap;
   }
-
   async function handleDroppedFiles(files: File[]) {
     const ops: Op[] = [];
     const createdIds: string[] = [];
-    for (const file of files) {
+    for (const file of files)
       try {
         const res = await buildDroppedCard(floor, file);
         if (typeof res === 'string') {
           toast(res, 'warn');
           continue;
         }
-        ops.push(...res.ops);
-        createdIds.push(res.card);
+        void (ops.push(...res.ops), createdIds.push(res.card));
       } catch (err) {
         toast(`Upload failed for "${file.name}": ${(err as Error).message}`, 'error');
       }
-    }
     if (!ops.length) return;
     const ok = await apply(ops, createdIds.length === 1 ? 'Adding the card' : 'Adding the cards');
     if (!ok || !alive()) return;
@@ -61,8 +51,7 @@ export function createBoardUploads(floor: string, viewOnly: boolean, apply: Appl
     if (surface) {
       const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'));
       if (!files.length) return;
-      e.preventDefault();
-      void surface.addPictures(files);
+      void (e.preventDefault(), void surface.addPictures(files));
       return;
     }
     if (selecting) return;
@@ -76,8 +65,7 @@ export function createBoardUploads(floor: string, viewOnly: boolean, apply: Appl
       }
       return f;
     });
-    e.preventDefault();
-    void handleDroppedFiles(files);
+    void (e.preventDefault(), void handleDroppedFiles(files));
   }
   return { wireGridDrop, paste };
 }

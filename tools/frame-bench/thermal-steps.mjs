@@ -1,9 +1,7 @@
-// office-run.mjs owns the browser/native app. This file owns the read-only sensor process.
 import { spawn } from 'node:child_process';
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { StringDecoder } from 'node:string_decoder';
 import { combinePacing, coolingStatus, sensorSample, stats, temperatures, validatePacing, validatePresenter } from './thermal-lib.mjs';
-
 export default async ({ js, reload, waitFor, sleep, out, log }) => {
   const options = JSON.parse(process.env.OFFICE_THERMAL_OPTIONS);
   const samples = [];
@@ -13,12 +11,7 @@ export default async ({ js, reload, waitFor, sleep, out, log }) => {
   const decoder = new StringDecoder('utf8');
   const sensor = spawn(options.macmon, ['pipe', '--interval', '1000'], { stdio: ['ignore', 'pipe', 'pipe'] });
   const closed = new Promise((resolve) => sensor.once('close', resolve));
-  sensor.on('error', (error) => {
-    sensorError = error.message;
-  });
-  sensor.stderr.on('data', (data) => {
-    sensorError = `${sensorError ?? ''}${data}`.slice(-4096);
-  });
+  void (sensor.on('error', (error) => void (sensorError = error.message)), sensor.stderr.on('data', (data) => void (sensorError = `${sensorError ?? ''}${data}`.slice(-4096))));
   sensor.stdout.on('data', (data) => {
     try {
       pending += decoder.write(data);
@@ -27,12 +20,10 @@ export default async ({ js, reload, waitFor, sleep, out, log }) => {
       pending = lines.pop();
       for (const line of lines.filter((text) => text.trim())) {
         const sample = sensorSample(JSON.parse(line), Date.now(), phase);
-        samples.push(sample);
-        appendFileSync(`${out}/sensors.jsonl`, `${JSON.stringify(sample)}\n`);
+        void (samples.push(sample), appendFileSync(`${out}/sensors.jsonl`, `${JSON.stringify(sample)}\n`));
       }
     } catch (error) {
-      sensorError = error.message;
-      sensor.kill('SIGTERM');
+      void ((sensorError = error.message), sensor.kill('SIGTERM'));
     }
   });
   const checkSensor = () => {
@@ -40,17 +31,14 @@ export default async ({ js, reload, waitFor, sleep, out, log }) => {
     if (samples.length && Date.now() - samples.at(-1).at > 4000) throw new Error('sensor stopped producing fresh readings');
   };
   try {
-    await js((settings) => {
+    void (await js((settings) => {
       for (const [key, value] of Object.entries(settings)) localStorage.setItem(key, value);
-    }, options.storage);
-    await reload();
-    await waitFor(() => !document.querySelector('#warmup.on'), null, 360000);
-    await js((target) => window.office.goTo(target), options.target);
+    }, options.storage),
+    await reload());
+    void (await waitFor(() => !document.querySelector('#warmup.on'), null, 360000), await js((target) => window.office.goTo(target), options.target));
     const configuration = await js(() => {
       const o = window.__office;
-      o.renderLoop.host.pace = () => 'paused';
-      o.renderLoop.wake();
-      window.office.frameStats({ reset: true });
+      void ((o.renderLoop.host.pace = () => 'paused'), o.renderLoop.wake(), window.office.frameStats({ reset: true }));
       const report = window.office.frameStats(),
         lights = [];
       o.scene.traverse((object) => {
@@ -59,13 +47,11 @@ export default async ({ js, reload, waitFor, sleep, out, log }) => {
       return { floor: window.office.state().floor.id, renderer: report.renderer, output: report.output, lights, mode: o.renderLoop.mode, weather: o.store.sky?.weather };
     });
     if (configuration.mode !== 'paused') throw new Error('rendering did not pause for cooldown');
-    log(`CONFIGURATION ${JSON.stringify(configuration)}`);
-    phase = 'cooldown';
+    void (log(`CONFIGURATION ${JSON.stringify(configuration)}`), (phase = 'cooldown'));
     const coolAt = Date.now();
     let startTemperatures;
     for (;;) {
-      await sleep(10000);
-      checkSensor();
+      void (await sleep(10000), checkSensor());
       const status = coolingStatus(samples, options, Date.now());
       const seconds = (Date.now() - coolAt) / 1000;
       log(`COOLDOWN ${JSON.stringify({ seconds, ...status })}`);
@@ -80,48 +66,32 @@ export default async ({ js, reload, waitFor, sleep, out, log }) => {
     await js(() => {
       const o = window.__office;
       if (o.renderLoop.mode !== 'paused' || window.office.frameStats().cpu.total.max !== 0) throw new Error('the cooldown contained drawn frames');
-      o.renderLoop.host.pace = () => 'full';
-      o.renderLoop.wake();
+      void ((o.renderLoop.host.pace = () => 'full'), o.renderLoop.wake());
     });
     await sleep(3000);
     const started = await js(() => window.office.frameStats());
-    log(`RESUMED ${JSON.stringify(started)}`);
-    validatePacing(started, options.fps, 0.5);
-    await sleep(Math.max(0, options.warmup * 1000 - 3000));
-    checkSensor();
+    void (log(`RESUMED ${JSON.stringify(started)}`), validatePacing(started, options.fps, 0.5), await sleep(Math.max(0, options.warmup * 1000 - 3000)), checkSensor());
     let previousAt = await js(async () => {
       if (window.office.presenterStats) await window.office.presenterStats({ reset: true });
-      window.office.frameStats({ reset: true });
-      return performance.now();
+      return window.office.frameStats({ reset: true }), performance.now();
     });
     const measureAt = Date.now();
     phase = 'measurement';
     const chunks = [];
-    // Capture inside the rolling frame-history limit. Raw chunk quantiles stay separate;
-    // a mean or maximum of p95s would not be a valid whole-window p95.
     const deadline = measureAt + options.seconds * 1000;
     while (Date.now() < deadline - 10) {
-      await sleep(Math.min(10000, deadline - Date.now()));
-      checkSensor();
+      void (await sleep(Math.min(10000, deadline - Date.now())), checkSensor());
       const chunk = await js(() => {
         const at = performance.now(),
           report = window.office.frameStats();
-        window.office.frameStats({ reset: true });
-        return { at, report };
+        return window.office.frameStats({ reset: true }), { at, report };
       });
-      chunks.push({ seconds: (chunk.at - previousAt) / 1000, report: chunk.report });
-      previousAt = chunk.at;
-      validatePacing(chunk.report, options.fps, chunks.at(-1).seconds);
+      void (chunks.push({ seconds: (chunk.at - previousAt) / 1000, report: chunk.report }), (previousAt = chunk.at), validatePacing(chunk.report, options.fps, chunks.at(-1).seconds));
     }
     const finishAt = Date.now();
     const pacing = combinePacing(chunks, options.fps, options.seconds);
     const presenter = await js(async () => (window.office.presenterStats ? await window.office.presenterStats() : null));
-    await js(() => {
-      window.__office.renderLoop.host.pace = () => 'paused';
-      window.__office.renderLoop.wake();
-    });
-    checkSensor();
-    validatePacing(pacing, options.fps, options.seconds);
+    void (await js(() => void ((window.__office.renderLoop.host.pace = () => 'paused'), window.__office.renderLoop.wake())), checkSensor(), validatePacing(pacing, options.fps, options.seconds));
     validatePresenter(presenter, options.fps, options.backend);
     const measured = samples.filter((sample) => sample.phase === 'measurement' && sample.at >= measureAt + 1000 && sample.at <= finishAt);
     if (measured.length < options.seconds * 0.9) throw new Error(`too few sensor samples: ${measured.length}`);
@@ -155,10 +125,8 @@ export default async ({ js, reload, waitFor, sleep, out, log }) => {
       pacing,
       presenter,
     };
-    writeFileSync(`${out}/result.json`, `${JSON.stringify(result, null, 2)}\n`);
-    log(`THERMAL_RESULT ${JSON.stringify(result)}`);
+    void (writeFileSync(`${out}/result.json`, `${JSON.stringify(result, null, 2)}\n`), log(`THERMAL_RESULT ${JSON.stringify(result)}`));
   } finally {
-    sensor.kill('SIGTERM');
-    await closed;
+    void (sensor.kill('SIGTERM'), await closed);
   }
 };

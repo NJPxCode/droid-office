@@ -1,24 +1,5 @@
-// What each row of the 02 PIPELINES board says (world/boards.ts draws it): kept apart from the
-// canvas so tests can read it without a DOM.
-
 import { ago, clock, eventLabel, pipelineGroups, runTime, STATE_WORD, stateWord, waitTime, type PipelineRun, type PipelinesState, type RunState } from '../../shared/pipelines';
-
-/** One run as the Pipelines board draws it. */
-export interface RunRow {
-  id: number;
-  state: RunState;
-  workflow: string;
-  number: string;
-  title: string;
-  sub: string;
-  /** The right-hand column: what it's at, and under it how long ago or which job. */
-  side: string;
-  sideSub: string;
-  /** Running: how far along its jobs are, 0–1; undefined when it's not known. */
-  progress?: number;
-}
-
-/** The rows the board draws from the floor's runs at `now`: running, waiting, then the latest finished. */
+export type RunRow = { id: number; state: RunState; workflow: string; number: string; title: string; sub: string; side: string; sideSub: string; progress?: number };
 export function runRows(state: PipelinesState, now: number): RunRow[] {
   const { running, pending, recent } = pipelineGroups(state.runs);
   const row = (r: PipelineRun): RunRow => {

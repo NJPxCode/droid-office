@@ -1,32 +1,16 @@
-// The Whiteboard as an agent reads it: the board as of one snapshot revision, as one worker sees it,
-// with each card's files, marks, changed pieces and, when asked, a render. The Office MCP's
-// whiteboard_read (office-mcp/whiteboard.ts) returns it.
-
 import type { WorkerInfo } from '../shared/protocol.js';
 import type { PreviewReport } from './whiteboard/preview.js';
 import { OWNER, cardFormat, changesFor, findCard, pickState, readPoint, type ArtifactFormat, type Author, type Board, type Card, type CardFormat, type FileRef, type PieceRef, type Tombstone } from '../shared/whiteboard.js';
 import { type PinnedCard, type RenderImage, type RenderStatus, type WhiteboardStore, renderKey, renderStatus, sameKey } from './whiteboard.js';
-
-/** How long a read with PNGs waits on each card's render by default. */
 const READ_RENDER_TIMEOUT_MS = 30_000;
-/** How many of a read's cards render at once. */
 const READ_RENDERS_AT_ONCE = 3;
-/** The page is sent as text in a read when it is HTML of at most this many bytes; otherwise read its file. */
 const HTML_INLINE_MAX = 2 * 1024 * 1024;
-
-export function workerAuthor(w: WorkerInfo): Author {
-  return { kind: 'worker', id: w.id, name: w.name, color: w.color };
-}
-
-/** A file in a read: its ref and where its blob is on this machine, to open as is (never write to it). */
+export const workerAuthor = (w: WorkerInfo): Author => ({ kind: 'worker', id: w.id, name: w.name, color: w.color });
 export type FileOut = FileRef & { file: string };
-
-/** A rendered card in a read: PNG tiles as base64, top to bottom, and how fresh the image is. */
 export type PngOut =
   | { ok: true; rev: number; at: number; ageMs: number; current: boolean; width: number; height: number; tileHeight: number; tiles: string[]; capped?: { capPx: number }; cached: boolean }
   | { ok: false; error: string; last?: RenderStatus['image'] };
-
-export interface CardOut {
+export type CardOut = {
   id: string;
   kind: Card['kind'];
   format: CardFormat;
@@ -34,10 +18,8 @@ export interface CardOut {
   author: Author;
   createdAt: number;
   updatedAt: number;
-  /** This agent's read point for the card before this read. */
   since: number;
   changed: boolean;
-  /** The pieces someone else changed since `since`, and what they removed. */
   changes: PieceRef[];
   removed: Tombstone[];
   content?: { entry: string; format?: ArtifactFormat; html?: string; markdown?: string; files: Record<string, FileOut>; missing?: { ref: string; reason: string }[] };
@@ -50,28 +32,18 @@ export interface CardOut {
   render: RenderStatus;
   preview?: PreviewReport;
   png?: PngOut;
-}
-
-export interface ReadOut {
+};
+export type ReadOut = {
   rev: number;
   floor: { id: string; name: string };
   selection: Board['selection'];
   renderer: ReturnType<WhiteboardStore['renderer']['status']>;
-  /** Total cards currently on the board (even when `onlyChanged` filters `cards`). */
   totalCards: number;
   cards: CardOut[];
-  /** Cards removed since this agent last read them (or the named ones that were removed). */
   removed: Tombstone[];
-  /** Named cards that are neither on the board nor removed recently. */
   unknown: string[];
-  /** Every card id the read returned, on the board or removed: what the `read` operation moves. */
   returned: string[];
-}
-
-/**
- * The board as one reader sees it at one snapshot revision. With `png`, every card returned is
- * rendered from that same snapshot (pinned, so later changes can't reach it), or the read says why not.
- */
+};
 export async function readBoard(
   store: WhiteboardStore,
   reader: string,
@@ -87,9 +59,6 @@ export async function readBoard(
   const unknown = wanted ? wanted.filter((id) => !findCard(board, id) && !allRemoved.some((t) => t.id === id)) : [];
   const pins = opts.png ? new Map(onBoard.map((c) => [c.id, store.pin(c.id, board)])) : undefined;
   try {
-    // Every card is pinned to the same snapshot, so a few render side by side, and slow cards don't
-    // each add their whole timeout to the read. A read's renders skip the renderer's queue, so the
-    // pool here is what bounds the browser pages open at once.
     const cards: CardOut[] = onBoard.map((card) => cardOut(store, board, reader, card, opts.feedbackOnly));
     let next = 0;
     const renderNext = async () => {
@@ -114,9 +83,7 @@ export async function readBoard(
     for (const p of pins?.values() ?? []) p?.release();
   }
 }
-
 function feedback(card: Card, changes: PieceRef[]) {
-  // Mark and message ids are unique within a card. A reply still needs its thread's anchor.
   const ids = new Set(changes.flatMap((piece) => ('id' in piece ? [piece.id] : [])));
   return {
     state: pickState(
@@ -131,7 +98,6 @@ function feedback(card: Card, changes: PieceRef[]) {
     pictures: card.pictures.filter((p) => ids.has(p.id)),
   };
 }
-
 function cardOut(store: WhiteboardStore, board: Board, reader: string, card: Card, feedbackOnly = false): CardOut {
   const ch = changesFor(board, reader, card.id);
   const format = cardFormat(card);
@@ -174,14 +140,11 @@ function cardOut(store: WhiteboardStore, board: Board, reader: string, card: Car
     render: renderStatus(store.renderer, card, card.id),
   };
 }
-
-/** The snapshot's image: the renderer's latest when it shows exactly this snapshot, else a render of it now. */
 async function png(store: WhiteboardStore, pin: PinnedCard, timeoutMs: number): Promise<PngOut> {
   const r = store.renderer;
   const status = r.status();
   const last = renderStatus(r, pin.card, pin.card.id).image;
   if (!status.available) return { ok: false, error: status.reason ?? 'Cards are not rendered to images in this office', ...(last ? { last } : {}) };
-  // Whether the card still looks like the snapshot once the image is in hand.
   const current = () => {
     const now = findCard(store.board, pin.card.id);
     return !!now && sameKey(renderKey(now, pin.key.width), pin.key);
@@ -190,10 +153,8 @@ async function png(store: WhiteboardStore, pin: PinnedCard, timeoutMs: number): 
   if (latest && sameKey(latest.key, pin.key)) return pngOf(latest, true, current());
   const out = await r.render(pin, { timeoutMs });
   if (!out.ok) return { ok: false, error: out.error, ...(last ? { last } : {}) };
-  if (!sameKey(out.image.key, pin.key)) return { ok: false, error: "The renderer returned an image of a different revision than this read's", ...(last ? { last } : {}) };
-  return pngOf(out.image, false, current());
+  return !sameKey(out.image.key, pin.key) ? { ok: false, error: "The renderer returned an image of a different revision than this read's", ...(last ? { last } : {}) } : pngOf(out.image, false, current());
 }
-
 function pngOf(i: RenderImage, cached: boolean, current: boolean): PngOut {
   return {
     ok: true,
@@ -209,8 +170,4 @@ function pngOf(i: RenderImage, cached: boolean, current: boolean): PngOut {
     cached,
   };
 }
-
-/** Whose read points count for pruning: the owner and the floor's own workers. */
-export function boardReaders(workers: WorkerInfo[]): string[] {
-  return [OWNER, ...workers.map((w) => w.id)];
-}
+export const boardReaders = (workers: WorkerInfo[]): string[] => [OWNER, ...workers.map((w) => w.id)];

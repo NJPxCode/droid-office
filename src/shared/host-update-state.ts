@@ -1,6 +1,4 @@
 import type { HostUpdateState } from './host-update.js';
-
-/** A bad/older response must never turn an unreadable status into an install control. */
 export function isHostUpdateState(value: unknown): value is HostUpdateState {
   if (!value || typeof value !== 'object') return false;
   const s = value as Record<string, unknown>;

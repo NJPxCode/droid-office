@@ -1,23 +1,14 @@
 import * as THREE from 'three';
 import { ANISOTROPY } from '../texture-quality';
 import { beveledBox, mesh, toon, toonUnique } from '../toon';
-
-/** A full mug of coffee standing on y = 0, with its handle on the -x side. */
 export function coffeeMug(scale = 1): THREE.Group {
   const mug = new THREE.Group();
   const r = 0.05 * scale;
   const height = 0.1 * scale;
   const china = toon('#fffaf3');
-  mug.add(mesh(new THREE.CylinderGeometry(r, r * 0.88, height, 16), china, 0, height / 2, 0));
-  mug.add(mesh(new THREE.CylinderGeometry(r * 0.8, r * 0.8, height * 0.04, 16), toon('#6f4518'), 0, height, 0));
-  mug.add(mesh(new THREE.TorusGeometry(height * 0.28, r * 0.2, 6, 12), china, -r, height / 2, 0));
-  return mug;
+  void (mug.add(mesh(new THREE.CylinderGeometry(r, r * 0.88, height, 16), china, 0, height / 2, 0)), mug.add(mesh(new THREE.CylinderGeometry(r * 0.8, r * 0.8, height * 0.04, 16), toon('#6f4518'), 0, height, 0)));
+  return mug.add(mesh(new THREE.TorusGeometry(height * 0.28, r * 0.2, 6, 12), china, -r, height / 2, 0)), mug;
 }
-
-/**
- * An open cardboard box with someone's desk things in it: a plant, a photo, a mug, a rubber duck and
- * some papers. It stands on y = 0 with its front toward +z.
- */
 export function boxOfStuff(): THREE.Group {
   const g = new THREE.Group();
   const W = 0.52;
@@ -26,28 +17,15 @@ export function boxOfStuff(): THREE.Group {
   const T = 0.02;
   const card = toon('#c8955c');
   g.add(mesh(new THREE.BoxGeometry(W, T, D), card, 0, T / 2, 0));
-  for (const s of [-1, 1]) {
-    g.add(mesh(new THREE.BoxGeometry(W, H, T), card, 0, H / 2, (s * (D - T)) / 2));
-    g.add(mesh(new THREE.BoxGeometry(T, H, D - 2 * T), card, (s * (W - T)) / 2, H / 2, 0));
-  }
-  // Full to the brim.
+  for (const s of [-1, 1]) void (g.add(mesh(new THREE.BoxGeometry(W, H, T), card, 0, H / 2, (s * (D - T)) / 2)), g.add(mesh(new THREE.BoxGeometry(T, H, D - 2 * T), card, (s * (W - T)) / 2, H / 2, 0)));
   g.add(mesh(new THREE.BoxGeometry(W - 2 * T, 0.01, D - 2 * T), toon('#8b6a47'), 0, H * 0.7, 0));
-  // Flaps: the front one hangs down over the front, the side ones stick up and out.
   const flapMat = toon('#b5824c');
   const front = new THREE.Group();
-  front.position.set(0, H, D / 2);
-  front.rotation.x = 1.2;
-  front.add(mesh(new THREE.BoxGeometry(W, T, 0.14), flapMat, 0, 0, 0.07));
-  g.add(front);
+  void (front.position.set(0, H, D / 2), (front.rotation.x = 1.2), front.add(mesh(new THREE.BoxGeometry(W, T, 0.14), flapMat, 0, 0, 0.07)), g.add(front));
   for (const s of [-1, 1]) {
     const flap = new THREE.Group();
-    flap.position.set((s * W) / 2, H, 0);
-    flap.rotation.z = s * 0.95;
-    flap.add(mesh(new THREE.BoxGeometry(0.13, T, D), flapMat, s * 0.065, 0, 0));
-    g.add(flap);
+    void (flap.position.set((s * W) / 2, H, 0), (flap.rotation.z = s * 0.95), flap.add(mesh(new THREE.BoxGeometry(0.13, T, D), flapMat, s * 0.065, 0, 0)), g.add(flap));
   }
-
-  // A potted plant in the back corner.
   g.add(mesh(new THREE.CylinderGeometry(0.06, 0.045, 0.11, 10), toon('#e76f51'), -0.15, H - 0.03, -0.04));
   for (const [x, y, z, r, c] of [
     [-0.15, 0.1, -0.04, 0.07, '#5fb760'],
@@ -55,107 +33,54 @@ export function boxOfStuff(): THREE.Group {
     [-0.11, 0.15, -0.07, 0.05, '#6fcf6a'],
   ] as const)
     g.add(mesh(new THREE.SphereGeometry(r, 10, 8), toon(c), x, H + y, z));
-  // Papers sticking up at the back.
   for (const [x, rz] of [
     [-0.01, 0.16],
     [0.05, -0.1],
   ]) {
     const paper = mesh(new THREE.BoxGeometry(0.17, 0.22, 0.004), toon('#fffaf3'), x, H - 0.01, -0.1);
-    paper.rotation.set(-0.1, 0, rz);
-    g.add(paper);
+    void (paper.rotation.set(-0.1, 0, rz), g.add(paper));
   }
-  // A framed photo, leaning back.
   const photo = new THREE.Group();
-  photo.add(mesh(new THREE.BoxGeometry(0.16, 0.13, 0.02), toon('#2b2d42'), 0, 0, 0));
-  photo.add(mesh(new THREE.BoxGeometry(0.12, 0.09, 0.005), toon('#8ecae6'), 0, 0, 0.011));
-  photo.add(mesh(new THREE.SphereGeometry(0.018, 8, 6), toon('#ffd166'), 0.03, 0.02, 0.014));
-  photo.position.set(0.1, H + 0.04, -0.05);
-  photo.rotation.set(-0.3, 0, -0.12);
-  g.add(photo);
-  // A mug and the rubber duck, up front.
+  void (photo.add(mesh(new THREE.BoxGeometry(0.16, 0.13, 0.02), toon('#2b2d42'), 0, 0, 0)), photo.add(mesh(new THREE.BoxGeometry(0.12, 0.09, 0.005), toon('#8ecae6'), 0, 0, 0.011)));
+  void (photo.add(mesh(new THREE.SphereGeometry(0.018, 8, 6), toon('#ffd166'), 0.03, 0.02, 0.014)), photo.position.set(0.1, H + 0.04, -0.05), photo.rotation.set(-0.3, 0, -0.12), g.add(photo));
   const mug = coffeeMug(0.9);
-  mug.position.set(0.0, H - 0.07, 0.07);
-  g.add(mug);
+  void (mug.position.set(0.0, H - 0.07, 0.07), g.add(mug));
   const duck = new THREE.Group();
   const duckBody = mesh(new THREE.SphereGeometry(0.05, 10, 8), toon('#ffd166'), 0, 0, 0);
-  duckBody.scale.y = 0.8;
-  duck.add(duckBody);
-  duck.add(mesh(new THREE.SphereGeometry(0.032, 10, 8), toon('#ffd166'), 0, 0.055, 0.02));
-  duck.add(mesh(new THREE.ConeGeometry(0.014, 0.03, 6).rotateX(Math.PI / 2), toon('#f4a261'), 0, 0.05, 0.06));
-  duck.position.set(0.16, H + 0.01, 0.06);
-  duck.rotation.y = -0.4;
-  g.add(duck);
-  return g;
+  void ((duckBody.scale.y = 0.8), duck.add(duckBody), duck.add(mesh(new THREE.SphereGeometry(0.032, 10, 8), toon('#ffd166'), 0, 0.055, 0.02)));
+  return duck.add(mesh(new THREE.ConeGeometry(0.014, 0.03, 6).rotateX(Math.PI / 2), toon('#f4a261'), 0, 0.05, 0.06)), duck.position.set(0.16, H + 0.01, 0.06), (duck.rotation.y = -0.4), g.add(duck), g;
 }
-
-let notepadMats: {
-  board: THREE.MeshToonMaterial;
-  edge: THREE.MeshToonMaterial;
-  print: THREE.MeshToonMaterial;
-  clip: THREE.MeshToonMaterial;
-  tab: THREE.MeshToonMaterial;
-} | null = null;
-
-/** Shared materials for the worker's clipboard notepad, with a crisp ruled sheet drawn once onto a canvas texture. */
+let notepadMats: { board: THREE.MeshToonMaterial; edge: THREE.MeshToonMaterial; print: THREE.MeshToonMaterial; clip: THREE.MeshToonMaterial; tab: THREE.MeshToonMaterial } | null = null;
 export function notepadMaterials() {
   if (notepadMats) return notepadMats;
   const W = 256;
   const H = 320;
   const canvas = document.createElement('canvas');
-  canvas.width = W;
-  canvas.height = H;
+  void ((canvas.width = W), (canvas.height = H));
   const g = canvas.getContext('2d')!;
-  g.fillStyle = '#fbf7ec';
-  g.fillRect(0, 0, W, H);
-  g.fillStyle = '#efe9da';
-  g.fillRect(0, 0, W, 28);
-  g.fillStyle = '#d4ccba';
-  g.fillRect(0, 27, W, 2);
-  g.fillStyle = '#e3ddd0';
+  void ((g.fillStyle = '#fbf7ec'), g.fillRect(0, 0, W, H), (g.fillStyle = '#efe9da'), g.fillRect(0, 0, W, 28), (g.fillStyle = '#d4ccba'), g.fillRect(0, 27, W, 2), (g.fillStyle = '#e3ddd0'));
   for (let y = 60; y < H - 14; y += 22) g.fillRect(14, y, W - 28, 2);
-  g.fillStyle = '#eb8c7f';
-  g.fillRect(40, 29, 2, H - 41);
-  g.fillStyle = '#ee6018';
-  g.fillRect(18, 41, 14, 12);
-  g.fillStyle = '#252830';
-  g.fillRect(48, 42, 114, 10);
+  void ((g.fillStyle = '#eb8c7f'), g.fillRect(40, 29, 2, H - 41), (g.fillStyle = '#ee6018'), g.fillRect(18, 41, 14, 12), (g.fillStyle = '#252830'), g.fillRect(48, 42, 114, 10));
   let seed = 19;
   const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   for (let row = 0, y = 73; y < H - 22; row++, y += 22) {
     if (row === 4) continue;
     const end = row === 3 || row === 8 ? 110 + rand() * 55 : W - 22 - rand() * 24;
-    g.fillStyle = row === 0 || row === 5 ? '#ee6018' : '#8a93a6';
-    g.fillRect(22, y + 1, 8, 6);
-    g.fillStyle = row % 3 === 0 ? '#353b48' : '#586070';
+    void ((g.fillStyle = row === 0 || row === 5 ? '#ee6018' : '#8a93a6'), g.fillRect(22, y + 1, 8, 6), (g.fillStyle = row % 3 === 0 ? '#353b48' : '#586070'));
     for (let x = 48; x < end - 8; ) {
       const w = Math.min(14 + rand() * 32, end - x);
-      g.fillRect(x, y, w, 7);
-      x += w + 7;
+      void (g.fillRect(x, y, w, 7), (x += w + 7));
     }
   }
   const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = ANISOTROPY;
+  void ((tex.colorSpace = THREE.SRGBColorSpace), (tex.anisotropy = ANISOTROPY));
   const print = toonUnique('#ffffff');
-  print.map = tex;
-  print.emissive = new THREE.Color('#46433c');
-  print.userData.outlineParameters = { visible: false };
+  void ((print.map = tex), (print.emissive = new THREE.Color('#46433c')), (print.userData.outlineParameters = { visible: false }));
   const edge = toonUnique('#e8e1d3');
-  edge.emissive = new THREE.Color('#2a2824');
-  edge.userData.outlineParameters = { visible: false };
+  void ((edge.emissive = new THREE.Color('#2a2824')), (edge.userData.outlineParameters = { visible: false }));
   const tab = toonUnique('#d8dee6');
-  tab.userData.outlineParameters = { visible: false };
-  notepadMats = {
-    board: toon('#b58050'),
-    edge,
-    print,
-    clip: toon('#b8c0c8'),
-    tab,
-  };
-  return notepadMats;
+  return (tab.userData.outlineParameters = { visible: false }), (notepadMats = { board: toon('#b58050'), edge, print, clip: toon('#b8c0c8'), tab }), notepadMats;
 }
-
-/** A clipboard notepad held in both hands: hardboard backing (+z), ruled paper pad (-z, facing the visor), and top steel clip. */
 export function papers(): { group: THREE.Group } {
   const group = new THREE.Group();
   group.name = 'worker-notepad';
@@ -163,16 +88,10 @@ export function papers(): { group: THREE.Group } {
   const BH = 0.264;
   const { board, edge, print, clip, tab } = notepadMaterials();
   group.add(mesh(beveledBox(BW, BH, 0.006, 0.0025), board, 0, 0, 0.003));
-  // Box faces go +x, -x, +y, -y, +z, -z: the printed sheet faces -z toward the worker's visor.
   const pad = new THREE.Mesh(new THREE.BoxGeometry(BW - 0.022, BH - 0.022, 0.005), [edge, edge, edge, edge, edge, print]);
-  pad.position.set(0, -0.003, -0.0025);
-  group.add(pad);
-  group.add(mesh(beveledBox(0.088, 0.024, 0.015, 0.0025), clip, 0, BH / 2 - 0.012, 0.0005));
-  group.add(mesh(beveledBox(0.034, 0.013, 0.01, 0.002), tab, 0, BH / 2 + 0.003, 0.001));
-  return { group };
+  void (pad.position.set(0, -0.003, -0.0025), group.add(pad), group.add(mesh(beveledBox(0.088, 0.024, 0.015, 0.0025), clip, 0, BH / 2 - 0.012, 0.0005)));
+  return group.add(mesh(beveledBox(0.034, 0.013, 0.01, 0.002), tab, 0, BH / 2 + 0.003, 0.001)), { group };
 }
-
-/** A little globe: blue sea, green blobs of land and a gold ring round its middle. */
 export function globe(): { group: THREE.Group; ball: THREE.Group; ring: THREE.Mesh } {
   const group = new THREE.Group();
   const ball = new THREE.Group();
@@ -189,13 +108,9 @@ export function globe(): { group: THREE.Group; ball: THREE.Group; ring: THREE.Me
     [-0.5, 5.2, 0.35],
   ]) {
     const blob = mesh(new THREE.SphereGeometry(size * r, 10, 8), land, Math.cos(lat) * Math.sin(lon) * r * 0.86, Math.sin(lat) * r * 0.86, Math.cos(lat) * Math.cos(lon) * r * 0.86);
-    blob.scale.set(1.2, 0.8, 1.2);
-    ball.add(blob);
+    void (blob.scale.set(1.2, 0.8, 1.2), ball.add(blob));
   }
-  ball.rotation.z = 0.41;
-  group.add(ball);
+  void ((ball.rotation.z = 0.41), group.add(ball));
   const ring = mesh(new THREE.TorusGeometry(r * 1.35, 0.016, 6, 32), toon('#ffd166', { emissive: '#7a5b00' }), 0, 0, 0);
-  ring.rotation.x = Math.PI / 2 - 0.2;
-  group.add(ring);
-  return { group, ball, ring };
+  return (ring.rotation.x = Math.PI / 2 - 0.2), group.add(ring), { group, ball, ring };
 }

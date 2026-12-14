@@ -1,7 +1,5 @@
 @file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class, kotlinx.cinterop.BetaInteropApi::class)
-
 package ai.factory.droidoffice.ui.worker
-
 import kotlinx.cinterop.ObjCSignatureOverride
 import platform.CoreGraphics.CGRectMake
 import platform.Foundation.HTTPMethod
@@ -29,22 +27,16 @@ import platform.WebKit.WKWebView
 import platform.WebKit.WKWebViewConfiguration
 import platform.WebKit.WKWebsiteDataStore
 import platform.darwin.NSObject
-
 private const val SCHEME = "office-asset"
 private const val HOST = "bundle"
 private const val ORIGIN = "$SCHEME://$HOST/"
 private const val BRIDGE = "officeOfflinePage"
 private val katexFont = Regex("vendor/fonts/KaTeX_[A-Za-z0-9-]+\\.woff2")
-
 internal enum class OfflineAssets(val directory: String, private val files: Set<String>, private val fonts: Set<String>) {
     Terminal("terminal", setOf("index.html", "boot.js", "terminal.js", "input.js", "vendor/android-terminal.js", "vendor/android-terminal.css", "vendor/ghostty-vt.wasm"), setOf("geist_mono.ttf", "terminal_symbols.ttf")),
     Rich("richblock", setOf("index.html", "page.css", "render.js", "logic.js", "vendor/mermaid.min.js", "vendor/katex.min.js", "vendor/katex.min.css"), setOf("geist.ttf"));
-
     private val prefix get() = "assets/$directory/"
     val page get() = "${ORIGIN}${prefix}index.html"
-
-    // Match the serialized URL, not its decoded path. Credentials, ports, escaped separators,
-    // traversal, fragments and arbitrary queries never become bundle filenames.
     fun bundlePath(url: String): String? {
         if (!url.startsWith(ORIGIN)) return null
         val path = url.removePrefix(ORIGIN)
@@ -54,20 +46,10 @@ internal enum class OfflineAssets(val directory: String, private val files: Set<
         return path.takeIf { name in files || (this == Rich && katexFont.matches(name)) }
     }
 }
-
-/** An ephemeral, bundle-only renderer. It has no connection, office URL, headers, cookies or token. */
-internal class OfflinePage(
-    private val assets: OfflineAssets,
-    private val maxMessage: Int,
-    extraScript: String = "",
-    private val message: (String) -> Unit,
-    private val failed: () -> Unit,
-    private val terminated: () -> Unit = failed,
-) : NSObject(), WKNavigationDelegateProtocol, WKScriptMessageHandlerProtocol {
+internal class OfflinePage(private val assets: OfflineAssets, private val maxMessage: Int, extraScript: String = "", private val message: (String) -> Unit, private val failed: () -> Unit, private val terminated: () -> Unit = failed) : NSObject(), WKNavigationDelegateProtocol, WKScriptMessageHandlerProtocol {
     private var closed = false
     private var navigated = false
     val view: WKWebView
-
     init {
         val config = WKWebViewConfiguration().apply {
             websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore()
@@ -101,35 +83,25 @@ internal class OfflinePage(
         view.navigationDelegate = this
         view.loadRequest(NSURLRequest.requestWithURL(NSURL.URLWithString(assets.page)!!))
     }
-
-    fun evaluate(script: String) {
-        if (!closed && view.URL?.absoluteString == assets.page) view.evaluateJavaScript(script, completionHandler = null)
-    }
-
+    fun evaluate(script: String) { if (!closed && view.URL?.absoluteString == assets.page) view.evaluateJavaScript(script, completionHandler = null) }
     override fun userContentController(userContentController: WKUserContentController, didReceiveScriptMessage: WKScriptMessage) {
         val event = didReceiveScriptMessage
         val frame = event.frameInfo
-        if (closed || event.webView != view || event.name != BRIDGE || !frame.mainFrame ||
-            frame.securityOrigin.protocol != SCHEME || frame.securityOrigin.host != HOST || frame.request.URL?.absoluteString != assets.page) return
+        if (closed || event.webView != view || event.name != BRIDGE || !frame.mainFrame || frame.securityOrigin.protocol != SCHEME || frame.securityOrigin.host != HOST || frame.request.URL?.absoluteString != assets.page) return
         val raw = event.body as? String ?: return
         if (raw == ":failed") failed() else if (raw.length <= maxMessage) message(raw)
     }
-
     override fun webView(webView: WKWebView, decidePolicyForNavigationAction: WKNavigationAction, decisionHandler: (WKNavigationActionPolicy) -> Unit) {
         val action = decidePolicyForNavigationAction
         val allowed = !closed && !navigated && action.targetFrame?.mainFrame == true && action.request.URL?.absoluteString == assets.page
         if (allowed) navigated = true
         decisionHandler(if (allowed) WKNavigationActionPolicy.WKNavigationActionPolicyAllow else WKNavigationActionPolicy.WKNavigationActionPolicyCancel)
     }
-
     @ObjCSignatureOverride
     override fun webView(webView: WKWebView, didFailProvisionalNavigation: WKNavigation?, withError: NSError) { if (!closed) failed() }
-
     @ObjCSignatureOverride
     override fun webView(webView: WKWebView, didFailNavigation: WKNavigation?, withError: NSError) { if (!closed) failed() }
-
     override fun webViewWebContentProcessDidTerminate(webView: WKWebView) { if (!closed) terminated() }
-
     fun close() {
         closed = true
         view.navigationDelegate = null
@@ -138,8 +110,6 @@ internal class OfflinePage(
         view.stopLoading()
     }
 }
-
-// WKWebView retains its scheme handler for life. Don't let it retain the view or its owner.
 private class BundleFiles(private val assets: OfflineAssets) : NSObject(), WKURLSchemeHandlerProtocol {
     @ObjCSignatureOverride
     override fun webView(webView: WKWebView, startURLSchemeTask: WKURLSchemeTaskProtocol) {
@@ -148,18 +118,9 @@ private class BundleFiles(private val assets: OfflineAssets) : NSObject(), WKURL
         val url = request.URL
         val path = url?.absoluteString?.let(assets::bundlePath)
         val root = NSBundle.mainBundle.resourcePath
-        if (request.HTTPMethod != "GET" || url == null || path == null || root == null) {
-            task.didFailWithError(NSError("OfficeOfflineAsset", 404, null))
-            return
-        }
-        // Folder references to res/font can also be copied by Xcode under their leaf name, font.
-        // Both locations come only from bundlePath's font allowlist, never from an arbitrary URL.
-        val data = NSData.dataWithContentsOfFile("$root/$path", NSDataReadingMappedIfSafe, null)
-            ?: if (path.startsWith("res/font/")) NSData.dataWithContentsOfFile("$root/${path.removePrefix("res/")}", NSDataReadingMappedIfSafe, null) else null
-        if (data == null) {
-            task.didFailWithError(NSError("OfficeOfflineAsset", 404, null))
-            return
-        }
+        if (request.HTTPMethod != "GET" || url == null || path == null || root == null) { task.didFailWithError(NSError("OfficeOfflineAsset", 404, null)); return }
+        val data = NSData.dataWithContentsOfFile("$root/$path", NSDataReadingMappedIfSafe, null) ?: if (path.startsWith("res/font/")) NSData.dataWithContentsOfFile("$root/${path.removePrefix("res/")}", NSDataReadingMappedIfSafe, null) else null
+        if (data == null) { task.didFailWithError(NSError("OfficeOfflineAsset", 404, null)); return }
         val mime = when (path.substringAfterLast('.')) {
             "html" -> "text/html; charset=utf-8"
             "js" -> "text/javascript; charset=utf-8"
@@ -168,12 +129,10 @@ private class BundleFiles(private val assets: OfflineAssets) : NSObject(), WKURL
             "woff2" -> "font/woff2"
             else -> "font/ttf"
         }
-        // Mapped, immutable local bytes. Finish on WebKit's callback queue before stop can run.
         task.didReceiveResponse(NSHTTPURLResponse(url, 200, "HTTP/1.1", mapOf("Content-Type" to mime, "Cache-Control" to "no-store")))
         task.didReceiveData(data)
         task.didFinish()
     }
-
     @ObjCSignatureOverride
     override fun webView(webView: WKWebView, stopURLSchemeTask: WKURLSchemeTaskProtocol) = Unit
 }

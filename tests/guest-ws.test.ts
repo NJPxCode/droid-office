@@ -1,7 +1,4 @@
 import { writeFakeNode } from './helpers/fake-node.js';
-// Share-link guests on the WebSocket, end to end: a real office pinned to a stubbed Tailscale CLI
-// (--tailscale-bin: no PATH lookup, no fallback to an installed one), and guest sockets through the real guest backend listener with
-// the Host and Origin Funnel would send. Worker visibility is checked against what arrives on the wire.
 import './helpers/neutral-shell.js';
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
@@ -21,19 +18,9 @@ import { readMenu } from '../src/shared/asks.js';
 import { CHAT_ATTACHMENT_PATH, CHAT_PROFILE_PATH, type ChatAttachment, type ChatOwnerProfile } from '../src/shared/floor-chat.js';
 import { GUEST_WS_PROTOCOL, type GuestAuditPage, type GuestLinkCreated, type GuestLinksState, type GuestPreset } from '../src/shared/guest-links.js';
 import type { ClientMsg, ServerMsg } from '../src/shared/protocol.js';
-
 const DNS = 'office.guest-test.ts.net';
 const GUEST_ORIGIN = `https://${DNS}`;
-
-/** The `tailscale` calls the office makes for guest sharing; the stub answers only these. */
 const EXPECTED_TAILSCALE = [/^status --json$/, /^(serve|funnel) status --json$/, /^funnel --bg --yes --https=443 http:\/\/127\.0\.0\.1:\d+$/, /^funnel --yes --https=443 off$/];
-
-/**
- * A `tailscale` that answers like a signed-in machine (status trimmed from the real capture in
- * remote-mcp.test.ts) and keeps the one Funnel mapping the office makes, in `serve status --json`'s
- * shape, so turning sharing off finds and removes it. It logs every call; anything else exits non-zero,
- * logged UNEXPECTED.
- */
 function stubTailscale(dir: string): { bin: string; log: string } {
   const bin = path.join(dir, 'tailscale');
   const log = path.join(dir, 'tailscale.log');
@@ -57,11 +44,8 @@ echo "tailscale stub: unexpected call: $*" >&2
 exit 64
 `,
   );
-  chmodSync(bin, 0o755);
-  writeFileSync(log, '');
-  return { bin, log };
+  return chmodSync(bin, 0o755), writeFileSync(log, ''), { bin, log };
 }
-/** Every call the stub saw, each one asserted to be one the office is expected to make. */
 function tailscaleCalls(log: string): string[] {
   const calls = readFileSync(log, 'utf8').split('\n').filter(Boolean);
   for (const call of calls)
@@ -71,7 +55,6 @@ function tailscaleCalls(log: string): string[] {
     );
   return calls;
 }
-
 function watch(t: TestContext, ws: WebSocket) {
   t.after(() => ws.terminate());
   const messages: ServerMsg[] = [];
@@ -81,45 +64,34 @@ function watch(t: TestContext, ws: WebSocket) {
     messages.push(JSON.parse(String(data)));
     for (const fn of listeners) fn();
   });
-  ws.on('close', (code, reason) => {
+  void (ws.on('close', (code, reason) => {
     closed = { code, reason: String(reason) };
     for (const fn of listeners) fn();
-  });
-  ws.on('error', () => undefined);
+  }),
+  ws.on('error', () => undefined));
   const until = <T>(find: () => T | undefined, what: string, ms = 10_000): Promise<T> =>
     new Promise((resolve, reject) => {
       const check = () => {
         const found = find();
         if (found === undefined) return;
-        clearTimeout(timer);
-        listeners.delete(check);
-        resolve(found);
+        void (clearTimeout(timer), listeners.delete(check), resolve(found));
       };
-      const timer = setTimeout(() => {
-        listeners.delete(check);
-        reject(new Error(`Timed out waiting for ${what}`));
-      }, ms);
-      listeners.add(check);
-      check();
+      const timer = setTimeout(() => void (listeners.delete(check), reject(new Error(`Timed out waiting for ${what}`))), ms);
+      void (listeners.add(check), check());
     });
   function wait<T extends ServerMsg['t']>(type: T, pred: (m: Extract<ServerMsg, { t: T }>) => boolean = () => true) {
     return until(() => messages.find((m): m is Extract<ServerMsg, { t: T }> => m.t === type && pred(m as Extract<ServerMsg, { t: T }>)), type);
   }
   let n = 0;
-  // A refused upgrade rejects this; tests that expect a refusal wait on 'error' instead.
   const opened = once(ws, 'open');
   opened.catch(() => undefined);
   const send = (msg: ClientMsg) => ws.send(JSON.stringify(msg));
-  /** Sends with a receipt and resolves with its action.result. */
   const act = (msg: ClientMsg) => {
     const requestId = `r${++n}-${Math.random().toString(36).slice(2)}`;
-    send({ ...msg, requestId });
-    return wait('action.result', (m) => m.requestId === requestId);
+    return send({ ...msg, requestId }), wait('action.result', (m) => m.requestId === requestId);
   };
   return { ws, messages, wait, until, send, act, closed: () => closed, opened };
 }
-
-/** `commits`: each project gets a first commit, so a worker can have worktrees of them. */
 async function rig(t: TestContext, { commits = false, session = 'process.stdin.resume();' } = {}) {
   const root = mkdtempSync(path.join(os.tmpdir(), 'guest-ws-'));
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }));
@@ -134,23 +106,16 @@ async function rig(t: TestContext, { commits = false, session = 'process.stdin.r
     if (dir !== home && commits) execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'init'], { cwd: dir });
   }
   const cfg = loadConfig([alpha, '--home', home, '--projects', projects, '--weather', 'clear', '--host', '127.0.0.1', '--tailscale-bin', bin]);
-  assert.equal(cfg.tailscaleBin, bin);
-  cfg.port = 0;
+  void (assert.equal(cfg.tailscaleBin, bin), (cfg.port = 0));
   if (commits) {
-    // A stand-in Droid: checks find it not installed, while interactive sessions run inside a real PTY.
     const fake = path.join(root, 'fake-droid');
-    writeFakeNode(fake, `if (process.argv[2] === '--version' || process.argv[2] === 'doctor') process.exit(1);\n${session}\n`, 0o755);
-    cfg.agentCmd = fake;
+    void (writeFakeNode(fake, `if (process.argv[2] === '--version' || process.argv[2] === 'doctor') process.exit(1);\n${session}\n`, 0o755), (cfg.agentCmd = fake));
   }
-  // Unset in tests so they never publish; this one publishes to the stub only.
   cfg.guestSharing = true;
   const office = await startServer(cfg);
   t.after(async () => {
     const closing = once(office.server, 'close');
-    await office.shutdown();
-    office.server.closeAllConnections();
-    await closing;
-    await delay(100);
+    void (await office.shutdown(), office.server.closeAllConnections(), await closing, await delay(100));
   });
   const base = `http://127.0.0.1:${(office.server.address() as AddressInfo).port}`;
   const api = async <T>(method: string, p: string, body?: unknown): Promise<{ status: number; body: T }> => {
@@ -165,18 +130,14 @@ async function rig(t: TestContext, { commits = false, session = 'process.stdin.r
   const betaId = (await owner.wait('floor.added', (m) => m.dir === beta)).floor!;
   const hire = async () => {
     const r = await owner.act({ t: 'worker.spawn', deskId: 'auto', kind: 'shell' });
-    assert.equal(r.ok, true, r.error);
-    return r.workerId!;
+    return assert.equal(r.ok, true, r.error), r.workerId!;
   };
   const a1 = await hire();
   const a2 = await hire();
   const a3 = await hire();
-  owner.send({ t: 'floor.go', floor: betaId });
-  await owner.wait('floor.enter', (m) => m.floor === betaId);
+  void (owner.send({ t: 'floor.go', floor: betaId }), await owner.wait('floor.enter', (m) => m.floor === betaId));
   const b1 = await hire();
-  owner.send({ t: 'floor.go', floor: alphaId });
-  await owner.wait('floor.enter', (m) => m.floor === alphaId && m.workers.length === 3);
-
+  void (owner.send({ t: 'floor.go', floor: alphaId }), await owner.wait('floor.enter', (m) => m.floor === alphaId && m.workers.length === 3));
   const on = await api<GuestLinksState>('PUT', '/api/guest-links', { on: true });
   assert.equal(on.status, 200);
   for (let i = 0; i < 100; i++) {
@@ -186,16 +147,13 @@ async function rig(t: TestContext, { commits = false, session = 'process.stdin.r
   }
   const backend = (JSON.parse(readFileSync(path.join(cfg.dataDir, 'guest-funnel.json'), 'utf8')) as { backendPort: number }).backendPort;
   assert.ok(tailscaleCalls(log).includes(`funnel --bg --yes --https=443 http://127.0.0.1:${backend}`));
-
   const link = async (label: string, preset: GuestPreset, extra: { floorId?: string; floorIds?: string[]; workerId?: string } = {}) => {
     const r = await api<GuestLinkCreated>('POST', '/api/guest-links', { label, preset, expiry: 'never', ...extra });
-    assert.equal(r.status, 200, JSON.stringify(r.body));
-    return { id: r.body.link.id, token: new URL(r.body.url).hash.slice('#g='.length) };
+    return assert.equal(r.status, 200, JSON.stringify(r.body)), { id: r.body.link.id, token: new URL(r.body.url).hash.slice('#g='.length) };
   };
   const guest = (token: string, query = 'client=dashboard') => watch(t, new WebSocket(`ws://127.0.0.1:${backend}/ws?${query}`, [GUEST_WS_PROTOCOL, token], { headers: { host: `${DNS}`, origin: GUEST_ORIGIN } }));
   return { office, root, dataDir: cfg.dataDir, base, backend, api, owner, tailscaleLog: log, alphaId, betaId, alphaDir: alpha, a1, a2, a3, b1, link, guest };
 }
-
 test('the owner can save and clear an office-wide chat profile, but a guest cannot edit it', async (t) => {
   const r = await rig(t);
   const link = await r.link('Guest', 'edit-office');
@@ -205,74 +163,56 @@ test('the owner can save and clear an office-wide chat profile, but a guest cann
   assert.equal((await r.api('PUT', CHAT_PROFILE_PATH, { name: 'Jones', picture: 'https://example.com/avatar.png' })).status, 400);
   const saved = { name: 'Jones', picture };
   assert.deepEqual(await r.api<ChatOwnerProfile>('PUT', CHAT_PROFILE_PATH, { ...saved, name: ' Jones ' }), { status: 200, body: saved });
-  assert.deepEqual((await guest.wait('chat.owner', (m) => m.profile.name === 'Jones')).profile, saved);
-  assert.deepEqual((await r.api('GET', CHAT_PROFILE_PATH)).body, saved);
-  assert.deepEqual(new ChatProfile(r.dataDir).get(), saved, 'a new store reads the saved profile');
-  assert.ok((await r.owner.act({ t: 'chat.send', floor: r.alphaId, text: 'Hello' })).ok);
-  assert.deepEqual((await guest.wait('chat.message')).message.from, { id: 'owner', name: 'Jones' });
-  guest.send({ t: 'floor.go', floor: r.betaId });
+  void (assert.deepEqual((await guest.wait('chat.owner', (m) => m.profile.name === 'Jones')).profile, saved), assert.deepEqual((await r.api('GET', CHAT_PROFILE_PATH)).body, saved));
+  void (assert.deepEqual(new ChatProfile(r.dataDir).get(), saved, 'a new store reads the saved profile'), assert.ok((await r.owner.act({ t: 'chat.send', floor: r.alphaId, text: 'Hello' })).ok));
+  void (assert.deepEqual((await guest.wait('chat.message')).message.from, { id: 'owner', name: 'Jones' }), guest.send({ t: 'floor.go', floor: r.betaId }));
   assert.deepEqual((await guest.wait('chat.owner', (m) => m.floor === r.betaId)).profile, saved);
-  const req = request(`http://127.0.0.1:${r.backend}${CHAT_PROFILE_PATH}`, {
-    method: 'PUT',
-    headers: { host: `${DNS}`, origin: GUEST_ORIGIN, authorization: `Bearer ${link.token}`, 'content-type': 'application/json' },
-  });
+  const req = request(`http://127.0.0.1:${r.backend}${CHAT_PROFILE_PATH}`, { method: 'PUT', headers: { host: `${DNS}`, origin: GUEST_ORIGIN, authorization: `Bearer ${link.token}`, 'content-type': 'application/json' } });
   const response = once(req, 'response');
   req.end(JSON.stringify({ name: 'Not the owner' }));
   const [res] = (await response) as [IncomingMessage];
-  assert.equal(res.statusCode, 404);
-  res.resume();
-  assert.deepEqual((await r.api('GET', CHAT_PROFILE_PATH)).body, saved);
-  assert.deepEqual((await r.api('PUT', CHAT_PROFILE_PATH, { name: '' })).body, { name: 'Owner' });
-  assert.deepEqual(new ChatProfile(r.dataDir).get(), { name: 'Owner' });
+  void (assert.equal(res.statusCode, 404), res.resume(), assert.deepEqual((await r.api('GET', CHAT_PROFILE_PATH)).body, saved));
+  void (assert.deepEqual((await r.api('PUT', CHAT_PROFILE_PATH, { name: '' })).body, { name: 'Owner' }), assert.deepEqual(new ChatProfile(r.dataDir).get(), { name: 'Owner' }));
 });
-
 test('an edit-office guest cannot read or change the office-wide shell integration switch', async (t) => {
   const r = await rig(t);
   const guest = r.guest((await r.link('Guest', 'edit-office')).token);
-  assert.equal('shellIntegration' in (await guest.wait('welcome')), false);
-  assert.equal((await guest.act({ t: 'shellIntegration.set', on: false })).ok, false);
+  void (assert.equal('shellIntegration' in (await guest.wait('welcome')), false), assert.equal((await guest.act({ t: 'shellIntegration.set', on: false })).ok, false));
   const observer = watch(t, new WebSocket(`${r.base.replace('http:', 'ws:')}/ws`, { origin: r.base }));
-  assert.deepEqual((await observer.wait('welcome')).shellIntegration, { on: true });
-  assert.equal((await r.owner.act({ t: 'shellIntegration.set', on: false })).ok, true);
-  await r.owner.wait('shellIntegration', (m) => !m.state.on);
-  guest.send({ t: 'ping', at: 1 });
-  await guest.wait('pong');
+  void (assert.deepEqual((await observer.wait('welcome')).shellIntegration, { on: true }), assert.equal((await r.owner.act({ t: 'shellIntegration.set', on: false })).ok, true));
+  void (await r.owner.wait('shellIntegration', (m) => !m.state.on),
+  guest.send({ t: 'ping', at: 1 }),
+  await guest.wait('pong'),
   assert.equal(
     guest.messages.some((m) => m.t === 'shellIntegration'),
     false,
-  );
+  ));
 });
-
 test('a worker across repositories comes and goes without a frame to a floor link that never saw it', { timeout: 60_000 }, async (t) => {
   const r = await rig(t, { commits: true });
   const { owner, alphaId, betaId } = r;
   const vf = r.guest((await r.link('Viewer - alpha', 'view-floor', { floorId: alphaId })).token);
   const vo = r.guest((await r.link('Viewer - office', 'view-office')).token);
-  await vf.wait('welcome');
-  await vo.wait('welcome');
+  void (await vf.wait('welcome'), await vo.wait('welcome'));
   const hired = await owner.act({ t: 'worker.spawn', deskId: 'auto', kind: 'agent', worktree: true, repos: [betaId] });
   assert.equal(hired.ok, true, hired.error);
   const id = hired.workerId!;
   const seen = await owner.wait('worker.update', (m) => m.worker.id === id && !!m.worker.repos?.length);
-  assert.deepEqual(
+  void (assert.deepEqual(
     seen.worker.repos?.map((x) => x.floor),
     [betaId],
-  );
-  await vo.wait('worker.update', (m) => m.worker.id === id);
+  ),
+  await vo.wait('worker.update', (m) => m.worker.id === id));
   const sent = await owner.act({ t: 'worker.kill', workerId: id, cleanup: 'all' });
-  assert.equal(sent.ok, true, sent.error);
-  // An office link saw it, so it hears it leave: by then the floor link has had its chance to as well.
-  await vo.wait('worker.remove', (m) => m.workerId === id);
-  await vo.wait('building.remove', (m) => m.workerId === id && m.floor === alphaId);
-  vf.send({ t: 'ping', at: 2 });
-  await vf.wait('pong');
+  void (assert.equal(sent.ok, true, sent.error), await vo.wait('worker.remove', (m) => m.workerId === id), await vo.wait('building.remove', (m) => m.workerId === id && m.floor === alphaId));
+  void (vf.send({ t: 'ping', at: 2 }),
+  await vf.wait('pong'),
   assert.deepEqual(
     vf.messages.filter((m) => JSON.stringify(m).includes(id)),
     [],
     'no frame names it',
-  );
+  ));
 });
-
 test('guests read workers through their Thread: no terminal stream, no resizing, and no shells', { timeout: 60_000 }, async (t) => {
   const r = await rig(t, { commits: true });
   const { owner, alphaId, a1 } = r;
@@ -280,8 +220,6 @@ test('guests read workers through their Thread: no terminal stream, no resizing,
   assert.equal(hired.ok, true, hired.error);
   const agent = hired.workerId!;
   await owner.wait('worker.update', (m) => m.worker.id === agent);
-
-  // The Share window offers no shell, and a single-worker link to one is refused.
   const listed = await r.api<GuestLinksState>('GET', '/api/guest-links');
   const alpha = listed.body.targets.find((f) => f.id === alphaId)!;
   assert.deepEqual(
@@ -290,40 +228,33 @@ test('guests read workers through their Thread: no terminal stream, no resizing,
   );
   const toShell = await r.api<{ error: string }>('POST', '/api/guest-links', { label: 'Shell', preset: 'view-worker', floorId: alphaId, workerId: a1, expiry: 'never' });
   assert.equal(toShell.status, 400);
-
   const ef = r.guest((await r.link('Alex - alpha', 'edit-floor', { floorId: alphaId })).token);
   const welcome = await ef.wait('welcome');
-  assert.deepEqual(
+  void (assert.deepEqual(
     welcome.workers.map((w) => w.id),
     [agent],
     'the floor’s shells never reach a guest',
-  );
-
-  // The owner's terminal streams; the guest's attach opens the worker for its Thread only.
-  owner.send({ t: 'worker.attach', workerId: agent });
-  await owner.wait('term.snapshot', (m) => m.workerId === agent);
-  ef.send({ t: 'worker.attach', workerId: agent });
+  ),
+  owner.send({ t: 'worker.attach', workerId: agent }));
+  void (await owner.wait('term.snapshot', (m) => m.workerId === agent), ef.send({ t: 'worker.attach', workerId: agent }));
   const typed = await ef.act({ t: 'term.input', workerId: agent, data: 'guest-keys\r' });
-  assert.equal(typed.ok, true, 'an edit guest still types keys, as its Thread does');
-  owner.send({ t: 'term.input', workerId: agent, data: 'owner-echo\r' });
+  void (assert.equal(typed.ok, true, 'an edit guest still types keys, as its Thread does'), owner.send({ t: 'term.input', workerId: agent, data: 'owner-echo\r' }));
   await owner.wait('term.data', (m) => m.workerId === agent && m.data.includes('owner-echo'));
   const resized = await ef.act({ t: 'term.resize', workerId: agent, cols: 40, rows: 10 });
-  assert.equal(resized.ok, false, 'a guest never resizes the owner’s terminal');
-  assert.equal((await ef.act({ t: 'worker.spawn', deskId: 'auto', kind: 'shell' })).ok, false, 'a guest never hires a shell');
-  ef.send({ t: 'ping', at: 3 });
-  await ef.wait('pong');
+  void (assert.equal(resized.ok, false, 'a guest never resizes the owner’s terminal'), assert.equal((await ef.act({ t: 'worker.spawn', deskId: 'auto', kind: 'shell' })).ok, false, 'a guest never hires a shell'));
+  void (ef.send({ t: 'ping', at: 3 }),
+  await ef.wait('pong'),
   assert.deepEqual(
     ef.messages.filter((m) => m.t === 'term.snapshot' || m.t === 'term.data').map((m) => m.t),
     [],
     'no terminal frame reaches the guest',
-  );
+  ));
   assert.deepEqual(
     ef.messages.filter((m) => JSON.stringify(m).includes(a1)),
     [],
     'no frame names a shell',
   );
 });
-
 test('a worker viewer can chat, type and share a file with their floor, but not another floor or after their worker leaves', async (t) => {
   const r = await rig(t, { commits: true });
   const { owner, alphaId, betaId } = r;
@@ -333,11 +264,9 @@ test('a worker viewer can chat, type and share a file with their floor, but not 
   const worker = r.guest(link.token);
   const betaLink = await r.link('Bob', 'view-floor', { floorId: betaId });
   const beta = r.guest(betaLink.token);
-  assert.deepEqual((await worker.wait('chat.snapshot')).you, { id: link.id, name: 'Alice' });
-  assert.deepEqual((await beta.wait('chat.snapshot')).messages, []);
+  void (assert.deepEqual((await worker.wait('chat.snapshot')).you, { id: link.id, name: 'Alice' }), assert.deepEqual((await beta.wait('chat.snapshot')).messages, []));
   const secondTab = r.guest(link.token);
-  await secondTab.wait('chat.snapshot');
-  worker.send({ t: 'chat.typing', floor: alphaId, typing: true });
+  void (await secondTab.wait('chat.snapshot'), worker.send({ t: 'chat.typing', floor: alphaId, typing: true }));
   const presence = await owner.wait('chat.presence', (m) => m.members.some((p) => p.typing));
   assert.deepEqual(
     presence.members.map((p) => [p.name, p.typing]),
@@ -346,12 +275,8 @@ test('a worker viewer can chat, type and share a file with their floor, but not 
       ['Alice', true],
     ],
   );
-
   const attachment = async (token: string, floor: string, query: string, bytes?: string) => {
-    const req = request(`http://127.0.0.1:${r.backend}${CHAT_ATTACHMENT_PATH}?floor=${floor}&${query}`, {
-      method: bytes === undefined ? 'GET' : 'POST',
-      headers: { host: `${DNS}`, origin: GUEST_ORIGIN, authorization: `Bearer ${token}` },
-    });
+    const req = request(`http://127.0.0.1:${r.backend}${CHAT_ATTACHMENT_PATH}?floor=${floor}&${query}`, { method: bytes === undefined ? 'GET' : 'POST', headers: { host: `${DNS}`, origin: GUEST_ORIGIN, authorization: `Bearer ${token}` } });
     const response = once(req, 'response');
     req.end(bytes);
     const [res] = (await response) as [IncomingMessage];
@@ -366,39 +291,26 @@ test('a worker viewer can chat, type and share a file with their floor, but not 
   assert.equal((await attachment(link.token, alphaId, query)).status, 404, 'not published until sent');
   assert.ok((await worker.act({ t: 'chat.send', floor: alphaId, text: 'Agenda for people', attachment: file.id })).ok);
   const sent = (await owner.wait('chat.message', (m) => m.message.text === 'Agenda for people')).message;
-  assert.deepEqual(sent.from, { id: link.id, name: 'Alice' });
-  assert.deepEqual(sent.attachments, [{ id: file.id, name: 'agenda.txt', size: 24, image: false }]);
+  void (assert.deepEqual(sent.from, { id: link.id, name: 'Alice' }), assert.deepEqual(sent.attachments, [{ id: file.id, name: 'agenda.txt', size: 24, image: false }]));
   const downloaded = await attachment(link.token, alphaId, query);
-  assert.equal(downloaded.body, 'Schedule a design review');
-  assert.match(downloaded.headers['content-disposition']!, /^attachment;/);
-  assert.equal((await attachment(betaLink.token, alphaId, query)).status, 404);
-  assert.equal((await attachment(link.token, betaId, 'name=wrong.txt', 'elsewhere')).status, 404);
-  assert.equal((await worker.act({ t: 'chat.send', floor: betaId, text: 'wrong floor' })).ok, false);
+  void (assert.equal(downloaded.body, 'Schedule a design review'), assert.match(downloaded.headers['content-disposition']!, /^attachment;/), assert.equal((await attachment(betaLink.token, alphaId, query)).status, 404));
+  void (assert.equal((await attachment(link.token, betaId, 'name=wrong.txt', 'elsewhere')).status, 404), assert.equal((await worker.act({ t: 'chat.send', floor: betaId, text: 'wrong floor' })).ok, false));
   assert.ok((await owner.act({ t: 'chat.send', floor: alphaId, text: 'See you there' })).ok);
   assert.equal((await secondTab.wait('chat.message', (m) => m.message.text === 'See you there')).message.from.name, 'Owner');
   const other = r.guest((await r.link('Casey', 'view-office')).token);
-  assert.deepEqual(
+  void (assert.deepEqual(
     (await other.wait('chat.snapshot')).messages.map((m) => m.text),
     ['Agenda for people', 'See you there'],
-  );
-  other.send({ t: 'floor.go', floor: betaId });
+  ),
+  other.send({ t: 'floor.go', floor: betaId }));
   assert.deepEqual((await other.wait('chat.snapshot', (m) => m.floor === betaId)).messages, []);
   const since = other.messages.length;
-  assert.ok((await owner.act({ t: 'worker.kill', workerId: hired.workerId!, cleanup: 'all' })).ok);
-  assert.equal((await attachment(link.token, alphaId, query)).status, 404);
-  assert.equal((await worker.act({ t: 'chat.send', floor: alphaId, text: 'no longer on this floor' })).ok, false);
-  assert.ok((await owner.act({ t: 'chat.send', floor: alphaId, text: 'After departure' })).ok);
-  for (const s of [worker, beta, other]) {
-    s.send({ t: 'ping', at: 456 });
-    await s.wait('pong', (m) => m.at === 456);
-    assert.ok(!s.messages.some((m) => m.t === 'chat.message' && m.message.text === 'After departure'));
-  }
+  void (assert.ok((await owner.act({ t: 'worker.kill', workerId: hired.workerId!, cleanup: 'all' })).ok), assert.equal((await attachment(link.token, alphaId, query)).status, 404));
+  void (assert.equal((await worker.act({ t: 'chat.send', floor: alphaId, text: 'no longer on this floor' })).ok, false), assert.ok((await owner.act({ t: 'chat.send', floor: alphaId, text: 'After departure' })).ok));
+  for (const s of [worker, beta, other]) void (s.send({ t: 'ping', at: 456 }), await s.wait('pong', (m) => m.at === 456), assert.ok(!s.messages.some((m) => m.t === 'chat.message' && m.message.text === 'After departure')));
   for (const messages of [beta.messages, other.messages.slice(since)]) assert.ok(!messages.some((m) => (m.t === 'chat.message' || m.t === 'chat.presence') && m.floor === alphaId));
 });
-
 test('the PTY gets only the prompts, and accepted guest inputs are attributed in the audit', async (t) => {
-  // The captured Droid permission screen in guest-policy.test.ts, with a harmless command. The session
-  // records its actual PTY input and reports this ask through the normal hooks after two submitted prompts.
   const screen = ['  Execute: pwd', '', '> 1. Yes, allow', '  2. Yes, and always allow low risk commands', '  3. No, cancel', '', '  ↑↓ navigate   Enter select   Esc cancel'];
   const session = String.raw`
 const fs = require('node:fs');
@@ -431,11 +343,9 @@ hook('SessionStart');`;
   const view = r.guest((await r.link('Reader', 'view-floor', { floorId: floor })).token);
   const edit = r.guest((await r.link('Taylor', 'edit-floor', { floorId: floor })).token);
   for (const s of [view, edit]) await s.wait('chat.snapshot');
-  await view.act({ t: 'thread.watch', workerId, on: true });
-  assert.ok((await edit.act({ t: 'chat.send', floor, text: 'Humans only: meeting at noon' })).ok);
+  void (await view.act({ t: 'thread.watch', workerId, on: true }), assert.ok((await edit.act({ t: 'chat.send', floor, text: 'Humans only: meeting at noon' })).ok));
   const prompt = { t: 'worker.prompt', workerId, prompt: 'Check the folder.' } as const;
   assert.equal((await view.act(prompt)).ok, false);
-  // Even identical text is attributed to the correct person.
   for (const s of [owner, edit]) assert.ok((await s.act(prompt)).ok);
   await owner.wait('worker.update', (m) => m.worker.id === workerId && m.worker.ask?.kind === 'permission');
   const approve = { t: 'worker.answer', workerId, menu: readMenu(screen)!, choice: 1 } as const;
@@ -451,9 +361,9 @@ hook('SessionStart');`;
     ],
   );
   const raw = readFileSync(path.join(r.root, 'typed'), 'utf8');
-  assert.deepEqual(
+  void (assert.deepEqual(
     [...raw.matchAll(/\x1b\[200~([\s\S]*?)\x1b\[201~/g)].map((m) => m[1]),
     [prompt.prompt, prompt.prompt],
-  );
-  assert.doesNotMatch(raw, /Taylor|Owner|Reader|Humans only|meeting at noon/);
+  ),
+  assert.doesNotMatch(raw, /Taylor|Owner|Reader|Humans only|meeting at noon/));
 });

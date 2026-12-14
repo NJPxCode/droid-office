@@ -1,14 +1,11 @@
 import { findCard } from '../shared/whiteboard';
 import type { WhiteboardSync } from './whiteboard-sync';
 import { linkStep, parseWorkerLink, type LinkPlace, type WorkerLink } from './worker-link';
-
 type CardLink = { card: string; floor?: string };
 type Target = WorkerLink | CardLink;
 type Place = LinkPlace & { whiteboard: WhiteboardSync };
 type LinkResult = { step: 'wait' } | { step: 'go' } | { step: 'failed' | 'open' | 'gone'; link: Target };
-
 const ID = /^[A-Za-z0-9_:.-]{1,128}$/;
-
 export function parseDashboardLink(hash: string): Target | undefined {
   const params = new URLSearchParams(hash.replace(/^#/, ''));
   if (!params.has('card')) return parseWorkerLink(hash);
@@ -17,49 +14,32 @@ export function parseDashboardLink(hash: string): Target | undefined {
   if (params.has('worker') || cards.length !== 1 || !ID.test(cards[0]) || floors.length > 1 || (floors.length && !ID.test(floors[0]))) return undefined;
   return { card: cards[0], ...(floors.length ? { floor: floors[0] } : {}) };
 }
-
 function cardStep(link: CardLink, here: Place) {
   const floor = link.floor ?? here.floor;
   if (!floor || !here.hasFloor(floor)) return 'gone';
   if (floor !== here.floor) return 'go';
-  // A previously visited floor keeps its old board while the new snapshot is on the way.
   if (here.whiteboard.state(floor) !== 'live') return 'wait';
   const board = here.whiteboard.board(floor);
   return board && findCard(board, link.card) ? 'open' : 'gone';
 }
-
-/** A pending companion link survives a reconnect, but never a refused send or a missing target. */
 export class DashboardLink {
   private travelling = false;
-
   constructor(public pending?: Target) {}
-
   set(link: Target) {
-    this.pending = link;
-    this.travelling = false;
+    void ((this.pending = link), (this.travelling = false));
   }
-
   arrive() {
     this.travelling = false;
   }
-
   clear() {
-    this.pending = undefined;
-    this.travelling = false;
+    void ((this.pending = undefined), (this.travelling = false));
   }
-
   follow(here: Place, send: (floor: string) => boolean): LinkResult {
     const link = this.pending;
     if (!link || this.travelling) return { step: 'wait' };
     const step = 'card' in link ? cardStep(link, here) : linkStep(link, here);
     if (step === 'wait') return { step };
-    if (step === 'go') {
-      this.travelling = true;
-      if (send(link.floor!)) return { step: 'go' };
-      this.clear();
-      return { step: 'failed', link };
-    }
-    this.clear();
-    return { step, link };
+    if (step === 'go') return (this.travelling = true), send(link.floor!) ? { step: 'go' } : (this.clear(), { step: 'failed', link });
+    return this.clear(), { step, link };
   }
 }

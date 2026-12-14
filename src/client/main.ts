@@ -63,42 +63,28 @@ import { createRemasterPipeline } from './runtime/remaster-pipeline';
 import { mountOfficeAutomation } from './runtime/office-automation';
 import { createScenePresentation } from './runtime/scene-presentation';
 import type { OfficeAutomation } from './automation';
-
-// Up from the first paint (index.html) until the office has drawn a frame. Props and shaders are waited on below.
 const loading = loadingScreen(() => () => {});
 loadPropManifest().catch(() => {});
 void loadFonts();
-
-// ---- Renderer & scene ---------------------------------------------------------------------------
 const canvas = $('scene') as HTMLCanvasElement;
 const { renderer, effect, noOutline, skipHiddenMatrixWorld, mountViewport } = createScenePresentation(canvas);
 const scene = new THREE.Scene();
-// It is always night; the sky's color and the fog change with the weather (world/sky.ts).
 scene.background = new THREE.Color('#0a0720');
 scene.fog = new THREE.Fog('#0a0720', 40, 90);
-/** How far the camera sees in the office: as far as the haze ever is, from the top floor. */
 const FAR = HAZE_MAX + 20;
 const camera = new THREE.PerspectiveCamera(55, 1, 0.1, FAR);
-
 const hemi = new THREE.HemisphereLight('#2b2a6b', '#1a0d2c', 0.3);
 const ambient = new THREE.AmbientLight('#5a4a9c', 0.1);
 scene.add(hemi, ambient);
-// The moon; the sky sets its light (world/sky.ts).
 const sun = new THREE.DirectionalLight('#8f9cff', 0.18);
 sun.position.set(-8, 18, 10);
 scene.add(sun);
-
 const office = buildOffice();
 scene.add(office.group);
 const teamLines = new TeamLines();
 office.group.add(teamLines.group);
-// Mission Control's building agents: the Orchestrator at the head of the table, the external bots in its chairs.
 const mission = new MissionRoom(office.mission, office.interactables);
 office.group.add(mission.group);
-
-// The MacBook GLBs load after the scene exists; each laptop swaps its procedural
-// stand-in for them the first frame they are cached (see world/laptop.ts). A gun drawn before
-// magnum.glb lands stays empty until it does (see world/gun.ts), and so does a wand before wand.glb (world/wand.ts).
 const propsReady = loadOfficeModels({
   office,
   get roof() {
@@ -106,16 +92,11 @@ const propsReady = loadOfficeModels({
   },
 });
 const sky = new Sky(scene, { sun, hemi, ambient }, office.night);
-/** The laptop screens that light the room, reused every frame (see Sky.setScreens). */
 const screenGlows: ScreenGlow[] = [];
 const peopleScratch: { x: number; y: number; z: number }[] = [];
 const climbersScratch: [{ x: number; y: number; z: number; grip: Grip | null }] = [{ x: 0, y: 0, z: 0, grip: null }];
 store.on('sky', () => store.sky && sky.set(store.sky));
-
 noOutline(office.group);
-
-// Boards: each draws onto a canvas texture, redrawn whenever what it shows changes.
-/** The issue card in your hands, taken off this floor's issues board, or null. */
 let readCarrying = (): CarriedIssue | null => null;
 const wallBoards = mountWallBoards({
   store,
@@ -130,48 +111,27 @@ const wallBoards = mountWallBoards({
     return player;
   },
 });
-
-// Pictures people hung on the walls
 const gallery = new Gallery();
 office.group.add(gallery.group);
 store.on('decor', () => gallery.sync(store.decor));
-
-// Confetti for merges, landing on whatever it falls on
 const confetti = new Confetti((x, z, y) => groundAt(office.colliders, x, z, y, false));
 scene.add(confetti.mesh);
-
-const renderTv = mountFactoryTv(store, office, () => {
-  renderWorkers(openWorkerTerminal);
-  invalidateHint();
-});
-// The world's canvases drew at boot, before the bundled fonts were necessarily in: repaint them
-// once Geist and Geist Mono are loaded, so nothing is left in a fallback typeface.
-void loadFonts().then(() => {
-  wallBoards.repaint();
-  renderTv(true);
-  redrawText();
-});
-// A worker laptop upstairs, always showing the floor's login shell.
+const renderTv = mountFactoryTv(store, office, () => void (renderWorkers(openWorkerTerminal), invalidateHint()));
+void loadFonts().then(() => void (wallBoards.repaint(), renderTv(true), redrawText()));
 const bossLaptop = new Laptop();
 office.bossLaptopAnchor.add(bossLaptop.root);
 noOutline(bossLaptop.root);
-
-// ---- Networking & state -------------------------------------------------------------------------
 const net = new Net(() => store.profile, whereNow);
 bindFactory(net);
-
 const me = new Person(store.profile.name, store.profile.color, store.profile.look);
 me.showLabel(false);
-// You are the camera: the hands are all you see of yourself.
 me.root.visible = false;
 scene.add(me.root);
 noOutline(me.root);
 const settings = loadSettings();
 const player = new PlayerController(camera, canvas, office.colliders);
 const hands = new Hands(store.profile.color, me.skinColor);
-/** No shaking the view when the system asks for less motion. */
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-// Muzzle smoke.
 const smoke = new Smoke();
 scene.add(smoke.group);
 const sound = new OfficeSound();
@@ -179,11 +139,9 @@ sound.setVolume(settings.volume, settings.muted);
 sound.setAlertsMuted(settings.alertsMuted);
 sound.setMusicVolume(settings.music, settings.musicMuted);
 sound.onMusicError = (text) => toast(text, 'warn');
-// One jukebox across the office: changing floors keeps the same player and track position.
 store.on('jukebox', () => {
   const j = store.jukebox;
-  sound.setJukebox(j.on ? { track: j.track, url: j.url, startedAt: j.startedAt, since: j.since } : null);
-  office.jukebox.show(j.on, trackTitle(j));
+  void (sound.setJukebox(j.on ? { track: j.track, url: j.url, startedAt: j.startedAt, since: j.since } : null), office.jukebox.show(j.on, trackTitle(j)));
 });
 const notifier = new DesktopNotifier(
   () => settings.notify,
@@ -192,11 +150,7 @@ const notifier = new DesktopNotifier(
 sky.onThunder = (delay, loud) => sound.thunder(delay, loud);
 const hanger = new Hanger(net, camera, canvas, player, office, gallery);
 scene.add(hanger.ghost.group);
-hanger.onChange = () => {
-  hud.refresh();
-  invalidateHint();
-};
-
+hanger.onChange = () => void (hud.refresh(), invalidateHint());
 const navigation = createNavigation({
   store,
   player,
@@ -210,9 +164,7 @@ const navigation = createNavigation({
   get trip(): boolean {
     return !!floorTravel.trip;
   },
-  travel: (floor, how, at) => {
-    floorTravel.travel(floor, how, at);
-  },
+  travel: (floor, how, at) => void floorTravel.travel(floor, how, at),
   standUp: () => world.standUp(),
   invalidateHint,
   noOutline,
@@ -220,12 +172,8 @@ const navigation = createNavigation({
   renderWake,
 });
 const { climber } = navigation;
-// Everyone arrives by elevator (the welcome says exactly where).
 navigation.placeInCar();
-
-/** How hard the view shakes after a shot, easing off to 0. */
 let thud = 0;
-
 const floorTravel = createFloorTravel({
   store,
   player,
@@ -270,29 +218,11 @@ const floorTravel = createFloorTravel({
   rememberSpot,
 });
 const { saveSpot, ride, switchFloor, plainFloor, paintFloor } = floorTravel;
-
-const officeWindows = createOfficeWindows({
-  store,
-  net,
-  office,
-  me,
-  hands,
-  floorGithubRepo: wallBoards.floorGithubRepo,
-  showSettings,
-  ride,
-});
-
-function showMyProfile(p: Profile) {
-  me.setColor(p.color);
-  me.setLook(p.look);
-  hands.setColor(p.color);
-  hands.setSkin(me.skinColor);
-}
-
+const officeWindows = createOfficeWindows({ store, net, office, me, hands, floorGithubRepo: wallBoards.floorGithubRepo, showSettings, ride });
+const showMyProfile = (p: Profile) => void void (me.setColor(p.color), me.setLook(p.look), hands.setColor(p.color), hands.setSkin(me.skinColor));
 const viewFrustum = new THREE.Frustum();
 const projScreenMatrix = new THREE.Matrix4();
 const bossSeat = SEATING_BY_ID.get('boss-chair')!;
-
 const workerScene = createWorkerScene({
   scene,
   office,
@@ -320,7 +250,6 @@ const workerScene = createWorkerScene({
   screenVisible: (laptop) => !navigation.upTop && laptop.screenInView(viewFrustum, camera.position),
 });
 const { workerViews, departures, visitors, casualties, syncWorkers, syncMissionControl, paintPrs, sayVisit, workerMoving } = workerScene;
-
 const sidearm = createSidearm({
   settings,
   store,
@@ -365,9 +294,7 @@ const sidearm = createSidearm({
   },
   invalidateHint,
   openWorkerTerminal,
-  openOfficeShell: () => {
-    openOfficeShell(net);
-  },
+  openOfficeShell: () => void openOfficeShell(net),
   openPane: (target, runId) => world.openPane(target, runId),
   runUnder: (aim) => world.runUnder(aim),
   danceParty: () => world.danceParty(),
@@ -375,26 +302,16 @@ const sidearm = createSidearm({
   ceilingOver: (x, z) => world.ceilingOver(x, z),
 });
 const { wandOut, gunMotion, wandMotion, shotCharge, lastWandShip, wandLight, tipTrail, puffs, tipWorld, tipDir, updateShotCharge, toggleGun, holsterGun, gunTrick, wandSpell, wandTipAt, gunCues, wandCues } = sidearm;
-
-// Closing the tab, or reloading: the frame loop saves it every second, and here's the last word.
 window.addEventListener('pagehide', saveSpot);
-// A brand-new floor can arrive before the elevator's list says what color it is.
 store.on('floors', paintFloor);
-
 function whereNow(): Spot | null {
   return floorTravel.whereNow();
 }
-
 store.on('workers', syncWorkers);
 store.on('missionControl', syncMissionControl);
-store.on('visits', () => {
-  visitors.sync(store.visits);
-  renderWake();
-});
-
+store.on('visits', () => void (visitors.sync(store.visits), renderWake()));
 store.on('visitSay', sayVisit);
 store.on('pulls', paintPrs);
-
 const workers = createWorkerActions({
   store,
   net,
@@ -414,20 +331,7 @@ const workers = createWorkerActions({
   pickUp: (issue) => world.pickUp(issue),
   showSettings,
 });
-mountCommandPalette({
-  store,
-  words,
-  net,
-  office,
-  mission,
-  navigation,
-  workers,
-  windows: officeWindows,
-  plainFloor,
-  showSettings,
-  startHanging,
-});
-
+mountCommandPalette({ store, words, net, office, mission, navigation, workers, windows: officeWindows, plainFloor, showSettings, startHanging });
 const world = createWorldInteraction({
   store,
   words,
@@ -455,31 +359,20 @@ const world = createWorldInteraction({
 });
 readCarrying = () => world.carrying;
 const { emoteWheel, emoteKey, hangingKey, reach, putBack } = world;
-
 function invalidateHint() {
   world.invalidateHint();
 }
-
 function startHanging() {
   hud.startHanging();
 }
-
-function orchestratorKey() {
-  workers.orchestratorKey();
-}
-
+const orchestratorKey = () => void workers.orchestratorKey();
 function openWorkerTerminal(id: string) {
   workers.openWorkerTerminal(id);
 }
-
 function showJukebox() {
   openJukebox(net, () => showSettings('sound'));
 }
-
-/** Keys that use what you're facing: at a desk, each does something else (see interact). */
 const DESK_KEYS = { KeyE: 'E', KeyP: 'P', KeyR: 'R', KeyX: 'X', KeyB: 'B', KeyC: 'C', KeyO: 'O' } as const;
-
-// ---- Input ----------------------------------------------------------------------------------------
 window.addEventListener('keydown', (e) => floorShortcut(e, store.floors, (floor) => switchFloor(floor, true)), true);
 window.addEventListener(
   'keydown',
@@ -502,12 +395,10 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     return;
   }
-  // On the ladder, E gets you off it (and nothing else is in reach); W, S and Space climb.
   if (climber.active && (e.code === 'KeyE' || e.code === 'KeyF' || e.code in DESK_KEYS)) {
     if (e.code === 'KeyE') climber.letGo();
     return;
   }
-  // 7 draws and holsters the wand or the .44 Magnum (1–6 are emotes).
   if (e.code === 'Digit7' || e.code === 'Numpad7') {
     if (!e.repeat) toggleGun();
     return;
@@ -518,15 +409,11 @@ window.addEventListener('keydown', (e) => {
 window.addEventListener('keyup', (e) => {
   if (e.code === 'KeyG') emoteWheel.release();
 });
-
-/** The office's own keys; false for any other key, which is left to walking and the browser. */
 function officeKey(e: KeyboardEvent): boolean {
   const deskKey = DESK_KEYS[e.code as keyof typeof DESK_KEYS];
   if (deskKey) {
-    // P opens a text box, which the key mustn't land in.
     if (deskKey === 'P') e.preventDefault();
-    world.use(world.target, deskKey);
-    return true;
+    return world.use(world.target, deskKey), true;
   }
   switch (e.code) {
     case 'Tab':
@@ -551,24 +438,13 @@ function officeKey(e: KeyboardEvent): boolean {
       putBack();
       return true;
   }
-  // By the character, so it's / on any keyboard layout. The search box opens without it.
-  if (e.key === '/') {
-    e.preventDefault();
-    workers.showSearch();
-    return true;
-  }
-  return false;
+  return e.key === '/' ? (e.preventDefault(), workers.showSearch(), true) : false;
 }
-
 world.mountControls();
-
-// ---- Main loop ---------------------------------------------------------------------------------------
 let remasterResized: (() => void) | undefined;
 mountViewport(camera, hands, () => remasterResized?.(), renderWake);
-
 let spotSavedAt = 0;
 const lookDir = new THREE.Vector3();
-
 const hud = createHudDock({
   store,
   settings,
@@ -591,7 +467,6 @@ const hud = createHudDock({
   switchFloor,
   ride,
 });
-
 const officeSettings = createOfficeSettings({
   store,
   net,
@@ -609,22 +484,7 @@ const officeSettings = createOfficeSettings({
 function showSettings(pane?: SettingsPane) {
   officeSettings(pane);
 }
-
-const connection = mountOfficeConnection({
-  store,
-  net,
-  sound,
-  player,
-  floorTravel,
-  navigation,
-  workers,
-  workerScene,
-  world,
-  hud,
-  automation: (): OfficeAutomation => automation,
-  renderWake,
-});
-
+const connection = mountOfficeConnection({ store, net, sound, player, floorTravel, navigation, workers, workerScene, world, hud, automation: (): OfficeAutomation => automation, renderWake });
 const upscaler = new Upscaler(renderer);
 const frames = createFrameLoop({
   renderer,
@@ -640,7 +500,6 @@ const frames = createFrameLoop({
 });
 const { renderLoop, gpuScene, gpuHands, frameStats } = frames;
 frames.applyGraphics();
-
 const remasterPipeline = createRemasterPipeline({
   renderer,
   scene,
@@ -658,7 +517,6 @@ const remasterPipeline = createRemasterPipeline({
     return connection.hasWelcome;
   },
   refreshMs: () => renderLoop.refreshMs,
-  // Occupants, their laptops, free-seat signs, bean bags and team lines vary across floors. Bake the room without them.
   hideWhileBaking: () => [...office.occupants, teamLines.group, mission.group],
   renderWake,
   sceneChanged: frames.sceneChanged,
@@ -667,12 +525,9 @@ const { remaster } = remasterPipeline;
 remasterPipeline.applyRemaster();
 remasterResized = () => remaster.resized();
 frames.mountWakeListeners();
-
 function renderWake() {
   frames.renderWake();
 }
-
-/** What the pace decision needs. Hidden covers a background tab and, on macOS, a fully covered window. */
 function getSceneMotion(now: number, lookedUntil: number): SceneMotion {
   const playerBusy =
     player.moving ||
@@ -698,159 +553,83 @@ function getSceneMotion(now: number, lookedUntil: number): SceneMotion {
     smoke: smoke.group.children.length > 0 || puffs.length > 0,
     cars: navigation.trafficInView(),
     elevator: !!floorTravel.trip,
-    // Cards snap on and off the board. One carried while you walk is the player moving.
     boardCard: false,
     sky: skyFalling(sky.rain, sky.snow),
   };
 }
-
 function drawFrame(dt: number, t: number, frame: { at: number; paced: boolean }) {
   const frameStart = performance.now();
-
   frames.beginFrame(frame);
-
   const now = performance.now();
-
-  thud = Math.max(0, thud - dt * 2.5);
-  player.jitter = reduceMotion.matches ? 0 : thud;
-  player.update(dt);
-
-  navigation.recoverBelowFloor();
-
-  // Pulled away with the gun out (off up the ladder, into the elevator, up to the roof): it goes back.
+  void ((thud = Math.max(0, thud - dt * 2.5)), (player.jitter = reduceMotion.matches ? 0 : thud), player.update(dt), navigation.recoverBelowFloor());
   if (sidearm.gunOut && (floorTravel.trip || hanger.active || climber.active || navigation.upTop)) holsterGun(true);
   const grip = climber.grip;
-  // Switched in Settings with one drawn: the other comes out in its place.
-  if (sidearm.gunOut && sidearm.drawnArm !== settings.sidearm) {
-    holsterGun(true);
-    toggleGun();
-  }
+  if (sidearm.gunOut && sidearm.drawnArm !== settings.sidearm) void (holsterGun(true), toggleGun());
   updateShotCharge(now);
   const gunCuesNow = gunMotion.update(dt);
   const wandCuesNow = wandMotion.update(dt);
   if (me.root.visible || me.emoteId) {
-    me.root.position.copy(player.pos);
-    me.root.position.y += player.stepOffset;
-    me.root.rotation.y = player.facing;
-    me.setGrip(grip);
-    me.setGunPose(gunMotion.pose);
+    void (me.root.position.copy(player.pos), (me.root.position.y += player.stepOffset), (me.root.rotation.y = player.facing), me.setGrip(grip), me.setGunPose(gunMotion.pose));
     me.update(dt, t, (player.moving && player.grounded) || (grip === 'ladder' && player.moving), !player.grounded && !grip);
   }
-  hands.setGunPose(gunMotion.pose);
-  hands.setWandPose(wandMotion.pose);
+  void (hands.setGunPose(gunMotion.pose), hands.setWandPose(wandMotion.pose));
   hands.update(dt, t, { yaw: player.camYaw, pitch: player.lookPitch, walkPhase: player.walkPhase, walking: player.moving && player.grounded, airborne: !player.grounded, jitter: player.jitter, grip });
-  gunCues(gunCuesNow);
-  wandCues(wandCuesNow);
-  // The wand's light on the room (Lumos, and the flash of a spell leaving it), and the trail its tip draws.
+  void (gunCues(gunCuesNow), wandCues(wandCuesNow));
   const wandPose = wandMotion.pose;
   const tipNow = wandPose ? wandTipAt(tipWorld) : null;
-  tipTrail.emit(tipWorld, tipNow && wandPose ? wandPose.trail : 0);
-  tipTrail.update(dt);
+  void (tipTrail.emit(tipWorld, tipNow && wandPose ? wandPose.trail : 0), tipTrail.update(dt));
   const wandGlow = 2.4 * hands.lumos + 1.6 * (wandPose?.glow ?? 0);
-  // Keep the same glow cutoff; only an exactly dark light leaves the shader's point-light count.
-  wandLight.intensity = tipNow && wandGlow > 0.02 ? wandGlow : 0;
-  wandLight.visible = wandLight.intensity > 0;
-  if (tipNow) {
-    // A touch ahead of the tip, so it lights what's in front of you rather than the shaft's own shadow side.
-    hands.wandDir(tipDir);
-    wandLight.position.copy(tipNow).add(tipDir.transformDirection(camera.matrixWorld).multiplyScalar(0.12));
-  }
-  camera.getWorldDirection(lookDir);
-  sound.update({ x: camera.position.x, y: camera.position.y, z: camera.position.z, fx: lookDir.x, fz: lookDir.z });
-
-  // Where you are, to come back to next time.
-  if (now - spotSavedAt > 1000) {
-    spotSavedAt = now;
-    saveSpot();
-  }
-
-  camera.updateMatrixWorld();
-  projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-  viewFrustum.setFromProjectionMatrix(projScreenMatrix);
+  void ((wandLight.intensity = tipNow && wandGlow > 0.02 ? wandGlow : 0), (wandLight.visible = wandLight.intensity > 0));
+  if (tipNow) void (hands.wandDir(tipDir), wandLight.position.copy(tipNow).add(tipDir.transformDirection(camera.matrixWorld).multiplyScalar(0.12)));
+  void (camera.getWorldDirection(lookDir), sound.update({ x: camera.position.x, y: camera.position.y, z: camera.position.z, fx: lookDir.x, fz: lookDir.z }));
+  if (now - spotSavedAt > 1000) void ((spotSavedAt = now), saveSpot());
+  void (camera.updateMatrixWorld(), projScreenMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), viewFrustum.setFromProjectionMatrix(projScreenMatrix));
   const camPos = camera.position;
   bossLaptop.update(dt, store.screens.get(OFFICE_SHELL_ID), Math.hypot(bossSeat.x - camPos.x, bossSeat.z - 1 - camPos.z), !navigation.upTop && bossLaptop.screenInView(viewFrustum, camPos));
   let screens = workerScene.updateWorkers(dt, t, camPos);
   const bossGlow = (screenGlows[screens] ??= { pos: new THREE.Vector3(), dir: new THREE.Vector3(), power: 0 });
   bossGlow.power = bossLaptop.glow(bossGlow.pos, bossGlow.dir);
   if (bossGlow.power > 0.01) screens++;
-  workerScene.updateMission(dt, t, camPos);
-  sky.setScreens(screenGlows, screens, camPos);
-  departures.update(dt, t);
-  casualties.update(dt, t);
+  void (workerScene.updateMission(dt, t, camPos), sky.setScreens(screenGlows, screens, camPos), departures.update(dt, t), casualties.update(dt, t));
   for (let i = puffs.length - 1; i >= 0; i--) {
     if (puffs[i].update(dt)) continue;
-    scene.remove(puffs[i].group);
-    puffs[i].dispose();
-    puffs.splice(i, 1);
+    void (scene.remove(puffs[i].group), puffs[i].dispose(), puffs.splice(i, 1));
   }
   if (!navigation.upTop) {
-    peopleScratch.length = 1;
-    peopleScratch[0] = player.pos;
-    departures.fillPositions(peopleScratch);
-    office.update(t, dt, peopleScratch);
+    void ((peopleScratch.length = 1), (peopleScratch[0] = player.pos), departures.fillPositions(peopleScratch), office.update(t, dt, peopleScratch));
     const climberState = climbersScratch[0];
-    climberState.x = player.pos.x;
-    climberState.y = player.pos.y;
-    climberState.z = player.pos.z;
-    climberState.grip = grip;
-    office.stack.update(dt, climbersScratch, camera.position);
+    void ((climberState.x = player.pos.x), (climberState.y = player.pos.y), (climberState.z = player.pos.z), (climberState.grip = grip), office.stack.update(dt, climbersScratch, camera.position));
     office.jukebox.update(t, dt, sound.beat());
   }
-  smoke.update(dt, camera);
-  confetti.update(dt);
+  void (smoke.update(dt, camera), confetti.update(dt));
   if (!navigation.upTop) teamLines.update(reduceMotion.matches ? 0 : dt);
-  hanger.update();
-  sky.update(dt, t, camera);
+  void (hanger.update(), sky.update(dt, t, camera));
   if (navigation.upTop) navigation.roof?.update(t, dt, { dark: sky.lampsOn });
-
   world.updateTarget();
-
   const timing = settings.graphics.stats;
   if (timing) gpuScene.begin();
   renderer.info.reset();
   const drawStart = performance.now();
-
   remasterPipeline.drawScene();
-
   const sceneEnd = performance.now();
-  if (timing) {
-    gpuScene.end();
-    gpuHands.begin();
-  }
-
-  frames.updateWarmup(drawStart, sceneEnd);
-
-  hud.pointToWaiting(now);
-  // Classic leaves scene depth on the canvas. Remastered's last full-screen pass already clears
-  // that depth without writing it, so another clear only interrupts the GPU's pass before the hands.
-  // The hands have lights of their own, turned down to match wherever you're standing.
+  if (timing) void (gpuScene.end(), gpuHands.begin());
+  void (frames.updateWarmup(drawStart, sceneEnd), hud.pointToWaiting(now));
   if (!remaster.active) renderer.clearDepth();
-  hands.setLight(sky.lightAt(camera.position));
-  sky.shading(false);
-  // The outline effect draws without clearing, but with outlines turned off it is a plain render, which would.
+  void (hands.setLight(sky.lightAt(camera.position)), sky.shading(false));
   const autoClear = renderer.autoClear;
   renderer.autoClear = false;
   try {
     effect.render(hands.scene, hands.camera);
   } finally {
-    renderer.autoClear = autoClear;
-    sky.shading(true);
+    void ((renderer.autoClear = autoClear), sky.shading(true));
   }
   const handsEnd = performance.now();
   if (remaster.active) remaster.finishFrame();
   if (timing) gpuHands.end();
-  loading.drew();
-  frameStats.record({ at: frame.at, paced: frame.paced, cpu: { update: drawStart - frameStart, scene: sceneEnd - drawStart, hands: handsEnd - sceneEnd, finish: performance.now() - handsEnd } });
+  void (loading.drew(), frameStats.record({ at: frame.at, paced: frame.paced, cpu: { update: drawStart - frameStart, scene: sceneEnd - drawStart, hands: handsEnd - sceneEnd, finish: performance.now() - handsEnd } }));
 }
-
-// ---- Boot ------------------------------------------------------------------------------------------
-function boot() {
-  net.connect();
-  void frames.startWhenReady(shadersReady);
-}
-
+const boot = () => void void (net.connect(), void frames.startWhenReady(shadersReady));
 guardLeaving();
-// Prop models, then every shader a session can reach, then the first frame. A compile keeps the cap moving.
 const shadersReady = propsReady
   .then(async () => {
     navigation.theRoof();
@@ -858,8 +637,7 @@ const shadersReady = propsReady
       const loaded = propScene(name);
       return loaded ? [loaded] : [];
     });
-    preparePicking(scene);
-    office.freezeStatics([teamLines.group, mission.group, gallery.group]);
+    void (preparePicking(scene), office.freezeStatics([teamLines.group, mission.group, gallery.group]));
     await warmOfficeShaders({
       renderer,
       outline: (scene, camera) => effect.renderOutline(scene, camera),
@@ -873,9 +651,7 @@ const shadersReady = propsReady
     });
     skipHiddenMatrixWorld(office.group);
     if (navigation.roof) skipHiddenMatrixWorld(navigation.roof.group);
-    skipHiddenMatrixWorld(me.root);
-    skipHiddenMatrixWorld(confetti.mesh);
-    skipHiddenMatrixWorld(teamLines.group);
+    void (skipHiddenMatrixWorld(me.root), skipHiddenMatrixWorld(confetti.mesh), skipHiddenMatrixWorld(teamLines.group));
     for (const { id } of BEANBAGS) skipHiddenMatrixWorld(office.desks.get(id)!.group);
   })
   .catch((err) => console.warn('office: shader warmup failed', err));
@@ -885,48 +661,19 @@ loading.until([
 ]);
 watchWelcome(net, shadersReady);
 {
-  // The sign-in page's remembered name, from before there was no signing in: gone once, here.
   try {
     localStorage.removeItem('droid-office.login-name');
   } catch {
     // storage blocked
   }
   const saved = loadProfile();
-  if (saved?.look) {
-    store.profile = { ...saved, look: saved.look };
-    showMyProfile(store.profile);
-    boot();
-  } else {
-    // Pick a character first (people from before there was a choice keep their name and color).
+  if (saved?.look) void ((store.profile = { ...saved, look: saved.look }), showMyProfile(store.profile), boot());
+  else {
     if (saved) Object.assign(store.profile, { name: saved.name, color: saved.color });
-    // The office draws behind the character select screen once its shaders are in.
-    void frames.startWhenReady(shadersReady);
-    openCharacter(true, (p) => {
-      showMyProfile(p);
-      net.connect();
-    });
+    void (void frames.startWhenReady(shadersReady), openCharacter(true, (p) => void (showMyProfile(p), net.connect())));
   }
 }
-
-// ---- window.office -------------------------------------------------------------------------------
-const automation = mountOfficeAutomation({
-  store,
-  office,
-  player,
-  camera,
-  hanger,
-  settings,
-  sidearm,
-  floorTravel,
-  navigation,
-  world,
-  hud,
-  workerScene,
-  frames,
-  renderWake,
-});
-
-// Debug handle for quick checks from the console / headless screenshots.
+const automation = mountOfficeAutomation({ store, office, player, camera, hanger, settings, sidearm, floorTravel, navigation, world, hud, workerScene, frames, renderWake });
 (window as any).__office = {
   roof: () => navigation.roof,
   store,

@@ -7,67 +7,21 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as pty from '@lydell/node-pty';
 import type { TerminalCheckpoint } from '../shared/terminal-snapshot.js';
-
-/**
- * Workers' terminals live in a small host process of their own (ptyhost.ts), not in the office.
- * When the office restarts (a dev-server reload, a self-upgrade), Droid keeps working in the host,
- * and the new office picks every terminal back up where it was. Without a host, terminals run
- * in-process as before and die with the office.
- */
-
-/**
- * Bump whenever the host's messages change: an office that finds an older host stops it and starts its own.
- * 4: the Mac app runs the host on its Helper binary; hosts started on the main binary have a Dock icon.
- * 5: the host answers Kitty keyboard/graphics, geometry and color queries and replays Kitty state in snapshots.
- * 6: the host reports 2× device-pixel cells (18×36) so CLIs send inline images at Retina resolution.
- * 7: the host runs libghostty and sends binary ghostty-v1 checkpoints with scanner/Kitty sidecars.
- */
 export const PTY_PROTOCOL = 7;
 export const SCROLLBACK = 3000;
-
-export interface SpawnOpts {
-  file: string;
-  args: string[];
-  cwd: string;
-  env: Record<string, string>;
-  cols: number;
-  rows: number;
-  /** Output from before this process (a restored scrollback), for the host's copy of the screen. */
-  prelude?: string;
-}
-
-export interface PtyExit {
-  exitCode: number;
-  /** It never started. */
-  error?: string;
-  /** The host went away under it; the process is gone. */
-  lost?: boolean;
-}
-
-/** A worker's terminal process, wherever it runs. */
-export interface Pty {
-  /** Its session in the host, which outlives the office. None: it dies with the office. */
+export type SpawnOpts = { file: string; args: string[]; cwd: string; env: Record<string, string>; cols: number; rows: number; prelude?: string };
+export type PtyExit = { exitCode: number; error?: string; lost?: boolean };
+export type Pty = {
   readonly id?: string;
   readonly pid: number;
   write(data: string): void;
   resize(cols: number, rows: number): void;
   kill(): void;
   onData(cb: (data: string) => void): void;
-  /** Ordered with `onData` for hosted PTYs so mirrors resize at the exact host boundary. */
   onResize?(cb: (cols: number, rows: number) => void): void;
   onExit(cb: (e: PtyExit) => void): void;
-}
-
-/** A terminal the host was still running when the office came back. */
-export interface Adopted {
-  pty: Pty;
-  cols: number;
-  rows: number;
-  title: string;
-  /** Exact Ghostty checkpoint plus scanner continuation and Kitty sidecar at the attach instant. */
-  snapshot: TerminalCheckpoint;
-}
-
+};
+export type Adopted = { pty: Pty; cols: number; rows: number; title: string; snapshot: TerminalCheckpoint };
 export type ToHost =
   | { t: 'hello'; token: string }
   | { t: 'spawn'; id: string; opts: SpawnOpts }
@@ -76,7 +30,6 @@ export type ToHost =
   | { t: 'resize'; id: string; cols: number; rows: number }
   | { t: 'kill'; id: string }
   | { t: 'stop' };
-
 export type FromHost =
   | { t: 'ready'; version: number; sessions: string[] }
   | { t: 'spawned'; id: string; pid: number }
@@ -85,8 +38,6 @@ export type FromHost =
   | { t: 'data'; id: string; data: string }
   | { t: 'resized'; id: string; cols: number; rows: number }
   | { t: 'exit'; id: string; exitCode: number; error?: string };
-
-/** Calls `onMsg` with each newline-delimited JSON message on the socket. */
 export function readMessages(sock: net.Socket, onMsg: (msg: any) => void) {
   sock.setEncoding('utf8');
   let buf = '';
@@ -109,123 +60,88 @@ export function readMessages(sock: net.Socket, onMsg: (msg: any) => void) {
     buf = buf.slice(start);
   });
 }
-
 class RemotePty implements Pty {
   pid = 0;
   private dataCbs: ((data: string) => void)[] = [];
   private resizeCbs: ((cols: number, rows: number) => void)[] = [];
   private exitCbs: ((e: PtyExit) => void)[] = [];
-  /** Output and resize boundaries arriving before anyone listened (between attach and follow). */
   private held: ({ t: 'data'; data: string } | { t: 'resized'; cols: number; rows: number })[] = [];
   private exited?: PtyExit;
-
   constructor(
     readonly id: string,
     private send: (msg: ToHost) => void,
   ) {}
-
   write(data: string) {
     this.send({ t: 'write', id: this.id, data });
   }
-
   resize(cols: number, rows: number) {
     this.send({ t: 'resize', id: this.id, cols, rows });
   }
-
   kill() {
     this.send({ t: 'kill', id: this.id });
   }
-
   onResize(cb: (cols: number, rows: number) => void) {
     this.resizeCbs.push(cb);
   }
-
   onData(cb: (data: string) => void) {
     this.dataCbs.push(cb);
-    for (const item of this.held.splice(0)) {
+    for (const item of this.held.splice(0))
       if (item.t === 'data') cb(item.data);
       else for (const rcb of this.resizeCbs) rcb(item.cols, item.rows);
-    }
   }
-
   onExit(cb: (e: PtyExit) => void) {
     this.exitCbs.push(cb);
     if (this.exited) cb(this.exited);
   }
-
   emitData(data: string) {
     if (!this.dataCbs.length) this.held.push({ t: 'data', data });
     else for (const cb of this.dataCbs) cb(data);
   }
-
   emitResize(cols: number, rows: number) {
     if (!this.dataCbs.length) this.held.push({ t: 'resized', cols, rows });
     else for (const cb of this.resizeCbs) cb(cols, rows);
   }
-
   emitExit(e: PtyExit) {
     this.exited = e;
     for (const cb of this.exitCbs) cb(e);
   }
 }
-
 export function ptySocketPath(dataDir: string): string {
-  // Unix socket paths are capped at ~104 bytes; a deep project falls back to the temp dir.
   const inData = path.join(dataDir, 'pty.sock');
   if (Buffer.byteLength(inData) < 100) return inData;
   const hash = createHash('sha256').update(dataDir).digest('hex').slice(0, 16);
   return path.join(os.tmpdir(), `droid-office-${hash}.sock`);
 }
-
 export class PtyHost {
   private sock: net.Socket | null = null;
   private ptys = new Map<string, RemotePty>();
   private attaching = new Map<string, (msg: FromHost | undefined) => void>();
-  /** Sessions the host already had when the office connected, not yet claimed by a worker. */
   private unclaimed = new Set<string>();
-  /** Leaving on purpose: the connection closing is not the host dying. */
   private leaving = false;
   private stopping = false;
   private spawnedPid: number | undefined;
   private socketPath: string;
   private infoPath: string;
-
   constructor(
     private dataDir: string,
     private onLost: () => void,
   ) {
-    this.infoPath = path.join(dataDir, 'pty-host.json');
-    this.socketPath = ptySocketPath(dataDir);
+    void ((this.infoPath = path.join(dataDir, 'pty-host.json')), (this.socketPath = ptySocketPath(dataDir)));
   }
-
   get hosted(): boolean {
     return this.sock !== null;
   }
-
-  /**
-   * Finds the host this office left running, or starts one. Resolves to false when there is no
-   * host to be had: terminals then run in-process.
-   */
   async connect(): Promise<boolean> {
     if (process.platform === 'win32' || this.leaving) return false;
     try {
       let found = await this.hello();
-      if (found && found.version !== PTY_PROTOCOL) {
-        // A host from an older build: its terminals go (workers resume their conversations).
-        await new Promise<void>((resolve) => {
-          found!.sock.once('close', () => resolve());
-          found!.sock.end(frame({ t: 'stop' }));
-          setTimeout(resolve, 5000);
-        });
-        found = undefined;
-      }
+      if (found && found.version !== PTY_PROTOCOL) void (await new Promise<void>((resolve) => void (found!.sock.once('close', () => resolve()), found!.sock.end(frame({ t: 'stop' })), setTimeout(resolve, 5000))), (found = undefined));
       if (!found && !this.leaving) {
         this.startHost();
         const deadline = Date.now() + 10_000;
         let waitMs = 10;
         while (!found && !this.leaving && Date.now() < deadline) {
-          await new Promise((r) => setTimeout(r, waitMs));
-          waitMs = Math.min(100, waitMs * 2);
+          void (await new Promise((r) => setTimeout(r, waitMs)), (waitMs = Math.min(100, waitMs * 2)));
           if (!this.leaving) found = await this.hello();
         }
       }
@@ -237,69 +153,36 @@ export class PtyHost {
       }
       this.spawnedPid = undefined;
       const { sock, sessions } = found;
-      this.sock = sock;
-      this.unclaimed = new Set(sessions);
-      readMessages(sock, (msg) => this.onMessage(msg as FromHost));
-      sock.on('close', () => this.onClose(sock));
-      return true;
+      return (this.sock = sock), (this.unclaimed = new Set(sessions)), readMessages(sock, (msg) => this.onMessage(msg as FromHost)), sock.on('close', () => this.onClose(sock)), true;
     } catch {
       return false;
     }
   }
-
-  /** A new terminal: in the host when there is one, else in-process. Throws if it can't start. */
   spawn(opts: SpawnOpts): Pty {
     if (!this.sock) return pty.spawn(opts.file, opts.args, { name: 'xterm-256color', cols: opts.cols, rows: opts.rows, cwd: opts.cwd, env: opts.env });
     const id = randomBytes(8).toString('hex');
     const p = new RemotePty(id, (m) => this.send(m));
-    this.ptys.set(id, p);
-    this.send({ t: 'spawn', id, opts });
-    return p;
+    return this.ptys.set(id, p), this.send({ t: 'spawn', id, opts }), p;
   }
-
-  /** Picks up a terminal from before the restart. Undefined if the host no longer has it running. */
   async attach(id: string): Promise<Adopted | undefined> {
     if (!this.sock || !this.unclaimed.delete(id)) return undefined;
     const p = new RemotePty(id, (m) => this.send(m));
     this.ptys.set(id, p);
     const msg = await new Promise<FromHost | undefined>((resolve) => {
-      // The office waits on this before it opens its doors: never for long.
-      const timer = setTimeout(() => {
-        this.attaching.delete(id);
-        resolve(undefined);
-      }, 5000);
-      this.attaching.set(id, (m) => {
-        clearTimeout(timer);
-        resolve(m);
-      });
-      this.send({ t: 'attach', id });
+      const timer = setTimeout(() => void (this.attaching.delete(id), resolve(undefined)), 5000);
+      void (this.attaching.set(id, (m) => void (clearTimeout(timer), resolve(m))), this.send({ t: 'attach', id }));
     });
-    if (msg?.t !== 'attached') {
-      this.ptys.delete(id);
-      // Its worker resumes the conversation afresh; the old process mustn't carry on beside it.
-      this.send({ t: 'kill', id });
-      return undefined;
-    }
-    p.pid = msg.pid;
-    return { pty: p, cols: msg.cols, rows: msg.rows, title: msg.title, snapshot: msg.snapshot };
+    return msg?.t !== 'attached' ? (this.ptys.delete(id), this.send({ t: 'kill', id }), undefined) : ((p.pid = msg.pid), { pty: p, cols: msg.cols, rows: msg.rows, title: msg.title, snapshot: msg.snapshot });
   }
-
-  /** Ends the host's terminals that no worker claimed (their worker was sent home meanwhile). */
   killUnclaimed() {
     for (const id of this.unclaimed) this.send({ t: 'kill', id });
     this.unclaimed.clear();
   }
-
-  /** The office is restarting: leave every terminal running in the host for the next one. */
   detach() {
-    this.leaving = true;
-    this.sock?.end();
+    void ((this.leaving = true), this.sock?.end());
   }
-
-  /** The office is closing for good: the host ends every terminal and exits. */
   stop() {
-    this.leaving = true;
-    this.stopping = true;
+    void ((this.leaving = true), (this.stopping = true));
     if (this.sock) {
       this.sock.end(frame({ t: 'stop' }));
       return;
@@ -313,11 +196,9 @@ export class PtyHost {
       this.spawnedPid = undefined;
     }
   }
-
   private send(msg: ToHost) {
     if (this.sock && !this.sock.destroyed) this.sock.write(frame(msg));
   }
-
   private onMessage(msg: FromHost) {
     switch (msg.t) {
       case 'spawned': {
@@ -338,27 +219,21 @@ export class PtyHost {
         break;
       case 'exit': {
         const p = this.ptys.get(msg.id);
-        this.ptys.delete(msg.id);
-        p?.emitExit({ exitCode: msg.exitCode, error: msg.error });
+        void (this.ptys.delete(msg.id), p?.emitExit({ exitCode: msg.exitCode, error: msg.error }));
         break;
       }
     }
   }
-
   private onClose(sock: net.Socket) {
     if (this.sock !== sock) return;
     this.sock = null;
     for (const resolve of this.attaching.values()) resolve(undefined);
     this.attaching.clear();
     if (this.leaving) return;
-    // The host died (killed, crashed). From here on terminals run in-process.
     const lost = [...this.ptys.values()];
-    this.ptys.clear();
-    this.onLost();
+    void (this.ptys.clear(), this.onLost());
     for (const p of lost) p.emitExit({ exitCode: -1, lost: true });
   }
-
-  /** Connects and says hello with the saved token. Undefined if no host answers. */
   private hello(): Promise<{ sock: net.Socket; version: number; sessions: string[] } | undefined> {
     let token: string;
     try {
@@ -371,50 +246,32 @@ export class PtyHost {
       let settled = false;
       const done = (v?: { sock: net.Socket; version: number; sessions: string[] }) => {
         if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        sock.removeAllListeners('data');
+        void ((settled = true), clearTimeout(timer), sock.removeAllListeners('data'));
         if (!v) sock.destroy();
         resolve(v);
       };
       const timer = setTimeout(() => done(), 3000);
-      sock.on('error', () => done());
-      sock.on('close', () => done());
-      sock.on('connect', () => sock.write(frame({ t: 'hello', token })));
+      void (sock.on('error', () => done()), sock.on('close', () => done()), sock.on('connect', () => sock.write(frame({ t: 'hello', token }))));
       readMessages(sock, (msg: FromHost) => {
         if (msg.t === 'ready') done({ sock, version: msg.version, sessions: Array.isArray(msg.sessions) ? msg.sessions : [] });
       });
     });
   }
-
-  /** Starts a host, detached so that it outlives this process and never sees its Ctrl+C. */
   private startHost() {
     writeFileSync(this.infoPath, JSON.stringify({ token: randomBytes(24).toString('hex') }), { mode: 0o600 });
     const here = fileURLToPath(import.meta.url);
-    // Under tsx this is ptyhost.ts, run with the same loader flags; built, it's ptyhost.js.
     const script = path.join(path.dirname(here), `ptyhost${path.extname(here)}`);
     const flags = process.execArgv.filter((a) => !/^--(inspect|debug)/.test(a));
     const log = openSync(path.join(this.dataDir, 'pty-host.log'), 'w', 0o600);
     try {
-      // A detached host can still be flushing V8 coverage after a test runner finishes reading
-      // NODE_V8_COVERAGE, leaving an empty coverage JSON file that fails the coverage collector.
       const { NODE_V8_COVERAGE: _coverage, ...env } = process.env;
-      const child = spawnProcess(process.execPath, [...flags, script, this.socketPath, this.infoPath], {
-        detached: true,
-        stdio: ['ignore', 'ignore', log],
-        env,
-        // Where the office's own code is, so a loader flag (`--import tsx`) resolves from its
-        // node_modules and not from whichever project this floor is.
-        cwd: path.dirname(here),
-      });
-      this.spawnedPid = child.pid;
-      child.unref();
+      const child = spawnProcess(process.execPath, [...flags, script, this.socketPath, this.infoPath], { detached: true, stdio: ['ignore', 'ignore', log], env, cwd: path.dirname(here) });
+      void ((this.spawnedPid = child.pid), child.unref());
     } finally {
       closeSync(log);
     }
   }
 }
-
 function frame(msg: ToHost): string {
   return `${JSON.stringify(msg)}\n`;
 }

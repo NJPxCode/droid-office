@@ -23,34 +23,11 @@ import { wallSummary } from '../../world/factory-computers';
 import { trackTitle } from '../../../shared/jukebox';
 import { cantTakeCard, freePlace } from './targeting';
 import type { Hint, WorldInteractionHost } from './types';
-
-export interface HintContext {
-  host: WorldInteractionHost;
-  aimedNote: GhIssue | null;
-  aimedSpot: BoardSpot | null;
-  aimedRun: number | undefined;
-}
-
-function key(k: string, label: string) {
-  return h('span', {}, h('span.key', {}, k), label);
-}
-
-/** Secondary text in the hint bar. */
-function aside(text: string) {
-  return h('span', { style: 'opacity:.75;font-weight:600' }, text);
-}
-
-/** The spells on 1–5 as the hint and the wheel name them: Lumos is Nox while it's lit. */
-export function wandSpells(lumos: boolean) {
-  return WAND_SPELLS.map((x) => (x.id === 'lumos' && lumos ? { ...x, emoji: '🌑', label: 'Nox' } : x));
-}
-
-/** The tricks (with the gun) or spells (with the wand) on 1–6, in key order. */
-export function armMoves(drawnArm: WorldInteractionHost['sidearm']['drawnArm'], lumos: boolean): readonly { id: string; emoji: string; label: string }[] {
-  return drawnArm === 'wand' ? wandSpells(lumos) : GUN_TRICKS;
-}
-
-/** What the hint bar says about the thing you're facing. */
+export type HintContext = { host: WorldInteractionHost; aimedNote: GhIssue | null; aimedSpot: BoardSpot | null; aimedRun: number | undefined };
+const key = (k: string, label: string) => h('span', {}, h('span.key', {}, k), label);
+const aside = (text: string) => h('span', { style: 'opacity:.75;font-weight:600' }, text);
+export const wandSpells = (lumos: boolean) => WAND_SPELLS.map((x) => (x.id === 'lumos' && lumos ? { ...x, emoji: '🌑', label: 'Nox' } : x));
+export const armMoves = (drawnArm: WorldInteractionHost['sidearm']['drawnArm'], lumos: boolean): readonly { id: string; emoji: string; label: string }[] => (drawnArm === 'wand' ? wandSpells(lumos) : GUN_TRICKS);
 export function hintFor(it: Interactable, ctx: HintContext): Hint {
   const { host, aimedNote, aimedSpot, aimedRun } = ctx;
   const { store, words, player, navigation, wallBoards } = host;
@@ -142,8 +119,6 @@ export function hintFor(it: Interactable, ctx: HintContext): Hint {
     }
   }
 }
-
-/** At the Orchestrator: what it's doing and its team, and E, O and X. */
 function orchestratorHint(host: WorldInteractionHost): Hint {
   const mc = host.store.missionControl;
   const title = (...parts: Child[]) => h('span.title', {}, ...parts);
@@ -168,8 +143,6 @@ function orchestratorHint(host: WorldInteractionHost): Hint {
     ],
   };
 }
-
-/** At an external bot: what it last reported, and its team. */
 function botHint(id: string, host: WorldInteractionHost): Hint {
   const b = host.store.missionControl?.bots.find((x) => x.worker.id === id);
   if (!b) return { k: '', parts: [] };
@@ -177,8 +150,6 @@ function botHint(id: string, host: WorldInteractionHost): Hint {
   const doing = clip(botLine(b), 48);
   return { k: ['bot', id, b.worker.name, b.worker.status, doing, team].join('|'), parts: [h('span.title', {}, `🤖 ${b.worker.name} · external`), aside(doing), team ? aside(team) : '', key('E', 'Details')] };
 }
-
-/** With an issue card in your hands: what E does with it here, and how to put it back. */
 export function carryHint(card: CarriedIssue, it: Interactable | null, ctx: HintContext): Hint {
   const parts = (...mid: (HTMLElement | string)[]) => [h('span.title', {}, `🗂️ #${card.issue} in hand`), ...mid, key('Q', 'Put it back')];
   if (it?.kind === 'issues') return ctx.aimedNote ? { k: String(ctx.aimedNote.number), parts: parts(key('E', `Swap it for #${ctx.aimedNote.number}`)) } : { k: '', parts: parts(key('E', 'Pin it back up')) };
@@ -188,14 +159,12 @@ export function carryHint(card: CarriedIssue, it: Interactable | null, ctx: Hint
     const why = cantTakeCard(w);
     return { k: w.id + w.status + why, parts: parts(why ? aside(why) : key('E', `Hand it to ${w.name}`)) };
   }
-  // Anything else works as usual, card in hand.
   if (it) {
     const rest = hintFor(it, ctx);
     return { k: rest.k, parts: parts(...rest.parts) };
   }
   return { k: '', parts: parts(aside('take it to an empty desk or a worker')) };
 }
-
 function deskHint(deskId: string, host: WorldInteractionHost): Hint {
   const { store } = host;
   const w = store.workerAtDesk(deskId);
@@ -212,12 +181,7 @@ function deskHint(deskId: string, host: WorldInteractionHost): Hint {
       ],
     };
   }
-  if (w.lost && w.worktree) {
-    return {
-      k: `lost|${w.id}|${w.lost.branch}`,
-      parts: [h('span.title', {}, `${w.name} · 🌿 worktree deleted`), aside('deleted outside droid-office'), key('E', 'Fix it'), key('X', 'Send home')],
-    };
-  }
+  if (w.lost && w.worktree) return { k: `lost|${w.id}|${w.lost.branch}`, parts: [h('span.title', {}, `${w.name} · 🌿 worktree deleted`), aside('deleted outside droid-office'), key('E', 'Fix it'), key('X', 'Send home')] };
   if (w.cloud) {
     const doing = w.cloud.error ? `⚠️ ${clip(w.cloud.error, 48)}` : w.activity ? clip(w.activity, 48) : '';
     const credits = creditsNote(store.factory.sessions, w.sessionId);
@@ -272,21 +236,13 @@ function deskHint(deskId: string, host: WorldInteractionHost): Hint {
     ],
   };
 }
-
-/**
- * The hint's word on a worker's team: what its markings say ("Team lead", "Ada's team · Follower",
- * "Ada's team · Lead has left") with the team's emblem, and how a lead's subagents are doing.
- */
 function teamNote(w: WorkerInfo, host: WorldInteractionHost): string {
   const standing = teamStanding(w, host.workerScene.anyWorker);
   const summary = teamSummary(host.store.teamOf(w.id));
   if (standing) return [`${TEAM_MARK[standing.badge.emblem]} ${standing.label}`, summary].filter(Boolean).join(' · ');
   const lead = w.lead ? host.workerScene.anyWorker(w.lead) : undefined;
-  if (lead) return `🧭 ${lead.name}'s subagent`;
-  return summary ?? '';
+  return lead ? `🧭 ${lead.name}'s subagent` : (summary ?? '');
 }
-
-/** The gun (or the wand) out: fire it, or put it back. */
 export function gunHint(sidearm: WorldInteractionHost['sidearm']): Hint {
   const wand = sidearm.drawnArm === 'wand';
   const now = wand ? sidearm.wandMotion.doing : sidearm.gunMotion.doing;
@@ -294,13 +250,8 @@ export function gunHint(sidearm: WorldInteractionHost['sidearm']): Hint {
   const k = `gun|${doing?.id ?? ''}|${sidearm.drawnArm}|${sidearm.lumos}`;
   const a = sidearm.arms();
   const title = doing ? `${doing.emoji} ${doing.label}` : wand && sidearm.lumos ? '🪄 Wand · 💡 Lumos' : a.name;
-  return {
-    k,
-    parts: [h('span.title', {}, title), key('Click', a.fire), key('Hold', 'Charge'), key(wand ? '1–5' : '1–6', wand ? 'Spells' : 'Tricks'), key('7', a.away)],
-  };
+  return { k, parts: [h('span.title', {}, title), key('Click', a.fire), key('Hold', 'Charge'), key(wand ? '1–5' : '1–6', wand ? 'Spells' : 'Tricks'), key('7', a.away)] };
 }
-
-/** On the ladder: which way it goes from here, and how to get off. */
 export function climbHint(navigation: WorldInteractionHost['navigation']): Hint | null {
   const title = (text: string) => h('span.title', {}, text);
   const l = navigation.climber.ladder;
@@ -313,13 +264,9 @@ export function climbHint(navigation: WorldInteractionHost['navigation']): Hint 
   const parts = busy ? [title('🪜 Climbing…')] : [title('🪜 On the ladder'), up ? key('W', `Up to ${up}`) : aside('top floor'), key('S', down ? `Down to ${down}` : atFloor ? 'Step off' : 'Down'), key('E', atFloor ? 'Step off' : 'Let go')];
   return { k, parts };
 }
-
 export function hangHint(hanger: WorldInteractionHost['hanger']): Hint {
   const spot = hanger.spot;
   const k = `hang|${hanger.moving}|${spot ? spot.ok : '-'}`;
   const title = !spot ? '🖼️ Aim at a wall' : !spot.ok ? "🚫 Something's in the way" : hanger.moving ? '🖼️ Moving a picture' : '🖼️ Hanging a picture';
-  return {
-    k,
-    parts: [h('span.title', {}, title), key('Click', 'Hang'), key('Scroll', 'Size'), key('Esc', 'Cancel')],
-  };
+  return { k, parts: [h('span.title', {}, title), key('Click', 'Hang'), key('Scroll', 'Size'), key('Esc', 'Cancel')] };
 }

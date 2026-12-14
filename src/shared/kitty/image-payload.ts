@@ -1,14 +1,9 @@
-// --- Pure ES2022 Base64 decode helper (no Buffer, no atob) ---
-
 const B64_LOOKUP = (() => {
   const table = new Int8Array(128).fill(-1);
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
   for (let i = 0; i < chars.length; i++) table[chars.charCodeAt(i)] = i;
-  table[45 /* '-' */] = 62;
-  table[95 /* '_' */] = 63;
-  return table;
+  return (table[45] = 62), (table[95] = 63), table;
 })();
-
 export function decodeBase64(b64: string): Uint8Array {
   let cleanLen = 0;
   for (let i = 0; i < b64.length; i++) {
@@ -24,8 +19,7 @@ export function decodeBase64(b64: string): Uint8Array {
     const c = b64.charCodeAt(i);
     const val = c < 128 ? B64_LOOKUP[c] : -1;
     if (val < 0) continue;
-    acc = (acc << 6) | val;
-    bits += 6;
+    void ((acc = (acc << 6) | val), (bits += 6));
     if (bits >= 8) {
       bits -= 8;
       if (pos < outLen) out[pos++] = (acc >> bits) & 0xff;
@@ -33,32 +27,19 @@ export function decodeBase64(b64: string): Uint8Array {
   }
   return pos === outLen ? out : out.subarray(0, pos);
 }
-
-/** Fast FNV-1a 32-bit hash over a base64 payload (full scan for <=512 chars, strided + head/tail for larger payloads). */
 function hashKittyPayload(data: string): string {
   let h = 0x811c9dc5;
   const len = data.length;
   const head = Math.min(len, 256);
-  for (let i = 0; i < head; i++) {
-    h ^= data.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
-  }
+  for (let i = 0; i < head; i++) void ((h ^= data.charCodeAt(i)), (h = Math.imul(h, 0x01000193)));
   if (len > 512) {
     const step = Math.max(1, (len - 512) >> 10);
-    for (let i = 256; i < len - 256; i += step) {
-      h ^= data.charCodeAt(i);
-      h = Math.imul(h, 0x01000193);
-    }
+    for (let i = 256; i < len - 256; i += step) void ((h ^= data.charCodeAt(i)), (h = Math.imul(h, 0x01000193)));
   }
   const tailStart = Math.max(head, len - 256);
-  for (let i = tailStart; i < len; i++) {
-    h ^= data.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
-  }
+  for (let i = tailStart; i < len; i++) void ((h ^= data.charCodeAt(i)), (h = Math.imul(h, 0x01000193)));
   return (h >>> 0).toString(36);
 }
-
-/** Content signature for a Kitty image record or `ScreenImage` so equal-length updates and animation changes invalidate caches. */
 export function kittyImageSignature(img: {
   format: number;
   compression?: string;

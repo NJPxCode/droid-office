@@ -5,113 +5,57 @@ import { isAgentEffort, type AgentEffort } from '../shared/protocol.js';
 import { DROID_MODEL_MAX, isValidDroidModel } from './agents.js';
 import { askDroid, DROID_LIST } from './droid-rpc.js';
 import { isLabelEffort, type LabelEffort } from '../shared/worker-labels.js';
-
 export const DROID_SETTINGS_PATH = path.join(homedir(), '.factory', 'settings.json');
 const DROID_CATALOGUE_TTL_MS = 60_000;
-
-/** A Droid model described by the selectable or read-only discovery catalogue. */
-export interface DroidModelOption {
+export type DroidModelOption = {
   id: string;
-  /** The display name droid shows, or the id when nothing names it. */
   displayName: string;
-  /** A BYOK model from the user's `customModels`. */
   custom?: true;
-  /** Listed by Droid but switched off; exposed only through the full discovery catalogue. */
   disabled?: true;
   disabledReason?: string;
-  /** A model droid still runs but has replaced or deprecated. */
   legacy?: true;
   defaultReasoningEffort?: AgentEffort;
   supportedReasoningEfforts?: AgentEffort[];
-  /** Full catalogue efforts for the sign writer, without broadening worker pins. */
   labelReasoningEfforts?: LabelEffort[];
-  /** Who serves it, as droid says: anthropic, openai, google, factory… */
   provider?: string;
-  /** Droid's credit multiplier: what a token costs against the base rate (0.5 is half). */
   tokenMultiplier?: number;
-  /** It can't read images. */
   noImages?: true;
-  /** A limited offer droid advertises on it ("50% off, launch discount"). */
   promo?: string;
-}
-
-export interface DroidModelCatalogue {
-  /** Every selectable model: custom models first, then Factory's current models, then legacy ones. */
-  models: DroidModelOption[];
-  /** Droid-disabled entries retained for read-only discovery, never offered in hire pickers. */
-  disabledModels?: DroidModelOption[];
-  /** The global default model droid runs without an override, when settings names a valid one. */
-  defaultModel?: string;
-  defaultReasoningEffort?: AgentEffort;
-}
-
-function effort(value: unknown): AgentEffort | undefined {
-  return isAgentEffort(value) ? value : undefined;
-}
-
-/** The efforts a model takes that the office can pin; empty when it takes none of them (only `none`, say). */
-function efforts(value: unknown): AgentEffort[] | undefined {
-  if (!Array.isArray(value)) return undefined;
-  return [...new Set(value.filter(isAgentEffort))];
-}
-
+};
+export type DroidModelCatalogue = { models: DroidModelOption[]; disabledModels?: DroidModelOption[]; defaultModel?: string; defaultReasoningEffort?: AgentEffort };
+const effort = (value: unknown): AgentEffort | undefined => (isAgentEffort(value) ? value : undefined);
+const efforts = (value: unknown): AgentEffort[] | undefined => (!Array.isArray(value) ? undefined : [...new Set(value.filter(isAgentEffort))]);
 function displayName(value: unknown, id: string): string {
   return typeof value === 'string' && value.trim() ? value.trim().slice(0, 120) : id;
 }
-
-/**
- * Text for one line of what a lead reads (a provider, a promo, the owner's note on a model):
- * control characters and line breaks flattened to spaces, cut at `max`. Its words are still read by
- * the lead as written; they come from droid and from the owner's own Settings, both trusted.
- */
 export function oneLine(value: unknown, max: number): string | undefined {
   if (typeof value !== 'string') return undefined;
   const flat = value.replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim();
   return flat ? flat.slice(0, max) : undefined;
 }
-
-function multiplier(value: unknown): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1000 ? value : undefined;
-}
-
-/**
- * The models droid can run, from its own settings file: every `customModels` entry, plus the
- * session default and favorited built-in ids when settings names ones that aren't custom models
- * (built-ins like `glm-5.3-flash` never appear in `customModels`; stale `custom:*` ids that are no
- * longer in `customModels` are dropped). A bad id in an overlay silently runs the default model
- * instead, so only well-shaped ids are listed.
- */
+const multiplier = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1000 ? value : undefined);
 const settingsCache = new Map<string, { stamp: string; value: DroidModelCatalogue }>();
-
 export function readDroidModels(settingsPath: string = DROID_SETTINGS_PATH): DroidModelCatalogue {
   let stamp = '';
   try {
     const st = statSync(settingsPath);
     stamp = `${st.ino}:${st.size}:${st.mtimeMs}`;
     const cached = settingsCache.get(settingsPath);
-    if (cached?.stamp === stamp) {
+    if (cached?.stamp === stamp)
       return {
         models: cached.value.models.map((m) => ({ ...m, ...(m.supportedReasoningEfforts ? { supportedReasoningEfforts: [...m.supportedReasoningEfforts] } : {}) })),
         ...(cached.value.defaultModel ? { defaultModel: cached.value.defaultModel } : {}),
         ...(cached.value.defaultReasoningEffort ? { defaultReasoningEffort: cached.value.defaultReasoningEffort } : {}),
       };
-    }
   } catch {
-    settingsCache.delete(settingsPath);
-    return { models: [] };
+    return settingsCache.delete(settingsPath), { models: [] };
   }
   const models: DroidModelOption[] = [];
   const seen = new Set<string>();
   const add = (id: unknown, name?: unknown, fallback?: AgentEffort, supported?: AgentEffort[], custom = false) => {
     if (!isValidDroidModel(id) || id.length > DROID_MODEL_MAX || seen.has(id)) return;
     seen.add(id);
-    models.push({
-      id,
-      displayName: displayName(name, id),
-      ...(custom ? { custom: true as const } : {}),
-      ...(fallback ? { defaultReasoningEffort: fallback } : {}),
-      ...(supported ? { supportedReasoningEfforts: supported } : {}),
-    });
+    models.push({ id, displayName: displayName(name, id), ...(custom ? { custom: true as const } : {}), ...(fallback ? { defaultReasoningEffort: fallback } : {}), ...(supported ? { supportedReasoningEfforts: supported } : {}) });
   };
   let raw: Record<string, unknown>;
   try {
@@ -146,12 +90,6 @@ export function readDroidModels(settingsPath: string = DROID_SETTINGS_PATH): Dro
   }
   return result;
 }
-
-/**
- * Droid's own model list (`droid.list_models` results) as hire-dialog options: disabled models
- * dropped by default (retained for full discovery), efforts the office can't pin dropped, and custom models
- * first, then current Factory models, then legacy and deprecated ones.
- */
 export function parseDroidModelList(list: unknown[], includeDisabled = false): DroidModelOption[] {
   const groups: [DroidModelOption[], DroidModelOption[], DroidModelOption[]] = [[], [], []];
   const seen = new Set<string>();
@@ -186,44 +124,15 @@ export function parseDroidModelList(list: unknown[], includeDisabled = false): D
   }
   return groups.flat();
 }
-
-/** Asks droid for its models; resolves with the raw `models` array of the `droid.list_models` result. */
 export type DroidModelLister = (command: string, cwd: string) => Promise<unknown[]>;
-
-/**
- * `droid exec` in stream-jsonrpc mode answers `droid.list_models` without starting a session or
- * calling a model: selectable models for pickers and disabled entries for discovery.
- */
 export const listDroidModels: DroidModelLister = async (command, cwd) => {
   const [result] = await askDroid(command, cwd, [DROID_LIST.models]);
   const models = (result as { models?: unknown } | undefined)?.models;
   if (!Array.isArray(models)) throw new Error('droid refused to list its models');
   return models;
 };
-
-export interface DroidCatalogueOptions {
-  /** The droid binary to ask, or how to find it now (it may be installed after the office starts). */
-  command?: string | (() => string);
-  cwd?: string;
-  settingsPath?: string;
-  lister?: DroidModelLister;
-  now?: () => number;
-}
-
-export interface DroidCatalogue {
-  get(): Promise<DroidModelCatalogue>;
-  /** The last catalogue already read, even after its refresh deadline; never starts a lookup. */
-  peek(): DroidModelCatalogue | undefined;
-  /** Drops the cached list, so the next get() asks droid again (Droid was installed, or DroidProxy rewrote its models). */
-  forget(): void;
-}
-
-/**
- * Droid's full model list, falling back to what settings names when droid can't answer (an old
- * droid, or none on PATH). When droid answers, its list is authoritative: stale favorites and
- * retired/disabled ids in settings are never re-injected. Cached briefly: models change when the
- * user edits them, not mid-hire.
- */
+export type DroidCatalogueOptions = { command?: string | (() => string); cwd?: string; settingsPath?: string; lister?: DroidModelLister; now?: () => number };
+export type DroidCatalogue = { get(): Promise<DroidModelCatalogue>; peek(): DroidModelCatalogue | undefined; forget(): void };
 export function createDroidModelCatalogue(options: DroidCatalogueOptions = {}): DroidCatalogue {
   const { command = 'droid', cwd = homedir(), settingsPath = DROID_SETTINGS_PATH, lister = listDroidModels, now = Date.now } = options;
   let cached: { catalogue: DroidModelCatalogue; expiresAt: number } | undefined;
@@ -235,36 +144,25 @@ export function createDroidModelCatalogue(options: DroidCatalogueOptions = {}): 
     let selectable = new Set<string>();
     try {
       const raw = await lister(typeof command === 'function' ? command() : command, cwd);
-      listed = parseDroidModelList(raw);
-      selectable = new Set(listed.map((m) => m.id));
-      disabled = parseDroidModelList(raw, true).filter((m) => m.disabled && !selectable.has(m.id));
+      void ((listed = parseDroidModelList(raw)), (selectable = new Set(listed.map((m) => m.id))), (disabled = parseDroidModelList(raw, true).filter((m) => m.disabled && !selectable.has(m.id))));
     } catch {
       // Settings alone are still a usable list.
     }
     const discovery = disabled.length ? { disabledModels: disabled } : {};
     if (!listed.length && !disabled.length) return settings;
     const defaultModel = settings.defaultModel && selectable.has(settings.defaultModel) ? settings.defaultModel : undefined;
-    return {
-      models: listed,
-      ...(defaultModel ? { defaultModel } : {}),
-      ...(settings.defaultReasoningEffort ? { defaultReasoningEffort: settings.defaultReasoningEffort } : {}),
-      ...discovery,
-    };
+    return { models: listed, ...(defaultModel ? { defaultModel } : {}), ...(settings.defaultReasoningEffort ? { defaultReasoningEffort: settings.defaultReasoningEffort } : {}), ...discovery };
   };
   return {
     peek: () => cached?.catalogue,
     get() {
       if (cached && now() < cached.expiresAt) return Promise.resolve(cached.catalogue);
-      if (pending) return pending;
-      pending = load()
-        .then((catalogue) => {
-          cached = { catalogue, expiresAt: now() + DROID_CATALOGUE_TTL_MS };
-          return catalogue;
-        })
-        .finally(() => {
-          pending = undefined;
-        });
-      return pending;
+      return pending
+        ? pending
+        : ((pending = load()
+            .then((catalogue) => ((cached = { catalogue, expiresAt: now() + DROID_CATALOGUE_TTL_MS }), catalogue))
+            .finally(() => void (pending = undefined))),
+          pending);
     },
     forget() {
       cached = undefined;

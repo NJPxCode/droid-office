@@ -2,8 +2,6 @@ import './helpers/neutral-shell.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cachedLatestRelease, latestGitHubRelease, type GhRunner } from '../src/server/github-releases.js';
-
-/** `gh api repos/nikships/droid-office/releases/latest --jq '{tag_name, draft, prerelease, assets: [...]}'`, trimmed to two assets. */
 const RELEASE = {
   assets: [
     {
@@ -25,17 +23,11 @@ const RELEASE = {
   prerelease: false,
   tag_name: 'v0.1.1161',
 };
-
 test('the latest release is read through gh api, trimmed by jq', async () => {
   const asked: string[][] = [];
-  const run: GhRunner = async (args) => {
-    asked.push(args);
-    return `${JSON.stringify(RELEASE)}\n`;
-  };
-  assert.deepEqual(await latestGitHubRelease('nikships/droid-office', run), RELEASE);
-  assert.equal(asked.length, 1);
-  assert.deepEqual(asked[0].slice(0, 3), ['api', 'repos/nikships/droid-office/releases/latest', '--jq']);
-  assert.match(asked[0][3], /browser_download_url, size, digest, state/);
+  const run: GhRunner = async (args) => (asked.push(args), `${JSON.stringify(RELEASE)}\n`);
+  void (assert.deepEqual(await latestGitHubRelease('nikships/droid-office', run), RELEASE), assert.equal(asked.length, 1));
+  void (assert.deepEqual(asked[0].slice(0, 3), ['api', 'repos/nikships/droid-office/releases/latest', '--jq']), assert.match(asked[0][3], /browser_download_url, size, digest, state/));
   await assert.rejects(
     latestGitHubRelease('nikships/droid-office', async () => 'not json'),
     /something other than nikships\/droid-office's latest release/,
@@ -46,38 +38,23 @@ test('the latest release is read through gh api, trimmed by jq', async () => {
       /something other than/,
     );
 });
-
 test('a cached latest release is shared and coalesced, and a failure is not kept', async () => {
   let calls = 0;
   let fail = true;
   let clock = 0;
   let release!: () => void;
   const run: GhRunner = async () => {
-    calls++;
-    await new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    void (calls++, await new Promise<void>((resolve) => void (release = resolve)));
     if (fail) throw new Error('HTTP 502 from GitHub');
     return JSON.stringify(RELEASE);
   };
   const latest = cachedLatestRelease('nikships/droid-office', run, () => clock, 60_000);
   const first = latest();
   const second = latest();
-  release();
-  await assert.rejects(first, /HTTP 502/);
-  await assert.rejects(second, /HTTP 502/);
-  assert.equal(calls, 1, 'concurrent asks share one gh call');
-  fail = false;
+  void (release(), await assert.rejects(first, /HTTP 502/), await assert.rejects(second, /HTTP 502/), assert.equal(calls, 1, 'concurrent asks share one gh call'), (fail = false));
   const third = latest();
-  release();
-  assert.deepEqual(await third, RELEASE);
-  assert.equal(calls, 2, 'a failure is asked again');
-  clock = 59_999;
-  assert.deepEqual(await latest(), RELEASE);
-  assert.equal(calls, 2, 'a success is kept for the ttl');
-  clock = 60_000;
+  void (release(), assert.deepEqual(await third, RELEASE), assert.equal(calls, 2, 'a failure is asked again'), (clock = 59_999), assert.deepEqual(await latest(), RELEASE));
+  void (assert.equal(calls, 2, 'a success is kept for the ttl'), (clock = 60_000));
   const fourth = latest();
-  release();
-  await fourth;
-  assert.equal(calls, 3);
+  void (release(), await fourth, assert.equal(calls, 3));
 });

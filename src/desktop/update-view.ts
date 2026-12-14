@@ -1,4 +1,3 @@
-/** Where the update window is in its one flow: check, offer, download, install. */
 export type UpdatePhase =
   | { kind: 'checking' }
   | { kind: 'available'; version: string }
@@ -9,45 +8,20 @@ export type UpdatePhase =
   | { kind: 'error'; during: 'check'; message: string }
   | { kind: 'error'; during: 'download'; version: string; message: string }
   | { kind: 'unpackaged' };
-
 export type UpdateAction = 'install' | 'later' | 'cancel' | 'retry' | 'close';
-
 export const UPDATE_ACTIONS: readonly UpdateAction[] = ['install', 'later', 'cancel', 'retry', 'close'];
-
-export interface UpdateButton {
-  action: UpdateAction;
-  label: string;
-  primary?: boolean;
-}
-
-/** What the window's page draws; it has no logic of its own. */
-export interface UpdateView {
-  title: string;
-  detail?: string;
-  /** A fraction from 0 to 1, `'indeterminate'` for a busy bar, or no bar. */
-  progress?: number | 'indeterminate';
-  buttons: UpdateButton[];
-  /** What Escape does; nothing while the update can't be stopped. */
-  escape?: UpdateAction;
-}
-
-/**
- * An error short enough for the window: electron-updater's HTTP errors run on with response
- * headers and bodies, which the updates log keeps in full.
- */
+export type UpdateButton = { action: UpdateAction; label: string; primary?: boolean };
+export type UpdateView = { title: string; detail?: string; progress?: number | 'indeterminate'; buttons: UpdateButton[]; escape?: UpdateAction };
 export function briefError(message: string, max = 240): string {
   const first =
     message
       .split('\n')
-      .find((line) => line.trim())
+      .find((l) => l.trim())
       ?.trim() ?? 'Unknown error';
   return first.length > max ? `${first.slice(0, max - 1)}…` : first;
 }
-
-function megabytes(bytes: number): string {
-  return `${(bytes / 1e6).toFixed(1)} MB`;
-}
-
+const mb = (bytes: number) => `${(bytes / 1e6).toFixed(1)} MB`;
+export const updateBusy = (phase: UpdatePhase) => phase.kind === 'checking' || phase.kind === 'downloading' || phase.kind === 'preparing' || phase.kind === 'restarting';
 export function updateView(phase: UpdatePhase, current: string): UpdateView {
   switch (phase.kind) {
     case 'checking':
@@ -63,11 +37,11 @@ export function updateView(phase: UpdatePhase, current: string): UpdateView {
         escape: 'later',
       };
     case 'downloading': {
-      const fraction = phase.total > 0 ? Math.min(1, phase.transferred / phase.total) : 0;
+      const f = phase.total > 0 ? Math.min(1, phase.transferred / phase.total) : 0;
       return {
         title: `Downloading Droid Office ${phase.version}…`,
-        detail: phase.total > 0 ? `${megabytes(phase.transferred)} of ${megabytes(phase.total)} (${Math.floor(fraction * 100)}%)` : 'Starting the download…',
-        progress: fraction,
+        detail: phase.total > 0 ? `${mb(phase.transferred)} of ${mb(phase.total)} (${Math.floor(f * 100)}%)` : 'Starting the download…',
+        progress: f,
         buttons: [{ action: 'cancel', label: 'Cancel' }],
         escape: 'cancel',
       };
@@ -91,9 +65,4 @@ export function updateView(phase: UpdatePhase, current: string): UpdateView {
     case 'unpackaged':
       return { title: 'Updates come with the packaged app', detail: 'This one runs from a checkout, so it runs whatever the checkout has.', buttons: [{ action: 'close', label: 'OK', primary: true }], escape: 'close' };
   }
-}
-
-/** True while the flow is doing something the window has to wait for. */
-export function updateBusy(phase: UpdatePhase): boolean {
-  return phase.kind === 'checking' || phase.kind === 'downloading' || phase.kind === 'preparing' || phase.kind === 'restarting';
 }

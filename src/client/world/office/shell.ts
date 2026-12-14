@@ -4,11 +4,6 @@ import { bulb, type NightParts } from '../outside';
 import { mergeByMaterial, mesh, textPlane, toon, toonUnique } from '../toon';
 import { box, GLASS, highBay, ledBar, mount, onWall, PALETTE } from './materials';
 import type { Collider, Door, Looks } from './types';
-
-/**
- * A window hole in an outside wall, open to the night: a black steel frame lining the hole and
- * steel sills, with no glass and no mullions across it.
- */
 export function windowIn(o: Opening): THREE.Group {
   const g = new THREE.Group();
   const frame = toon('#727272');
@@ -18,19 +13,12 @@ export function windowIn(o: Opening): THREE.Group {
   const F = 0.09;
   const D = WALL_T + 0.04;
   const midY = (o.y0 + o.y1) / 2;
-  // Built along x with the outside toward +z, then turned onto its wall.
-  g.add(mesh(box(w, F, D), frame, 0, o.y1 - F / 2, 0));
-  g.add(mesh(box(w, F, D), frame, 0, o.y0 + F / 2, 0));
+  void (g.add(mesh(box(w, F, D), frame, 0, o.y1 - F / 2, 0)), g.add(mesh(box(w, F, D), frame, 0, o.y0 + F / 2, 0)));
   for (const sx of [-1, 1]) g.add(mesh(box(F, h, D), frame, sx * (w / 2 - F / 2), midY, 0));
-  g.add(mesh(box(w + 0.2, 0.05, 0.2), sill, 0, o.y0 - 0.025, -(WALL_T / 2 + 0.08)));
-  g.add(mesh(box(w + 0.2, 0.05, 0.16), sill, 0, o.y0 - 0.025, WALL_T / 2 + 0.06));
+  void (g.add(mesh(box(w + 0.2, 0.05, 0.2), sill, 0, o.y0 - 0.025, -(WALL_T / 2 + 0.08))), g.add(mesh(box(w + 0.2, 0.05, 0.16), sill, 0, o.y0 - 0.025, WALL_T / 2 + 0.06)));
   const at = onWall(o.wall, o.u);
-  g.position.set(at.x, 0, at.z);
-  g.rotation.y = at.rotY;
-  return g;
+  return g.position.set(at.x, 0, at.z), (g.rotation.y = at.rotY), g;
 }
-
-/** A door's frame and threshold, lining its hole in the wall (built like windowIn: along x, outdoors toward +z). */
 export function doorFrame(o: Opening): THREE.Group {
   const g = new THREE.Group();
   const frame = toon('#727272');
@@ -38,11 +26,8 @@ export function doorFrame(o: Opening): THREE.Group {
   const D = WALL_T + 0.04;
   g.add(mesh(box(o.width, F, D), frame, 0, o.y1 - F / 2, 0));
   for (const sx of [-1, 1]) g.add(mesh(box(F, o.y1, D), frame, sx * (o.width / 2 - F / 2), o.y1 / 2, 0));
-  g.add(mesh(box(o.width, 0.03, D), toon(PALETTE.steel), 0, 0.015, 0));
-  return g;
+  return g.add(mesh(box(o.width, 0.03, D), toon(PALETTE.steel), 0, 0.015, 0)), g;
 }
-
-/** The way out: a black steel door with a porthole in the west wall. It swings outward, onto the landing. */
 export function exitDoor(night: NightParts): { group: THREE.Group; door: Door } {
   const o = EXIT_DOOR;
   const g = doorFrame(o);
@@ -50,64 +35,29 @@ export function exitDoor(night: NightParts): { group: THREE.Group; door: Door } 
   const leafW = o.width - 2 * F - 0.02;
   const leafH = o.y1 - F - 0.02;
   const shape = new THREE.Shape();
-  shape.moveTo(0, 0);
-  shape.lineTo(leafW, 0);
-  shape.lineTo(leafW, leafH);
-  shape.lineTo(0, leafH);
-  shape.closePath();
+  void (shape.moveTo(0, 0), shape.lineTo(leafW, 0), shape.lineTo(leafW, leafH), shape.lineTo(0, leafH), shape.closePath());
   const port = { x: leafW / 2, y: leafH - 0.55, r: 0.2 };
   const hole = new THREE.Path();
-  hole.absarc(port.x, port.y, port.r, 0, Math.PI * 2, true);
-  shape.holes.push(hole);
+  void (hole.absarc(port.x, port.y, port.r, 0, Math.PI * 2, true), shape.holes.push(hole));
   const leafGeo = new THREE.ExtrudeGeometry(shape, { depth: 0.06, bevelEnabled: false, curveSegments: 16 });
   leafGeo.translate(0, 0, -0.03);
   const leaf = new THREE.Group();
   const hardware = new THREE.Group();
-  hardware.name = 'exit-door-hardware';
-  leaf.add(hardware);
-  // Darker than the room's other lit greys: the lamp over the stairs outside lights it full on.
-  hardware.add(mesh(leafGeo, toon('#3a3a3a'), 0, 0.01, 0));
-  leaf.add(mesh(new THREE.CircleGeometry(port.r, 20), GLASS, port.x, port.y + 0.01, 0));
+  void ((hardware.name = 'exit-door-hardware'), leaf.add(hardware), hardware.add(mesh(leafGeo, toon('#3a3a3a'), 0, 0.01, 0)), leaf.add(mesh(new THREE.CircleGeometry(port.r, 20), GLASS, port.x, port.y + 0.01, 0)));
   hardware.add(mesh(new THREE.TorusGeometry(port.r, 0.035, 6, 20), toon(PALETTE.brushed), port.x, port.y + 0.01, 0));
-  // A push bar inside, with an orange stripe along it, and a pull handle outside.
-  hardware.add(mesh(box(leafW * 0.7, 0.05, 0.05), toon(PALETTE.brushed), leafW * 0.5, 1.0, -0.07));
-  leaf.add(mesh(box(leafW * 0.7 - 0.06, 0.012, 0.01), toon(PALETTE.accent), leafW * 0.5, 1.0, -0.1));
+  void (hardware.add(mesh(box(leafW * 0.7, 0.05, 0.05), toon(PALETTE.brushed), leafW * 0.5, 1.0, -0.07)), leaf.add(mesh(box(leafW * 0.7 - 0.06, 0.012, 0.01), toon(PALETTE.accent), leafW * 0.5, 1.0, -0.1)));
   hardware.add(mesh(box(0.05, 0.3, 0.05), toon(PALETTE.brushed), leafW - 0.15, 1.0, 0.07));
-  // Hinged on the outer face, so it opens out of the building.
   const hinge = new THREE.Group();
-  hinge.position.set(-o.width / 2 + F + 0.01, 0, WALL_T / 2 - 0.05);
-  hinge.add(leaf);
-  g.add(hinge);
-
-  // Lit from inside, as an exit sign is.
+  void (hinge.position.set(-o.width / 2 + F + 0.01, 0, WALL_T / 2 - 0.05), hinge.add(leaf), g.add(hinge));
   const exit = textPlane('EXIT', { bg: '#1f8f5c', color: '#eeeeee', size: 64, border: '#3ccf91' });
-  exit.scale.multiplyScalar(0.7);
-  exit.position.set(0, o.y1 + 0.35, -(WALL_T / 2 + 0.03));
-  exit.rotation.y = Math.PI;
-  g.add(exit);
-  // A lamp over it outside.
-  g.add(mesh(box(0.32, 0.1, 0.18), toon(PALETTE.ink), 0, o.y1 + 0.42, WALL_T / 2 + 0.09));
-  g.add(mesh(box(0.26, 0.03, 0.12), toon('#fff3e0', { emissive: '#ffe3b8' }), 0, o.y1 + 0.36, WALL_T / 2 + 0.1));
-
+  void (exit.scale.multiplyScalar(0.7), exit.position.set(0, o.y1 + 0.35, -(WALL_T / 2 + 0.03)), (exit.rotation.y = Math.PI), g.add(exit));
+  void (g.add(mesh(box(0.32, 0.1, 0.18), toon(PALETTE.ink), 0, o.y1 + 0.42, WALL_T / 2 + 0.09)), g.add(mesh(box(0.26, 0.03, 0.12), toon('#fff3e0', { emissive: '#ffe3b8' }), 0, o.y1 + 0.36, WALL_T / 2 + 0.1)));
   const at = onWall(o.wall, o.u);
-  // Over the landing, where it lights the way down at night.
   const lampAt = new THREE.Vector3(at.x - WALL_T / 2 - 0.14, o.y1 + 0.33, at.z);
-  night.halos.push({ at: lampAt, size: 0.9, color: '#fff1dc', ground: true });
-  night.lamps.push({ x: lampAt.x - 0.6, y: lampAt.y, z: lampAt.z, reach: 5, color: '#fff1dc', power: 2.2, ground: true });
-  const door: Door = {
-    x: at.x,
-    y: 0,
-    z: at.z,
-    open: 0,
-    show: (k) => (hinge.rotation.y = -1.8 * k * k * (3 - 2 * k)),
-  };
+  void (night.halos.push({ at: lampAt, size: 0.9, color: '#fff1dc', ground: true }), night.lamps.push({ x: lampAt.x - 0.6, y: lampAt.y, z: lampAt.z, reach: 5, color: '#fff1dc', power: 2.2, ground: true }));
+  const door: Door = { x: at.x, y: 0, z: at.z, open: 0, show: (k) => (hinge.rotation.y = -1.8 * k * k * (3 - 2 * k)) };
   return { group: mount(g, o), door };
 }
-
-/**
- * Outside the exit: a concrete landing level with the office floor, and steps running south
- * along the west wall down to the street, with a railing on the open side.
- */
 export function buildExitStairs(colliders: Collider[]): THREE.Group {
   const group = new THREE.Group();
   const { minX, maxX, landingZ0, landingZ1, steps, run } = EXIT_STAIRS;
@@ -115,31 +65,19 @@ export function buildExitStairs(colliders: Collider[]): THREE.Group {
   const rise = -STREET_Y / steps;
   const treads = steps - 1;
   const L = landingZ1 - landingZ0;
-  // Side profile: x runs south from the landing's north end, y is height.
   const profile = new THREE.Shape();
-  profile.moveTo(0, STREET_Y);
-  profile.lineTo(0, 0);
-  profile.lineTo(L, 0);
-  for (let i = 1; i <= treads; i++) {
-    profile.lineTo(L + (i - 1) * run, -i * rise);
-    profile.lineTo(L + i * run, -i * rise);
-  }
-  profile.lineTo(L + treads * run, STREET_Y);
-  profile.closePath();
+  void (profile.moveTo(0, STREET_Y), profile.lineTo(0, 0), profile.lineTo(L, 0));
+  for (let i = 1; i <= treads; i++) void (profile.lineTo(L + (i - 1) * run, -i * rise), profile.lineTo(L + i * run, -i * rise));
+  void (profile.lineTo(L + treads * run, STREET_Y), profile.closePath());
   const block = mesh(new THREE.ExtrudeGeometry(profile, { depth: width, bevelEnabled: false }), toon('#a9a9a9'), maxX, 0, landingZ0);
-  block.rotation.y = -Math.PI / 2;
-  group.add(block);
+  void ((block.rotation.y = -Math.PI / 2), group.add(block));
   const tread = toon('#b2b2b2');
   const cx = (minX + maxX) / 2;
-  group.add(mesh(box(width, 0.04, L), tread, cx, -0.015, landingZ0 + L / 2));
-  colliders.push({ minX, maxX, minZ: landingZ0, maxZ: landingZ1, bottom: STREET_Y, top: 0 });
+  void (group.add(mesh(box(width, 0.04, L), tread, cx, -0.015, landingZ0 + L / 2)), colliders.push({ minX, maxX, minZ: landingZ0, maxZ: landingZ1, bottom: STREET_Y, top: 0 }));
   for (let i = 1; i <= treads; i++) {
     const z0 = landingZ1 + (i - 1) * run;
-    group.add(mesh(box(width, 0.04, run + 0.02), tread, cx, -i * rise - 0.015, z0 + run / 2));
-    colliders.push({ minX, maxX, minZ: z0, maxZ: z0 + run, bottom: STREET_Y, top: -i * rise });
+    void (group.add(mesh(box(width, 0.04, run + 0.02), tread, cx, -i * rise - 0.015, z0 + run / 2)), colliders.push({ minX, maxX, minZ: z0, maxZ: z0 + run, bottom: STREET_Y, top: -i * rise }));
   }
-
-  // The railing: round the landing's open sides, then down the stairs.
   const ink = toon(PALETTE.deskLeg);
   const railX = minX + 0.06;
   const railH = 1.0;
@@ -147,30 +85,18 @@ export function buildExitStairs(colliders: Collider[]): THREE.Group {
   const rail = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) => {
     const len = Math.hypot(x1 - x0, y1 - y0, z1 - z0);
     const r = mesh(new THREE.CylinderGeometry(0.035, 0.035, len, 6), ink, (x0 + x1) / 2, (y0 + y1) / 2 + railH, (z0 + z1) / 2);
-    r.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(x1 - x0, y1 - y0, z1 - z0).normalize());
-    group.add(r);
+    void (r.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(x1 - x0, y1 - y0, z1 - z0).normalize()), group.add(r));
   };
   const nz = landingZ0 + 0.06;
-  post(maxX - 0.05, 0, nz);
-  post(railX, 0, nz);
-  post(railX, 0, landingZ1);
-  rail(maxX - 0.05, 0, nz, railX, 0, nz);
-  rail(railX, 0, nz, railX, 0, landingZ1);
+  void (post(maxX - 0.05, 0, nz), post(railX, 0, nz), post(railX, 0, landingZ1), rail(maxX - 0.05, 0, nz, railX, 0, nz), rail(railX, 0, nz, railX, 0, landingZ1));
   const bottomZ = landingZ1 + (treads - 0.5) * run;
   for (let i = 2; i <= treads; i += 3) post(railX, -i * rise, landingZ1 + (i - 0.5) * run);
-  post(railX, -treads * rise, bottomZ);
-  rail(railX, 0, landingZ1, railX, -treads * rise, bottomZ);
+  void (post(railX, -treads * rise, bottomZ), rail(railX, 0, landingZ1, railX, -treads * rise, bottomZ));
   colliders.push({ minX: minX - 0.05, maxX: minX + 0.1, minZ: landingZ0, maxZ: bottomZ, bottom: STREET_Y, top: 99 });
   colliders.push({ minX, maxX, minZ: landingZ0 - 0.05, maxZ: landingZ0 + 0.1, bottom: STREET_Y, top: 99 });
   const stairs = mergeByMaterial(group);
-  stairs.name = 'exit-stairs';
-  return stairs;
+  return (stairs.name = 'exit-stairs'), stairs;
 }
-
-/**
- * The four outside walls, built in pieces around their windows and doors. Each is painted inside in
- * the floor's colors and outside in the building's.
- */
 export function buildWalls(parent: THREE.Group, colliders: Collider[], openings: Opening[], looks: Looks) {
   const group = new THREE.Group();
   const inside = looks.wall;
@@ -186,8 +112,6 @@ export function buildWalls(parent: THREE.Group, colliders: Collider[], openings:
   ];
   for (const w of walls) {
     const alongX = w.side === 'north' || w.side === 'south';
-    // A box's faces go +x, -x, +y, -y, +z, -z; the one facing outdoors gets the outside paint, and so
-    // do the ends of the north and south walls, which run on past the east and west ones to the corners.
     const out = { east: 0, west: 1, south: 4, north: 5 }[w.side];
     const at = (u: number, y: number) => (alongX ? new THREE.Vector3(u, y, w.at) : new THREE.Vector3(w.at, y, u));
     const piece = (u0: number, u1: number, y0: number, y1: number) => {
@@ -195,18 +119,14 @@ export function buildWalls(parent: THREE.Group, colliders: Collider[], openings:
       const ends = alongX ? [u0 <= FLOOR.minX - T + 0.001 ? 1 : -1, u1 >= FLOOR.maxX + T - 0.001 ? 0 : -1] : [];
       const mats = Array.from({ length: 6 }, (_, i) => (i === out || ends.includes(i) ? outside : inside));
       const m = new THREE.Mesh(alongX ? box(u1 - u0, y1 - y0, T) : box(T, y1 - y0, u1 - u0), mats);
-      m.position.copy(at((u0 + u1) / 2, (y0 + y1) / 2));
-      group.add(m);
+      void (m.position.copy(at((u0 + u1) / 2, (y0 + y1) / 2)), group.add(m));
     };
-    // Baseboard and collider run between the doors: a black steel kick plate with the floor's trim
-    // as a thin stripe along its top.
     const run = (u0: number, u1: number) => {
       if (u1 - u0 < 0.001) return;
       const p = at((u0 + u1) / 2, 0.11);
       group.add(mesh(alongX ? box(u1 - u0, 0.22, T + 0.04) : box(T + 0.04, 0.22, u1 - u0), kick, p.x, p.y, p.z));
       const s = at((u0 + u1) / 2, 0.235);
-      group.add(mesh(alongX ? box(u1 - u0, 0.03, T + 0.03) : box(T + 0.03, 0.03, u1 - u0), trimMat, s.x, s.y, s.z));
-      block(u0, u1);
+      void (group.add(mesh(alongX ? box(u1 - u0, 0.03, T + 0.03) : box(T + 0.03, 0.03, u1 - u0), trimMat, s.x, s.y, s.z)), block(u0, u1));
     };
     const block = (u0: number, u1: number, bottom?: number) =>
       colliders.push(alongX ? { minX: u0, maxX: u1, minZ: w.at - T / 2, maxZ: w.at + T / 2, top: 99, bottom } : { minX: w.at - T / 2, maxX: w.at + T / 2, minZ: u0, maxZ: u1, top: 99, bottom });
@@ -218,45 +138,29 @@ export function buildWalls(parent: THREE.Group, colliders: Collider[], openings:
         const h0 = o.u - o.width / 2;
         const h1 = o.u + o.width / 2;
         if (h0 < a || h1 > b) continue;
-        piece(u, h0, 0, top);
-        piece(h0, h1, 0, o.y0);
-        piece(h0, h1, o.y1, top);
-        u = h1;
+        void (piece(u, h0, 0, top), piece(h0, h1, 0, o.y0), piece(h0, h1, o.y1, top), (u = h1));
         if (o.y0 > 0) continue;
-        // A door: walk through it, under the wall above.
-        run(floorU, h0);
-        block(h0, h1, o.y1);
-        floorU = h1;
+        void (run(floorU, h0), block(h0, h1, o.y1), (floorU = h1));
       }
-      piece(u, b, 0, top);
-      run(floorU, b);
+      void (piece(u, b, 0, top), run(floorU, b));
     }
   }
   parent.add(mergeByMaterial(group));
 }
-
-/** Wall where the exit door is, for the floors above the bottom one: painted like the rest of the wall, inside and out, with its baseboard. */
 export function exitPlug(looks: Looks): { group: THREE.Group; collider: Collider } {
   const o = EXIT_DOOR;
   const at = onWall(o.wall, o.u);
   const group = new THREE.Group();
-  // A box's faces go +x, -x, +y, -y, +z, -z; on the west wall, -x is outdoors.
   const mats = Array.from({ length: 6 }, (_, i) => (i === 1 ? toon(PALETTE.exterior) : looks.wall));
   const wall = new THREE.Mesh(box(WALL_T, o.y1 - o.y0, o.width), mats);
-  wall.position.set(at.x, (o.y0 + o.y1) / 2, at.z);
-  group.add(wall);
-  group.add(mesh(box(WALL_T + 0.04, 0.22, o.width), toon(PALETTE.ink), at.x, 0.11, at.z));
-  group.add(mesh(box(WALL_T + 0.03, 0.03, o.width), looks.trim, at.x, 0.235, at.z));
-  group.visible = false;
+  void (wall.position.set(at.x, (o.y0 + o.y1) / 2, at.z), group.add(wall), group.add(mesh(box(WALL_T + 0.04, 0.22, o.width), toon(PALETTE.ink), at.x, 0.11, at.z)));
+  void (group.add(mesh(box(WALL_T + 0.03, 0.03, o.width), looks.trim, at.x, 0.235, at.z)), (group.visible = false));
   return { group, collider: { minX: FLOOR.minX - WALL_T, maxX: FLOOR.minX, minZ: o.u - o.width / 2, maxZ: o.u + o.width / 2, top: 99 } };
 }
-
-/** The four desk clusters' floor pads (see buildOffice), merged. */
 export function workCells(night: NightParts): THREE.Group {
   const flat = (color: string) => {
     const m = toonUnique(color);
-    m.userData.outlineParameters = { visible: false };
-    return m;
+    return (m.userData.outlineParameters = { visible: false }), m;
   };
   const pad = flat(PALETTE.rugs[0]);
   pad.userData.floorContact = true;
@@ -275,38 +179,23 @@ export function workCells(night: NightParts): THREE.Group {
     g.add(mesh(box(W, 0.008, D), pad, x, 0.005, z));
     const inset = 0.08;
     const t = 0.018;
-    for (const s of [-1, 1]) {
-      g.add(mesh(box(W - 2 * inset, 0.002, t), hairline, x, 0.0095, z + s * (D / 2 - inset)));
-      g.add(mesh(box(t, 0.002, D - 2 * inset), hairline, x + s * (W / 2 - inset), 0.0095, z));
-    }
+    for (const s of [-1, 1]) void (g.add(mesh(box(W - 2 * inset, 0.002, t), hairline, x, 0.0095, z + s * (D / 2 - inset))), g.add(mesh(box(t, 0.002, D - 2 * inset), hairline, x + s * (W / 2 - inset), 0.0095, z)));
     const arm = 0.42;
     const bw = 0.05;
-    for (const sx of [-1, 1]) {
+    for (const sx of [-1, 1])
       for (const sz of [-1, 1]) {
         const cx = x + sx * (W / 2 - inset);
         const cz = z + sz * (D / 2 - inset);
-        g.add(mesh(box(arm, 0.003, bw), bracket, cx - (sx * (arm - bw)) / 2, 0.0105, cz));
-        g.add(mesh(box(bw, 0.003, arm), bracket, cx, 0.0105, cz - (sz * (arm - bw)) / 2));
+        void (g.add(mesh(box(arm, 0.003, bw), bracket, cx - (sx * (arm - bw)) / 2, 0.0105, cz)), g.add(mesh(box(bw, 0.003, arm), bracket, cx, 0.0105, cz - (sz * (arm - bw)) / 2)));
       }
-    }
   }
   const merged = mergeByMaterial(g);
   return merged;
 }
-
-/** Where the steel beams run north–south under the ceiling, every six meters across the room. */
 const BEAM_XS = [-15, -9, -3, 3, 9, 15] as const;
-/** Where the lighter purlins run east–west between the beams. */
 const PURLIN_ZS = [-8.67, -4.33, 0, 4.33, 8.67] as const;
 const BEAM_DEPTH = 0.46;
 const PURLIN_DEPTH = 0.18;
-
-/**
- * The structure under the ceiling, merged: I-beams across the room, purlins between them, cable trays
- * over the work cells, linear LED bars over the desks and caged high-bay lamps over the lounge and the
- * kitchen. All of it is above head height, so none of it has a collider; it keeps clear of the
- * ceiling hatch over the ladder.
- */
 export function buildCeiling(night: NightParts): THREE.Group {
   const H = WALL_HEIGHT;
   const g = new THREE.Group();
@@ -316,30 +205,22 @@ export function buildCeiling(night: NightParts): THREE.Group {
   const steel = toon(PALETTE.steel);
   const dark = toon('#727272');
   const lit = bulb(night, '#fff3e0', 0.7, true);
-
   const ft = 0.03;
   const fw = 0.22;
   for (const x of BEAM_XS) {
-    // A beam over the elevator bears on the front of its shaft instead of running through it.
     const overShaft = Math.abs(x - ELEVATOR.x) < ELEVATOR.width / 2;
     const z0 = overShaft ? FLOOR.minZ + ELEVATOR.depth : FLOOR.minZ;
     const len = FLOOR.maxZ - z0;
     const cz = (z0 + FLOOR.maxZ) / 2;
-    g.add(mesh(box(fw, ft, len), steel, x, H - ft / 2, cz));
-    g.add(mesh(box(0.02, BEAM_DEPTH - 2 * ft, len), steel, x, H - BEAM_DEPTH / 2, cz));
-    g.add(mesh(box(fw, ft, len), steel, x, H - BEAM_DEPTH + ft / 2, cz));
+    void (g.add(mesh(box(fw, ft, len), steel, x, H - ft / 2, cz)), g.add(mesh(box(0.02, BEAM_DEPTH - 2 * ft, len), steel, x, H - BEAM_DEPTH / 2, cz)), g.add(mesh(box(fw, ft, len), steel, x, H - BEAM_DEPTH + ft / 2, cz)));
     if (overShaft) g.add(mesh(box(0.34, BEAM_DEPTH + 0.1, 0.02), dark, x, H - BEAM_DEPTH / 2 - 0.05, z0 + 0.01));
   }
   const purlinY = H - PURLIN_DEPTH / 2;
   for (const z of PURLIN_ZS) {
-    // The middle one starts at the first beam, clear of the hatch over the ladder.
     const x0 = z === 0 ? BEAM_XS[0] : FLOOR.minX;
     const len = FLOOR.maxX - x0;
     g.add(mesh(box(len, PURLIN_DEPTH, 0.1), dark, (x0 + FLOOR.maxX) / 2, purlinY, z));
   }
-
-  // Cable trays under the purlins over the work cells, each with a bundle of black cables and an
-  // orange one, hung on rods.
   const trayY = 5.9;
   const tray = { x0: -14.5, x1: 2.5 };
   const trayLen = tray.x1 - tray.x0;
@@ -348,39 +229,25 @@ export function buildCeiling(night: NightParts): THREE.Group {
   const signal = toon(PALETTE.accent);
   for (const z of [-4.33, 4.33]) {
     const mountGroup = new THREE.Group();
-    mountGroup.name = 'cable-tray-mount';
-    mountGroup.position.set(trayX, trayY, z);
-    mountGroup.add(mesh(box(trayLen, 0.012, 0.3), steel));
+    void ((mountGroup.name = 'cable-tray-mount'), mountGroup.position.set(trayX, trayY, z), mountGroup.add(mesh(box(trayLen, 0.012, 0.3), steel)));
     for (const s of [-1, 1]) mountGroup.add(mesh(box(trayLen, 0.07, 0.012), steel, 0, 0.035, s * 0.15));
-    mountGroup.add(mesh(box(trayLen, 0.035, 0.08), cable, 0, 0.024, -0.06));
-    mountGroup.add(mesh(box(trayLen, 0.022, 0.022), signal, 0, 0.017, 0.05));
-    cableTrays.push(mountGroup);
+    void (mountGroup.add(mesh(box(trayLen, 0.035, 0.08), cable, 0, 0.024, -0.06)), mountGroup.add(mesh(box(trayLen, 0.022, 0.022), signal, 0, 0.017, 0.05)), cableTrays.push(mountGroup));
     const rodLen = H - PURLIN_DEPTH - trayY;
-    for (let x = tray.x0 + 0.5; x <= tray.x1; x += 3) {
-      for (const s of [-1, 1]) g.add(mesh(box(0.012, rodLen, 0.012), steel, x, trayY + rodLen / 2, z + s * 0.14));
-    }
+    for (let x = tray.x0 + 0.5; x <= tray.x1; x += 3) for (const s of [-1, 1]) g.add(mesh(box(0.012, rodLen, 0.012), steel, x, trayY + rodLen / 2, z + s * 0.14));
   }
-
-  // Two LED bars over each desk cluster, on wires up to the deck.
   const barY = 4.0;
   for (const [cx, cz] of [
     [-10.5, -4],
     [-1.5, -4],
     [-10.5, 4],
     [-1.5, 4],
-  ]) {
+  ])
     for (const dz of [-0.9, 0.9]) {
       const bar = ledBar(3.6, H - barY - 0.07, lit);
       bar.position.set(cx, barY, cz + dz);
       const housing = bar.getObjectByName('led-bar-housing')!;
-      housing.removeFromParent();
-      housing.position.copy(bar.position);
-      linearHousings.push(housing);
-      g.add(bar);
+      void (housing.removeFromParent(), housing.position.copy(bar.position), linearHousings.push(housing), g.add(bar));
     }
-  }
-  // High-bay lamps: a pair over the lounge, hung from the purlins either side of the east wall's
-  // mural (one on the middle purlin hides it from across the room), and one over the kitchen.
   const bayY = 4.3;
   for (const [x, z, top] of [
     [13, PURLIN_ZS[1], H - PURLIN_DEPTH],
@@ -390,14 +257,8 @@ export function buildCeiling(night: NightParts): THREE.Group {
     const lamp = highBay(top - bayY - 0.3);
     lamp.position.set(x, bayY, z);
     const housing = lamp.getObjectByName('high-bay-lamp')!;
-    housing.removeFromParent();
-    housing.position.copy(lamp.position);
-    fixtures.add(housing);
-    g.add(lamp);
+    void (housing.removeFromParent(), housing.position.copy(lamp.position), fixtures.add(housing), g.add(lamp));
   }
   const ceiling = mergeByMaterial(g);
-  ceiling.add(...linearHousings);
-  ceiling.add(...cableTrays);
-  ceiling.add(fixtures);
-  return ceiling;
+  return ceiling.add(...linearHousings), ceiling.add(...cableTrays), ceiling.add(fixtures), ceiling;
 }

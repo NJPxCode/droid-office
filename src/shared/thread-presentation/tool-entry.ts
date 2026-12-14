@@ -2,14 +2,11 @@ import { toolLeaf as leaf } from '../thread-diff.js';
 import type { ThreadEntry } from '../worker-thread.js';
 import { str } from './format.js';
 import type { ThreadArgumentsRef } from './types.js';
-
 export const bookkeeping = new Set(['todowrite', 'todoread', 'toolsearch', 'skill', 'todo_write', 'todo_read', 'update_plan', 'waitforscript', 'taskoutput']);
-
 export const isMemoryTool = (rawName = '') => {
   const lower = rawName.toLowerCase();
   return lower === 'memory' || lower.startsWith('memory__') || lower.startsWith('mcp__memory__');
 };
-
 export function argumentsOf(entry: ThreadEntry): Record<string, unknown> {
   try {
     const value: unknown = JSON.parse(entry.input ?? '{}');
@@ -18,8 +15,6 @@ export function argumentsOf(entry: ThreadEntry): Record<string, unknown> {
     return {};
   }
 }
-
-/** Source is available on demand, formatted as source rather than escaped JSON. */
 export function threadArguments(entry: ThreadEntry): ThreadArgumentsRef | undefined {
   const raw = entry.input?.trim();
   if (!raw || raw === '{}') return;
@@ -38,8 +33,6 @@ export function threadArguments(entry: ThreadEntry): ThreadArgumentsRef | undefi
   }
   return { label: 'Arguments' };
 }
-
-/** The text a ThreadArgumentsRef points at in an entry's input. */
 export function threadArgumentsText(input: string | undefined, ref: ThreadArgumentsRef): string {
   const raw = input?.trim() ?? '';
   if (ref.field === undefined) return raw;
@@ -51,20 +44,15 @@ export function threadArgumentsText(input: string | undefined, ref: ThreadArgume
     return raw;
   }
 }
-
-/** What the office writes in a result or message for each picture in it. */
 export const IMAGE_PLACEHOLDER = '[Image attachment]';
-
-/** A tool's result as a client that shows its pictures prints it: without a placeholder line per picture. */
-export function threadOutputText(entry: ThreadEntry): string | undefined {
-  if (entry.output === undefined || !entry.images?.length) return entry.output;
-  return entry.output
-    .split('\n')
-    .filter((line) => line !== IMAGE_PLACEHOLDER)
-    .join('\n')
-    .trim();
-}
-
+export const threadOutputText = (entry: ThreadEntry): string | undefined =>
+  entry.output === undefined || !entry.images?.length
+    ? entry.output
+    : entry.output
+        .split('\n')
+        .filter((line) => line !== IMAGE_PLACEHOLDER)
+        .join('\n')
+        .trim();
 export const mcpParts = (rawName = '') => {
   const at = rawName.indexOf('__');
   if (at > 0 && !rawName.startsWith('mcp__')) {

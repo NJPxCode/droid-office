@@ -8,11 +8,9 @@ import { readDroidScreen } from '../droid-screen.js';
 import type { Capacity } from '../machine.js';
 import { pickUniqueForkName } from '../floor-watch.js';
 import { newWorker, screenRows, type Worker } from './state.js';
-
 import type { WorkerHolds } from './contracts.js';
 import { clearWorkspace } from './workspace.js';
-
-interface WorkerForkDependencies {
+type WorkerForkDependencies = {
   readonly capacity: Capacity | undefined;
   readonly closing: () => boolean;
   readonly dir: string;
@@ -28,10 +26,8 @@ interface WorkerForkDependencies {
   readonly treesOf: (info: WorkerInfo, landed?: string | undefined, landedRepos?: Record<string, string | undefined> | undefined) => { name: string; dir: string; trees: Worktrees; ref: WorktreeRef; landed?: string | undefined }[];
   readonly workers: Map<string, Worker>;
   readonly writeBrief: (primary: { path: string; branch: string; from?: string | undefined }, others: { name: string; project: string; from?: string | undefined }[]) => void;
-}
-
+};
 export function createWorkerFork(ctx: WorkerForkDependencies) {
-  /** A peer with a separate conversation and, on git floors, a private repository snapshot, between turns only. */
   async function fork(id: string, by: string, prompt?: string): Promise<WorkerInfo | string> {
     if (ctx.closing() || ctx.selectingBranch()) return 'Wait for the office to finish restarting or switching branches';
     const source = ctx.workers.get(id);
@@ -105,16 +101,8 @@ export function createWorkerFork(ctx: WorkerForkDependencies) {
     };
     const w = newWorker(info);
     w.pendingFork = { sessionId: source.info.sessionId!, prompt: text };
-    if (primary) {
-      w.worktreeOwnership = Object.fromEntries(ctx.treesOf(info).map((t) => [t.dir, t.trees.ownership(t.ref.branch)]));
-      w.setupPlan = ctx.planSetup(twinId, primary, info.repos, source.info);
-    }
-    ctx.workers.set(twinId, w);
-    // Persist the fork intent before starting a process, so a restart cannot attach to the parent's session.
-    ctx.persist();
-    ctx.launch(w, text, undefined);
-    return info;
+    if (primary) void ((w.worktreeOwnership = Object.fromEntries(ctx.treesOf(info).map((t) => [t.dir, t.trees.ownership(t.ref.branch)]))), (w.setupPlan = ctx.planSetup(twinId, primary, info.repos, source.info)));
+    return ctx.workers.set(twinId, w), ctx.persist(), ctx.launch(w, text, undefined), info;
   }
-
   return { fork };
 }

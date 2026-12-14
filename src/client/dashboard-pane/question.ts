@@ -14,22 +14,13 @@ export function createPaneQuestion(host: PaneHost, question: HTMLElement, stage:
   let questionKey = '';
   let questionDraft: QuestionDraft = { text: '' };
   let questionWorkspace: ReturnType<typeof openQuestionWorkspace> | undefined;
-  /** What this pane sent for the questionnaire being asked, by position, for the workspace's step bar. */
   let series = { key: '', answers: {} as Record<number, string> };
   let answered = false;
   let questionReplying = false;
   let answerSettleTimer: number | undefined;
   function reset(next: string) {
-    shownMenu = undefined;
-    questionKey = '';
-    questionDraft = { text: next && next !== WHITEBOARD_PANE_ID ? host.read(draftKey(host.floor(), `${next}:answer`)) : '' };
-    series = { key: '', answers: {} };
-    answered = false;
-    questionReplying = false;
-    clearTimeout(answerSettleTimer);
-    answerSettleTimer = undefined;
-    question.hidden = true;
-    question.replaceChildren();
+    void ((shownMenu = undefined), (questionKey = ''), (questionDraft = { text: next && next !== WHITEBOARD_PANE_ID ? host.read(draftKey(host.floor(), `${next}:answer`)) : '' }), (series = { key: '', answers: {} }));
+    void ((answered = false), (questionReplying = false), clearTimeout(answerSettleTimer), (answerSettleTimer = undefined), (question.hidden = true), question.replaceChildren());
   }
   function paintQuestion(review = false) {
     const id = workerId();
@@ -40,18 +31,9 @@ export function createPaneQuestion(host: PaneHost, question: HTMLElement, stage:
     if (w.status !== 'needs_input' && question.hidden && !shownMenu && !questionWorkspace && !settling) return;
     const screen = lines(w.id);
     const next = canAnswer(w, screen) ? workerMenu(w, screen) : undefined;
-    if (w.status !== 'needs_input') {
-      shownMenu = undefined;
-      answered = false;
-    }
-    // The workspace follows the questionnaire: after an answer, or when the owner hasn't started on the
-    // shown question (it was answered in the terminal), the next menu replaces it. A started draft waits.
+    if (w.status !== 'needs_input') void ((shownMenu = undefined), (answered = false));
     const untouched = !questionDraft.text.trim() && questionDraft.choices === undefined;
-    if ((!shownMenu && next) || review || (next && !questionReplying && !sameMenu(shownMenu, next) && (answered || untouched))) {
-      shownMenu = next;
-      answered = false;
-      questionDraft.choices = undefined;
-    }
+    if ((!shownMenu && next) || review || (next && !questionReplying && !sameMenu(shownMenu, next) && (answered || untouched))) void ((shownMenu = next), (answered = false), (questionDraft.choices = undefined));
     const current = sameMenu(shownMenu, next);
     const entries = currentThread()?.entries() ?? [];
     const asked = JSON.stringify(pendingQuestions(entries, w.ask).map((q) => [q.question, q.options]));
@@ -65,8 +47,7 @@ export function createPaneQuestion(host: PaneHost, question: HTMLElement, stage:
     else if (questionWorkspace && !settling) questionWorkspace.close();
     const key = JSON.stringify([shownMenu, display, current, supported, live, host.busy(w.id), answered, questionReplying, settling, w.status, mode]);
     if (key === questionKey) return;
-    questionKey = key;
-    question.hidden = !shownMenu && w.status !== 'needs_input';
+    void ((questionKey = key), (question.hidden = !shownMenu && w.status !== 'needs_input'));
     if (mode !== 'thread' && question.nextElementSibling !== stage) stage.before(question);
     if (!shownMenu) {
       if (settling) {
@@ -100,32 +81,18 @@ export function createPaneQuestion(host: PaneHost, question: HTMLElement, stage:
     const intended = host.floor();
     const reply = async (value: QuestionReply, answerMenu: Menu) => {
       if (!host.live() || questionReplying || answered || !host.usable(w.id, intended)) return;
-      questionReplying = true;
-      questionKey = '';
-      paintQuestion();
+      void ((questionReplying = true), (questionKey = ''), paintQuestion());
       const error = await host.action({ t: 'worker.answer', workerId: w.id, menu: answerMenu, ...value }, w.id, intended, 'Answer sent.');
       if (workerId() !== w.id || host.floor() !== intended) return;
-      questionReplying = false;
-      clearTimeout(answerSettleTimer);
-      answerSettleTimer = undefined;
-      if (error) {
-        toast(error, 'warn');
-      } else {
+      void ((questionReplying = false), clearTimeout(answerSettleTimer), (answerSettleTimer = undefined));
+      if (error) toast(error, 'warn');
+      else {
         const sent = questionPresentation(answerMenu, currentThread()?.entries() ?? [], w.ask);
         if (sent.position) series.answers = { ...series.answers, [sent.position]: replySummary(sent, value) };
-        answered = true;
-        // The timer owns the settling window; the wall clock may not have reached its deadline.
-        answerSettleTimer = window.setTimeout(() => {
-          answerSettleTimer = undefined;
-          questionKey = '';
-          paintQuestion();
-        }, 3000);
-        questionDraft.text = '';
-        questionDraft.choices = undefined;
+        void ((answered = true), (answerSettleTimer = window.setTimeout(() => void ((answerSettleTimer = undefined), (questionKey = ''), paintQuestion()), 3000)), (questionDraft.text = ''), (questionDraft.choices = undefined));
         host.remember(draftKey(intended, `${w.id}:answer`), '');
       }
-      questionKey = '';
-      paintQuestion();
+      void ((questionKey = ''), paintQuestion());
     };
     question.replaceChildren(
       h(
@@ -157,15 +124,9 @@ export function createPaneQuestion(host: PaneHost, question: HTMLElement, stage:
                       draft: questionDraft,
                       onDraft: () => host.remember(draftKey(intended, `${w.id}:answer`), questionDraft.text),
                       reply,
-                      review: () => {
-                        questionKey = '';
-                        paintQuestion(true);
-                      },
-                      // A cloud worker has no terminal to fall back on.
+                      review: () => void ((questionKey = ''), paintQuestion(true)),
                       raw: w.cloud || !tty ? undefined : () => host.setView(w.id, 'terminal'),
-                      onClose: () => {
-                        questionWorkspace = undefined;
-                      },
+                      onClose: () => void (questionWorkspace = undefined),
                     });
                   });
                 },
@@ -179,19 +140,7 @@ export function createPaneQuestion(host: PaneHost, question: HTMLElement, stage:
             : !current
               ? h('p.note.warn', {}, 'The question changed or was answered elsewhere. Your text is kept; look at the current question before sending anything.')
               : null,
-        !current && next
-          ? h(
-              'button.btn',
-              {
-                type: 'button',
-                onclick: () => {
-                  questionKey = '';
-                  paintQuestion(true);
-                },
-              },
-              'Show the current question',
-            )
-          : null,
+        !current && next ? h('button.btn', { type: 'button', onclick: () => void ((questionKey = ''), paintQuestion(true)) }, 'Show the current question') : null,
       ),
     );
   }

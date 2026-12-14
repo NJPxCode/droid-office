@@ -1,16 +1,13 @@
 package ai.factory.droidoffice.core
-
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-
 class TermSizeTest {
     private val desktop = TermSize(120, 40)
     private val phone = TermSize(47, 42)
     private val keyboard = TermSize(47, 20)
-
     @Test
     fun phoneModeIsTheDefaultAndRemembersThePreviousSize() {
         val sizing = PhoneSizing()
@@ -23,7 +20,6 @@ class TermSizeTest {
         sizing.release()
         assertNull(sizing.restore(desktop))
     }
-
     @Test
     fun layoutChangesResizeWithoutReplacingTheOriginalSize() {
         val sizing = PhoneSizing()
@@ -33,7 +29,6 @@ class TermSizeTest {
         sizing.sent(keyboard)
         assertEquals(desktop, sizing.restore(keyboard))
     }
-
     @Test
     fun findIsLocalWhileTheComposerKeyboardStillResizesThePty() {
         val sizing = PhoneSizing()
@@ -45,7 +40,6 @@ class TermSizeTest {
         assertNull(sizing.request(phone, phone))
         assertEquals(keyboard, sizing.request(phone, keyboard))
     }
-
     @Test
     fun failedSendsAndReconnectsCanRetry() {
         val sizing = PhoneSizing()
@@ -56,7 +50,6 @@ class TermSizeTest {
         assertEquals(phone, sizing.request(desktop, phone))
         assertEquals(desktop, sizing.restore(phone))
     }
-
     @Test
     fun anotherWindowCanClaimTheSharedTerminalWithoutAResizeLoop() {
         val sizing = PhoneSizing()
@@ -66,7 +59,6 @@ class TermSizeTest {
         assertNull(sizing.request(other, phone))
         assertNull(sizing.restore(other))
     }
-
     @Test
     fun switchingOffBeforeTheResizeArrivesRestoresTheSize() {
         val sizing = PhoneSizing()
@@ -74,7 +66,6 @@ class TermSizeTest {
         sizing.sent(phone)
         assertEquals(desktop, sizing.restore(desktop))
     }
-
     @Test
     fun savedSizingRestoresAcrossRotationAndReconnects() {
         val sizing = PhoneSizing(desktop, listOf(phone))
@@ -82,7 +73,6 @@ class TermSizeTest {
         assertNull(sizing.request(phone, phone))
         assertEquals(desktop, sizing.restore(phone))
     }
-
     @Test
     fun anAlreadyPhoneSizedTerminalNeedsNoResizeOrRestore() {
         val sizing = PhoneSizing()
@@ -90,7 +80,6 @@ class TermSizeTest {
         assertNull(sizing.restore(phone))
         assertNull(sizing.request(desktop, phone))
     }
-
     @Test
     fun aFailedRestoreIsKeptForReconnect() {
         val sizing = PhoneSizing(desktop, listOf(phone))
@@ -100,7 +89,6 @@ class TermSizeTest {
         sizing.release()
         assertNull(sizing.restore(phone))
     }
-
     @Test
     fun closingTheKeyboardCancelsAnInFlightSmallerGrid() {
         val sizing = PhoneSizing(desktop, listOf(phone))
@@ -110,7 +98,6 @@ class TermSizeTest {
         sizing.sent(phone)
         assertNull(sizing.request(keyboard, phone))
     }
-
     @Test
     fun switchingOffDuringAResizeRestoresFromTheEarlierPhoneGrid() {
         val sizing = PhoneSizing(desktop, listOf(phone))
@@ -118,21 +105,17 @@ class TermSizeTest {
         assertEquals(desktop, sizing.restore(phone))
         assertEquals(desktop, PhoneSizing(sizing.original, sizing.sentSizes).restore(phone))
     }
-
     @Test
     fun theDesktopTypingTakesTheSizeBack() {
         val sizing = PhoneSizing()
         sizing.request(desktop, phone)
         sizing.sent(phone)
-        // Still at the desktop's size while the resize is on its way: not taken over.
         assertFalse(sizing.takenOver(desktop))
         assertFalse(sizing.takenOver(phone))
         assertFalse(sizing.takenOver(keyboard.also { sizing.sent(it) }))
         assertTrue(sizing.takenOver(TermSize(100, 30)))
-        // The desktop's window at the size it had before counts too, once the phone's size had landed.
         assertTrue(sizing.takenOver(desktop))
     }
-
     @Test
     fun nothingIsTakenOverBeforeThePhoneResizesOrAfterItLetsGo() {
         val sizing = PhoneSizing()
@@ -143,7 +126,6 @@ class TermSizeTest {
         sizing.release()
         assertFalse(sizing.takenOver(TermSize(100, 30)))
     }
-
     @Test
     fun theOfficeRestoringTheSizeWhileThePhoneWasAwayIsNotATakeover() {
         val sizing = PhoneSizing()
@@ -153,7 +135,6 @@ class TermSizeTest {
         sizing.disconnected()
         assertFalse(sizing.takenOver(desktop))
         assertEquals(phone, sizing.request(desktop, phone))
-        // Someone else's size seen on the way back still is.
         assertTrue(sizing.takenOver(TermSize(100, 30)))
     }
 }

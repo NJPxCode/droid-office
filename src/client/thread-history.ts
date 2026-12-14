@@ -1,10 +1,7 @@
 import { applyThreadDelta, type ThreadDeltaPayload, type ThreadSnapshotState } from '../shared/thread-delta';
 import { activityState, detailedThreadAction, THREAD_MODEL_VERSION, type ThreadBlock, type ThreadPresentation, type ThreadRow } from '../shared/thread-presentation';
 import type { ThreadEntry } from '../shared/worker-thread';
-
 const EARLIER_ACTIVITY = 'Earlier activity';
-
-/** Add calls the normal presentation hides, including runs with no presentation row at all. */
 export function detailedThreadRows(rows: readonly ThreadRow[], entries: readonly ThreadEntry[], busy: boolean): ThreadRow[] {
   const result: ThreadRow[] = [];
   let at = 0;
@@ -31,26 +28,12 @@ export function detailedThreadRows(rows: readonly ThreadRow[], entries: readonly
     }
     result.push(row.kind === 'activity' && extra.length ? { ...row, blocks: [...row.blocks, ...extra] } : row);
   }
-  addGap(Infinity);
-  return result;
+  return addGap(Infinity), result;
 }
-
-/**
- * The rows that still stand for one of these entries. Judged by id, not by seq range: a cache that
- * drops entries for size leaves gaps, and a message row without its text would render empty.
- */
 export function rowsWithin(rows: readonly ThreadRow[], entries: readonly ThreadEntry[]): ThreadRow[] {
   const kept = new Set(entries.map((entry) => entry.id));
   return rows.filter((row) => (row.kind === 'activity' ? row.sourceIds.some((id) => kept.has(id)) : kept.has(row.id)));
 }
-
-/**
- * The part of an Activity row that stands for the entries loaded, up to [to]. The office's
- * read window can slide past a row's start while this client still holds those entries; clipping
- * keeps that prefix, with its failures, instead of dropping it. Null when nothing of it is left.
- * Its summary is rebuilt from the actions it holds: the office's label, status and state describe the
- * whole run, which the office's own row now carries for the part this one no longer covers.
- */
 function rowPrefix(row: ThreadRow, to: number, loaded: ReadonlyMap<string, ThreadEntry>): ThreadRow | undefined {
   if (row.kind !== 'activity' || row.from > to || row.to <= to) return undefined;
   const held = (id: string) => (loaded.get(id)?.seq ?? Number.POSITIVE_INFINITY) <= to;
@@ -62,44 +45,12 @@ function rowPrefix(row: ThreadRow, to: number, loaded: ReadonlyMap<string, Threa
       continue;
     }
     const actions = block.actions.filter((item) => held(item.id));
-    if (actions.length) {
-      blocks.push(
-        actions.length === block.actions.length
-          ? block
-          : {
-              ...block,
-              ...(block.card ? { card: block.card } : {}),
-              label: 'Earlier tools',
-              state: activityState(actions),
-              live: false,
-              actions,
-            },
-      );
-    }
+    if (actions.length) blocks.push(actions.length === block.actions.length ? block : { ...block, ...(block.card ? { card: block.card } : {}), label: 'Earlier tools', state: activityState(actions), live: false, actions });
   }
   if (!sourceIds.length || !blocks.length) return undefined;
   const actions = blocks.flatMap((block) => (block.kind === 'tools' ? block.actions : []));
-  return {
-    kind: 'activity',
-    id: row.id,
-    from: row.from,
-    to,
-    sourceIds,
-    label: EARLIER_ACTIVITY,
-    state: activityState(actions),
-    live: false,
-    open: row.open,
-    failed: row.failed.filter((failure) => held(failure.id)),
-    blocks,
-  };
+  return { kind: 'activity', id: row.id, from: row.from, to, sourceIds, label: EARLIER_ACTIVITY, state: activityState(actions), live: false, open: row.open, failed: row.failed.filter((failure) => held(failure.id)), blocks };
 }
-
-/**
- * Loaded history belongs to one session. A latest page updates tools without dropping older pages.
- * The office builds the rows (src/shared/thread-presentation.ts); this only joins its pages: a latest
- * page's rows replace those from its first row on, and an earlier page adds the rows and Activity
- * prefixes before the first row already held.
- */
 export class ThreadHistory {
   entries: ThreadEntry[] = [];
   rows: ThreadRow[] = [];
@@ -107,20 +58,11 @@ export class ThreadHistory {
   hasMore = false;
   historical = false;
   rev?: string;
-  /** The office sent no presentation this client can read. */
   unsupported = false;
   private lastPage?: ThreadSnapshotState & { rev: string };
-
   clear(sessionId?: string) {
-    this.entries = [];
-    this.rows = [];
-    this.sessionId = sessionId;
-    this.hasMore = false;
-    this.historical = false;
-    this.rev = undefined;
-    this.lastPage = undefined;
+    void ((this.entries = []), (this.rows = []), (this.sessionId = sessionId), (this.hasMore = false), (this.historical = false), (this.rev = undefined), (this.lastPage = undefined));
   }
-
   apply(page: { sessionId?: string; entries: ThreadEntry[]; hasMore: boolean; before?: number; presentation?: ThreadPresentation; rev?: string; unchanged?: boolean }): boolean {
     if (page.unchanged) {
       if (page.sessionId !== this.sessionId || !this.rev) return false;
@@ -139,7 +81,6 @@ export class ThreadHistory {
     const first = page.entries[0]?.seq;
     const last = page.entries.at(-1)?.seq;
     const previous = this.entries.at(-1)?.seq;
-    // A rewritten conversation can retain its session id. Don't keep the abandoned branch.
     const rewritten = latest && last !== undefined && previous !== undefined && (last < previous || page.entries.some((entry) => this.entries.some((old) => old.seq === entry.seq && old.id !== entry.id)));
     const gap = latest && page.hasMore && first !== undefined && previous !== undefined && first > previous && !page.entries.some((e) => this.entries.some((old) => old.id === e.id));
     if (rewritten || gap || (latest && !page.hasMore)) this.clear(page.sessionId);
@@ -151,13 +92,12 @@ export class ThreadHistory {
     if (latest) {
       const cut = Math.min(incoming[0]?.from ?? Infinity, first ?? Infinity);
       const held: ThreadRow[] = [];
-      for (const row of this.rows) {
+      for (const row of this.rows)
         if (row.to < cut) held.push(row);
         else if (row.from < cut) {
           const prefix = rowPrefix(row, cut - 1, loaded);
           if (prefix) held.push(prefix);
         }
-      }
       this.rows = [...held, ...incoming];
     } else {
       const held = this.rows[0]?.from ?? Infinity;
@@ -168,23 +108,14 @@ export class ThreadHistory {
       });
       this.rows = [...earlier, ...this.rows];
     }
-    if (latest && !page.entries.length) {
-      this.entries = [];
-      this.rows = [];
-    }
+    if (latest && !page.entries.length) void ((this.entries = []), (this.rows = []));
     if (page.before !== undefined || !old.length) this.hasMore = page.hasMore;
-    // Bound the DOM even after hours of paging. The dropped history remains loadable.
     if (this.entries.length > 2000) {
-      if (latest) {
-        this.entries = this.entries.slice(-2000);
-        this.hasMore = true;
-      } else {
-        this.entries = this.entries.slice(0, 2000);
-        this.historical = true;
-      }
+      if (latest) void ((this.entries = this.entries.slice(-2000)), (this.hasMore = true));
+      else void ((this.entries = this.entries.slice(0, 2000)), (this.historical = true));
       this.rows = rowsWithin(this.rows, this.entries);
     }
-    if (latest && !this.historical) {
+    if (latest && !this.historical)
       if (page.rev) {
         this.rev = page.rev;
         this.lastPage = {
@@ -194,21 +125,14 @@ export class ThreadHistory {
           ...(page.presentation !== undefined ? { presentation: page.presentation } : {}),
           rev: page.rev,
         };
-      } else {
-        this.rev = undefined;
-        this.lastPage = undefined;
-      }
-    }
+      } else void ((this.rev = undefined), (this.lastPage = undefined));
     return true;
   }
-
   applyDelta(msg: ThreadDeltaPayload & { before?: number }): { ok: true; page: ThreadSnapshotState } | { ok: false } {
     if (msg.before !== undefined) return { ok: false };
     if (this.historical) return { ok: true, page: { sessionId: this.sessionId, entries: [], hasMore: this.hasMore } };
     if (!this.lastPage || this.lastPage.rev !== msg.baseRev) return { ok: false };
     const next = applyThreadDelta(this.lastPage, msg);
-    if (!next) return { ok: false };
-    this.apply({ ...next, rev: next.rev });
-    return { ok: true, page: next };
+    return !next ? { ok: false } : (this.apply({ ...next, rev: next.rev }), { ok: true, page: next });
   }
 }

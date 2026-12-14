@@ -1,42 +1,14 @@
 import { soundCloudStationUrl, soundCloudUrl } from './soundcloud.js';
-
-// The lounge jukebox: the tunes it has and what it's playing, shared by the server (which keeps one
-// for the whole office) and the browser (which synthesizes the tunes, see client/music.ts).
-
-export interface JukeboxTune {
-  id: string;
-  title: string;
-  /** A few words on the card in its list. */
-  mood: string;
-}
-
+export type JukeboxTune = { id: string; title: string; mood: string };
 export const JUKEBOX_TUNES: readonly JukeboxTune[] = [
   { id: 'rainy-window', title: 'Rainy Window', mood: 'slow and dreamy' },
   { id: 'coffee-break', title: 'Coffee Break', mood: 'jazzy, easy swing' },
   { id: 'late-commit', title: 'Late Commit', mood: 'minor key, 2 a.m.' },
   { id: 'green-build', title: 'Green Build', mood: 'bright and bouncy' },
 ];
-
-/** The `track` of a stream someone pasted. */
 export const STREAM = 'stream';
-
-export interface JukeboxState {
-  on: boolean;
-  /** One of JUKEBOX_TUNES, or STREAM for `url`. It stays put while the jukebox is off, to turn back on. */
-  track: string;
-  /** Internet radio, an audio file, or a SoundCloud page someone pasted. */
-  url?: string;
-  /** Who last put something on, or turned it off. */
-  by?: string;
-  /** When the track started, on the office's clock (see the 'pong' message), so everyone hears the same bar. */
-  startedAt: number;
-  /** How far into the track it was when this was sent, in ms, for until the clocks are compared. */
-  elapsed: number;
-}
-
+export type JukeboxState = { on: boolean; track: string; url?: string; by?: string; startedAt: number; elapsed: number };
 export const tuneById = (id: string): JukeboxTune | undefined => JUKEBOX_TUNES.find((t) => t.id === id);
-
-/** What's on, for the hint bar and the jukebox's own display: a tune's title, or where the stream comes from. */
 export function trackTitle(s: Pick<JukeboxState, 'track' | 'url'>): string {
   if (s.track !== STREAM) return tuneById(s.track)?.title ?? 'A tune';
   try {
@@ -48,7 +20,6 @@ export function trackTitle(s: Pick<JukeboxState, 'track' | 'url'>): string {
     return 'A stream';
   }
 }
-
 export function checkStreamUrl(raw: unknown): { url: string } | { error: string } {
   const s = typeof raw === 'string' ? raw.trim() : '';
   if (!s) return { error: 'Paste a link to a stream or an audio file' };
@@ -59,6 +30,5 @@ export function checkStreamUrl(raw: unknown): { url: string } | { error: string 
   } catch {
     return { error: "That isn't a web link. Paste an address that starts with https://" };
   }
-  if (u.protocol !== 'https:' && u.protocol !== 'http:') return { error: 'Only http and https links can play on the jukebox' };
-  return { url: soundCloudUrl(u.href) ?? u.href };
+  return u.protocol !== 'https:' && u.protocol !== 'http:' ? { error: 'Only http and https links can play on the jukebox' } : { url: soundCloudUrl(u.href) ?? u.href };
 }

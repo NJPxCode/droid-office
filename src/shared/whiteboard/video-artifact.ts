@@ -3,8 +3,6 @@ import { COLLAPSE_ICON_SVG, DOWNLOAD_ICON_SVG, EXPAND_ICON_SVG, PLAY_ICON_SVG } 
 import type { DesignTheme } from '../whiteboard-design.js';
 import { FACTORY_ARTIFACT_CSS } from './artifact-css.js';
 import { escapeHtml, humanBytes, safeDownloadName, type TimecodePart, type VideoArtifactOptions } from './artifact-shared.js';
-
-/** Formats a media position in seconds as a comment-ready `@MM:SS.T` (or `@H:MM:SS.T`) timestamp. */
 export function formatMediaTimestamp(seconds: number): string {
   const totalTenths = Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 10) : 0;
   const tenth = totalTenths % 10;
@@ -16,11 +14,6 @@ export function formatMediaTimestamp(seconds: number): string {
   const ss = String(s).padStart(2, '0');
   return h > 0 ? `@${h}:${mm}:${ss}.${tenth}` : `@${mm}:${ss}.${tenth}`;
 }
-
-/**
- * Splits a comment message into plain text and video timecode tokens (`@12.5s`, `00:14`, `01:23.4`, `1:02:03`)
- * so comments on video cards get one-click timestamp seek chips without matching ratios like `16:9`.
- */
 export function parseTimecodeTokens(text: string): TimecodePart[] {
   const re = /(^|[\s([{"'])(?:@(\d+(?:\.\d+)?)s\b|@?(?:(\d{1,2}):)?(\d{1,2}):([0-5]\d(?:\.\d)?)\b)/g;
   const out: TimecodePart[] = [];
@@ -39,17 +32,11 @@ export function parseTimecodeTokens(text: string): TimecodePart[] {
     }
     if (!Number.isFinite(seconds) || seconds < 0) continue;
     if (start > last) out.push({ kind: 'text', text: text.slice(last, start) });
-    out.push({ kind: 'timecode', text: token, seconds });
-    last = start + token.length;
+    void (out.push({ kind: 'timecode', text: token, seconds }), (last = start + token.length));
   }
   if (last < text.length) out.push({ kind: 'text', text: text.slice(last) });
   return out.length ? out : [{ kind: 'text', text }];
 }
-
-/**
- * Renders a dedicated 1280px Factory Video artifact with frame-accurate scrubbing, speed controls,
- * built-in cinema full screen, timestamp pinning, comment-timestamp seek integration, and crash-free headless PNG rendering.
- */
 export function renderVideoArtifact(opts: VideoArtifactOptions): string {
   const theme: DesignTheme = opts.theme === 'light' ? 'light' : 'dark';
   const ext = opts.videoMime.split('/')[1]?.toUpperCase().replace('QUICKTIME', 'MOV') || 'VIDEO';
@@ -58,7 +45,6 @@ export function renderVideoArtifact(opts: VideoArtifactOptions): string {
   const metaLabel = [ext, humanBytes(opts.sizeBytes)].filter(Boolean).join(' · ');
   const posterAttr = opts.posterSrc ? ` poster="${escapeHtml(opts.posterSrc)}"` : '';
   const captionHtml = opts.caption?.trim() ? `<p class="vid-caption" data-wb-id="caption">${escapeHtml(opts.caption.trim())}</p>` : '';
-
   return `<!doctype html>
 <html lang="en" data-theme="${theme}">
 <head>

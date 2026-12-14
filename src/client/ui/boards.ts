@@ -9,39 +9,13 @@ import { labelChip, openIssue, openLabels, openPull } from './pull';
 import { renderJiraBoard } from './jira';
 import { officePrompt } from './prompts';
 import { issuePromptVars } from '../../shared/prompts';
-
-export interface BoardActions {
-  /** Start a worker on a ready-made prompt (shown for editing first). With `issue`, the worker takes that issue, which moves it to In progress. */
-  assign(prompt: string, title: string, issue?: number): void;
-  /** Your own prompt about an issue or PR; `context` goes first so the worker knows which. */
-  ask(context: string, title: string): void;
-  /** Walks you to the desk a pull request came from. */
-  goToDesk(deskId: string): void;
-  /** Take the issue's card off the board, to carry to a desk or a worker. */
-  pickUp(issue: GhIssue): void;
-}
-
-/** The task a worker gets for an issue, from the board or a carried card (the 'issue.work' prompt). */
-export function issuePrompt(it: Pick<GhIssue, 'number' | 'title'> & { url?: string }): string {
-  return officePrompt('issue.work', issueVars(it));
-}
-
-/** What an issue's prompts fill in on this floor. A carried card has no URL, but the board usually knows it. */
+export type BoardActions = { assign(prompt: string, title: string, issue?: number): void; ask(context: string, title: string): void; goToDesk(deskId: string): void; pickUp(issue: GhIssue): void };
+export const issuePrompt = (it: Pick<GhIssue, 'number' | 'title'> & { url?: string }): string => officePrompt('issue.work', issueVars(it));
 export function issueVars(it: Pick<GhIssue, 'number' | 'title'> & { url?: string }) {
   return issuePromptVars(store.project?.forge, { ...it, url: it.url ?? store.issues.items.find((i) => i.number === it.number)?.url ?? '' });
 }
-
-interface Column<T> {
-  /** Names the column in your saved label filters. */
-  key: string;
-  title: string;
-  items: T[];
-  /** Shows at most this many (after the label and title filters). */
-  max?: number;
-}
-
+type Column<T> = { key: string; title: string; items: T[]; max?: number };
 const byUpdated = (a: { updatedAt: string }, b: { updatedAt: string }) => b.updatedAt.localeCompare(a.updatedAt);
-
 function issueColumns(items: GhIssue[]): Column<GhIssue>[] {
   const open = items.filter((i) => i.state === 'OPEN');
   const inProgress = open.filter((i) => i.assignees.length > 0 || i.labels.some((l) => /progress|doing|wip|started/i.test(l.name)));
@@ -52,7 +26,6 @@ function issueColumns(items: GhIssue[]): Column<GhIssue>[] {
     { key: 'closed', title: 'Closed', items: items.filter((i) => i.state !== 'OPEN').sort(byUpdated), max: 40 },
   ];
 }
-
 function pullColumns(items: GhPull[]): Column<GhPull>[] {
   const open = items.filter((p) => p.state === 'OPEN');
   return [
@@ -63,27 +36,18 @@ function pullColumns(items: GhPull[]): Column<GhPull>[] {
     { key: 'closed', title: 'Closed', items: items.filter((p) => p.state === 'CLOSED').sort(byUpdated), max: 20 },
   ];
 }
-
-/** The labels each column is filtered to (column key → label names), per floor and board, kept in this browser. */
 type LabelFilters = Record<string, string[]>;
-
-function filtersKey(kind: 'issues' | 'pulls'): string {
-  return `droid-office.board-labels.${store.floor ?? ''}.${kind}`;
-}
-
+const filtersKey = (kind: 'issues' | 'pulls'): string => `droid-office.board-labels.${store.floor ?? ''}.${kind}`;
 function loadFilters(kind: 'issues' | 'pulls'): LabelFilters {
   const out: LabelFilters = {};
   try {
     const saved = JSON.parse(localStorage.getItem(filtersKey(kind)) ?? 'null');
-    if (saved && typeof saved === 'object') {
-      for (const [k, v] of Object.entries(saved)) if (Array.isArray(v) && v.length) out[k] = v.filter((x): x is string => typeof x === 'string');
-    }
+    if (saved && typeof saved === 'object') for (const [k, v] of Object.entries(saved)) if (Array.isArray(v) && v.length) out[k] = v.filter((x): x is string => typeof x === 'string');
   } catch {
     // storage blocked or garbled
   }
   return out;
 }
-
 function saveFilters(kind: 'issues' | 'pulls', filters: LabelFilters) {
   try {
     localStorage.setItem(filtersKey(kind), JSON.stringify(filters));
@@ -91,43 +55,20 @@ function saveFilters(kind: 'issues' | 'pulls', filters: LabelFilters) {
     // storage blocked
   }
 }
-
-/** Every label on the board's cards, by name, for the column filters. */
 function boardLabels(items: { labels: GhLabel[] }[]): Map<string, string> {
   const all = new Map<string, string>();
   for (const it of items) for (const l of it.labels) if (!all.has(l.name)) all.set(l.name, l.color);
   return all;
 }
-
-function labelChips(labels: GhLabel[]) {
-  return labels.slice(0, 4).map(labelChip);
-}
-
+const labelChips = (labels: GhLabel[]) => labels.slice(0, 4).map(labelChip);
 const CHECK_WORD: Record<GhPull['checks'], string> = { pass: 'Checks passed', fail: 'Checks failing', pending: 'Checks running', none: '' };
-
-/** A chip naming a worker and desk, color-coded to match the worker back on the floor. */
 export function workerChip(w: WorkerInfo, title: string) {
   const chip = h('span.desk-link', { title }, `${w.name} · ${DESK_BY_ID.get(w.deskId)?.label ?? 'a desk'}`);
-  chip.style.setProperty('--dot', w.color);
-  return chip;
+  return chip.style.setProperty('--dot', w.color), chip;
 }
-
-/** A chip naming the worker and desk a pull request came from. */
-export function deskChip(w: WorkerInfo) {
-  return workerChip(w, `Opened from ${w.name}'s desk (${w.worktree?.branch ?? 'its branch'})`);
-}
-
+export const deskChip = (w: WorkerInfo) => workerChip(w, `Opened from ${w.name}'s desk (${w.worktree?.branch ?? 'its branch'})`);
 type Piece = Node | string;
-
-/** The pieces of a card's meta row that are there, as nodes. */
-function pieces(xs: Piece[]): Node[] {
-  return xs.filter((m) => m !== '').map((m) => (typeof m === 'string' ? h('span', {}, m) : m));
-}
-
-/**
- * A board card: its number, title, a row of chips (labels, desk) and an aligned meta row
- * that ends with how long ago it changed.
- */
+const pieces = (xs: Piece[]): Node[] => xs.filter((m) => m !== '').map((m) => (typeof m === 'string' ? h('span', {}, m) : m));
 export function card(ref: Piece, title: string, chips: Piece[], meta: Piece[], when: string, onclick: () => void, onLabels?: () => void) {
   const tags = pieces(chips);
   return h(
@@ -150,21 +91,11 @@ export function card(ref: Piece, title: string, chips: Piece[], meta: Piece[], w
     h('div.meta', {}, ...pieces(meta), when ? h('span.card-when', {}, when) : null),
   );
 }
-
-/** The +/- line counts of a pull request. */
-function lineCounts(it: GhPull) {
-  return h('span.gh-pm', {}, h('span.add', {}, `+${it.additions}`), ' ', h('span.del', {}, `−${it.deletions}`));
-}
-
-function checksDot(state: GhPull['checks']): Piece {
-  return state === 'none' ? '' : h('span.ci-dot', { class: state, title: CHECK_WORD[state], 'aria-label': CHECK_WORD[state] });
-}
-
-/** `startTab` is the tab the issues board opens on: the one the wall board is showing. */
+const lineCounts = (it: GhPull) => h('span.gh-pm', {}, h('span.add', {}, `+${it.additions}`), ' ', h('span.del', {}, `−${it.deletions}`));
+const checksDot = (state: GhPull['checks']): Piece => (state === 'none' ? '' : h('span.ci-dot', { class: state, title: CHECK_WORD[state], 'aria-label': CHECK_WORD[state] }));
 export function openBoard(kind: 'issues' | 'pulls', net: Net, actions: BoardActions, startTab: 'issues' | 'jira' = 'issues') {
   const body = h('div.body.board-body');
   const status = h('p.sub.board-status');
-  /** On the issues board of a floor with a Jira epic: which tab is showing. */
   let tab: 'issues' | 'jira' = kind === 'issues' ? startTab : 'issues';
   const onJira = () => kind === 'issues' && tab === 'jira' && !!store.jiraBoard;
   const refresh = h('button.btn', { type: 'button', onclick: () => net.send(onJira() ? { t: 'jira.refresh' } : { t: 'gh.refresh' }) }, 'Refresh');
@@ -182,26 +113,17 @@ export function openBoard(kind: 'issues' | 'pulls', net: Net, actions: BoardActi
   );
   const setTab = (t: typeof tab) => {
     if (t === tab) return;
-    tab = t;
-    body.replaceChildren();
-    render();
+    void ((tab = t), body.replaceChildren(), render());
   };
-  tabIssues.addEventListener('click', () => setTab('issues'));
-  tabJira.addEventListener('click', () => setTab('jira'));
-
+  void (tabIssues.addEventListener('click', () => setTab('issues')), tabJira.addEventListener('click', () => setTab('jira')));
   const filters = loadFilters(kind);
-  /** What each column's title box holds (column key → text), for as long as the board is open. */
   const queries: Record<string, string> = {};
-  /** The column whose label picker is open, if any. */
   let picking: string | null = null;
   const setFilter = (key: string, labels: string[]) => {
     if (labels.length) filters[key] = labels;
     else delete filters[key];
-    saveFilters(kind, filters);
-    render();
+    void (saveFilters(kind, filters), render());
   };
-
-  /** Toggles for every label on the board; the column shows cards with any of the ones picked. */
   const labelPicker = <T extends GhIssue | GhPull>(col: Column<T>, all: Map<string, string>, picked: string[]) => {
     const names = [...new Set([...all.keys(), ...picked])].sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
     const list = h('div.col-labels');
@@ -221,8 +143,6 @@ export function openBoard(kind: 'issues' | 'pulls', net: Net, actions: BoardActi
     const hint = picked.length ? 'Showing cards with any of these labels' : 'Pick labels to show only their cards';
     return h('div.col-filter', {}, list, h('div.col-filter-foot', {}, h('small', {}, hint), picked.length ? h('button.btn.sm.ghost', { type: 'button', onclick: () => setFilter(col.key, []) }, 'Clear') : null));
   };
-
-  /** A column of cards. Type in its box to narrow it by title; click its header to filter it by label. */
   const column = <T extends GhIssue | GhPull>(col: Column<T>, all: Map<string, string>, cardOf: (it: T) => HTMLElement) => {
     const picked = filters[col.key] ?? [];
     const ul = h('ul');
@@ -238,26 +158,15 @@ export function openBoard(kind: 'issues' | 'pulls', net: Net, actions: BoardActi
     }) as HTMLInputElement;
     const clear = h('button.col-search-clear', { type: 'button', 'aria-label': 'Clear the title filter', title: 'Clear' }, '✕');
     const section = h('section.column');
-    /** Deals the cards that match both filters. Typing only redoes this column's list, so the box keeps focus. */
     const fill = () => {
       const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
       const shown = columnCards(col.items, picked, search.value, col.max);
       ul.replaceChildren(...shown.map((it) => cardOf(it)));
       if (!shown.length) ul.append(h('li.col-empty', {}, words.length ? `No titles match “${search.value.trim()}”${picked.length ? ' with those labels' : ''}` : picked.length ? 'Nothing here with those labels' : 'Nothing here'));
-      count.textContent = picked.length || words.length ? `${shown.length} / ${col.items.slice(0, col.max).length}` : String(shown.length);
-      clear.classList.toggle('hidden', !search.value);
+      void ((count.textContent = picked.length || words.length ? `${shown.length} / ${col.items.slice(0, col.max).length}` : String(shown.length)), clear.classList.toggle('hidden', !search.value));
       section.classList.toggle('filtered', picked.length > 0 || words.length > 0);
     };
-    search.addEventListener('input', () => {
-      queries[col.key] = search.value;
-      ul.scrollTop = 0;
-      fill();
-    });
-    clear.addEventListener('click', () => {
-      search.value = queries[col.key] = '';
-      fill();
-      search.focus();
-    });
+    void (search.addEventListener('input', () => void ((queries[col.key] = search.value), (ul.scrollTop = 0), fill())), clear.addEventListener('click', () => void ((search.value = queries[col.key] = ''), fill(), search.focus())));
     const open = picking === col.key;
     const head = h(
       'button.col-head',
@@ -266,17 +175,14 @@ export function openBoard(kind: 'issues' | 'pulls', net: Net, actions: BoardActi
         'aria-expanded': String(open),
         'data-focus': col.key,
         title: picked.length ? `Only cards labeled ${picked.join(' or ')}. Click to change.` : 'Filter by label',
-        onclick: () => {
-          picking = open ? null : col.key;
-          render();
-        },
+        onclick: () => void ((picking = open ? null : col.key), render()),
       },
       h('span.col-title', {}, col.title),
       h('span.col-count', {}, count, h('span.col-caret', { 'aria-hidden': 'true' }, open ? '▴' : '▾')),
     );
     section.append(h('h4.col-h', {}, head), h('div.col-search', {}, search, clear));
     if (open) section.append(labelPicker(col, all, picked));
-    else if (picked.length) {
+    else if (picked.length)
       section.append(
         h(
           'div.col-active',
@@ -285,38 +191,24 @@ export function openBoard(kind: 'issues' | 'pulls', net: Net, actions: BoardActi
           h('button.col-clear', { type: 'button', 'aria-label': 'Clear label filter', title: 'Show every card', onclick: () => setFilter(col.key, []) }, '✕'),
         ),
       );
-    }
-    section.append(ul);
-    fill();
-    return section;
+    return section.append(ul), fill(), section;
   };
-
   const statusText = () => {
     const st = onJira() ? store.jiraBoard! : kind === 'issues' ? store.issues : store.pulls;
     status.textContent = st.loading ? 'Refreshing…' : st.fetchedAt ? `Updated ${timeAgo(st.fetchedAt)}` : '';
   };
   const render = () => {
-    // Floors without a Jira epic have no tabs at all, just as before.
     const jira = kind === 'issues' ? store.jiraBoard : null;
     if (!jira && tab === 'jira') tab = 'issues';
-    tabs.classList.toggle('hidden', !jira);
-    tabIssues.classList.toggle('on', tab === 'issues');
-    tabJira.classList.toggle('on', tab === 'jira');
-    tabIssues.setAttribute('aria-selected', String(tab === 'issues'));
-    tabJira.setAttribute('aria-selected', String(tab === 'jira'));
-    tabIssues.textContent = `${words().site} issues`;
-    tabJira.textContent = jira ? `Jira · ${jira.epic}` : 'Jira';
-    refresh.title = onJira() ? 'Refresh from Jira' : `Refresh from ${words().site}`;
-    statusText();
+    void (tabs.classList.toggle('hidden', !jira), tabIssues.classList.toggle('on', tab === 'issues'), tabJira.classList.toggle('on', tab === 'jira'), tabIssues.setAttribute('aria-selected', String(tab === 'issues')));
+    void (tabJira.setAttribute('aria-selected', String(tab === 'jira')), (tabIssues.textContent = `${words().site} issues`), (tabJira.textContent = jira ? `Jira · ${jira.epic}` : 'Jira'));
+    void ((refresh.title = onJira() ? 'Refresh from Jira' : `Refresh from ${words().site}`), statusText());
     if (onJira()) {
       const { scrollLeft } = body;
-      renderJiraBoard(body, actions);
-      body.scrollLeft = scrollLeft;
+      void (renderJiraBoard(body, actions), (body.scrollLeft = scrollLeft));
       return;
     }
     const st = kind === 'issues' ? store.issues : store.pulls;
-    // Every refresh rebuilds the columns, so note how far each was scrolled and put it back afterwards,
-    // and keep focus (and the caret, in a title box) on the header, label toggle or box it was on.
     const scrolled = [...body.querySelectorAll('.column > ul')].map((ul) => ul.scrollTop);
     const { scrollLeft, scrollTop } = body;
     const active = document.activeElement;
@@ -327,13 +219,12 @@ export function openBoard(kind: 'issues' | 'pulls', net: Net, actions: BoardActi
       const w = words();
       const box = emptyState('⚠️', `Couldn't load from ${w.site}`, st.error);
       box.classList.add('board-error');
-      box.append(h('p', {}, 'The server runs ', h('code', {}, w.cli), ' in the project directory. Make sure it is installed and signed in (', h('code', {}, `${w.cli} auth login`), ').'));
-      body.append(box);
+      void (box.append(h('p', {}, 'The server runs ', h('code', {}, w.cli), ' in the project directory. Make sure it is installed and signed in (', h('code', {}, `${w.cli} auth login`), ').')), body.append(box));
       return;
     }
     const all = boardLabels(st.items);
-    if (kind === 'issues') {
-      for (const col of issueColumns(store.issues.items)) {
+    if (kind === 'issues')
+      for (const col of issueColumns(store.issues.items))
         body.append(
           column(col, all, (it) =>
             card(
@@ -350,9 +241,8 @@ export function openBoard(kind: 'issues' | 'pulls', net: Net, actions: BoardActi
             ),
           ),
         );
-      }
-    } else {
-      for (const col of pullColumns(store.pulls.items)) {
+    else
+      for (const col of pullColumns(store.pulls.items))
         body.append(
           column(col, all, (it) => {
             const w = workerForPull(store.workers.values(), it);
@@ -367,28 +257,15 @@ export function openBoard(kind: 'issues' | 'pulls', net: Net, actions: BoardActi
             );
           }),
         );
-      }
-    }
-    body.querySelectorAll('.column > ul').forEach((ul, i) => (ul.scrollTop = scrolled[i] ?? 0));
-    body.scrollLeft = scrollLeft;
-    body.scrollTop = scrollTop;
+    void (body.querySelectorAll('.column > ul').forEach((ul, i) => (ul.scrollTop = scrolled[i] ?? 0)), (body.scrollLeft = scrollLeft), (body.scrollTop = scrollTop));
     const again = focused === null ? undefined : [...body.querySelectorAll<HTMLElement>('[data-focus]')].find((b) => b.dataset.focus === focused);
     again?.focus();
     if (caret && again instanceof HTMLInputElement) again.setSelectionRange(caret[0], caret[1]);
   };
-
   const unsubs = [store.on(kind, render)];
   if (kind === 'issues') unsubs.push(store.on('jiraBoard', render));
-  // Which desk a PR came from can change (a worker sent home, a PR opened from a desk).
   if (kind === 'pulls') unsubs.push(store.on('workers', render));
   const timer = setInterval(statusText, 15000);
-  const modal = openModal(el, {
-    doing: kind === 'issues' ? '📋 at the issues board' : `🔀 at the ${words().pr} board`,
-    onClose: () => {
-      unsubs.forEach((u) => u());
-      clearInterval(timer);
-    },
-  });
-  close.addEventListener('click', () => modal.close());
-  render();
+  const modal = openModal(el, { doing: kind === 'issues' ? '📋 at the issues board' : `🔀 at the ${words().pr} board`, onClose: () => void (unsubs.forEach((u) => u()), clearInterval(timer)) });
+  void (close.addEventListener('click', () => modal.close()), render());
 }

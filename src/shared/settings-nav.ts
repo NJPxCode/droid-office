@@ -1,66 +1,18 @@
-/** The categories down the side of Settings, grouped so a setting's place can be guessed: what is only yours, what workers do, and what the whole office shares. */
 export type SettingsPane = 'you' | 'sound' | 'graphics' | 'appearance' | 'thread' | 'terminal' | 'workers' | 'models' | 'subagents' | 'orchestrator' | 'connections' | 'office' | 'phone' | 'sharing';
-
-/** The sidebar groups, in order. Every pane belongs to exactly one. */
 export type SettingsSection = 'Personal' | 'Workers' | 'Office';
-
-/**
- * Where Settings opens: the walkable 3D office, the web companion in a browser, or the companion in
- * the Mac app on the office's own computer. The companions leave out what only the 3D office draws or
- * plays, and only the Mac app's companion is the office's own page, which pairing devices requires.
- */
 export type SettingsSurface = 'office' | 'companion' | 'mac-companion';
-
-export interface PaneDef {
-  id: SettingsPane;
-  icon: string;
-  label: string;
-  section: SettingsSection;
-  scope: string;
-  blurb: string;
-  /** The blurb in a companion, where the pane holds less. */
-  companionBlurb?: string;
-}
-
+export type PaneDef = { id: SettingsPane; icon: string; label: string; section: SettingsSection; scope: string; blurb: string; companionBlurb?: string };
 export const SETTINGS_PANES: PaneDef[] = [
   { id: 'you', icon: '🧍', label: 'You', section: 'Personal', scope: 'Just you', blurb: 'Your character, what you hold and the mouse. Kept in this browser.' },
   { id: 'sound', icon: '🔊', label: 'Sound & alerts', section: 'Personal', scope: 'Just you', blurb: 'How loud the office is for you, and how it tells you a worker needs you.' },
   { id: 'graphics', icon: '🖥️', label: 'Display', section: 'Personal', scope: 'Just you', blurb: 'How this screen draws the office.' },
-  {
-    id: 'appearance',
-    icon: '🎨',
-    label: 'Appearance',
-    section: 'Personal',
-    scope: 'Just you',
-    blurb: 'The companion’s theme, wallpaper, glass and motion. Kept in this browser.',
-  },
-  {
-    id: 'thread',
-    icon: '💬',
-    label: 'Thread',
-    section: 'Personal',
-    scope: 'Just you',
-    blurb: 'How worker conversations read: text, spacing, and how much of their tools and thinking shows. Kept in this browser.',
-  },
-  {
-    id: 'terminal',
-    icon: '⌨️',
-    label: 'Terminal',
-    section: 'Personal',
-    scope: 'Browser & office',
-    blurb: 'How terminals look and scroll in this browser, and how new shells mark prompts across the office.',
-  },
+  { id: 'appearance', icon: '🎨', label: 'Appearance', section: 'Personal', scope: 'Just you', blurb: 'The companion’s theme, wallpaper, glass and motion. Kept in this browser.' },
+  { id: 'thread', icon: '💬', label: 'Thread', section: 'Personal', scope: 'Just you', blurb: 'How worker conversations read: text, spacing, and how much of their tools and thinking shows. Kept in this browser.' },
+  { id: 'terminal', icon: '⌨️', label: 'Terminal', section: 'Personal', scope: 'Browser & office', blurb: 'How terminals look and scroll in this browser, and how new shells mark prompts across the office.' },
   { id: 'workers', icon: '🤖', label: 'Workers', section: 'Workers', scope: 'Everyone', blurb: 'Where new workers start, how many run, when they leave, how their worktrees are set up and what the office tells them.' },
   { id: 'models', icon: '🧠', label: 'Models', section: 'Workers', scope: 'Everyone', blurb: 'The model a worker starts on, and which models the pickers offer.' },
   { id: 'subagents', icon: '🧭', label: 'Subagents & visits', section: 'Workers', scope: 'Everyone', blurb: 'Workers that hire workers at the desks near them, and workers visiting each other’s desks.' },
-  {
-    id: 'orchestrator',
-    icon: '◈',
-    label: 'Orchestrator',
-    section: 'Workers',
-    scope: 'Office-wide',
-    blurb: 'The building’s own agent in Mission Control: whether it runs, the model it runs on, its conversation and its brief.',
-  },
+  { id: 'orchestrator', icon: '◈', label: 'Orchestrator', section: 'Workers', scope: 'Office-wide', blurb: 'The building’s own agent in Mission Control: whether it runs, the model it runs on, its conversation and its brief.' },
   {
     id: 'connections',
     icon: '🔌',
@@ -79,49 +31,15 @@ export const SETTINGS_PANES: PaneDef[] = [
     blurb: 'Where the elevator finds projects, the sky outside, updates and developer tools.',
     companionBlurb: 'Where the elevator finds projects, and updates to the Mac app.',
   },
-  {
-    id: 'phone',
-    icon: '📱',
-    label: 'Phone & web',
-    section: 'Office',
-    scope: 'Your devices',
-    blurb: 'Droid Office for Android, the web companion, and bots on your Tailscale devices.',
-  },
-  {
-    id: 'sharing',
-    icon: '🔗',
-    label: 'Sharing & chat',
-    section: 'Office',
-    scope: 'Office-wide',
-    blurb: 'Share links for guests and how you appear in floor chat.',
-  },
+  { id: 'phone', icon: '📱', label: 'Phone & web', section: 'Office', scope: 'Your devices', blurb: 'Droid Office for Android, the web companion, and bots on your Tailscale devices.' },
+  { id: 'sharing', icon: '🔗', label: 'Sharing & chat', section: 'Office', scope: 'Office-wide', blurb: 'Share links for guests and how you appear in floor chat.' },
 ];
-
-/** Pane ids Settings used before a reorganization, and where those settings live now. Old links and callers keep working. */
 const SETTINGS_PANE_ALIASES: Record<string, SettingsPane> = { factory: 'connections', subscriptions: 'connections', building: 'office', notify: 'sound' };
-
-/** Where a pane id (current, or one from before a reorganization) lives now. */
-export function resolveSettingsPane(want: string | undefined): SettingsPane | undefined {
-  if (!want) return undefined;
-  return SETTINGS_PANES.find((p) => p.id === want)?.id ?? SETTINGS_PANE_ALIASES[want];
-}
-
-/** Settings only the 3D office has: your character and controls, its sound, how it draws, Jira (shown on its issue board) and the sky. */
+export const resolveSettingsPane = (want: string | undefined): SettingsPane | undefined => (!want ? undefined : (SETTINGS_PANES.find((p) => p.id === want)?.id ?? SETTINGS_PANE_ALIASES[want]));
 const OFFICE = ['office'] as const;
-/** The companion's own look: the 3D office draws its own world instead. */
 const COMPANIONS = ['companion', 'mac-companion'] as const;
-/** Pairing devices and the Tailscale MCP: the office takes them only from its own page on its own computer (`ownPage` in server.ts), so the Mac app's companion has them and a browser's doesn't. */
 const OWN_COMPUTER = ['office', 'mac-companion'] as const;
-
-export interface CardDef {
-  pane: SettingsPane;
-  title: string;
-  keywords: string;
-  /** The surfaces that show it; every one when absent. */
-  on?: readonly SettingsSurface[];
-}
-
-/** Which category each setting lives in, and the words a search for it can use. The page is built from these titles. */
+export type CardDef = { pane: SettingsPane; title: string; keywords: string; on?: readonly SettingsSurface[] };
 export const SETTINGS_CARDS = [
   { pane: 'you', title: 'Your character', keywords: 'avatar appearance look name character profile', on: OFFICE },
   { pane: 'you', title: 'What 7 puts in your hand', keywords: 'wand magnum gun weapon sidearm 7 hand', on: OFFICE },
@@ -195,11 +113,7 @@ export const SETTINGS_CARDS = [
   { pane: 'connections', title: 'Accounts', keywords: 'subscription accounts claude chatgpt plans usage connect remove' },
   { pane: 'connections', title: 'Models in Droid', keywords: 'subscription models droidproxy droid list update' },
   { pane: 'connections', title: 'Artificial Analysis', keywords: 'artificial analysis benchmarks intelligence engineering index cost per task api key team_models' },
-  {
-    pane: 'connections',
-    title: 'Gemini Decisions API',
-    keywords: 'gemini decision decisions api key google aistudio benchmarks model names noise gate wakeup wake filter inter-agent chatter batch hold lead nudge',
-  },
+  { pane: 'connections', title: 'Gemini Decisions API', keywords: 'gemini decision decisions api key google aistudio benchmarks model names noise gate wakeup wake filter inter-agent chatter batch hold lead nudge' },
   { pane: 'connections', title: 'Jira', keywords: 'jira connect atlassian account tickets issue board', on: OFFICE },
   { pane: 'connections', title: "This floor's Jira epic", keywords: 'jira epic floor issue board tickets', on: OFFICE },
   { pane: 'office', title: 'Workspace folder', keywords: 'workspace folder projects elevator floors git look for' },
@@ -212,35 +126,14 @@ export const SETTINGS_CARDS = [
   { pane: 'sharing', title: 'Share links', keywords: 'share sharing link guest external collaborator invite funnel revoke audit activity' },
   { pane: 'sharing', title: 'Chat profile', keywords: 'floor chat owner profile display name picture photo avatar identity' },
 ] as const satisfies readonly CardDef[];
-
 export type SettingsCardTitle = (typeof SETTINGS_CARDS)[number]['title'];
-
 const shows = (card: CardDef, surface: SettingsSurface) => !card.on || card.on.includes(surface);
-
-/** The settings a surface shows, in sidebar order. */
-export function settingsCards(surface: SettingsSurface = 'office'): (typeof SETTINGS_CARDS)[number][] {
-  return SETTINGS_CARDS.filter((c) => shows(c, surface));
-}
-
-/** The categories a surface shows: those with at least one of its settings, with the blurb that fits it. */
+export const settingsCards = (surface: SettingsSurface = 'office'): (typeof SETTINGS_CARDS)[number][] => SETTINGS_CARDS.filter((c) => shows(c, surface));
 export function settingsPanes(surface: SettingsSurface = 'office'): PaneDef[] {
   const cards = settingsCards(surface);
-  return SETTINGS_PANES.filter((p) => cards.some((c) => c.pane === p.id)).map((p) => {
-    return surface !== 'office' && p.companionBlurb ? { ...p, blurb: p.companionBlurb } : p;
-  });
+  return SETTINGS_PANES.filter((p) => cards.some((c) => c.pane === p.id)).map((p) => (surface !== 'office' && p.companionBlurb ? { ...p, blurb: p.companionBlurb } : p));
 }
-
-/** One search hit: the setting, and the pane a click should open. */
-export interface SettingsHit {
-  pane: SettingsPane;
-  title: SettingsCardTitle;
-}
-
-/**
- * The settings a search finds, in sidebar order. Every word in the query must appear in the
- * setting's title, its pane's label or section, or its keywords, so "jira epic" and "hide models"
- * both land. An empty query finds nothing (the caller shows the panes instead). Only `surface`'s settings count.
- */
+export type SettingsHit = { pane: SettingsPane; title: SettingsCardTitle };
 export function searchSettings(query: string, surface: SettingsSurface = 'office'): SettingsHit[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
@@ -253,8 +146,6 @@ export function searchSettings(query: string, surface: SettingsSurface = 'office
     })
     .map((c) => ({ pane: c.pane, title: c.title }));
 }
-
-/** The category arrow keys, Home and End land on, among `surface`'s. Anything else is left alone. */
 export function settingsPaneAfter(current: SettingsPane, key: string, surface: SettingsSurface = 'office'): SettingsPane | null {
   const panes = settingsPanes(surface);
   if (key === 'Home') return panes[0].id;
@@ -262,15 +153,10 @@ export function settingsPaneAfter(current: SettingsPane, key: string, surface: S
   const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[key];
   if (!step) return null;
   const i = panes.findIndex((p) => p.id === current);
-  if (i < 0) return null;
-  return panes[(i + step + panes.length) % panes.length].id;
+  return i < 0 ? null : panes[(i + step + panes.length) % panes.length].id;
 }
-
-/** Opens on `first` or `remembered` when offered, otherwise the surface's first pane. */
 export function initialSettingsPane(opts: { surface?: SettingsSurface; first?: SettingsPane; remembered?: SettingsPane }): SettingsPane {
   const surface = opts.surface ?? 'office';
   const panes = settingsPanes(surface);
-  if (opts.first && panes.some((p) => p.id === opts.first)) return opts.first;
-  if (opts.remembered && panes.some((p) => p.id === opts.remembered)) return opts.remembered;
-  return panes[0].id;
+  return opts.first && panes.some((p) => p.id === opts.first) ? opts.first : opts.remembered && panes.some((p) => p.id === opts.remembered) ? opts.remembered : panes[0].id;
 }

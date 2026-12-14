@@ -3,7 +3,6 @@ import type { ThreadEntry } from '../worker-thread.js';
 import { plural, sentence, str, threadList, threadToolName } from './format.js';
 import { argumentsOf, mcpParts } from './tool-entry.js';
 import type { ActionKind, ActivityState, ThreadAction, ThreadBlock, ThreadModelAction, ThreadSegment } from './types.js';
-
 const counts: Record<ActionKind, [string, string]> = {
   read: ['Read a file', 'Read %d files'],
   list: ['Listed a folder', 'Listed %d folders'],
@@ -58,16 +57,7 @@ const doing: Record<ActionKind, [string, string]> = {
   loopCancel: ['Cancelling a loop', 'Cancelling %d loops'],
   other: ['Using a tool', 'Using %d tools'],
 };
-
-/** What a summary line counts of one call: edits and creations count files, everything else counts calls. */
-interface LabelItem {
-  units: readonly string[];
-  category: ActionKind;
-  state: ActivityState;
-  causedBy?: string;
-  title: string;
-}
-
+type LabelItem = { units: readonly string[]; category: ActionKind; state: ActivityState; causedBy?: string; title: string };
 function summaryLabel(items: readonly LabelItem[], live: boolean): string {
   const counted = items.filter((item) => !item.causedBy && !(item.state === 'failed' && (item.category === 'plan' || item.category === 'skill')));
   if (!counted.length && items.length) return (items.find((item) => !item.causedBy) ?? items[0]).title;
@@ -83,8 +73,7 @@ function summaryLabel(items: readonly LabelItem[], live: boolean): string {
     const group = counted.filter((item) => item.category === kind);
     if (control && units.size === 1) {
       const first = group[0];
-      if (first.state === 'cancelled') return control[2];
-      return (live && first.state !== 'failed') || first.state === 'working' || first.state === 'incomplete' ? control[1] : first.title;
+      return first.state === 'cancelled' ? control[2] : (live && first.state !== 'failed') || first.state === 'working' || first.state === 'incomplete' ? control[1] : first.title;
     }
     if (control && group.some((item) => item.state === 'failed' || item.state === 'cancelled' || (!live && item.state !== 'complete'))) return `${units.size} attempts to ${control[0]}`;
     return units.size === 1 ? words[kind][0] : words[kind][1].replace('%d', String(units.size));
@@ -94,17 +83,12 @@ function summaryLabel(items: readonly LabelItem[], live: boolean): string {
   if (more) parts.push(`${more} more`);
   return parts.join(' · ') || (live ? 'Thinking' : 'Thought');
 }
-
 const countsFiles = (category: ActionKind) => category === 'edit' || category === 'create';
-
-export function activityLabel(actions: ThreadAction[]): string {
-  return summaryLabel(
+export const activityLabel = (actions: ThreadAction[]): string =>
+  summaryLabel(
     actions.map((action) => ({ ...action, units: countsFiles(action.category) ? (action.paths.length ? action.paths : [action.title]) : [action.entry.id] })),
     false,
   );
-}
-
-/** The one line a stretch of work still running folds into, in the present tense ("Running 3 commands · Reading a file"). */
 export function activityLiveLabel(blocks: readonly ThreadBlock[]): string {
   const actions = blocks.flatMap((block) => (block.kind === 'tools' ? block.actions : []));
   return summaryLabel(
@@ -112,12 +96,9 @@ export function activityLiveLabel(blocks: readonly ThreadBlock[]): string {
     true,
   );
 }
-
 const EXPLORE = new Set(['read', 'grep', 'glob', 'ls', 'websearch']);
 const EXECUTE_PERIOD = 8;
 const TASK_GROUP_MIN = 5;
-
-/** Factory's exploration summary words (`toolSummary` in its catalog) for one run of calls and thoughts. */
 function exploreLabel(actions: readonly ThreadAction[], thoughts: number, live: boolean): { action: string; details: string; providers?: string[] } {
   const searches = actions.filter((a) => EXPLORE.has(leaf(a.entry.name)));
   const skills = actions.filter((a) => leaf(a.entry.name) === 'skill').length;
@@ -137,7 +118,6 @@ function exploreLabel(actions: readonly ThreadAction[], thoughts: number, live: 
   const files = !thoughts && searches.every((a) => leaf(a.entry.name) === 'read');
   return { action: live ? 'Exploring' : 'Explored', details: threadList([files ? plural(searches.length, 'file') : plural(searches.length, 'search', 'searches'), ...extras]) };
 }
-
 function repeatPeriod(summaries: readonly string[], at: number): number {
   for (let period = 1; period <= EXECUTE_PERIOD && at + period * 2 <= summaries.length; period++) {
     let same = true;
@@ -146,8 +126,6 @@ function repeatPeriod(summaries: readonly string[], at: number): number {
   }
   return 0;
 }
-
-/** The Factory rows an Activity's blocks make, in order (`ThreadSegment`). */
 export function activitySegments(blocks: readonly ThreadBlock[], actionsOf: ReadonlyMap<string, ThreadAction[]>, live: boolean): ThreadSegment[] {
   type Item = { block: ThreadBlock; action?: ThreadAction; model?: ThreadModelAction };
   const segments: ThreadSegment[] = [];
@@ -189,8 +167,7 @@ export function activitySegments(blocks: readonly ThreadBlock[], actionsOf: Read
         run.push({ block, action, model });
         continue;
       }
-      flushRun();
-      segments.push({ kind: 'tool', blockId: block.id, actionId: model.id });
+      void (flushRun(), segments.push({ kind: 'tool', blockId: block.id, actionId: model.id }));
     }
   }
   flushRun();
@@ -199,8 +176,7 @@ export function activitySegments(blocks: readonly ThreadBlock[], actionsOf: Read
   const folded = foldTools(segments, models, raws, live);
   const tail = folded.at(-1);
   if (live && tail && (tail.kind === 'explore' || tail.kind === 'repeat' || tail.kind === 'tasks')) {
-    tail.live = true;
-    tail.open = true;
+    void ((tail.live = true), (tail.open = true));
     if (tail.kind === 'explore') {
       const calls = tail.actionIds.map((id) => raws.get(id)).filter((action): action is ThreadAction => !!action);
       const thoughts = tail.blockIds.filter((id) => blocks.find((block) => block.id === id)?.kind === 'thought').length;
@@ -209,14 +185,6 @@ export function activitySegments(blocks: readonly ThreadBlock[], actionsOf: Read
   }
   return folded;
 }
-
-/**
- * The Activity's blocks grouped by Droid CLI 1.25+ top-level Script statements (`stepSegments`).
- * Consecutive actions sharing a step collapse into one `step` segment (including edits, commands and
- * any failed Script wrapper repeating a child's error); non-step calls and thoughts between steps keep
- * their normal `explore` / `thought` / `tool` / `repeat` / `tasks` segments. Returns undefined when
- * the Activity has no Script steps so older snapshots stay compact.
- */
 export function activityStepSegments(blocks: readonly ThreadBlock[], actionsOf: ReadonlyMap<string, ThreadAction[]>, live: boolean): ThreadSegment[] | undefined {
   const raws = new Map([...actionsOf.values()].flat().map((action) => [action.entry.id, action] as const));
   const stepOf = (action: ThreadAction | undefined): { id: string; text: string } | undefined => {
@@ -229,22 +197,15 @@ export function activityStepSegments(blocks: readonly ThreadBlock[], actionsOf: 
     return undefined;
   };
   if (![...raws.values()].some((action) => stepOf(action))) return undefined;
-
   const segments: ThreadSegment[] = [];
   const seenStepIds = new Set<string>();
   let plainBlocks: ThreadBlock[] = [];
   let plainActions = new Map<string, ThreadAction[]>();
-  // Scripts run in parallel interleave their calls, so each step in an unbroken run of steps stays open
-  // and gathers its own calls rather than splitting into repeats.
   let run: { stepId: string; label: string; items: { action: ThreadAction; model: ThreadModelAction }[] }[] = [];
-
   const flushPlain = () => {
     if (!plainBlocks.length) return;
-    segments.push(...activitySegments(plainBlocks, plainActions, false));
-    plainBlocks = [];
-    plainActions = new Map();
+    void (segments.push(...activitySegments(plainBlocks, plainActions, false)), (plainBlocks = []), (plainActions = new Map()));
   };
-
   const flushStep = () => {
     for (const { stepId, label, items } of run) {
       const baseId = `step:${stepId}`;
@@ -252,24 +213,13 @@ export function activityStepSegments(blocks: readonly ThreadBlock[], actionsOf: 
       seenStepIds.add(id);
       const real = items.filter((item) => !item.model.causedBy);
       const working = live && items.some((item) => item.model.state === 'working');
-      segments.push({
-        kind: 'step',
-        id,
-        actionIds: items.map((item) => item.model.id),
-        label,
-        count: real.length || items.length,
-        failed: real.filter((item) => item.model.state === 'failed').length,
-        live: working,
-        open: false,
-      });
+      segments.push({ kind: 'step', id, actionIds: items.map((item) => item.model.id), label, count: real.length || items.length, failed: real.filter((item) => item.model.state === 'failed').length, live: working, open: false });
     }
     run = [];
   };
-
   for (const block of blocks) {
     if (block.kind === 'thought') {
-      flushStep();
-      plainBlocks.push(block);
+      void (flushStep(), plainBlocks.push(block));
       continue;
     }
     const raw = actionsOf.get(block.id) ?? [];
@@ -277,38 +227,27 @@ export function activityStepSegments(blocks: readonly ThreadBlock[], actionsOf: 
     let pendingRaw: ThreadAction[] = [];
     const flushPendingPlain = () => {
       if (!pendingModels.length) return;
-      plainBlocks.push({ ...block, actions: pendingModels });
-      plainActions.set(block.id, pendingRaw);
-      pendingModels = [];
-      pendingRaw = [];
+      void (plainBlocks.push({ ...block, actions: pendingModels }), plainActions.set(block.id, pendingRaw), (pendingModels = []), (pendingRaw = []));
     };
     for (const [index, model] of block.actions.entries()) {
       const action = raw[index];
       const step = stepOf(action);
       if (!step || !action) {
-        flushStep();
-        pendingModels.push(model);
+        void (flushStep(), pendingModels.push(model));
         if (action) pendingRaw.push(action);
         continue;
       }
-      flushPendingPlain();
-      flushPlain();
+      void (flushPendingPlain(), flushPlain());
       let current = run.find((open) => open.stepId === step.id);
-      if (!current) {
-        current = { stepId: step.id, label: step.text, items: [] };
-        run.push(current);
-      }
+      if (!current) void ((current = { stepId: step.id, label: step.text, items: [] }), run.push(current));
       current.items.push({ action, model });
     }
     flushPendingPlain();
   }
-  flushStep();
-  flushPlain();
-
+  void (flushStep(), flushPlain());
   const tail = segments.at(-1);
   if (live && tail && (tail.kind === 'explore' || tail.kind === 'repeat' || tail.kind === 'tasks')) {
-    tail.live = true;
-    tail.open = true;
+    void ((tail.live = true), (tail.open = true));
     if (tail.kind === 'explore') {
       const calls = tail.actionIds.map((id) => raws.get(id)).filter((action): action is ThreadAction => !!action);
       const thoughts = tail.blockIds.filter((id) => blocks.find((block) => block.id === id)?.kind === 'thought').length;
@@ -317,8 +256,6 @@ export function activityStepSegments(blocks: readonly ThreadBlock[], actionsOf: 
   }
   return segments;
 }
-
-/** Repeating Execute summaries and long runs of Task calls fold into one row each. */
 function foldTools(segments: ThreadSegment[], models: ReadonlyMap<string, ThreadModelAction>, raws: ReadonlyMap<string, ThreadAction>, live: boolean): ThreadSegment[] {
   const out: ThreadSegment[] = [];
   const nameOf = (segment: ThreadSegment) => (segment.kind === 'tool' ? leaf(raws.get(segment.actionId)?.entry.name) : '');
@@ -333,15 +270,13 @@ function foldTools(segments: ThreadSegment[], models: ReadonlyMap<string, Thread
       for (let i = 0; i < run.length; ) {
         const period = repeatPeriod(summaries, i);
         if (!period) {
-          out.push(run[i]);
-          i++;
+          void (out.push(run[i]), i++);
           continue;
         }
         let stop = i + period * 2;
         while (stop < summaries.length && summaries[stop] === summaries[stop - period]) stop++;
         const ids = run.slice(i, stop).map((item) => (item.kind === 'tool' ? item.actionId : ''));
-        out.push({ kind: 'repeat', id: `repeat:${ids[0]}`, actionIds: ids, summaries: summaries.slice(i, i + period).map(sentence), times: Math.ceil(ids.length / period), live: false, open: false });
-        i = stop;
+        void (out.push({ kind: 'repeat', id: `repeat:${ids[0]}`, actionIds: ids, summaries: summaries.slice(i, i + period).map(sentence), times: Math.ceil(ids.length / period), live: false, open: false }), (i = stop));
       }
       at = end;
       continue;
@@ -356,18 +291,14 @@ function foldTools(segments: ThreadSegment[], models: ReadonlyMap<string, Thread
         const settled = tasks.filter((task) => task && task.state !== 'working' && task.state !== 'incomplete').length;
         const running = live && settled < ids.length;
         const label = `${running ? 'Running' : 'Ran'} ${types.length === 1 ? `${plural(ids.length, `${types[0]} subagent`)}` : plural(ids.length, 'subagent')}`;
-        out.push({ kind: 'tasks', id: `tasks:${ids[0]}`, actionIds: ids, label, settled, failed: tasks.filter((task) => task?.state === 'failed').length, live: running, open: true });
-        at = end;
+        void (out.push({ kind: 'tasks', id: `tasks:${ids[0]}`, actionIds: ids, label, settled, failed: tasks.filter((task) => task?.state === 'failed').length, live: running, open: true }), (at = end));
         continue;
       }
     }
-    out.push(segment);
-    at++;
+    void (out.push(segment), at++);
   }
   return out;
 }
-
-/** The state a run's actions add up to. `live` only matters while the run can still be working. */
 export function activityState(actions: readonly ThreadModelAction[], live = false): ActivityState {
   const count = (state: ActivityState) => actions.filter((action) => action.state === state && !action.causedBy).length;
   return count('failed') ? 'failed' : live ? 'working' : count('incomplete') ? 'incomplete' : count('cancelled') ? 'cancelled' : 'complete';

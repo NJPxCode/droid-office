@@ -1,4 +1,3 @@
-/** Floor chat is a web companion conversation between people, not a worker input. */
 export const CHAT_ATTACHMENT_PATH = '/api/chat/attachment';
 export const CHAT_FILE_BYTES = 8 * 1024 * 1024;
 export const CHAT_BATCH_BYTES = 12 * 1024 * 1024;
@@ -10,30 +9,8 @@ export const CHAT_TEXT_MAX = 4000;
 export const CHAT_MESSAGES_MAX = 100;
 export const CHAT_PROFILE_PATH = '/api/chat/profile';
 export const CHAT_NAME_MAX = 48;
-export const CHAT_PICTURE_MAX = 32 * 1024; // Data URL characters, not the original upload size.
-
-export interface ChatOwnerProfile {
-  name: string;
-  picture?: string;
-}
-
-export interface ChatPerson {
-  /** The owner or the link id, never a link credential. Multiple tabs are one person. */
-  id: string;
-  name: string;
-}
-
-export interface ChatAttachment {
-  id: string;
-  name: string;
-  size: number;
-  image: boolean;
-}
-
-export interface ChatMessage {
-  id: string;
-  at: number;
-  from: ChatPerson;
-  text: string;
-  attachments?: ChatAttachment[];
-}
+export const CHAT_PICTURE_MAX = 32 * 1024;
+export type ChatOwnerProfile = { name: string; picture?: string };
+export type ChatPerson = { id: string; name: string };
+export type ChatAttachment = { id: string; name: string; size: number; image: boolean };
+export type ChatMessage = { id: string; at: number; from: ChatPerson; text: string; attachments?: ChatAttachment[] };

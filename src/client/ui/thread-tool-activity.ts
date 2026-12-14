@@ -7,45 +7,23 @@ import { h } from './dom';
 import { icon } from './icons';
 import { firstDiffTargetLine, pairIntralineSpans, renderDiffLineCode, renderToolCodeSection, resolveDelegatedWorkerId, toWorkspaceRelPath, type ThreadCardRenderContext } from './thread-diff-view';
 import { summaryGroup, toolRow, type ToolRowState } from './thread-tool-row';
-import { toolGlyph, type ToolGlyph } from './thread-tool-icons';
-
-// An Activity row drawn the way Factory's transcript draws a turn's tools: flat rows, exploration folded
-// into summary groups, Execute with its terminal output, file changes as compact diffs.
-
+import { type ThreadToolGlyph as ToolGlyph, toolGlyph } from './svg/dom';
 type ActivityRow = Extract<ThreadRow, { kind: 'activity' }>;
 type ThoughtBlock = Extract<ThreadBlock, { kind: 'thought' }>;
-
-/** What `thread.live` says about a running call (`ThreadLiveTool`, read structurally). */
-export interface ThreadLiveToolView {
-  phase?: string;
-  startedAt?: number;
-  output?: string;
-  more?: number;
-}
-
-export interface ThreadActivityContext extends ThreadCardRenderContext {
-  /** The shell's thinking block for a thought, or null when the owner hides thinking. */
+export type ThreadLiveToolView = { phase?: string; startedAt?: number; output?: string; more?: number };
+export type ThreadActivityContext = ThreadCardRenderContext & {
   thought: (block: ThoughtBlock, entry: ThreadEntry | undefined) => HTMLElement | null;
-  /** Tool rows and summary groups start open (the owner's Tool calls choice); a row they opened or closed by hand still wins. */
   toolsOpen?: boolean;
-  /** Group Droid's Script tool calls under their collapsible top-level statements (default true). */
   clusterSteps?: boolean;
-  /** Show every call directly, without hiding it inside an exploration, repeated command or task group. */
   flatTools?: boolean;
-  /** The live overlay for a canonical tool id, while it runs. */
   live?: (id: string) => ThreadLiveToolView | undefined;
-}
-
-/** Factory folds an Execute body to this many lines (`ceil(200 / (13 * 1.55)) + 1`) until expanded. */
+};
 const COMMAND_CLAMP_LINES = 11;
-/** After this long a running command says it can be opened to watch it. */
 const PROGRESS_HINT_MS = 15_000;
 const EXIT_OK = /\n?\[Process exited with code 0\]\s*$/;
 const COPY_RESET_MS = 2000;
-
 const basename = (path: string) => path.replace(/\\/g, '/').replace(/\/+$/, '').split('/').at(-1) || path;
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`;
-
 function rowState(action: ThreadModelAction, rowLive: boolean, live: ThreadLiveToolView | undefined): ToolRowState {
   if (live?.phase === 'waiting_permission') return 'pending';
   switch (action.state) {
@@ -61,7 +39,6 @@ function rowState(action: ThreadModelAction, rowLive: boolean, live: ThreadLiveT
       return 'complete';
   }
 }
-
 function argumentsOf(entry: ThreadEntry | undefined): Record<string, unknown> {
   try {
     const value: unknown = JSON.parse(entry?.input ?? '{}');
@@ -70,46 +47,26 @@ function argumentsOf(entry: ThreadEntry | undefined): Record<string, unknown> {
     return {};
   }
 }
-
 const missing = (what: string) => h('p.wt-detail-missing', {}, `Load earlier messages to see ${what}.`);
-
-/** A 12px icon button for a row's header end. */
 function headerButton(glyph: ToolGlyph, label: string, onclick: (button: HTMLButtonElement) => void, cls = ''): HTMLButtonElement {
   const button = h('button.wt-tr-button', { type: 'button', class: cls, title: label, 'aria-label': label, 'data-row-action': 'true' }, toolGlyph(glyph, 12));
-  button.addEventListener('click', (event) => {
-    event.stopPropagation();
-    onclick(button);
-  });
-  return button;
+  return button.addEventListener('click', (event) => void (event.stopPropagation(), onclick(button))), button;
 }
-
 function copyButton(text: () => string): HTMLButtonElement {
   let timer: ReturnType<typeof setTimeout> | undefined;
   return headerButton('copy', 'Copy contents', (button) => {
     void copy(text()).then((ok) => {
       const label = ok ? 'Copied' : 'Failed to copy contents';
-      button.replaceChildren(toolGlyph(ok ? 'check' : 'alert', 12));
-      button.title = label;
-      button.setAttribute('aria-label', label);
+      void (button.replaceChildren(toolGlyph(ok ? 'check' : 'alert', 12)), (button.title = label), button.setAttribute('aria-label', label));
       if (timer) clearTimeout(timer);
-      timer = setTimeout(() => {
-        button.replaceChildren(toolGlyph('copy', 12));
-        button.title = 'Copy contents';
-        button.setAttribute('aria-label', 'Copy contents');
-      }, COPY_RESET_MS);
+      timer = setTimeout(() => void (button.replaceChildren(toolGlyph('copy', 12)), (button.title = 'Copy contents'), button.setAttribute('aria-label', 'Copy contents')), COPY_RESET_MS);
     });
   });
 }
-
-// ------------------------------------------------------------------------------------------------
-// Execute
-
 function commandOutput(action: ThreadModelAction, entry: ThreadEntry | undefined, live: ThreadLiveToolView | undefined, hasImages: boolean): string {
   const raw = action.state === 'working' && live?.output !== undefined ? live.output : entry ? ((hasImages ? threadOutputText(entry) : entry.output) ?? '') : '';
   return raw.replace(EXIT_OK, '').replace(/\s+$/, '');
 }
-
-/** Writes Factory's terminal body (`$ cmd`, then the output) into `pre`, folding it past the clamp. */
 function fillCommand(pre: HTMLElement, command: string, output: string, working: boolean, more = 0): number {
   const lines = output ? output.split('\n') : [];
   pre.replaceChildren(
@@ -120,7 +77,6 @@ function fillCommand(pre: HTMLElement, command: string, output: string, working:
   );
   return 1 + lines.length + (more > 0 ? 1 : 0);
 }
-
 function commandBody(action: ThreadModelAction, entry: ThreadEntry | undefined, ctx: ThreadActivityContext, images: HTMLElement | null): HTMLElement {
   const command = action.command?.command || action.detail || action.title;
   const live = ctx.live?.(action.id);
@@ -131,16 +87,8 @@ function commandBody(action: ThreadModelAction, entry: ThreadEntry | undefined, 
   const count = fillCommand(pre, command, output, working, live?.more);
   const clamp = h('div.wt-cmd-clamp', { class: count > COMMAND_CLAMP_LINES ? 'is-clamped' : '' }, pre);
   const expand = h('button.wt-cmd-expand', { type: 'button', 'aria-label': 'Expand command output' }, toolGlyph('chevronDown', 12));
-  expand.addEventListener('click', () => {
-    clamp.classList.remove('is-clamped');
-    clamp.dataset.expanded = 'true';
-    ctx.onLayoutChange?.();
-  });
-  clamp.append(expand);
-  return h('div.wt-cmd-body', {}, clamp, images);
+  return expand.addEventListener('click', () => void (clamp.classList.remove('is-clamped'), (clamp.dataset.expanded = 'true'), ctx.onLayoutChange?.())), clamp.append(expand), h('div.wt-cmd-body', {}, clamp, images);
 }
-
-/** Refreshes running commands' output in place from `thread.live`, without repainting their rows. */
 export function refreshLiveOutput(root: ParentNode, live: (id: string) => ThreadLiveToolView | undefined): void {
   for (const pre of root.querySelectorAll<HTMLElement>('pre[data-live-tool]')) {
     const view = live(pre.dataset.liveTool ?? '');
@@ -149,14 +97,12 @@ export function refreshLiveOutput(root: ParentNode, live: (id: string) => Thread
     pre.parentElement?.classList.toggle('is-clamped', count > COMMAND_CLAMP_LINES && !pre.parentElement.dataset.expanded);
   }
 }
-
 function executeRow(action: ThreadModelAction, entry: ThreadEntry | undefined, ctx: ThreadActivityContext, rowLive: boolean, nested: boolean): HTMLElement {
   const command = action.command?.command || action.detail || action.title;
   const live = ctx.live?.(action.id);
   const state = rowState(action, rowLive, live);
   const images = entry ? ctx.pictures(entry, action.title, command, ctx.owner) : null;
   let hint: HTMLElement | null = null;
-  // `at` arrives with the live Thread layer (ThreadEntry.at); older offices don't send it.
   const started = live?.startedAt ?? entry?.at;
   if (state === 'working' && started !== undefined) {
     hint = h('span.wt-tr-hint', { hidden: true }, 'Click to see progress');
@@ -187,23 +133,14 @@ function executeRow(action: ThreadModelAction, entry: ThreadEntry | undefined, c
     testId: 'execute-row',
   });
 }
-
-// ------------------------------------------------------------------------------------------------
-// File changes
-
 function changeVerb(change: ThreadFileChange): string {
   const count = change.additions + change.deletions;
   const verb = change.kind === 'added' ? 'Write' : change.kind === 'deleted' ? 'Delete' : 'Edit';
   return count ? `${verb} ${plural(count, 'line')}` : `${verb} file`;
 }
-
 const changeIcon = (change: ThreadFileChange): ToolGlyph => (change.kind === 'added' ? 'create' : change.kind === 'deleted' ? 'delete' : 'edit');
-
-function diffStats(additions: number, deletions: number): HTMLElement {
-  return h('span.wt-tr-stats', { 'aria-label': `${additions} additions, ${deletions} deletions` }, h('span.wt-diff-add', {}, `+${additions}`), h('span.wt-diff-del', {}, `-${deletions}`));
-}
-
-/** Factory's file diff: one line-number column, a change marker, and runs of context folded away. */
+const diffStats = (additions: number, deletions: number): HTMLElement =>
+  h('span.wt-tr-stats', { 'aria-label': `${additions} additions, ${deletions} deletions` }, h('span.wt-diff-add', {}, `+${additions}`), h('span.wt-diff-del', {}, `-${deletions}`));
 function renderCompactDiff(change: ThreadFileChange): HTMLElement {
   const paired = pairIntralineSpans(change.lines);
   const numbered = change.lines.some((line) => line.oldLine !== undefined || line.newLine !== undefined);
@@ -222,7 +159,6 @@ function renderCompactDiff(change: ThreadFileChange): HTMLElement {
   const table = h('table.wt-diff-table.is-compact', { class: numbered ? '' : 'is-unnumbered' }, h('tbody', {}, ...rows));
   return h('div.wt-diff-scroll', { tabindex: 0, 'aria-label': `Diff for ${basename(change.path)}` }, table);
 }
-
 function changeBody(change: ThreadFileChange | undefined, action: ThreadModelAction, entry: ThreadEntry | undefined): HTMLElement {
   const failed = action.state === 'failed' && entry?.output ? renderToolCodeSection(entry.output, { lang: 'txt', copyLabel: 'Copy error', isOutput: true }) : null;
   if (!change) return h('div.wt-diff-body', {}, failed ?? (entry ? h('p.wt-diff-note', {}, 'No diff available') : missing('what this edit changed')));
@@ -234,13 +170,8 @@ function changeBody(change: ThreadFileChange | undefined, action: ThreadModelAct
     failed,
   );
 }
-
-/** Preview and Send to Whiteboard for a created file the owner may want to look at or share. */
 function deliverableActions(relPath: string, ctx: ThreadActivityContext): HTMLElement {
-  const stop = (fn: () => void) => (event: Event) => {
-    event.stopPropagation();
-    fn();
-  };
+  const stop = (fn: () => void) => (event: Event) => void (event.stopPropagation(), fn());
   return h(
     'span.wt-tr-actions',
     {},
@@ -248,14 +179,12 @@ function deliverableActions(relPath: string, ctx: ThreadActivityContext): HTMLEl
     ctx.sendToWhiteboard ? h('button.wt-tr-action.wt-change-board', { type: 'button', 'data-row-action': 'true', onclick: stop(() => ctx.sendToWhiteboard?.(relPath)) }, icon('board', 12), 'Send to Whiteboard') : null,
   );
 }
-
 function changeRows(action: ThreadModelAction, entry: ThreadEntry | undefined, ctx: ThreadActivityContext, rowLive: boolean, nested: boolean): HTMLElement[] {
   const state = rowState(action, rowLive, ctx.live?.(action.id));
   const base = { scope: ctx.owner.id, toggles: ctx.userToggles, open: !!ctx.toolsOpen, onLayoutChange: ctx.onLayoutChange, state, chip: true, hideFailedWhenOpen: true, dense: nested, testId: 'change-row' } as const;
   const changes = action.changes ?? [];
-  if (!changes.length) {
+  if (!changes.length)
     return [toolRow({ ...base, id: action.id, icon: action.icon ?? 'edit', verb: action.verb || action.title, subject: action.subject ?? action.detail, failedLabel: action.failedLabel, body: () => changeBody(undefined, action, entry) })];
-  }
   return changes.map((change) => {
     const name = basename(change.path);
     const rel = ctx.onOpenPath ? toWorkspaceRelPath(change.path, ctx.floorDir) : null;
@@ -277,10 +206,6 @@ function changeRows(action: ThreadModelAction, entry: ThreadEntry | undefined, c
     });
   });
 }
-
-// ------------------------------------------------------------------------------------------------
-// Subagents, questions, specs and everything else
-
 function resultSections(action: ThreadModelAction, entry: ThreadEntry | undefined, ctx: ThreadActivityContext, lang: string, empty: string): (HTMLElement | null)[] {
   if (!entry) return [missing('what this call was given and returned')];
   const images = ctx.pictures(entry, action.title, action.detail, ctx.owner);
@@ -296,7 +221,6 @@ function resultSections(action: ThreadModelAction, entry: ThreadEntry | undefine
     images,
   ];
 }
-
 function taskRow(action: ThreadModelAction, entry: ThreadEntry | undefined, ctx: ThreadActivityContext, rowLive: boolean, nested: boolean): HTMLElement {
   const delegation = action.delegation ?? { agent: 'Subagent', summary: action.title };
   const target = ctx.openWorker ? resolveDelegatedWorkerId(delegation, ctx.owner.id, ctx.team) : undefined;
@@ -318,7 +242,6 @@ function taskRow(action: ThreadModelAction, entry: ThreadEntry | undefined, ctx:
     testId: 'task-row',
   });
 }
-
 function genericRow(action: ThreadModelAction, entry: ThreadEntry | undefined, ctx: ThreadActivityContext, rowLive: boolean, asking: boolean, nested: boolean): HTMLElement {
   const state = rowState(action, rowLive, ctx.live?.(action.id));
   const name = action.icon;
@@ -341,8 +264,6 @@ function genericRow(action: ThreadModelAction, entry: ThreadEntry | undefined, c
     testId: 'tool-row',
   });
 }
-
-/** An exploration call inside a summary group: one dense line; a Read opens its file. */
 function exploreRow(action: ThreadModelAction, entry: ThreadEntry | undefined, ctx: ThreadActivityContext, rowLive: boolean): HTMLElement {
   const state = rowState(action, rowLive, ctx.live?.(action.id));
   const args = argumentsOf(entry);
@@ -366,28 +287,20 @@ function exploreRow(action: ThreadModelAction, entry: ThreadEntry | undefined, c
     testId: 'explore-row',
   });
 }
-
-// ------------------------------------------------------------------------------------------------
-
-/** Each block as its own row, for an older office's snapshot that has no `segments`. */
-function plainSegments(blocks: readonly ThreadBlock[]): ThreadSegment[] {
-  return blocks.flatMap((block): ThreadSegment[] => (block.kind === 'thought' ? [{ kind: 'thought', blockId: block.id }] : block.actions.map((action) => ({ kind: 'tool', blockId: block.id, actionId: action.id }))));
-}
-
-/** Draws an Activity row's tools into `node` (an `article.wt-entry`) as Factory's transcript does. */
+const plainSegments = (blocks: readonly ThreadBlock[]): ThreadSegment[] =>
+  blocks.flatMap((block): ThreadSegment[] => (block.kind === 'thought' ? [{ kind: 'thought', blockId: block.id }] : block.actions.map((action) => ({ kind: 'tool', blockId: block.id, actionId: action.id }))));
 export function renderThreadActivity(node: HTMLElement, row: ActivityRow, loaded: ReadonlyMap<string, ThreadEntry>, asking: boolean, ctx: ThreadActivityContext): HTMLElement {
   node.classList.add('activity');
   const blocks = new Map(row.blocks.map((block) => [block.id, block] as const));
   const actions = new Map(row.blocks.flatMap((block) => (block.kind === 'tools' ? block.actions.map((action) => [action.id, { action, block }] as const) : [])));
   const rowLive = row.live && !asking;
-
   const toolNodes = (id: string, nested: boolean): HTMLElement[] => {
     const found = actions.get(id);
     if (!found) return [];
     const { action, block } = found;
     const entry = loaded.get(action.id);
     const card = action.card ?? block.card;
-    if (ctx.flatTools && card === 'change' && (action.changes?.length ?? 0) > 1) {
+    if (ctx.flatTools && card === 'change' && (action.changes?.length ?? 0) > 1)
       return [
         toolRow({
           id: action.id,
@@ -404,13 +317,10 @@ export function renderThreadActivity(node: HTMLElement, row: ActivityRow, loaded
           testId: 'change-row',
         }),
       ];
-    }
     if (card === 'change') return changeRows(action, entry, ctx, row.live, nested);
     if (card === 'command') return [executeRow(action, entry, ctx, row.live, nested)];
-    if (card === 'delegate') return [taskRow(action, entry, ctx, row.live, nested)];
-    return [genericRow(action, entry, ctx, row.live, asking, nested)];
+    return card === 'delegate' ? [taskRow(action, entry, ctx, row.live, nested)] : [genericRow(action, entry, ctx, row.live, asking, nested)];
   };
-
   let segments = (ctx.clusterSteps !== false && row.stepSegments?.length ? row.stepSegments : row.segments) ?? plainSegments(row.blocks);
   if (ctx.flatTools) {
     const order = new Map(row.sourceIds.map((id, index) => [id, index]));
@@ -469,6 +379,5 @@ export function renderThreadActivity(node: HTMLElement, row: ActivityRow, loaded
       node.append(summaryGroup({ ...group, action: segment.label, details: '', lead: toolGlyph('bot', 14), headerEnd: end, rows, capped: false, testId: 'tasks-group' }));
     }
   }
-
   return node;
 }

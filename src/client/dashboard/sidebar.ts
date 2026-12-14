@@ -14,8 +14,7 @@ import type { DashboardConnection } from './connection';
 import type { DashboardWorkspace } from './workspace';
 import { warn, type WorkerAction } from './dialogs';
 import { read, remember } from './storage';
-
-interface SidebarOptions {
+type SidebarOptions = {
   connection: DashboardConnection;
   workspace: DashboardWorkspace;
   busy: ReadonlySet<string>;
@@ -28,8 +27,7 @@ interface SidebarOptions {
   showOrchestratorSettings(): void;
   action: WorkerAction;
   paint(): void;
-}
-
+};
 export function createDashboardSidebar({ connection, workspace, busy, nativeCompanion, shellBtn, openHere, openAcross, hire, sendHome, showOrchestratorSettings, action, paint }: SidebarOptions) {
   const { status, net, live } = connection;
   const { openBesideHere, openBoardPane } = workspace;
@@ -39,12 +37,7 @@ export function createDashboardSidebar({ connection, workspace, busy, nativeComp
   const boardBtn = h('button.btn.dash-hire.dash-hire-board', { type: 'button', title: 'Open the floor’s Whiteboard in a pane', onclick: () => openBoardPane() }, icon('board', 14), h('span', {}, 'Board'));
   const workerList = h('nav.dash-workers', { 'aria-label': 'Workers' });
   const missionList = h('nav.dash-mission', { 'aria-label': 'Mission Control', hidden: true });
-  const missionRoster = createMissionRoster(missionList, {
-    open: (id) => openHere(id, true),
-    split: (id) => openBesideHere(id),
-    member: (m) => openAcross(m.id, m.floor),
-    settings: showOrchestratorSettings,
-  });
+  const missionRoster = createMissionRoster(missionList, { open: (id) => openHere(id, true), split: (id) => openBesideHere(id), member: (m) => openAcross(m.id, m.floor), settings: showOrchestratorSettings });
   const workerMenu = createWorkerMenu({
     state(id) {
       const worker = store.workers.get(id);
@@ -99,8 +92,6 @@ export function createDashboardSidebar({ connection, workspace, busy, nativeComp
   mountCompanionSideCard(sideHead);
   const sideHire = h('div.dash-side-hire', {}, agentBtn, shellBtn, boardBtn);
   const side = h('aside.dash-side', { 'aria-label': 'Floor' }, missionList, sideHead, workerList, h('footer.dash-side-foot', {}, sideHire, keyLegend()));
-
-  /** The workspace's shortcuts, folded under one line until the owner opens them (remembered in this browser). */
   function keyLegend() {
     const KEYS_KEY = 'droid-office.companion-keys';
     const fold = h(
@@ -109,37 +100,27 @@ export function createDashboardSidebar({ connection, workspace, busy, nativeComp
       h('summary', {}, 'Keyboard shortcuts', h('span.wt-chevron', { 'aria-hidden': 'true' }, icon('chevron', 12))),
       h('div.dash-keys', { 'aria-hidden': 'true' }, ...keyHints(workspaceKeyHints(nativeCompanion))),
     ) as HTMLDetailsElement;
-    fold.addEventListener('toggle', () => remember(KEYS_KEY, fold.open ? 'open' : ''));
-    return fold;
+    return fold.addEventListener('toggle', () => remember(KEYS_KEY, fold.open ? 'open' : '')), fold;
   }
   function keyHints(pairs: [string, string][]) {
     return pairs.map(([k, label]) => h('span', {}, h('span.key', {}, k), label));
   }
-
   const SIDE_KEY = 'droid-office.companion-sidebar';
   let sideOpen = read(SIDE_KEY) ? read(SIDE_KEY) === 'open' : window.innerWidth >= 1024;
   function toggleSide() {
-    sideOpen = !sideOpen;
-    remember(SIDE_KEY, sideOpen ? 'open' : 'closed');
-    paint();
+    void ((sideOpen = !sideOpen), remember(SIDE_KEY, sideOpen ? 'open' : 'closed'), paint());
   }
-
   let sideSubKey = '';
   function paintSide() {
     const { floor, switching } = status;
     const { ws } = workspace;
     const { abilities } = connection;
     const here = store.currentFloor();
-    sideTitle.textContent = store.floor === ROOF ? 'Rooftop' : (here?.name ?? 'No floor');
-    sideTitle.title = sideTitle.textContent;
+    void ((sideTitle.textContent = store.floor === ROOF ? 'Rooftop' : (here?.name ?? 'No floor')), (sideTitle.title = sideTitle.textContent));
     const where = here ? [here.repo ?? 'Not a git repository', here.branch].filter(Boolean).join(' · ') : store.floors.length ? 'Choose a floor above.' : 'No floors yet. Add a floor above.';
     const subText = here?.repo && here.branch ? here.branch : where;
     const nextSubKey = `${where}\0${subText}`;
-    // The floor name above already says which repository this is, so the line under it is the branch.
-    if (nextSubKey !== sideSubKey) {
-      sideSubKey = nextSubKey;
-      sideSub.replaceChildren(icon('branch', 12), h('span', { title: where }, subText));
-    }
+    if (nextSubKey !== sideSubKey) void ((sideSubKey = nextSubKey), sideSub.replaceChildren(icon('branch', 12), h('span', { title: where }, subText)));
     roster.update({ floor, workers: [...store.workers.values()], focused: workspace.focusedWorker() ?? '', live: live(), switching, pane: (id) => paneOf(ws, id), mission: store.missionControl });
     missionRoster.update({
       mission: abilities.missionControl ? store.missionControl : undefined,
@@ -152,7 +133,6 @@ export function createDashboardSidebar({ connection, workspace, busy, nativeComp
       owner: abilities.owner,
     });
   }
-  /** The arrow keys walk Mission Control, then the floor's list, as one list. */
   function sideKeys(e: KeyboardEvent) {
     if (!status.authorized || modalOpen() || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
     const t = e.target as HTMLElement | null;
@@ -170,19 +150,12 @@ export function createDashboardSidebar({ connection, workspace, busy, nativeComp
     else return;
     e.preventDefault();
   }
-  workerList.addEventListener('keydown', sideKeys);
-  missionList.addEventListener('keydown', sideKeys);
+  void (workerList.addEventListener('keydown', sideKeys), missionList.addEventListener('keydown', sideKeys));
   function updateControls(up: boolean) {
     const { abilities } = connection;
     const here = store.currentFloor();
-    agentBtn.hidden = !abilities.work;
-    shellBtn.hidden = abilities.guest;
-    boardBtn.hidden = !boardPaneAllowed(abilities);
-    sideHire.hidden = agentBtn.hidden && shellBtn.hidden && boardBtn.hidden;
-    agentBtn.disabled = shellBtn.disabled = !up || !here || busy.has('hire');
-    // An empty floor's pane carries the orange Hire; once someone works here the sidebar's does.
-    agentBtn.classList.toggle('accent', !here || store.workers.size > 0);
-    boardBtn.disabled = !up || !here;
+    void ((agentBtn.hidden = !abilities.work), (shellBtn.hidden = abilities.guest), (boardBtn.hidden = !boardPaneAllowed(abilities)), (sideHire.hidden = agentBtn.hidden && shellBtn.hidden && boardBtn.hidden));
+    void ((agentBtn.disabled = shellBtn.disabled = !up || !here || busy.has('hire')), agentBtn.classList.toggle('accent', !here || store.workers.size > 0), (boardBtn.disabled = !up || !here));
   }
   return {
     side,

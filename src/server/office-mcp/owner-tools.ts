@@ -11,7 +11,6 @@ import { officeError } from './index.js';
 import { buildingOnly, findMissionAgent, findWorker, missionControlRefusal, outsideOffice, pickFloor, ownerResult, type OwnerAction, type OwnerOffice } from './owner.js';
 import { cloud, effort, floorRef, id, images, menu, model, PROMPT_TEXT_ERROR, resolvePromptText, resolveWorkerTarget, text, WORKER_TARGET_ERROR, workerTarget } from './owner-schemas.js';
 import { withImageOrigin } from './team-events.js';
-
 type WireInput<A extends OwnerAction> = Omit<Extract<ClientMsg, { t: A }>, 't' | 'request' | 'requestId' | 'requestFloor' | 'floor'>;
 type Input<A extends OwnerAction> = (A extends 'worker.prompt'
   ? Omit<WireInput<A>, 'workerId' | 'prompt'> & { worker?: string; workerId?: string; name?: string; prompt?: string; text?: string }
@@ -20,22 +19,14 @@ type Input<A extends OwnerAction> = (A extends 'worker.prompt'
     : WireInput<A>) & { floor?: string };
 type Scope = 'floor' | 'worker';
 type Effect = 'read' | 'write' | 'delete';
-
-/**
- * Every entry is a separate MCP tool, not a model-facing action dispatcher. Its schema is checked
- * against the wire message at compile time; the bridge still applies the owner's runtime checks.
- */
-function tool<A extends OwnerAction>(action: A, name: string, description: string, inputSchema: z.ZodObject & z.ZodType<Input<NoInfer<A>>>, scope: Scope, effect: Effect = 'write', external = false) {
-  return {
-    action,
-    name,
-    description,
-    inputSchema,
-    scope,
-    annotations: { readOnlyHint: effect === 'read', destructiveHint: effect === 'delete', idempotentHint: effect === 'read', openWorldHint: external },
-  };
-}
-
+const tool = <A extends OwnerAction>(action: A, name: string, description: string, inputSchema: z.ZodObject & z.ZodType<Input<NoInfer<A>>>, scope: Scope, effect: Effect = 'write', external = false) => ({
+  action,
+  name,
+  description,
+  inputSchema,
+  scope,
+  annotations: { readOnlyHint: effect === 'read', destructiveHint: effect === 'delete', idempotentHint: effect === 'read', openWorldHint: external },
+});
 const floor = { floor: floorRef.optional() };
 const worker = { ...workerTarget, ...floor };
 const hasWorker = (a: { worker?: string; workerId?: string; name?: string }) => resolveWorkerTarget(a) !== undefined;
@@ -92,13 +83,7 @@ export const OWNER_TOOLS = [
     'office_worker_answer',
     'Answer an independent floor worker’s AskUser menu using its exact screen snapshot (for subagents use question_answer; never for permission prompts).',
     z
-      .strictObject({
-        ...worker,
-        menu,
-        choice: number.optional().describe('Single option number.'),
-        choices: z.array(number).optional().describe('Checkbox option numbers.'),
-        text: text.optional().describe('Typed answer.'),
-      })
+      .strictObject({ ...worker, menu, choice: number.optional().describe('Single option number.'), choices: z.array(number).optional().describe('Checkbox option numbers.'), text: text.optional().describe('Typed answer.') })
       .refine(hasWorker, WORKER_TARGET_ERROR)
       .refine((a) => (a.choice !== undefined ? a.choices === undefined && a.text === undefined : a.choices !== undefined || a.text !== undefined), 'Send one choice, checkbox choices, or text; do not combine choice with the others.'),
     'worker',
@@ -123,9 +108,8 @@ export const OWNER_TOOLS = [
     true,
   ),
 ] as const;
-
 export function registerOwnerTools(server: OfficeMcpServer, owner: OwnerOffice, deps?: OfficeMcpDeps): void {
-  for (const entry of OWNER_TOOLS) {
+  for (const entry of OWNER_TOOLS)
     server.tool(entry, buildingOnly, async (input, caller, signal) => {
       const args: Record<string, unknown> = { ...input };
       const ref = typeof args.floor === 'string' ? args.floor : undefined;
@@ -133,27 +117,19 @@ export function registerOwnerTools(server: OfficeMcpServer, owner: OwnerOffice, 
       let floor: string | undefined;
       if (entry.scope === 'worker') {
         const target = resolveWorkerTarget(input as { worker?: string; workerId?: string; name?: string })!;
-        delete args.worker;
-        delete args.name;
+        void (delete args.worker, delete args.name);
         const found = findWorker(owner.floors(), target, ref);
         if (typeof found === 'string') {
           const building = findMissionAgent(owner, target);
           if (!building) return officeError(found);
-          // Building agents are read, never controlled, and only the Orchestrator's conversation is in this office.
           if (entry.action !== 'thread.read') return officeError(missionControlRefusal(building, entry.name));
           if (building.worker.id !== ORCHESTRATOR_ID) return officeError(outsideOffice(building, 'conversation'));
           args.workerId = building.worker.id;
         } else {
-          if (entry.action === 'worker.prompt' && found.worker.cloud && args.urgent === true) {
-            return officeError(`${found.worker.name} is a cloud worker: call office_worker_interrupt first, then office_worker_prompt.`);
-          }
-          args.workerId = found.worker.id;
-          floor = found.floor.id;
+          if (entry.action === 'worker.prompt' && found.worker.cloud && args.urgent === true) return officeError(`${found.worker.name} is a cloud worker: call office_worker_interrupt first, then office_worker_prompt.`);
+          void ((args.workerId = found.worker.id), (floor = found.floor.id));
         }
-        if (entry.action === 'worker.prompt') {
-          args.prompt = resolvePromptText(input as { prompt?: string; text?: string })!;
-          delete args.text;
-        }
+        if (entry.action === 'worker.prompt') void ((args.prompt = resolvePromptText(input as { prompt?: string; text?: string })!), delete args.text);
       } else {
         const at = ref ?? caller.floor?.id;
         if (!at) return officeError('Name the floor: office_floors lists them.');
@@ -175,12 +151,8 @@ export function registerOwnerTools(server: OfficeMcpServer, owner: OwnerOffice, 
         }
         const imageOrigin = caller.remoteOrigin ?? (deps?.images ?? deps?.remote?.images)?.origin();
         const refs = withImageOrigin(metas, imageOrigin);
-        if (refs?.length) {
-          out.structuredContent = { ...(out.structuredContent as Record<string, unknown>), images: refs };
-          out.content.push({ type: 'text', text: formatImageLines(refs).join('\n') });
-        }
+        if (refs?.length) void ((out.structuredContent = { ...(out.structuredContent as Record<string, unknown>), images: refs }), out.content.push({ type: 'text', text: formatImageLines(refs).join('\n') }));
       }
       return out;
     });
-  }
 }

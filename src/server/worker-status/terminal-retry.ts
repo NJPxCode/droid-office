@@ -1,7 +1,6 @@
 import type { WorkerStatus } from '../../shared/protocol.js';
 import { clipText } from './text.js';
 import type { WorkerRetryStatus } from './types.js';
-
 const AT_REST = /\? for help/;
 const BOX_TOP = /^\s*╭─+╮\s*$/;
 const BOX_BOTTOM = /^\s*╰─+╯\s*$/;
@@ -16,8 +15,6 @@ const MODEL_ERROR_PATTERNS: readonly RegExp[] = [
   /\busage_limit_reached\b[^\r\n]*/i,
   /(?:\b402\b[^\r\n]*(?:exhaust|usage|quota|subscription)|(?:usage|quota|subscription)[^\r\n]*\b402\b)/i,
 ];
-
-/** Rows right above Droid's input box (excluding text typed inside the input box itself). */
 function liveAboveInputBox(rows: readonly string[]): { above: string[]; hasBusySpinner: boolean } {
   const nonempty = rows.filter((r) => r.trim());
   if (!nonempty.length) return { above: [], hasBusySpinner: false };
@@ -25,48 +22,33 @@ function liveAboveInputBox(rows: readonly string[]): { above: string[]; hasBusyS
   while (footerRow >= 0 && !AT_REST.test(nonempty[footerRow])) footerRow--;
   let top = footerRow - 2;
   const hasBottom = footerRow >= 1 && BOX_BOTTOM.test(nonempty[footerRow - 1] ?? '');
-  if (hasBottom) {
-    while (top >= 0 && BOX_ROW.test(nonempty[top])) top--;
-  }
+  if (hasBottom) while (top >= 0 && BOX_ROW.test(nonempty[top])) top--;
   const hasBox = hasBottom && footerRow >= nonempty.length - 8 && top >= 0 && BOX_TOP.test(nonempty[top] ?? '');
   const above = hasBox ? nonempty.slice(Math.max(0, top - 10), top) : nonempty.slice(-10);
   const tail = hasBox ? [...above, ...nonempty.slice(footerRow)] : above;
   return { above, hasBusySpinner: tail.some((line) => BUSY_SPINNER.test(line)) };
 }
-
-/**
- * Reads Droid's live status area above its input box for an in-flight model retry spinner or a
- * terminal quota/rate-limit failure banner after retries gave up.
- */
 export function inspectTerminalRetry(rows: readonly string[] | undefined, status: WorkerStatus, hasCurrentTool = false): WorkerRetryStatus | undefined {
   if (!rows?.length) return undefined;
   const { above, hasBusySpinner } = liveAboveInputBox(rows);
   if (!above.length) return undefined;
-  if (status === 'working' && !hasCurrentTool) {
+  if (status === 'working' && !hasCurrentTool)
     for (let i = above.length - 1; i >= 0; i--) {
       const m = RETRY_LINE.exec(above[i]);
       if (!m) continue;
-      // Require either the active turn spinner or no settled prompt box quoting old output.
       if (!hasBusySpinner && i < above.length - 4) continue;
       const attempt = m[1] ? Number(m[1]) : undefined;
       const maxAttempts = m[2] ? Number(m[2]) : undefined;
       const detail = clipText(m[0].replace(/\s*\(Press ESC to stop\)\s*$/i, ''), 140);
-      return {
-        retrying: true,
-        ...(attempt !== undefined && Number.isSafeInteger(attempt) ? { attempt } : {}),
-        ...(maxAttempts !== undefined && Number.isSafeInteger(maxAttempts) ? { maxAttempts } : {}),
-        detail,
-      };
+      return { retrying: true, ...(attempt !== undefined && Number.isSafeInteger(attempt) ? { attempt } : {}), ...(maxAttempts !== undefined && Number.isSafeInteger(maxAttempts) ? { maxAttempts } : {}), detail };
     }
-  }
   if (!hasCurrentTool) {
     const recent = above.slice(-5);
-    for (let i = recent.length - 1; i >= 0; i--) {
+    for (let i = recent.length - 1; i >= 0; i--)
       for (const re of MODEL_ERROR_PATTERNS) {
         const m = re.exec(recent[i]);
         if (m) return { retrying: false, detail: clipText(m[0], 160) };
       }
-    }
   }
   return undefined;
 }

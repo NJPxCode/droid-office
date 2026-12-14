@@ -1,5 +1,4 @@
 package ai.factory.droidoffice.core
-
 import java.net.InetAddress
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
@@ -7,7 +6,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-
 class RoutesTest {
     @Test
     fun tellsRoutesApart() {
@@ -21,10 +19,8 @@ class RoutesTest {
         assertEquals(RouteKind.Tailscale, Routes.kindOf("http://[fd7a:115c:a1e0::1]:4600"))
         assertEquals(RouteKind.Remote, Routes.kindOf("https://office.example.com"))
         assertEquals(RouteKind.Remote, Routes.kindOf("http://8.8.8.8:4600"))
-        // 100.x outside 100.64.0.0/10 isn't Tailscale.
         assertEquals(RouteKind.Remote, Routes.kindOf("http://100.200.1.1:4600"))
     }
-
     @Test
     fun scopedIpv6KeepsAndroidsInterfaceLookup() {
         val host = "fe80::1%no-such-office-interface"
@@ -32,7 +28,6 @@ class RoutesTest {
         assertEquals(RouteKind.Remote, Routes.kindOf("http://[$host]:4600"))
         assertEquals(RouteKind.Lan, Routes.kindOf("http://[fe80::1]:4600"))
     }
-
     @Test
     fun onlyBetterKindsAreWorthMovingTo() {
         val lan = "http://192.168.0.148:4600"
@@ -44,7 +39,6 @@ class RoutesTest {
         assertEquals(emptyList<String>(), Routes.better(bases, lan))
         assertEquals(bases, Routes.better(bases + lan, "https://office.example.com"))
     }
-
     @Test
     fun cleartextOnlyToPrivateAddresses() {
         assertTrue(Routes.isPrivate(InetAddress.getByName("127.0.0.1").address))
@@ -55,7 +49,6 @@ class RoutesTest {
         assertFalse(Routes.isPrivate(InetAddress.getByName("8.8.8.8").address))
         assertFalse(Routes.isPrivate(InetAddress.getByName("2001:4860:4860::8888").address))
     }
-
     @Test
     fun parsesOnlyDottedQuads() {
         assertEquals(null, Routes.parseIpv4("1.2.3"))
@@ -64,35 +57,28 @@ class RoutesTest {
         assertEquals(4, Routes.parseIpv4("10.0.0.1")?.size)
     }
 }
-
 class RouteRacerTest {
     private val lan = "http://192.168.0.2:4600"
     private val ts = "http://100.96.0.2:4600"
     private val dns = "http://mac.tail1.ts.net:4600"
-
     @Test
     fun waitsBrieflyForWifiWhenTailscaleAnswersFirst() = runTest {
-        val r = RouteRacer(graceMs = 600).race(listOf(lan, ts)) { base ->
-            if (base == ts) delay(10) else delay(300)
+        val r = RouteRacer(graceMs = 600).race(listOf(lan, ts)) { base -> if (base == ts) delay(10) else delay(300)
             Probe.Ok("Office")
         }
         assertEquals(lan, (r as RaceResult.Winner).base)
         assertEquals(RouteKind.Lan, r.kind)
     }
-
     @Test
     fun settlesOnTailscaleWhenWifiIsTooSlow() = runTest {
-        val r = RouteRacer(graceMs = 200).race(listOf(lan, ts)) { base ->
-            if (base == ts) delay(10) else delay(3_000)
+        val r = RouteRacer(graceMs = 200).race(listOf(lan, ts)) { base -> if (base == ts) delay(10) else delay(3_000)
             Probe.Ok()
         }
         assertEquals(ts, (r as RaceResult.Winner).base)
     }
-
     @Test
     fun takesWhicheverTailscaleRouteAnswers() = runTest {
-        val r = RouteRacer().race(listOf(lan, dns, ts)) { base ->
-            when (base) {
+        val r = RouteRacer().race(listOf(lan, dns, ts)) { base -> when (base) {
                 lan -> Probe.Failed("unreachable")
                 dns -> { delay(50); Probe.Ok() }
                 else -> { delay(5); Probe.Ok() }
@@ -100,17 +86,14 @@ class RouteRacerTest {
         }
         assertEquals(ts, (r as RaceResult.Winner).base)
     }
-
     @Test
     fun reportsARefusalWhenNothingLetsItIn() = runTest {
         val r = RouteRacer().race(listOf(lan, ts)) { base -> if (base == lan) Probe.Unauthorized else Probe.Failed("timeout") }
         assertEquals(RaceResult.Unauthorized(lan), r)
     }
-
     @Test
     fun timesOutAndCatchesErrors() = runTest {
-        val r = RouteRacer(timeoutMs = 100).race(listOf(lan, ts)) { base ->
-            if (base == lan) {
+        val r = RouteRacer(timeoutMs = 100).race(listOf(lan, ts)) { base -> if (base == lan) {
                 delay(10_000)
                 Probe.Ok()
             } else error("boom")
@@ -119,7 +102,6 @@ class RouteRacerTest {
         assertEquals("timed out", r.reasons[lan])
         assertEquals("boom", r.reasons[ts])
     }
-
     @Test
     fun backoffDoublesUpToItsCap() {
         val b = Backoff(baseMs = 1_000, maxMs = 8_000, jitter = 0.0)

@@ -1,5 +1,4 @@
 package ai.factory.droidoffice.core
-
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -8,15 +7,11 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-
 class TermPageTest {
     @Test
     fun inputRequiresAVisibleLiveTerminal() {
-        for (live in listOf(false, true)) for (drawn in listOf(false, true)) for (unavailable in listOf(false, true)) {
-            assertEquals(live && drawn && !unavailable, TermPage.acceptsInput(live, drawn, unavailable))
-        }
+        for (live in listOf(false, true)) for (drawn in listOf(false, true)) for (unavailable in listOf(false, true)) { assertEquals(live && drawn && !unavailable, TermPage.acceptsInput(live, drawn, unavailable)) }
     }
-
     @Test
     fun readsWhatThePageSays() {
         assertEquals(PageMsg.Ready, TermPage.decode("""{"t":"ready"}"""))
@@ -28,7 +23,6 @@ class TermPageTest {
         assertEquals(PageMsg.Kitty(31), TermPage.decode("""{"t":"kitty","flags":63}"""))
         assertEquals(PageMsg.Image(640, 360, "iVBORw0KGgo="), TermPage.decode("""{"t":"image","width":640,"height":360,"data":"iVBORw0KGgo="}"""))
     }
-
     @Test
     fun closingFindWaitsForTheMeasurementOfTheRestoredPane() {
         val find = PageMsg.Fit(TermSize(51, 11), 404, 240)
@@ -37,7 +31,6 @@ class TermPageTest {
         assertNull(find.forPane(708, 1047, 1.75f))
         assertEquals(normal.size, normal.forPane(708, 1047, 1.75f))
     }
-
     @Test
     fun ignoresWhatItDoesntUnderstand() {
         for (bad in listOf(
@@ -53,11 +46,8 @@ class TermPageTest {
             """{"t":"prompts","available":"yes"}""",
             """{"t":"image","width":0,"height":10,"data":"abc"}""",
             """{"t":"image","width":10,"height":10,"data":""}""",
-        )) {
-            assertNull(TermPage.decode(bad), bad)
-        }
+        )) { assertNull(TermPage.decode(bad), bad) }
     }
-
     @Test
     fun localNavigationNeverTypesIntoThePty() {
         assertEquals(PageMsg.Unavailable, TermPage.decode("""{"t":"unavailable"}"""))
@@ -70,13 +60,11 @@ class TermPageTest {
         assertEquals(Json.parseToJsonElement("""{"t":"match","direction":1}"""), message(TermPage.navigate(false, true)))
         assertEquals(Json.parseToJsonElement("""{"t":"prompt","direction":-1}"""), message(TermPage.navigate(true, false)))
     }
-
     @Test
     fun zoomsAndClampsFullscreenPictures() {
         assertEquals(400f to 200f, PictureZoom.fittedSize(800, 400, 400f, 600f))
         val zoomed = PictureZoom.doubleTap(PictureTransform(), 300f, 300f, 800, 400, 400f, 600f)
         assertEquals(2.5f, zoomed.zoom, 0.001f)
-        // At 2.5x, fitted 400x200 becomes 1000x500 inside 400x600: X can pan +/-300, Y still fits (<600) so panY stays 0.
         assertTrue(zoomed.panX < 0f && zoomed.panX >= -300f)
         assertEquals(0f, zoomed.panY, 0.001f)
         val reset = PictureZoom.doubleTap(zoomed, 200f, 300f, 800, 400, 400f, 600f)
@@ -84,7 +72,6 @@ class TermPageTest {
         val pinchedOut = PictureZoom.step(zoomed, 0.1f, 50f, 50f, 200f, 300f, 800, 400, 400f, 600f)
         assertEquals(PictureTransform(), pinchedOut)
     }
-
     @Test
     fun clipboardAuthorityIsOnlyCarriedByLiveWritableData() {
         val data = TermEvent.Data("\u001b]52;c;eA==\u0007")
@@ -96,21 +83,17 @@ class TermPageTest {
         assertNull(TermPage.decode("""{"t":"clipboardRead"}"""))
         assertNull(TermPage.decode("""{"t":"clipboardWrite","text":"${"é".repeat(32_769)}"}"""))
     }
-
-    /** The message inside `window.office&&office.receive(...)`. */
     private fun message(script: String): JsonObject {
         val prefix = "window.office&&office.receive("
         assertTrue(script.startsWith(prefix) && script.endsWith(")"))
         return Json.parseToJsonElement(script.removePrefix(prefix).removeSuffix(")")).jsonObject
     }
-
     @Test
     fun glassPreservesThemeRgbAlongsidePaneAlpha() {
         val theme = message(TermPage.colors("#ffffff", "#ffaa22", "#12121200", "#444444"))["theme"]!!.jsonObject
         assertEquals("\"#12121200\"", theme["background"].toString())
         assertNull(message(TermPage.colors(null, null, null, null))["theme"])
     }
-
     @Test
     fun sendsThePageItsStreamAndView() {
         assertEquals(
@@ -123,7 +106,6 @@ class TermPageTest {
         assertEquals(Json.parseToJsonElement("""{"t":"config","fontScale":1.5,"view":"desktop"}"""), message(TermPage.config(1.5f, TermView.Desktop)))
         assertEquals(Json.parseToJsonElement("""{"t":"bottom"}"""), message(TermPage.scrollToBottom()))
     }
-
     @Test
     fun checkpointPreservesTheWirePayloadWithoutClipboardAuthority() {
         val continuation = Json.parseToJsonElement("""{"state":"csi","sequence":"\u001b[38","oversized":false,"stPending":false,"kittyLimit":0}""").jsonObject

@@ -1,21 +1,9 @@
-// The script the office injects at the top of every Whiteboard artifact's page (see injectSdk in
-// whiteboard.ts): the artifact JavaScript API (`window.whiteboard`), plain form fields saved into
-// `state.fields` and restored, `data-wb-action` buttons (and `data-wb-ping` ones, which tell the worker
-// who last edited the page, once, and are disabled while they can't), and the frame's side of the postMessage
-// bridge in shared/whiteboard-bridge.ts (nonce from `#wb=`, messages only from `window.parent`).
-// It runs inside the sandboxed frame and depends on nothing outside it, so it is plain browser
-// JavaScript in a string. Keep the injected code ES2017, with no nested template literals.
-
 import { COLLAPSE_ICON_SVG, EXPAND_ICON_SVG } from '../shared/svg/whiteboard-icons.js';
 import { ANCHORS_SCRIPT } from './whiteboard-sdk/anchors.js';
 import { FORM_FIELDS_SCRIPT } from './whiteboard-sdk/form-fields.js';
 import { LEGACY_MEDIA_SCRIPT } from './whiteboard-sdk/legacy-media.js';
 import { NAVIGATION_SCRIPT } from './whiteboard-sdk/navigation.js';
-
-/** Changes whenever the script does, so cached card pages are fetched again. */
 export const SDK_VERSION = '14';
-
-// The raw fragments run in the same closure, in their original listener registration order.
 export const SDK_SCRIPT = `(function () {
   'use strict';
   if (window.whiteboard) return;

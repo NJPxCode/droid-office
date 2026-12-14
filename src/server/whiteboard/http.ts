@@ -2,19 +2,9 @@ import { CARD_SANDBOX } from '../../shared/whiteboard-bridge.js';
 import { cardFormat, type CardContent, type FileRef } from '../../shared/whiteboard.js';
 import { SDK_SCRIPT, SDK_VERSION } from '../whiteboard-sdk.js';
 import { MARKDOWN_READER } from '../whiteboard-sdk/markdown-reader.js';
-
 const MARKDOWN_SDK = SDK_SCRIPT + MARKDOWN_READER;
-
 export { CARD_SANDBOX };
-
-/** The card routes' prefix: `/whiteboard/c/<cap>/<path>`. */
 export const CARD_ROUTE = '/whiteboard/c/';
-
-/**
- * Every card route answer's headers, apart from its content type: so a card opened directly in a tab
- * still runs sandboxed on an opaque origin, its capability never leaks in a Referer, nothing grants it
- * device permissions, and an opaque-origin page can load its own module scripts, fonts and fetches.
- */
 export const CARD_HEADERS: Readonly<Record<string, string>> = {
   'content-security-policy': `sandbox ${CARD_SANDBOX}`,
   'x-content-type-options': 'nosniff',
@@ -23,18 +13,7 @@ export const CARD_HEADERS: Readonly<Record<string, string>> = {
   'access-control-allow-origin': '*',
   'cache-control': 'no-cache',
 };
-
-/** A card route's answer: what the server writes, and what the renderer serves byte for byte. */
-export interface CardResponse {
-  status: number;
-  headers: Record<string, string>;
-  body: Buffer;
-}
-
-/**
- * The office's SDK script, inline at the top of an artifact's page so it runs before any of the
- * artifact's own scripts (after the doctype, so the page keeps its rendering mode).
- */
+export type CardResponse = { status: number; headers: Record<string, string>; body: Buffer };
 export function injectSdk(html: string, script = SDK_SCRIPT): string {
   const tag = `<script data-droid-office-whiteboard>${script.replace(/<\/script/gi, '<\\/script')}</script>`;
   const doctype = /^\s*(?:<!--[\s\S]*?-->\s*)*<!doctype[^>]*>/i.exec(html);
@@ -44,21 +23,7 @@ export function injectSdk(html: string, script = SDK_SCRIPT): string {
   const at = doctype ? doctype.index + doctype[0].length : 0;
   return html.slice(0, at) + tag + html.slice(at);
 }
-
-/** What a card route request asks for, from its method and headers. */
-export interface CardRequest {
-  method?: string;
-  ifNoneMatch?: string;
-  /** The Range header: media elements only seek through ranged answers. */
-  range?: string;
-  ifRange?: string;
-}
-
-/**
- * The single byte range a Range header asks for in a body of `size` bytes: `[start, end]` inclusive,
- * 'unsatisfiable' for one past the end, or undefined to answer with the whole body (no header, a
- * malformed one, or several ranges, which a server may ignore).
- */
+export type CardRequest = { method?: string; ifNoneMatch?: string; range?: string; ifRange?: string };
 export function byteRange(header: string | undefined, size: number): [number, number] | 'unsatisfiable' | undefined {
   const m = header && /^\s*bytes\s*=\s*(\d*)\s*-\s*(\d*)\s*$/i.exec(header);
   if (!m || (m[1] === '' && m[2] === '')) return undefined;
@@ -68,20 +33,13 @@ export function byteRange(header: string | undefined, size: number): [number, nu
   }
   const start = Number(m[1]);
   const last = m[2] === '' ? size - 1 : Number(m[2]);
-  if (start >= size) return 'unsatisfiable';
-  return last < start ? undefined : [start, Math.min(last, size - 1)];
+  return start >= size ? 'unsatisfiable' : last < start ? undefined : [start, Math.min(last, size - 1)];
 }
-
-function fail(status: number, text: string): CardResponse {
-  return { status, headers: { ...CARD_HEADERS, 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }, body: Buffer.from(text) };
-}
-
+const fail = (status: number, text: string): CardResponse => ({ status, headers: { ...CARD_HEADERS, 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }, body: Buffer.from(text) });
 function assetHeaders(ref: FileRef, page: boolean, markdown: boolean): Record<string, string> {
   const etag = `"${ref.hash.slice(0, 32)}${page ? `-${SDK_VERSION}` : ''}${markdown ? '-md' : ''}"`;
   return { ...CARD_HEADERS, 'content-type': ref.mime, etag, 'accept-ranges': 'bytes' };
 }
-
-/** The file `rel` names, and the headers every answer for it shares. */
 function described(content: CardContent, rel: string): { ref: FileRef; page: boolean; markdown: boolean; headers: Record<string, string> } | undefined {
   const name = rel === '' ? content.entry : rel;
   const ref = Object.hasOwn(content.files, name) ? content.files[name] : undefined;
@@ -90,16 +48,7 @@ function described(content: CardContent, rel: string): { ref: FileRef; page: boo
   const markdown = page && cardFormat({ kind: 'html', content }) === 'markdown';
   return { ref, page, markdown, headers: assetHeaders(ref, page, markdown) };
 }
-
-/** An entry page whose bytes are not the blob: the SDK (and, for Markdown, its reader) is inserted. */
-function composed(file: { ref: FileRef; page: boolean }): boolean {
-  return file.page && /^text\/html\b/i.test(file.ref.mime);
-}
-
-/**
- * The answer for `rel` (a path inside the card's folder, '' for its page) from a card's files, served
- * the same way by the card route and the renderer.
- */
+const composed = (file: { ref: FileRef; page: boolean }): boolean => file.page && /^text\/html\b/i.test(file.ref.mime);
 export function cardResponse(content: CardContent | undefined, rel: string, blob: (hash: string) => Buffer | undefined, opts: CardRequest = {}): CardResponse {
   if (opts.method && opts.method !== 'GET' && opts.method !== 'HEAD') return { ...fail(405, 'GET or HEAD'), headers: { ...fail(405, '').headers, allow: 'GET, HEAD' } };
   if (!content) return fail(404, 'This card has no files');
@@ -120,12 +69,6 @@ export function cardResponse(content: CardContent | undefined, rel: string, blob
   }
   return { status: 200, headers: { ...headers, 'content-length': String(body.length) }, body: head ? Buffer.alloc(0) : body };
 }
-
-/**
- * The card route's answer. A byte range of a file that is sent unchanged is read from that offset
- * (`readRange`); the entry page is still composed from the whole blob, and a request with no range is
- * still the whole file. Without `readRange` this is `cardResponse`.
- */
 export async function respondCard(
   content: CardContent | undefined,
   rel: string,
@@ -151,10 +94,6 @@ export async function respondCard(
   const length = end - start + 1;
   if (opts.method === 'HEAD') return { status: 206, headers: { ...headers, 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': String(length) }, body: Buffer.alloc(0) };
   const part = await readRange(file.ref.hash, start, length);
-  if (!part || part.length !== length) return fail(404, 'Not found');
-  return { status: 206, headers: { ...headers, 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': String(part.length) }, body: part };
+  return !part || part.length !== length ? fail(404, 'Not found') : { status: 206, headers: { ...headers, 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': String(part.length) }, body: part };
 }
-
-export function encodePath(p: string): string {
-  return p.split('/').map(encodeURIComponent).join('/');
-}
+export const encodePath = (p: string): string => p.split('/').map(encodeURIComponent).join('/');

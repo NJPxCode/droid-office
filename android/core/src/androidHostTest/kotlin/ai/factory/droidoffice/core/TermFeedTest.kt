@@ -1,13 +1,10 @@
 package ai.factory.droidoffice.core
-
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-
 class TermFeedTest {
     private val snap = TermEvent.Snapshot("history", 120, 40)
-
     @Test
     fun whatArrivesBeforeThePageIsReadyIsReplayedInOrder() {
         val feed = TermFeed()
@@ -21,7 +18,6 @@ class TermFeedTest {
         feed.push(TermEvent.Data("c"))
         assertEquals(listOf(snap, TermEvent.Data("a", replayed = true), TermEvent.Resize(TermSize(45, 30)), TermEvent.Data("b", replayed = true), TermEvent.Data("c")), got)
     }
-
     @Test
     fun aNewSnapshotReplacesWhatWasKept() {
         val feed = TermFeed()
@@ -33,7 +29,6 @@ class TermFeedTest {
         feed.listen { got += it }
         assertEquals(listOf<TermEvent>(fresh), got)
     }
-
     @Test
     fun aSecondPageNeedsAFreshSnapshot() {
         val feed = TermFeed()
@@ -48,7 +43,6 @@ class TermFeedTest {
         feed.push(snap)
         assertEquals(listOf<TermEvent>(snap), got)
     }
-
     @Test
     fun tooMuchOutputForAPageThatIsNotReadyStartsOverFromASnapshot() {
         val feed = TermFeed(maxPendingChars = 10)
@@ -57,7 +51,6 @@ class TermFeedTest {
         feed.push(TermEvent.Data("123456"))
         assertFalse(feed.listen {})
     }
-
     @Test
     fun unlisteningSomeoneElseLeavesTheListenerAlone() {
         val feed = TermFeed()

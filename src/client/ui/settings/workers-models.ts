@@ -14,10 +14,7 @@ import { openPromptEditor } from '../prompts';
 import { subagentModelPicker } from '../subagent-models';
 import { workerLabelSettings } from '../worker-labels';
 import { card, choiceLabel, desc, group, nest, radios, subagentSettings, toggle, type OfficeSettings } from './helpers';
-
-/** Workers pane: hiring defaults, limit, merged workers, worktree setup, prompts, bundled skills, labels. */
 export function workersRows(net: Net, onHireForSetup?: () => void) {
-  // Where a fresh worker starts: the latest main, or the branch the checkout is on.
   const freshNote = desc();
   const fresh = radios(
     'Where fresh workers start',
@@ -35,8 +32,6 @@ export function workersRows(net: Net, onHireForSetup?: () => void) {
       : 'From the branch the checkout is on, unless the floor menu picks one. Subagents start where their lead says.';
   };
   paintFresh();
-
-  // The most workers the office runs at once, across every floor.
   const limitInput = h('input.input.setting-number', { type: 'text', inputmode: 'numeric', 'aria-label': 'Most workers at once', spellcheck: 'false', autocomplete: 'off' }) as HTMLInputElement;
   const limitSave = h('button.btn', { type: 'button' }, 'Set');
   const limitClear = h('button.btn.ghost', { type: 'button' });
@@ -44,8 +39,7 @@ export function workersRows(net: Net, onHireForSetup?: () => void) {
   const limitNote = desc();
   const paintLimit = () => {
     const m = store.machine;
-    limitInput.placeholder = m.limit !== undefined ? String(m.limit) : m.ceiling ? `1 to ${m.ceiling}` : 'e.g. 6';
-    limitClear.textContent = m.ceiling ? `Back to ${m.ceiling}` : 'No limit';
+    void ((limitInput.placeholder = m.limit !== undefined ? String(m.limit) : m.ceiling ? `1 to ${m.ceiling}` : 'e.g. 6'), (limitClear.textContent = m.ceiling ? `Back to ${m.ceiling}` : 'No limit'));
     limitClear.classList.toggle('hidden', !m.set);
     limitNote.textContent =
       m.limit === undefined ? `No limit: a worker for every free seat. ${m.workers} working now, across every floor.` : `At most ${m.limit} at once across every floor, shells included (${m.workers} now). Hiring past it is refused.`;
@@ -54,16 +48,13 @@ export function workersRows(net: Net, onHireForSetup?: () => void) {
   const saveLimit = () => {
     const n = Number(limitInput.value.trim());
     if (!limitInput.value.trim() || !Number.isInteger(n) || n < 1) return limitInput.focus();
-    net.send({ t: 'machine.limit', limit: n });
-    limitInput.value = '';
+    void (net.send({ t: 'machine.limit', limit: n }), (limitInput.value = ''));
   };
-  limitSave.addEventListener('click', saveLimit);
+  void (limitSave.addEventListener('click', saveLimit),
   limitInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') saveLimit();
-  });
+  }));
   limitClear.addEventListener('click', () => net.send({ t: 'machine.limit', limit: null }));
-
-  // Whether a worker whose pull request merged goes home by itself.
   const leaveNote = desc();
   const leave = radios(
     'Workers whose pull request merged',
@@ -81,8 +72,6 @@ export function workersRows(net: Net, onHireForSetup?: () => void) {
       : 'A merged worker stays at its desk, outlined in purple, until you send it home.';
   };
   paintLeave();
-
-  // How new worktrees on this floor are made ready: the repository's own setup, the detected one, or the floor's.
   const setupNote = desc();
   const setupFail = h('p.note.bad', { role: 'alert' });
   const setupCmd = h('input.input', { type: 'text', placeholder: 'npm ci', 'aria-label': 'Setup command', spellcheck: 'false', autocomplete: 'off' }) as HTMLInputElement;
@@ -98,7 +87,6 @@ export function workersRows(net: Net, onHireForSetup?: () => void) {
   );
   const setupHire = h('button.btn.sm', { type: 'button' }, 'Have a worker set it up…');
   const setupActions = h('div.row.wrap', {}, setupHire);
-  /** Set here is picked but not saved yet. */
   let setupDraft = false;
   const setupMode = radios(
     'Where the worktree setup comes from',
@@ -114,25 +102,17 @@ export function workersRows(net: Net, onHireForSetup?: () => void) {
         if (st?.override) net.send({ t: 'worktreeSetup.set', setup: null });
         return paintSetup();
       }
-      setupDraft = true;
-      setupCmd.value = st?.resolved.setup ?? '';
-      setupCopy.value = (st?.resolved.copy ?? []).join('\n');
-      paintSetup();
-      setupCmd.focus();
+      void ((setupDraft = true), (setupCmd.value = st?.resolved.setup ?? ''), (setupCopy.value = (st?.resolved.copy ?? []).join('\n')), paintSetup(), setupCmd.focus());
     },
   );
   const paintSetup = () => {
     const st = store.worktreeSetup;
     const git = !!st?.git;
-    setupMode.paint();
-    setupMode.row.classList.toggle('hidden', !git);
-    setupActions.classList.toggle('hidden', !git || !onHireForSetup);
+    void (setupMode.paint(), setupMode.row.classList.toggle('hidden', !git), setupActions.classList.toggle('hidden', !git || !onHireForSetup));
     const own = !!st?.override;
-    setupForm.classList.toggle('hidden', !git || !(setupDraft || own));
-    setupCancel.classList.toggle('hidden', !setupDraft || own);
+    void (setupForm.classList.toggle('hidden', !git || !(setupDraft || own)), setupCancel.classList.toggle('hidden', !setupDraft || own));
     const repoError = st?.repo && 'error' in st.repo ? st.repo.error : undefined;
-    setupFail.classList.toggle('hidden', !repoError);
-    setupFail.textContent = repoError ? `${repoError}. New worktrees go by the lockfiles until it’s fixed.` : '';
+    void (setupFail.classList.toggle('hidden', !repoError), (setupFail.textContent = repoError ? `${repoError}. New worktrees go by the lockfiles until it’s fixed.` : ''));
     if (!st) {
       setupNote.textContent = store.floor ? 'Reading this floor’s checkout…' : 'Take the elevator to a floor to set up its worktrees.';
       return;
@@ -152,27 +132,12 @@ export function workersRows(net: Net, onHireForSetup?: () => void) {
             : `Nothing to install was detected; commit a ${SETUP_FILE} to say what runs.`;
     setupNote.textContent = `On this floor, a new worktree ${describeSetup(r, (c) => `“${c}”`)}. ${from} The agent starts once it’s done, even if it fails.`;
   };
-  paintSetup();
-  setupSave.addEventListener('click', () => {
-    setupDraft = false;
-    net.send({ t: 'worktreeSetup.set', setup: { setup: setupCmd.value.trim(), copy: parsePatterns(setupCopy.value) } });
-  });
-  setupCancel.addEventListener('click', () => {
-    setupDraft = false;
-    paintSetup();
-  });
-  setupHire.addEventListener('click', () => onHireForSetup?.());
-  net.send({ t: 'worktreeSetup.get' });
-
-  // Every prompt the office writes for workers, subagents and visits included.
+  void (paintSetup(), setupSave.addEventListener('click', () => void ((setupDraft = false), net.send({ t: 'worktreeSetup.set', setup: { setup: setupCmd.value.trim(), copy: parsePatterns(setupCopy.value) } }))));
+  void (setupCancel.addEventListener('click', () => void ((setupDraft = false), paintSetup())), setupHire.addEventListener('click', () => onHireForSetup?.()), net.send({ t: 'worktreeSetup.get' }));
   const promptsOpen = h('button.btn.sm', { type: 'button', onclick: () => openPromptEditor(net) }, 'View prompts…');
   const promptsNote = desc();
-  const paintPrompts = () => {
-    promptsNote.textContent = 'What the office tells workers for you: handoffs, reviews, subagent briefs, visits and the sign writer.';
-  };
+  const paintPrompts = () => void (promptsNote.textContent = 'What the office tells workers for you: handoffs, reviews, subagent briefs, visits and the sign writer.');
   paintPrompts();
-
-  // Bundled workflow skills synced into ~/.factory/skills/ (without overwriting or shadowing user skills).
   const bundledSkillsOn = toggle(
     'Bundled skills',
     () => store.bundledSkills.on,
@@ -182,20 +147,13 @@ export function workersRows(net: Net, onHireForSetup?: () => void) {
   const bundledSkillsList = h('div.list.boxed', { 'aria-label': 'Bundled skills' });
   const bundledSkillsDisclosure = disclosure('Choose skills', bundledSkillsList);
   const autoReview = { label: 'Automatic', note: 'Latest GPT Sol', detail: 'Prefer DroidProxy when available, then Factory.' };
-  const reviewModel = modelPicker({
-    label: 'Review model',
-    models: [],
-    none: autoReview,
-    onChange: (id) => net.send({ t: 'bundledSkills.set', reviewModel: id || null }),
-  });
+  const reviewModel = modelPicker({ label: 'Review model', models: [], none: autoReview, onChange: (id) => net.send({ t: 'bundledSkills.set', reviewModel: id || null }) });
   const reviewNote = desc();
   const reviewRow = nest(card('Review model', { desc: reviewNote, below: [reviewModel.element] }));
   const paintReview = () => {
     const { skills, reviewModel: id } = store.bundledSkills;
     const active = skills.some((sk) => sk.name === 'review-loop' && sk.status === 'installed');
-    reviewRow.classList.toggle('hidden', !active);
-    reviewModel.setDisabled(!active);
-    reviewModel.set(id ?? '');
+    void (reviewRow.classList.toggle('hidden', !active), reviewModel.setDisabled(!active), reviewModel.set(id ?? ''));
     const allowed = store.subagents.models;
     reviewNote.textContent =
       id && allowed?.length && !allowed.some((m) => m.id === id)
@@ -204,23 +162,18 @@ export function workersRows(net: Net, onHireForSetup?: () => void) {
   };
   void droidCatalogue().then(
     ({ models }) => reviewModel.setModels(models.map(pickerModel), autoReview),
-    () => {
-      reviewNote.textContent = 'Could not load Droid models. Reopen Settings to try again.';
-    },
+    () => void (reviewNote.textContent = 'Could not load Droid models. Reopen Settings to try again.'),
   );
   const paintBundledSkills = () => {
     const s = store.bundledSkills;
-    paintReview();
-    bundledSkillsOn.paint();
+    void (paintReview(), bundledSkillsOn.paint());
     const total = s.skills.length;
     const installed = s.skills.filter((sk) => sk.status === 'installed').length;
     const overridden = s.skills.filter((sk) => sk.status === 'overridden').length;
     const errors = s.skills.filter((sk) => sk.status === 'error').length;
     bundledSkillsDisclosure.classList.toggle('hidden', total === 0);
-    if (!total) {
-      bundledSkillsNote.textContent = 'No bundled skills found in this installation.';
-      bundledSkillsDisclosure.meta.textContent = '';
-    } else if (!s.on) {
+    if (!total) void ((bundledSkillsNote.textContent = 'No bundled skills found in this installation.'), (bundledSkillsDisclosure.meta.textContent = ''));
+    else if (!s.on) {
       bundledSkillsNote.textContent = overridden ? `Off. Your own copies stay untouched (${overridden} overridden).` : 'Off. Droid Office removes only the skills it manages and leaves your own skills alone.';
       bundledSkillsDisclosure.meta.textContent = `Off · ${total} available`;
     } else {
@@ -236,11 +189,8 @@ export function workersRows(net: Net, onHireForSetup?: () => void) {
         const label = sk.userInvocable ? `/${sk.name}` : sk.name;
         const badge = sk.userInvocable ? null : h('span.pill', {}, 'Automatic');
         let statusText = sk.description;
-        if (sk.status === 'overridden') {
-          statusText = `Your copy at ${sk.overriddenBy ?? 'personal skills'} takes precedence.`;
-        } else if (sk.status === 'error') {
-          statusText = sk.error ?? 'Could not sync this skill.';
-        }
+        if (sk.status === 'overridden') statusText = `Your copy at ${sk.overriddenBy ?? 'personal skills'} takes precedence.`;
+        else if (sk.status === 'error') statusText = sk.error ?? 'Could not sync this skill.';
         const sw = kitToggle({
           id: `bundled-skill-${sk.name}`,
           label: `Enable ${sk.name}`,
@@ -259,8 +209,6 @@ export function workersRows(net: Net, onHireForSetup?: () => void) {
     );
   };
   paintBundledSkills();
-
-  // Worker labels: the form folds away; its summary says what they're doing now.
   const workerLabels = workerLabelSettings(net);
   const labels = disclosure('Configure', workerLabels.element);
   const paintLabels = () => {
@@ -269,7 +217,6 @@ export function workersRows(net: Net, onHireForSetup?: () => void) {
     labels.meta.textContent = s.on ? `On · ${modelName} · every ${s.intervalSeconds} s` : 'Off';
   };
   paintLabels();
-
   const offs = [
     store.on('leaveOnMerge', paintLeave),
     store.on('freshMain', paintFresh),
@@ -280,12 +227,10 @@ export function workersRows(net: Net, onHireForSetup?: () => void) {
     store.on('workerLabels', paintLabels),
     store.on('worktreeSetup', paintSetup),
     store.on('floor', () => {
-      setupDraft = false;
-      paintSetup();
+      void ((setupDraft = false), paintSetup());
       if (store.floor) net.send({ t: 'worktreeSetup.get' });
     }),
   ];
-
   return {
     groups: [
       group(
@@ -305,27 +250,21 @@ export function workersRows(net: Net, onHireForSetup?: () => void) {
     ],
     dispose: () => {
       for (const off of offs) off();
-      workerLabels.dispose();
-      reviewModel.close();
+      void (workerLabels.dispose(), reviewModel.close());
     },
   };
 }
-
-/** Models pane: default worker model, remembered desk models, native model hiding, picker visibility. */
 export function modelsRows(net: Net, office?: OfficeSettings) {
-  // The worker a new one starts on when whoever starts it picks no model.
   const agent = agentFields('office-agent', officeChoice());
   let agentTouched = false;
-  agent.element.addEventListener('change', () => (agentTouched = true));
-  agent.element.addEventListener('input', () => (agentTouched = true));
+  void (agent.element.addEventListener('change', () => (agentTouched = true)), agent.element.addEventListener('input', () => (agentTouched = true)));
   const agentSave = h('button.btn.sm.primary', { type: 'button' }, 'Save');
   const agentBack = h('button.btn.sm', { type: 'button' });
   const agentActions = h('div.row', {}, agentSave, agentBack);
   const agentNote = desc();
   const paintAgent = () => {
     const picked = store.prompts.agent;
-    agentBack.classList.toggle('hidden', !picked);
-    agentBack.textContent = `Back to ${store.project?.agentCmd.split(' ')[0].split(/[\\/]/).pop() ?? 'the --agent'}`;
+    void (agentBack.classList.toggle('hidden', !picked), (agentBack.textContent = `Back to ${store.project?.agentCmd.split(' ')[0].split(/[\\/]/).pop() ?? 'the --agent'}`));
     if (!agentTouched) agent.set(officeChoice());
     agentNote.textContent = `What a new worker runs when nobody picks a model.${picked ? '' : ' Now it’s the agent the office started with, on its own default model.'}`;
   };
@@ -337,16 +276,8 @@ export function modelsRows(net: Net, office?: OfficeSettings) {
         (on) => office.onChange({ ...office.settings, rememberDeskModels: on }),
       )
     : undefined;
-  rememberDesks?.paint();
-  agentSave.addEventListener('click', () => {
-    agentTouched = false;
-    net.send({ t: 'prompts.agent', choice: agent.choice() });
-  });
-  agentBack.addEventListener('click', () => {
-    agentTouched = false;
-    net.send({ t: 'prompts.agent', choice: null });
-  });
-
+  void (rememberDesks?.paint(), agentSave.addEventListener('click', () => void ((agentTouched = false), net.send({ t: 'prompts.agent', choice: agent.choice() }))));
+  agentBack.addEventListener('click', () => void ((agentTouched = false), net.send({ t: 'prompts.agent', choice: null })));
   const hideNativeError = h('p.field-error', { hidden: true });
   const hideNative = toggle(
     'Hide native Factory models',
@@ -355,19 +286,13 @@ export function modelsRows(net: Net, office?: OfficeSettings) {
       void net
         .request({ t: 'models.hideNative', hidden })
         .then((result) => {
-          hideNativeError.hidden = result.ok;
-          hideNativeError.textContent = result.ok ? '' : (result.error ?? 'Could not save model visibility.');
+          void ((hideNativeError.hidden = result.ok), (hideNativeError.textContent = result.ok ? '' : (result.error ?? 'Could not save model visibility.')));
           if (!result.ok) hideNative.paint();
         })
-        .catch((err) => {
-          hideNativeError.hidden = false;
-          hideNativeError.textContent = (err instanceof Error ? err.message : String(err)) || 'Could not save model visibility.';
-          hideNative.paint();
-        });
+        .catch((err) => void ((hideNativeError.hidden = false), (hideNativeError.textContent = (err instanceof Error ? err.message : String(err)) || 'Could not save model visibility.'), hideNative.paint()));
     },
   );
   hideNative.paint();
-
   let pickerMeta: HTMLElement | undefined;
   let pickerHiddenCount: number | undefined;
   const paintPickerModels = (n: number | undefined) => {
@@ -376,11 +301,8 @@ export function modelsRows(net: Net, office?: OfficeSettings) {
   };
   const modelVisibility = hiddenModelSettings(net, paintPickerModels);
   const pickerModels = disclosure('Choose models', modelVisibility.element);
-  pickerMeta = pickerModels.meta;
-  paintPickerModels(pickerHiddenCount);
-
+  void ((pickerMeta = pickerModels.meta), paintPickerModels(pickerHiddenCount));
   const offs = [store.on('prompts', paintAgent), store.on('hiddenModels', () => hideNative.paint())];
-
   return {
     groups: [
       group(
@@ -402,8 +324,6 @@ export function modelsRows(net: Net, office?: OfficeSettings) {
     },
   };
 }
-
-/** Subagents & visits pane: Office MCP, team_hire limits/worktrees/waking/models, and worker visits. */
 export function subagentsRows(net: Net) {
   const subSet = (patch: Partial<SubagentSettings>) => net.send({ t: 'subagents.set', settings: { ...subagentSettings(), ...patch } });
   const subOn = toggle(
@@ -446,29 +366,18 @@ export function subagentsRows(net: Net) {
     () => store.subagents.denyTask ?? true,
     (denyTask) => subSet({ denyTask }),
   );
-
-  // What a subagent runs when its lead doesn't say: every model droid lists.
   const subFallback = () => store.subagents.agent ?? officeChoice();
   const subAgent = agentFields('subagent-agent', subFallback());
   let subAgentTouched = false;
-  subAgent.element.addEventListener('change', () => (subAgentTouched = true));
-  subAgent.element.addEventListener('input', () => (subAgentTouched = true));
+  void (subAgent.element.addEventListener('change', () => (subAgentTouched = true)), subAgent.element.addEventListener('input', () => (subAgentTouched = true)));
   const subAgentSave = h('button.btn.sm.primary', { type: 'button' }, 'Save');
   const subAgentBack = h('button.btn.sm', { type: 'button' }, 'Use the default worker');
   const subAgentNote = desc();
-  subAgentSave.addEventListener('click', () => {
-    subAgentTouched = false;
-    subSet({ agent: subAgent.choice() });
-  });
-  subAgentBack.addEventListener('click', () => {
-    subAgentTouched = false;
-    subSet({ agent: undefined });
-  });
-
+  subAgentSave.addEventListener('click', () => void ((subAgentTouched = false), subSet({ agent: subAgent.choice() })));
+  subAgentBack.addEventListener('click', () => void ((subAgentTouched = false), subSet({ agent: undefined })));
   const subModels = subagentModelPicker((models) => subSet({ models }));
   const subModelsNote = desc();
   const subModelsMore = disclosure('Choose models', subModels.element);
-
   const officeMcp = toggle(
     'Office MCP',
     () => store.subagents.officeMcp ?? true,
@@ -490,7 +399,6 @@ export function subagentsRows(net: Net) {
     (visits) => subSet({ visits }),
   );
   const visitsNote = desc();
-
   const subOptions = nest(
     card('Team size', { desc: subSizeNote, control: subSize.row }),
     card('Where subagents work', { desc: desc('Own worktrees let subagents change files side by side, each on its own branch. A lead can still choose when hiring.'), control: subTree.row }),
@@ -504,7 +412,6 @@ export function subagentsRows(net: Net) {
     card('Subagent worker', { desc: subAgentNote, below: [subAgent.element, h('div.row', {}, subAgentSave, subAgentBack)] }),
     card('Models leads can pick', { desc: subModelsNote, below: [subModelsMore] }),
   );
-
   const paintSubagents = () => {
     const s = store.subagents;
     for (const r of [officeMcp, appBuilds, presentCards, subOn, subSize, subTree, subWake, subTask, visitsOn]) r.paint();
@@ -530,9 +437,7 @@ export function subagentsRows(net: Net) {
         : 'Visit tools are unavailable, and visits under way end.';
   };
   paintSubagents();
-
   const offs = [store.on('prompts', paintSubagents), store.on('subagents', paintSubagents)];
-
   return {
     groups: [
       group(
@@ -544,10 +449,7 @@ export function subagentsRows(net: Net) {
           ),
           control: appBuilds.el,
         }),
-        card('Workers can open cards beside you', {
-          desc: desc('Workers can open a Whiteboard card in a pane beside you in the web companion without moving focus or replacing what you are looking at.'),
-          control: presentCards.el,
-        }),
+        card('Workers can open cards beside you', { desc: desc('Workers can open a Whiteboard card in a pane beside you in the web companion without moving focus or replacing what you are looking at.'), control: presentCards.el }),
       ),
       group('Subagents', card('Subagents', { desc: subNote, control: subOn.el }), subOptions),
       group('Visits', card('Visits between workers', { desc: visitsNote, control: visitsOn.el })),
@@ -558,8 +460,6 @@ export function subagentsRows(net: Net) {
     },
   };
 }
-
-/** Orchestrator pane: enable/disable, model, new conversation, and system brief. */
 export function orchestratorRows(net: Net) {
   const orcSettings = (): OrchestratorSettings => store.missionControl?.orchestrator.settings ?? DEFAULT_ORCHESTRATOR_SETTINGS;
   const orcSet = (settings: OrchestratorSettings) => net.send({ t: 'orchestrator.set', settings });
@@ -576,8 +476,7 @@ export function orchestratorRows(net: Net) {
   };
   const orcAgent = agentFields('orchestrator-agent', orcPicked() ?? officeChoice());
   let orcTouched = false;
-  orcAgent.element.addEventListener('change', () => (orcTouched = true));
-  orcAgent.element.addEventListener('input', () => (orcTouched = true));
+  void (orcAgent.element.addEventListener('change', () => (orcTouched = true)), orcAgent.element.addEventListener('input', () => (orcTouched = true)));
   const orcSave = h('button.btn.sm.primary', { type: 'button' }, 'Save');
   const orcBack = h('button.btn.sm', { type: 'button' }, 'Use the default worker');
   const orcAgentNote = desc();
@@ -586,10 +485,7 @@ export function orchestratorRows(net: Net) {
     const { model, effort } = orcAgent.choice();
     orcSet({ on: orcSettings().on, ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
   });
-  orcBack.addEventListener('click', () => {
-    orcTouched = false;
-    orcSet({ on: orcSettings().on });
-  });
+  orcBack.addEventListener('click', () => void ((orcTouched = false), orcSet({ on: orcSettings().on })));
   const orcReset = h('button.btn.sm', { type: 'button', onclick: () => newOrchestratorConversation(net) }, 'New conversation…');
   const orcResetNote = desc();
   const orcBrief = h('button.btn.sm', { type: 'button', onclick: () => openPromptEditor(net, 'orchestrator.system') }, 'View brief…');
@@ -601,19 +497,14 @@ export function orchestratorRows(net: Net) {
   const paintOrchestrator = () => {
     const s = orcSettings();
     const blocked = store.missionControl?.orchestrator.blocked;
-    // A page newer than the office it talks to (source hot reload before a restart): nothing here would take.
     const missing = !store.missionControl;
-    orcOn.paint();
-    orcOn.el.classList.toggle('hidden', missing);
-    orcOptions.classList.toggle('hidden', missing || !s.on);
+    void (orcOn.paint(), orcOn.el.classList.toggle('hidden', missing), orcOptions.classList.toggle('hidden', missing || !s.on));
     const note = () => {
       if (missing) return 'This office has no Orchestrator yet: restart it to get one.';
       if (s.on) return 'One agent for the whole building, at the top of Mission Control on every floor. Tell it what you want done; it hires workers on any floor, answers their questions and reports back.';
       return 'Off: it’s hidden on every floor and its session stops. Workers it hired keep working and report to nobody.';
     };
-    orcNote.textContent = note();
-    orcBlocked.textContent = s.on && blocked ? `It can’t start now: ${blocked}` : '';
-    orcBlocked.classList.toggle('hidden', !(s.on && blocked));
+    void ((orcNote.textContent = note()), (orcBlocked.textContent = s.on && blocked ? `It can’t start now: ${blocked}` : ''), orcBlocked.classList.toggle('hidden', !(s.on && blocked)));
     const picked = orcPicked();
     if (!orcTouched) orcAgent.set(picked ?? officeChoice());
     orcBack.classList.toggle('hidden', !picked);
@@ -623,9 +514,7 @@ export function orchestratorRows(net: Net) {
     orcResetNote.textContent = started ? 'It forgets this conversation and starts fresh on your next prompt. Workers it hired keep working and stay on its team.' : 'No conversation yet. Its first prompt starts one.';
   };
   paintOrchestrator();
-
   const offs = [store.on('missionControl', paintOrchestrator), store.on('prompts', paintOrchestrator)];
-
   return {
     groups: [orcBlocked, group(null, card('Orchestrator', { desc: orcNote, control: orcOn.el }), orcOptions)],
     dispose: () => {

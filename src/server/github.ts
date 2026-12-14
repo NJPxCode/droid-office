@@ -2,18 +2,14 @@ import { execFile } from 'node:child_process';
 import type { GhCheck, GhCloseReason, GhComment, GhIssue, GhIssueDetail, GhLabel, GhMergeMethod, GhPull, GhPullDetail, GhRepoInfo, GhReviewComment, GhState } from '../shared/protocol.js';
 import { BoardList } from './board-list.js';
 import type { Board, PullHost, PullRef } from './forge.js';
-
-/** Turns gh's stderr into something a person standing at the board can act on. */
 function friendly(raw: string): string {
   if (/no git remotes found|none of the git remotes/i.test(raw)) return 'This project has no GitHub remote yet. Push it to GitHub (git remote add origin <url>) to fill the boards.';
   if (/not a git repository/i.test(raw)) return "This folder isn't a git repository";
   if (/auth login|not logged in|authentication/i.test(raw)) return "gh isn't logged in on the server — run `gh auth login`";
-  if (/could not resolve to a repository|not found/i.test(raw)) return "gh can't find this repository on GitHub (check the remote and access)";
-  return raw;
+  return /could not resolve to a repository|not found/i.test(raw) ? "gh can't find this repository on GitHub (check the remote and access)" : raw;
 }
-
-export function gh(args: string[], cwd: string, timeout = 30_000): Promise<string> {
-  return new Promise((resolve, reject) => {
+export const gh = (args: string[], cwd: string, timeout = 30_000): Promise<string> =>
+  new Promise((resolve, reject) => {
     execFile('gh', args, { cwd, maxBuffer: 32 * 1024 * 1024, timeout }, (err, stdout, stderr) => {
       if (err) {
         const msg = (stderr || err.message || '').trim().split('\n').slice(-2).join(' ');
@@ -21,12 +17,7 @@ export function gh(args: string[], cwd: string, timeout = 30_000): Promise<strin
       } else resolve(stdout);
     });
   });
-}
-
-function labels(raw: any[]): GhLabel[] {
-  return (raw ?? []).map((l) => ({ name: String(l.name), color: `#${l.color ?? '888888'}` }));
-}
-
+const labels = (raw: any[]): GhLabel[] => (raw ?? []).map((l) => ({ name: String(l.name), color: `#${l.color ?? '888888'}` }));
 function checksOf(rollup: any[]): GhPull['checks'] {
   if (!rollup?.length) return 'none';
   let pending = false;
@@ -39,10 +30,7 @@ function checksOf(rollup: any[]): GhPull['checks'] {
   }
   return pending ? 'pending' : 'pass';
 }
-
 const FAILED = ['FAILURE', 'ERROR', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'];
-
-/** One entry of statusCheckRollup: a CheckRun (Actions) or a StatusContext (other CI). */
 function checkOf(c: any): GhCheck {
   const concl = String(c.conclusion ?? c.state ?? '').toUpperCase();
   const status = String(c.status ?? '').toUpperCase();
@@ -53,47 +41,20 @@ function checkOf(c: any): GhCheck {
   const name = String(c.name ?? c.context ?? 'check');
   return { name: c.workflowName ? `${c.workflowName} / ${name}` : name, state, url: c.detailsUrl ?? c.targetUrl ?? undefined };
 }
-
-function commentsOf(raw: any[]): GhComment[] {
-  return (raw ?? []).map((c: any) => ({
-    id: String(c.id),
-    author: c.author?.login ?? 'ghost',
-    body: String(c.body ?? ''),
-    createdAt: c.createdAt ?? c.submittedAt ?? '',
-    url: c.url,
-    state: c.state,
-  }));
-}
-
-/**
- * Spots pull requests that merged between two looks at the list, so the gong rings however they
- * merged: from the PR window, by a worker's `gh pr merge`, by auto-merge, or on GitHub itself.
- */
+const commentsOf = (raw: any[]): GhComment[] => (raw ?? []).map((c: any) => ({ id: String(c.id), author: c.author?.login ?? 'ghost', body: String(c.body ?? ''), createdAt: c.createdAt ?? c.submittedAt ?? '', url: c.url, state: c.state }));
 export class MergeWatch {
-  /** Open at the last look; unset until the first, so starting the office up rings for nothing. */
   private open?: Set<number>;
-  /** Rang for already (merged from the PR window), so the next look doesn't ring them again. */
   private rang = new Set<number>();
-
-  /** The gong rings for `n`: false if it already has. */
   ring(n: number): boolean {
-    if (this.rang.has(n)) return false;
-    this.rang.add(n);
-    return true;
+    return this.rang.has(n) ? false : (this.rang.add(n), true);
   }
-
-  /** A fresh list from GitHub: the pull requests that merged since the last look and haven't rung yet. */
   look(pulls: GhPull[]): GhPull[] {
     const open = this.open;
     const merged = open ? pulls.filter((p) => p.state === 'MERGED' && open.has(p.number) && !this.rang.has(p.number)) : [];
-    // Once GitHub says it merged, it never shows as open again to ring twice.
     for (const p of pulls) if (p.state === 'MERGED') this.rang.delete(p.number);
-    this.open = new Set(pulls.filter((p) => p.state === 'OPEN').map((p) => p.number));
-    return merged;
+    return (this.open = new Set(pulls.filter((p) => p.state === 'OPEN').map((p) => p.number))), merged;
   }
 }
-
-/** Pull requests on GitHub, opened and found with `gh` in the branch's checkout. */
 export const githubPulls: PullHost = {
   async createPull(cwd, head, base, title, body) {
     const out = await gh(['pr', 'create', '--head', head, ...(base ? ['--base', base] : []), '--title', title, '--body', body], cwd, 120_000);
@@ -114,7 +75,6 @@ export const githubPulls: PullHost = {
     await gh(['pr', 'edit', ref.url, '--body', body], cwd);
   },
 };
-
 export class GitHub implements Board {
   readonly forge = 'github' as const;
   readonly createPull = githubPulls.createPull;
@@ -124,64 +84,43 @@ export class GitHub implements Board {
   private lists: BoardList;
   private repo?: Promise<GhRepoInfo>;
   private login?: Promise<string>;
-
   constructor(
     private dir: string,
     onIssues: (s: GhState<GhIssue>) => void,
     onPulls: (s: GhState<GhPull>) => void,
   ) {
     this.lists = new BoardList(
-      {
-        listIssues: () => this.fetchIssues(),
-        listPulls: () => this.fetchPulls(),
-        listLabels: () => this.fetchLabels(),
-        applyLabels: (kind, n, add, remove) => this.changeLabels(kind, n, add, remove),
-      },
+      { listIssues: () => this.fetchIssues(), listPulls: () => this.fetchPulls(), listLabels: () => this.fetchLabels(), applyLabels: (kind, n, add, remove) => this.changeLabels(kind, n, add, remove) },
       onIssues,
       onPulls,
     );
   }
-
   get issues() {
     return this.lists.issues;
   }
-
   get pulls() {
     return this.lists.pulls;
   }
-
-  /** Its own 90s look. Floor never calls this: the floor's timer calls refresh. */
   start() {
     this.lists.start();
   }
-
   stop() {
     this.lists.stop();
   }
-
   refresh() {
     return this.lists.refresh();
   }
-
-  /** The repository's full name and how it lets PRs merge. Asked once (again after a failure). */
   repoInfo(): Promise<GhRepoInfo> {
     this.repo ??= gh(['repo', 'view', '--json', 'nameWithOwner,squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed'], this.dir).then((out) => {
       const r = JSON.parse(out);
       const methods = (['squash', 'merge', 'rebase'] as const).filter((m) => r[{ squash: 'squashMergeAllowed', merge: 'mergeCommitAllowed', rebase: 'rebaseMergeAllowed' }[m]]);
       return { nameWithOwner: String(r.nameWithOwner), methods: methods.length ? methods : ['squash', 'merge', 'rebase'] };
     });
-    this.repo.catch(() => (this.repo = undefined));
-    return this.repo;
+    return this.repo.catch(() => (this.repo = undefined)), this.repo;
   }
-
-  /** Who gh is signed in as, which is who the office comments as. Asked once; '' when gh can't say. */
   viewer(): Promise<string> {
-    this.login ??= gh(['api', 'user', '--jq', '.login'], this.dir).then((out) => out.trim());
-    this.login.catch(() => (this.login = undefined));
-    return this.login.catch(() => '');
+    return (this.login ??= gh(['api', 'user', '--jq', '.login'], this.dir).then((out) => out.trim())), this.login.catch(() => (this.login = undefined)), this.login.catch(() => '');
   }
-
-  /** A PR's description, conversation, line comments, checks and whether it can merge. */
   async pullDetail(n: number): Promise<GhPullDetail> {
     const fields = 'number,body,state,isDraft,reviewDecision,headRefName,baseRefName,mergeable,mergeStateStatus,commits,comments,reviews,statusCheckRollup';
     const jq = '.[] | {id, in_reply_to_id, path, line, side, body, user: .user.login, created_at, html_url}';
@@ -219,7 +158,6 @@ export class GitHub implements Board {
       mergeStateStatus: p.mergeStateStatus ?? 'UNKNOWN',
       commits: (p.commits ?? []).length,
       comments: commentsOf(p.comments),
-      // A line comment also makes an empty COMMENTED review; the comment itself is shown instead.
       reviews: commentsOf(p.reviews).filter((r) => r.body.trim() || r.state !== 'COMMENTED'),
       reviewComments,
       checks: (p.statusCheckRollup ?? []).map(checkOf),
@@ -227,43 +165,28 @@ export class GitHub implements Board {
       viewer,
     };
   }
-
-  /** The PR's unified diff, as `git diff` prints it. */
   pullDiff(n: number): Promise<string> {
     return gh(['pr', 'diff', String(n), '--color', 'never'], this.dir, 60_000);
   }
-
   async issueDetail(n: number): Promise<GhIssueDetail> {
     const [view, viewer] = await Promise.all([gh(['issue', 'view', String(n), '--json', 'number,state,body,comments'], this.dir), this.viewer()]);
     const i = JSON.parse(view);
     return { number: i.number, state: i.state, body: String(i.body ?? ''), comments: commentsOf(i.comments), viewer };
   }
-
-  /**
-   * Comments on an issue, or on a PR's conversation (to GitHub a PR is an issue too), as whoever gh
-   * is signed in as. Returns the comment as GitHub saved it, or why it couldn't.
-   */
   async comment(kind: 'issue' | 'pull', n: number, body: string): Promise<{ comment?: GhComment; error?: string }> {
     let comment: GhComment;
     try {
-      // -f sends the body as a plain string: no @file reading, no {owner} filling in.
       const jq = '{id: .node_id, author: {login: .user.login}, body, createdAt: .created_at, url: .html_url}';
       const out = await gh(['api', '--method', 'POST', `repos/{owner}/{repo}/issues/${n}/comments`, '-f', `body=${body}`, '--jq', jq], this.dir);
       [comment] = commentsOf([JSON.parse(out)]);
     } catch (err) {
       return { error: (err as Error).message };
     }
-    // The issue board counts comments; a PR's card shows when it was last updated.
-    void this.lists.refreshOne(kind);
-    return { comment };
+    return void this.lists.refreshOne(kind), { comment };
   }
-
-  /** Merges a PR, or with `auto` has GitHub merge it once its requirements pass. Returns an error. */
   async merge(n: number, method: GhMergeMethod, deleteBranch: boolean, auto: boolean): Promise<string | undefined> {
     try {
       const repo = await this.repoInfo();
-      // --repo keeps gh out of the office's own checkout: without it, --delete-branch also deletes
-      // the local branch and switches the project folder over to the base branch.
       const args = ['pr', 'merge', String(n), `--${method}`, '--repo', repo.nameWithOwner];
       if (deleteBranch) args.push('--delete-branch');
       if (auto) args.push('--auto');
@@ -271,17 +194,12 @@ export class GitHub implements Board {
     } catch (err) {
       return (err as Error).message;
     }
-    void this.lists.refreshOne('pull');
-    return undefined;
+    return void this.lists.refreshOne('pull'), undefined;
   }
-
-  /** Closes an issue, or a pull request without merging it, optionally saying why. Returns an error. */
   async close(kind: 'issue' | 'pull', n: number, opts: { comment?: string; reason?: GhCloseReason; deleteBranch?: boolean }): Promise<string | undefined> {
     try {
       const repo = await this.repoInfo();
-      // --repo for the same reason as merge: --delete-branch must leave the office's checkout alone.
       const args = [kind === 'issue' ? 'issue' : 'pr', 'close', String(n), '--repo', repo.nameWithOwner];
-      // --flag=value, so a comment starting with "-" isn't read as a flag.
       if (opts.comment) args.push(`--comment=${opts.comment}`);
       if (kind === 'issue' && opts.reason) args.push(`--reason=${opts.reason}`);
       if (kind === 'pull' && opts.deleteBranch) args.push('--delete-branch');
@@ -289,35 +207,22 @@ export class GitHub implements Board {
     } catch (err) {
       return (err as Error).message;
     }
-    this.lists.closed(kind, n);
-    return undefined;
+    return this.lists.closed(kind, n), undefined;
   }
-
-  /** Assigns the issue to whoever gh is signed in as, which moves it to In progress on the board. */
   async claim(issue: number): Promise<string | undefined> {
     try {
       await gh(['issue', 'edit', String(issue), '--add-assignee', '@me'], this.dir);
     } catch (err) {
       return (err as Error).message;
     }
-    void this.lists.refreshOne('issue');
-    return undefined;
+    return void this.lists.refreshOne('issue'), undefined;
   }
-
-  /** Every label the repository has, for the label picker. Asked again after a minute (or a failure). */
   repoLabels(): Promise<GhLabel[]> {
     return this.lists.repoLabels();
   }
-
-  /**
-   * Puts labels on an issue or PR and takes others off (to GitHub a PR is an issue too), as whoever
-   * gh is signed in as. Returns the labels it has now, or why they didn't change.
-   */
   setLabels(kind: 'issue' | 'pull', n: number, add: string[], remove: string[]): Promise<{ labels?: GhLabel[]; error?: string }> {
     return this.lists.setLabels(kind, n, add, remove);
   }
-
-  /** Open issues, then the recently closed ones, so old open issues are never crowded out. */
   private async fetchIssues(): Promise<GhIssue[]> {
     const fields = 'number,title,state,url,author,labels,assignees,createdAt,updatedAt,body,comments';
     const [open, closed] = await Promise.all([gh(['issue', 'list', '--state', 'open', '--limit', '300', '--json', fields], this.dir), gh(['issue', 'list', '--state', 'closed', '--limit', '40', '--json', fields], this.dir)]);
@@ -335,7 +240,6 @@ export class GitHub implements Board {
       comments: Array.isArray(i.comments) ? i.comments.length : Number(i.comments ?? 0),
     }));
   }
-
   private async fetchPulls(): Promise<GhPull[]> {
     const fields = 'number,title,state,isDraft,url,author,labels,reviewDecision,headRefName,headRefOid,baseRefName,createdAt,updatedAt,additions,deletions,statusCheckRollup,body,closingIssuesReferences';
     const [open, merged, closed] = await Promise.all([
@@ -343,7 +247,6 @@ export class GitHub implements Board {
       gh(['pr', 'list', '--state', 'merged', '--limit', '30', '--json', fields], this.dir),
       gh(['pr', 'list', '--state', 'closed', '--limit', '40', '--json', fields], this.dir),
     ]);
-    // `--state closed` includes merged PRs; keep only the ones closed without merging.
     const seen = new Set<number>();
     const all = [...JSON.parse(open), ...JSON.parse(merged), ...JSON.parse(closed)].filter((p: any) => !seen.has(p.number) && seen.add(p.number));
     return all.map((p: any) => ({
@@ -367,7 +270,6 @@ export class GitHub implements Board {
       closes: (p.closingIssuesReferences ?? []).map((r: any) => Number(r.number)).filter((n: number) => Number.isInteger(n) && n > 0),
     }));
   }
-
   private fetchLabels(): Promise<GhLabel[]> {
     return gh(['api', 'repos/{owner}/{repo}/labels?per_page=100', '--paginate', '--jq', '.[] | {name, color, description}'], this.dir).then((out) =>
       out
@@ -377,23 +279,17 @@ export class GitHub implements Board {
         .map((l: any) => ({ name: String(l.name), color: `#${l.color ?? '888888'}`, description: l.description || undefined })),
     );
   }
-
-  /** Puts labels on and takes others off. To GitHub a pull request is an issue too. */
   private async changeLabels(_kind: 'issue' | 'pull', n: number, add: string[], remove: string[]): Promise<GhLabel[]> {
     const path = `repos/{owner}/{repo}/issues/${n}/labels`;
     const jq = '[.[] | {name, color}]';
     let now: GhLabel[] | undefined;
-    // -f labels[]=… sends a JSON array of plain strings: no @file reading, no {owner} filling in.
     if (add.length) now = labels(JSON.parse(await gh(['api', '--method', 'POST', path, ...add.flatMap((l) => ['-f', `labels[]=${l}`]), '--jq', jq], this.dir)));
-    for (const l of remove) {
+    for (const l of remove)
       try {
         now = labels(JSON.parse(await gh(['api', '--method', 'DELETE', `${path}/${encodeURIComponent(l)}`, '--jq', jq], this.dir)));
       } catch (err) {
-        // Someone took it off already, which is what was asked for.
         if (!/label does not exist/i.test((err as Error).message)) throw err;
       }
-    }
-    now ??= labels(JSON.parse(await gh(['api', `${path}?per_page=100`, '--jq', jq], this.dir)));
-    return now;
+    return (now ??= labels(JSON.parse(await gh(['api', `${path}?per_page=100`, '--jq', jq], this.dir)))), now;
   }
 }

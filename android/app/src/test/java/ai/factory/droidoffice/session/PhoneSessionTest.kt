@@ -1,5 +1,4 @@
 package ai.factory.droidoffice.session
-
 import ai.factory.droidoffice.core.*
 import ai.factory.droidoffice.data.*
 import ai.factory.droidoffice.net.*
@@ -7,17 +6,13 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import java.io.File
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.*
 import kotlinx.serialization.json.*
+import org.junit.*
 import org.junit.Assert.*
-import org.junit.Rule
-import org.junit.Test
 import org.junit.rules.TemporaryFolder
-
 class PhoneSessionTest {
     @get:Rule val folder = TemporaryFolder()
-
     @Test fun enrollmentWelcomeCrossFloorAnswerReceiptAndRevocationUseOneSession() = runBlocking {
         val base = "https://office.example"
         val job = SupervisorJob()
@@ -25,17 +20,9 @@ class PhoneSessionTest {
         val prefs = AndroidOfficePreferences(PreferenceDataStoreFactory.create(scope = CoroutineScope(job + Dispatchers.IO)) { File(folder.root, "offices.preferences_pb") })
         val vault = object : OfficeVault {
             val keys = mutableMapOf<String, OfficeKey>()
-            override fun seal(office: PairedOffice, token: String): String {
-                val handle = "handle-${office.id}"
-                keys[handle] = OfficeKey(office.id, office.auth, office.bases, token)
-                return handle
-            }
+            override fun seal(office: PairedOffice, token: String): String { val handle = "handle-${office.id}"; keys[handle] = OfficeKey(office.id, office.auth, office.bases, token); return handle }
             override fun open(office: PairedOffice, sealed: String) = keys[sealed]?.auth(office)
-            override fun discard(sealed: String) {
-                // A transient Keychain cleanup failure after the new pairing has committed.
-                check(sealed != "handle-previous")
-                keys.remove(sealed)
-            }
+            override fun discard(sealed: String) { check(sealed != "handle-previous"); keys.remove(sealed) }
         }
         val store = OfficeStore(prefs, scope, vault, Receipts(File(folder.root, "receipts")))
         val revoked = CompletableDeferred<String?>()
@@ -61,8 +48,7 @@ class PhoneSessionTest {
                     "/api/mobile/hello" -> {
                         assertEquals("Bearer device-token", request.bearer)
                         """{"ok":true,"deviceId":"device","office":{"name":"Office"}}"""
-                    }
-                    else -> error("Unexpected request")
+                    } else -> error("Unexpected request")
                 }
                 return WbFetched(200, "application/json", emptyMap(), json.encodeToByteArray())
             }
@@ -106,7 +92,7 @@ class PhoneSessionTest {
                 assertEquals("upstairs", wire.getValue("requestFloor").jsonPrimitive.content)
                 peer.text("""{"t":"action.result","ok":true,"requestId":"different-action"}""")
                 peer.text("""{"t":"models.hidden","ids":["hidden"]}""")
-                connection.hiddenModels.first { "hidden" in it } // the reducer has consumed the unmatched receipt
+                connection.hiddenModels.first { "hidden" in it }
                 assertFalse(answer.isCompleted)
                 peer.text("""{"t":"action.result","ok":true,"requestId":${wire.getValue("requestId")}}""")
                 assertEquals(Answered.Sent, answer.await())

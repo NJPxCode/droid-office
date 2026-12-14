@@ -1,8 +1,3 @@
-// The companion's themes (web /dashboard and the Mac app's companion): a palette for every surface,
-// and a backdrop behind the glass made of a CSS gradient, optional artwork and an optional WebGL
-// shader. OG is the companion as it always looked and changes nothing; every other theme is turned
-// into CSS custom properties by companionThemeVars.
-
 import { ABYSSAL_BIOLUME_LUMINOUS } from './luminous-themes/abyssal-biolume.js';
 import { ASTRAL_CATHEDRAL_LUMINOUS } from './luminous-themes/astral-cathedral.js';
 import { CARBONS_COPY_LUMINOUS } from './luminous-themes/carbons-copy.js';
@@ -12,87 +7,34 @@ import { NIGHTLY_ORBIT_LUMINOUS } from './luminous-themes/nightly-orbit.js';
 import { ORBITAL_FOUNDRY_LUMINOUS } from './luminous-themes/orbital-foundry.js';
 import { SAKURA_MIST_LUMINOUS } from './luminous-themes/sakura-mist.js';
 import type { ThemeLuminous } from './luminous-themes/types.js';
-
 export type { ThemeLuminous };
-
-/** The WebGL overlays a backdrop can run (theme-stage.ts in the client draws them). */
 export const THEME_SHADERS = ['nebula', 'starfield', 'canal', 'fireflies', 'embers', 'foundry', 'caustics', 'petals'] as const;
 export type ThemeShader = (typeof THEME_SHADERS)[number];
-
-/** The layer of moving light over the artwork, mixed in with `blend`. */
-export interface ThemeStageSpec {
-  shader: ThemeShader;
-  /** One to four #rrggbb colors the shader paints with, most prominent first. */
-  colors: readonly string[];
-  /** 1 is the shader's natural pace. */
-  speed: number;
-  /** How strongly the layer shows, 0–1. */
-  opacity: number;
-  blend: 'normal' | 'screen' | 'plus-lighter' | 'soft-light' | 'overlay';
-}
-
-export interface ThemeBackdrop {
-  /** CSS background layers under everything else; always present so the page never flashes empty. */
-  gradient: string;
-  /** Full-resolution artwork (5504 × 3072) served from the client's public folder as generated, never re-encoded. */
-  image?: string;
-  /** Where the artwork anchors when the window's shape crops it. */
-  position?: string;
-  stage?: ThemeStageSpec;
-  /** CSS layers drawn over the artwork and shader: vignettes, scanlines, haze. */
-  veil?: string;
-}
-
-export interface ThemeTerminal {
-  foreground: string;
-  cursor: string;
-  /** The cell color under the panes' glass, #rrggbb; the glass setting decides how much shows through. */
-  background: string;
-  selection: string;
-}
-
-/** Optional surface treatments. Values are trusted CSS from this registry, never saved preferences. */
+export type ThemeStageSpec = { shader: ThemeShader; colors: readonly string[]; speed: number; opacity: number; blend: 'normal' | 'screen' | 'plus-lighter' | 'soft-light' | 'overlay' };
+export type ThemeBackdrop = { gradient: string; image?: string; position?: string; stage?: ThemeStageSpec; veil?: string };
+export type ThemeTerminal = { foreground: string; cursor: string; background: string; selection: string };
 export const IMMERSIVE_KEYS = ['heading-font', 'caption-font', 'chrome-finish', 'panel-edge', 'badge-face', 'badge-ink', 'imprint', 'selection', 'section-rule', 'scrollbar-thumb'] as const;
 export type ImmersiveTheme = Partial<Record<(typeof IMMERSIVE_KEYS)[number], string>>;
-
-export interface CompanionTheme {
+export type CompanionTheme = {
   id: string;
   name: string;
-  /** One line for the gallery. */
   blurb: string;
   family: 'classic' | 'artwork';
-  /** The opaque base: the page, modals, menus and popovers. */
   bg: string;
-  /** What the glass of the header, the side and the panes is tinted with. */
   tint: string;
   text: string;
-  /** Secondary text. */
   muted: string;
   accent: string;
-  /** The second color of the backdrop, for edges and glows. */
   accent2: string;
-  /** Hairlines are this color at low alpha. */
   line: string;
-  /** How opaque the panes are at the default glass, 0–1. Light artwork needs more. */
   glass: number;
   backdrop: ThemeBackdrop;
   terminal: ThemeTerminal;
   immersive?: ImmersiveTheme;
-  /** Per-theme Luminous Design Language composer tokens (omitted on OG). */
   luminous?: ThemeLuminous;
-}
-
-const overlay = (shader: ThemeShader, colors: readonly string[], opts: Partial<Omit<ThemeStageSpec, 'shader' | 'colors'>> = {}): ThemeStageSpec => ({
-  shader,
-  colors,
-  speed: 1,
-  opacity: 0.85,
-  blend: 'screen',
-  ...opts,
-});
-
+};
+const overlay = (shader: ThemeShader, colors: readonly string[], opts: Partial<Omit<ThemeStageSpec, 'shader' | 'colors'>> = {}): ThemeStageSpec => ({ shader, colors, speed: 1, opacity: 0.85, blend: 'screen', ...opts });
 const VIGNETTE = 'radial-gradient(120% 90% at 50% 40%, transparent 55%, rgba(0, 0, 0, .55) 100%)';
-
 export const COMPANION_THEMES = [
   {
     id: 'og',
@@ -227,7 +169,6 @@ export const COMPANION_THEMES = [
     terminal: { foreground: '#eef6ef', cursor: '#f3c45a', background: '#030d09', selection: '#2c3a1e' },
     immersive: {
       'heading-font': 'Iowan Old Style, Palatino Linotype, Palatino, Georgia, serif',
-      // Dark pond lacquer behind the lettering, warming toward backlit shoji on the right.
       'chrome-finish': 'linear-gradient(96deg, #04120de8, #061710eb 44%, #0d231be0 76%, #2b3523d6), radial-gradient(ellipse at 0 88%, #5e3f1ea8, #1c2e24ba 38%, #0c1f19ed 78%, #2d3c28d9)',
       'panel-edge': 'linear-gradient(90deg, #443724, #bc8d49 9%, #ffe29b 15%, #927044 22%, #36493b 44%, #729a75 82%, #b9e7af 88%, #3f5b47)',
       'badge-face':
@@ -360,37 +301,15 @@ export const COMPANION_THEMES = [
     luminous: SAKURA_MIST_LUMINOUS,
   },
 ] as const satisfies readonly CompanionTheme[];
-
 export type CompanionThemeId = (typeof COMPANION_THEMES)[number]['id'];
-
 export const COMPANION_THEME_IDS: readonly CompanionThemeId[] = COMPANION_THEMES.map((t) => t.id);
 export const OG_THEME_ID: CompanionThemeId = 'og';
 export const DEFAULT_THEME_ID: CompanionThemeId = 'og';
-
-/** The gallery's copy of a theme's artwork, sized for a card at any pixel ratio (lossless, from the full-resolution file). */
-export function themePreview(theme: Pick<CompanionTheme, 'backdrop'>): string | undefined {
-  return theme.backdrop.image?.replace(/^\/themes\/([^/]+)\.jpg$/, '/themes/previews/$1.webp');
-}
-
-export function companionTheme(id: string | undefined): CompanionTheme {
-  return COMPANION_THEMES.find((t) => t.id === id) ?? COMPANION_THEMES.find((t) => t.id === DEFAULT_THEME_ID)!;
-}
-
-/** How see-through the glass is: Crystal shows the sharp backdrop through a whisper of tint; Solid is opaque with no blur. */
+export const themePreview = (theme: Pick<CompanionTheme, 'backdrop'>): string | undefined => theme.backdrop.image?.replace(/^\/themes\/([^/]+)\.jpg$/, '/themes/previews/$1.webp');
+export const companionTheme = (id: string | undefined): CompanionTheme => COMPANION_THEMES.find((t) => t.id === id) ?? COMPANION_THEMES.find((t) => t.id === DEFAULT_THEME_ID)!;
 export const GLASS_LEVELS = ['crystal', 'clear', 'tinted', 'frosted', 'smoked', 'solid'] as const;
 export type GlassLevel = (typeof GLASS_LEVELS)[number];
-
-export interface GlassSpec {
-  /** Backdrop blur radius in CSS pixels (`0` disables blur). */
-  blur: number;
-  /** Header and sidebar backdrop saturation multiplier. */
-  chromeSaturate: number;
-  /** Workspace pane backdrop saturation multiplier. */
-  paneSaturate: number;
-  /** Miniature preview blur radius in CSS pixels. */
-  tileBlur: number;
-}
-
+export type GlassSpec = { blur: number; chromeSaturate: number; paneSaturate: number; tileBlur: number };
 export const GLASS_SPECS: Readonly<Record<GlassLevel, GlassSpec>> = {
   crystal: { blur: 0, chromeSaturate: 1.06, paneSaturate: 1.06, tileBlur: 0 },
   clear: { blur: 5, chromeSaturate: 1.2, paneSaturate: 1.18, tileBlur: 2 },
@@ -399,7 +318,6 @@ export const GLASS_SPECS: Readonly<Record<GlassLevel, GlassSpec>> = {
   smoked: { blur: 36, chromeSaturate: 1.3, paneSaturate: 1.25, tileBlur: 13 },
   solid: { blur: 0, chromeSaturate: 1, paneSaturate: 1, tileBlur: 0 },
 };
-
 const GLASS_ALPHA_SPEC: Record<GlassLevel, { delta: number; min: number; max: number; chromeGap: number; chromeMin: number }> = {
   crystal: { delta: -0.54, min: 0.16, max: 0.34, chromeGap: 0.06, chromeMin: 0.1 },
   clear: { delta: -0.4, min: 0.28, max: 0.48, chromeGap: 0.08, chromeMin: 0.2 },
@@ -408,95 +326,53 @@ const GLASS_ALPHA_SPEC: Record<GlassLevel, { delta: number; min: number; max: nu
   smoked: { delta: 0.14, min: 0.82, max: 0.94, chromeGap: 0.06, chromeMin: 0.76 },
   solid: { delta: 1, min: 1, max: 1, chromeGap: 0, chromeMin: 1 },
 };
-
-// ---- Colors ----------------------------------------------------------------------------------------
-
-export interface Rgb {
-  r: number;
-  g: number;
-  b: number;
-}
-
-/** #rgb or #rrggbb as 0–255 channels. */
+export type Rgb = { r: number; g: number; b: number };
 export function parseHex(hex: string): Rgb {
   const m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim());
   if (!m) throw new Error(`Not a #rrggbb color: ${hex}`);
   const s = m[1].length === 3 ? [...m[1]].map((c) => c + c).join('') : m[1];
   return { r: parseInt(s.slice(0, 2), 16), g: parseInt(s.slice(2, 4), 16), b: parseInt(s.slice(4, 6), 16) };
 }
-
 const hex2 = (n: number) =>
   Math.round(Math.min(255, Math.max(0, n)))
     .toString(16)
     .padStart(2, '0');
 export const toHex = ({ r, g, b }: Rgb) => `#${hex2(r)}${hex2(g)}${hex2(b)}`;
-
-/** `a` moved `t` of the way to `b`. */
 export function mixHex(a: string, b: string, t: number): string {
   const x = parseHex(a);
   const y = parseHex(b);
   return toHex({ r: x.r + (y.r - x.r) * t, g: x.g + (y.g - x.g) * t, b: x.b + (y.b - x.b) * t });
 }
-
 const round3 = (n: number) => Math.round(n * 1000) / 1000;
 export function rgba(hex: string, alpha: number): string {
   const { r, g, b } = parseHex(hex);
   return `rgba(${r}, ${g}, ${b}, ${round3(Math.min(1, Math.max(0, alpha)))})`;
 }
-
 const linear = (c: number) => {
   const s = c / 255;
   return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
 };
 const rgbLuminance = ({ r, g, b }: Rgb) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
 const ratioOf = (x: number, y: number) => (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
-
-/** WCAG relative luminance. */
-export function luminance(hex: string): number {
-  return rgbLuminance(parseHex(hex));
-}
-
-/** WCAG contrast ratio, 1–21. */
-export function contrastRatio(a: string, b: string): number {
-  return ratioOf(luminance(a), luminance(b));
-}
-
-/** What reads on an accent-filled button: white, or the theme's dark base when the accent is light. */
-export function accentInk(theme: Pick<CompanionTheme, 'accent' | 'bg'>): string {
-  return contrastRatio('#ffffff', theme.accent) >= contrastRatio(theme.bg, theme.accent) ? '#ffffff' : theme.bg;
-}
-
-// ---- CSS -------------------------------------------------------------------------------------------
-
-/** Only paint supported surfaces. Omitted keys leave the component kit in charge. */
-export function immersiveEntries(theme: CompanionTheme) {
-  return IMMERSIVE_KEYS.flatMap((key) => {
+export const luminance = (hex: string): number => rgbLuminance(parseHex(hex));
+export const contrastRatio = (a: string, b: string): number => ratioOf(luminance(a), luminance(b));
+export const accentInk = (theme: Pick<CompanionTheme, 'accent' | 'bg'>): string => (contrastRatio('#ffffff', theme.accent) >= contrastRatio(theme.bg, theme.accent) ? '#ffffff' : theme.bg);
+export const immersiveEntries = (theme: CompanionTheme) =>
+  IMMERSIVE_KEYS.flatMap((key) => {
     const value = theme.immersive?.[key];
     return value === undefined ? [] : [[key, value] as const];
   });
-}
-
-/** Pane opacity at each glass level, from the theme's own. */
 export function glassAlpha(theme: Pick<CompanionTheme, 'glass'>, level: GlassLevel): number {
   if (level === 'solid') return 1;
   const spec = GLASS_ALPHA_SPEC[level];
   return round3(Math.min(spec.max, Math.max(spec.min, theme.glass + spec.delta)));
 }
-
-/** The header's and the side's opacity: a step clearer than the panes, and the thinnest glass on the page. */
 export function chromeAlpha(theme: Pick<CompanionTheme, 'glass'>, level: GlassLevel): number {
   if (level === 'solid') return 1;
   const spec = GLASS_ALPHA_SPEC[level];
   return round3(Math.max(spec.chromeMin, glassAlpha(theme, level) - spec.chromeGap));
 }
-
-/** The strongest shade a picture needs: enough to keep text readable over a white one. */
 export const MAX_PICTURE_SHADE = 0.9;
-
-/**
- * The least black veil (0–MAX_PICTURE_SHADE) over a picture whose bright areas are `gray` (0–255)
- * that keeps the theme's text at 7:1 and its secondary text at 4.5:1 on the page's thinnest glass.
- */
 export function pictureShade(theme: Pick<CompanionTheme, 'glass' | 'tint' | 'text' | 'muted'>, level: GlassLevel, gray: number): number {
   const alpha = chromeAlpha(theme, level);
   const tint = parseHex(theme.tint);
@@ -517,12 +393,6 @@ export function pictureShade(theme: Pick<CompanionTheme, 'glass' | 'tint' | 'tex
   }
   return Math.ceil(hi * 100) / 100;
 }
-
-/**
- * How bright a picture's bright areas are, as one gray level (0–255): the `quantile` of its pixels'
- * luminance (the 90th percentile by default, 1 for the brightest), from RGBA bytes. Transparent
- * pixels count as the dark base they show.
- */
 export function brightGray(pixels: ArrayLike<number>, quantile = 0.9): number {
   const n = Math.floor(pixels.length / 4);
   if (!n) return 0;
@@ -535,11 +405,6 @@ export function brightGray(pixels: ArrayLike<number>, quantile = 0.9): number {
   const y = ys[Math.min(n - 1, Math.floor(n * quantile))];
   return Math.round(255 * (y <= 0.00304 ? y * 12.92 : 1.055 * y ** (1 / 2.4) - 0.055));
 }
-
-/**
- * The custom properties a theme sets on the companion's page. The kit's own tokens (--bg, --text,
- * --accent…) are retinted; `--th-*` are the glass and chrome the themed stylesheet layer reads.
- */
 function luminousVars(lumen: ThemeLuminous | undefined): Record<string, string> {
   if (!lumen) return {};
   const sendInk = contrastRatio('#ffffff', lumen.core) >= contrastRatio(lumen.surface, lumen.core) ? '#ffffff' : lumen.surface;
@@ -560,7 +425,6 @@ function luminousVars(lumen: ThemeLuminous | undefined): Record<string, string> 
     '--th-lumen-stop-glow': rgba(lumen.stop, 0.32),
   };
 }
-
 export function companionThemeVars(theme: CompanionTheme, level: GlassLevel = 'frosted'): Record<string, string> {
   const pane = glassAlpha(theme, level);
   const chrome = chromeAlpha(theme, level);
@@ -603,8 +467,9 @@ export function companionThemeVars(theme: CompanionTheme, level: GlassLevel = 'f
     '--th-tile-blur': `${spec.tileBlur}px`,
   };
 }
-
-/** The colors the terminal draws with in a theme, over the ANSI palette it keeps. */
-export function companionTerminalColors(theme: CompanionTheme): { foreground: string; cursor: string; background: string; selectionBackground: string } {
-  return { foreground: theme.terminal.foreground, cursor: theme.terminal.cursor, background: theme.terminal.background, selectionBackground: theme.terminal.selection };
-}
+export const companionTerminalColors = (theme: CompanionTheme): { foreground: string; cursor: string; background: string; selectionBackground: string } => ({
+  foreground: theme.terminal.foreground,
+  cursor: theme.terminal.cursor,
+  background: theme.terminal.background,
+  selectionBackground: theme.terminal.selection,
+});

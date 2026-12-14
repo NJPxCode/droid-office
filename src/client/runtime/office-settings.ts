@@ -8,8 +8,7 @@ import { openSettings, type SettingsPane } from '../ui/settings';
 import { OPEN_SETTINGS_EVENT } from '../ui/model-picker';
 import { resolveSettingsPane } from '../../shared/settings-nav';
 import type { Settings } from '../state';
-
-export interface OfficeSettingsHost {
+export type OfficeSettingsHost = {
   net: Net;
   store: typeof store;
   settings: Settings;
@@ -20,12 +19,9 @@ export interface OfficeSettingsHost {
   showMyProfile(profile: Profile): void;
   applyGraphics(): void;
   invalidateHint(): void;
-}
-
-/** Binds the settings and character windows to the live office. */
+};
 export function createOfficeSettings(host: OfficeSettingsHost) {
   const { net, store, settings, sound, notifier, hireForWorktreeSetup, showMyProfile, applyGraphics, invalidateHint } = host;
-  // A model picker's "Use your Claude or ChatGPT plan": Settings on that pane, or the open Settings turned to it.
   window.addEventListener(OPEN_SETTINGS_EVENT, (e) => {
     const want = (e as CustomEvent<{ pane?: string }>).detail?.pane;
     const pane = resolveSettingsPane(want);
@@ -41,14 +37,8 @@ export function createOfficeSettings(host: OfficeSettingsHost) {
       office: {
         settings,
         onChange: (s) => {
-          Object.assign(settings, s);
-          saveSettings(settings);
-          sound.setVolume(settings.volume, settings.muted);
-          sound.setAlertsMuted(settings.alertsMuted);
-          sound.setMusicVolume(settings.music, settings.musicMuted);
-          applyGraphics();
-          // The hint names what's in your hand; the hands swap props by themselves next frame.
-          invalidateHint();
+          void (Object.assign(settings, s), saveSettings(settings), sound.setVolume(settings.volume, settings.muted), sound.setAlertsMuted(settings.alertsMuted), sound.setMusicVolume(settings.music, settings.musicMuted));
+          void (applyGraphics(), invalidateHint());
         },
         onCharacter: editProfile,
         previewSound: () => sound.floorChime(),
@@ -59,13 +49,8 @@ export function createOfficeSettings(host: OfficeSettingsHost) {
       },
     });
   }
-
   function editProfile() {
-    openCharacter(false, (p) => {
-      showMyProfile(p);
-      net.send({ t: 'profile', name: p.name, color: p.color, look: p.look });
-    });
+    openCharacter(false, (p) => void (showMyProfile(p), net.send({ t: 'profile', name: p.name, color: p.color, look: p.look })));
   }
-
   return showSettings;
 }

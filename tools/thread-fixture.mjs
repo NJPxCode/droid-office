@@ -1,20 +1,11 @@
-// Rewrites the Thread presentation contract from the office's own engine: each case's `expected`
-// rows, and the `paging` steps built from the captured cases. The cases' `entries` are captured
-// sessions and are never changed here. `tests/thread-golden.test.ts` fails until the file matches.
-//
-//   node --import tsx tools/thread-fixture.mjs
-
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pageRows, presentThread, THREAD_MODEL_VERSION } from '../src/shared/thread-presentation.ts';
-
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const FIXTURE = path.join(root, 'android/core/src/androidHostTest/resources/thread-presentation-golden.json');
-
 const ABOUT =
   "The Thread's presentation contract. Each case is the wire ThreadEntry list the office reads from a captured session (src/shared/worker-thread.ts) and the presentation rows the office sends for it (ThreadRow in src/shared/thread-presentation.ts, `presentation.rows` of thread.snapshot). The office builds the rows; the web companion and the Android app only decode and render them. `paging` replays captured cases as the pages a client receives, with the rows it must hold after each one. Regenerate with `node --import tsx tools/thread-fixture.mjs`; never edit `expected` by hand.";
-
 const SCHEMA = {
   case: '{ name: string (unique), busy: boolean (the worker is in a turn), entries: ThreadEntry[] (wire shape, oldest first), expected: ThreadRow[] }',
   presentation: `{ version: ${THREAD_MODEL_VERSION}, rows: ThreadRow[] } on thread.snapshot. A client that gets a version it doesn't know, or none, says so and offers Raw TTY instead of guessing.`,
@@ -43,8 +34,6 @@ const SCHEMA = {
     'Exploration tools and the thoughts between them fold into one explore segment. Consecutive Execute summaries repeating with period 1..8 for at least two cycles fold into a repeat segment; five or more consecutive Task calls fold into a tasks segment. File changes never fold into card groups.',
   ],
 };
-
-/** The pages a client receives for a captured case, newest first, and the rows it must then hold. */
 function paging(name, example, size) {
   const all = example.entries;
   const full = presentThread(all, example.busy);
@@ -57,19 +46,12 @@ function paging(name, example, size) {
     const entries = all.slice(first, end);
     const before = latest ? undefined : all[end].seq;
     steps.push({
-      snapshot: {
-        ...(before !== undefined ? { before } : {}),
-        sessionId: 'captured',
-        entries,
-        hasMore: first > 0,
-        presentation: { version: THREAD_MODEL_VERSION, rows: pageRows(full, entries, before) },
-      },
+      snapshot: { ...(before !== undefined ? { before } : {}), sessionId: 'captured', entries, hasMore: first > 0, presentation: { version: THREAD_MODEL_VERSION, rows: pageRows(full, entries, before) } },
       expected: { entries: all.slice(first).map((e) => e.id), rows: full.filter((row) => row.to >= all[first].seq) },
     });
   }
   return { name, busy: example.busy, steps };
 }
-
 export function threadFixture(current) {
   const cases = current.cases.map(({ name, busy, entries }) => ({ name, busy, entries, expected: presentThread(entries, busy) }));
   const byName = (name) => cases.find((c) => c.name === name);
@@ -85,9 +67,6 @@ export function threadFixture(current) {
     ],
   };
 }
-
-export const render = (fixture) => `${JSON.stringify(fixture, null, 2)}\n`;
-
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  writeFileSync(FIXTURE, render(threadFixture(JSON.parse(readFileSync(FIXTURE, 'utf8')))));
-}
+export const render = (fixture) =>
+  `{\n  "version": ${JSON.stringify(fixture.version)},\n  "about": ${JSON.stringify(fixture.about)},\n  "schema": ${JSON.stringify(fixture.schema)},\n  "cases": [\n${fixture.cases.map((c) => `    ${JSON.stringify(c)}`).join(',\n')}\n  ],\n  "paging": [\n${fixture.paging.map((p) => `    ${JSON.stringify(p)}`).join(',\n')}\n  ]\n}\n`;
+if (process.argv[1] === fileURLToPath(import.meta.url)) writeFileSync(FIXTURE, render(threadFixture(JSON.parse(readFileSync(FIXTURE, 'utf8')))));

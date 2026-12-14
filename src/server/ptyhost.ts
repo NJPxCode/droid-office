@@ -1,70 +1,35 @@
-/**
- * The workers' terminal host: owns every worker's PTY so a restarting office doesn't take its
- * agents down with it. The office starts it detached (see ptys.ts) and talks to it over a Unix socket
- * that only its own token opens. It keeps a headless Ghostty copy of each screen, so the next office
- * restores an exact checkpoint, and ends everything once no office has come back for a while.
- *
- *   node ptyhost.js <socket> <info.json>
- */
 import { readFileSync, unlinkSync } from 'node:fs';
 import net from 'node:net';
 import * as pty from '@lydell/node-pty';
 import { PTY_PROTOCOL, SCROLLBACK, readMessages, type FromHost, type SpawnOpts, type ToHost } from './ptys.js';
 import { ServerTerminal, setTerminalResponder } from './screen.js';
-
-/** How long terminals keep running with no office connected before the host gives up on it. */
 const ORPHAN_MS = 30 * 60_000;
-/** A host nobody connects to at all has nothing to do. */
 const UNCLAIMED_MS = 30_000;
-
-interface Session {
-  id: string;
-  proc: pty.IPty;
-  term: ServerTerminal;
-  cols: number;
-  rows: number;
-  title: string;
-  /** The connected office knows this one: its output goes there. */
-  attached: boolean;
-  exitCode?: number;
-}
-
+type Session = { id: string; proc: pty.IPty; term: ServerTerminal; cols: number; rows: number; title: string; attached: boolean; exitCode?: number };
 const [socketPath, infoPath] = process.argv.slice(2);
 const token: string = JSON.parse(readFileSync(infoPath, 'utf8')).token;
 const sessions = new Map<string, Session>();
 let office: net.Socket | null = null;
 let stopping = false;
 let idleTimer: NodeJS.Timeout | undefined;
-
 process.title = 'droid-office-ptys';
-// One bad message must never take down every worker's terminal.
 process.on('uncaughtException', (err) => console.error('pty host:', err));
-
 function send(msg: FromHost) {
   if (office && !office.destroyed) office.write(`${JSON.stringify(msg)}\n`);
 }
-
 function live(): number {
   let n = 0;
   for (const s of sessions.values()) if (s.exitCode === undefined) n++;
   return n;
 }
-
-function drop(s: Session) {
-  sessions.delete(s.id);
-  s.term.dispose();
-}
-
-/** No office connected: wait for one to come back, but not forever. */
+const drop = (s: Session) => void void (sessions.delete(s.id), s.term.dispose());
 function orphaned() {
   clearTimeout(idleTimer);
   if (!live()) process.exit(0);
   idleTimer = setTimeout(stopAll, ORPHAN_MS);
 }
-
 function stopAll() {
-  stopping = true;
-  server.close();
+  void ((stopping = true), server.close());
   let n = 0;
   for (const s of sessions.values()) {
     if (s.exitCode !== undefined) continue;
@@ -78,7 +43,6 @@ function stopAll() {
   if (!n) process.exit(0);
   setTimeout(() => process.exit(0), 3000);
 }
-
 function spawn(id: string, opts: SpawnOpts) {
   let proc: pty.IPty;
   try {
@@ -87,25 +51,9 @@ function spawn(id: string, opts: SpawnOpts) {
     send({ t: 'exit', id, exitCode: -1, error: (err as Error).message });
     return;
   }
-  const s: Session = {
-    id,
-    proc,
-    term: undefined as unknown as ServerTerminal,
-    cols: opts.cols,
-    rows: opts.rows,
-    title: '',
-    attached: true,
-  };
-  const term = new ServerTerminal({
-    cols: opts.cols,
-    rows: opts.rows,
-    scrollback: SCROLLBACK,
-    onTitleChange: (title) => {
-      s.title = title;
-    },
-  });
+  const s: Session = { id, proc, term: undefined as unknown as ServerTerminal, cols: opts.cols, rows: opts.rows, title: '', attached: true };
+  const term = new ServerTerminal({ cols: opts.cols, rows: opts.rows, scrollback: SCROLLBACK, onTitleChange: (title) => void (s.title = title) });
   s.term = term;
-  // Saved scrollback prelude parses synchronously before the responder is wired, so its queries never reply.
   if (opts.prelude) term.write(opts.prelude);
   setTerminalResponder(term, (reply) => {
     if (s.exitCode === undefined) {
@@ -116,23 +64,18 @@ function spawn(id: string, opts: SpawnOpts) {
       }
     }
   });
-  sessions.set(id, s);
+  void (sessions.set(id, s),
   proc.onData((data) => {
     term.write(data);
     if (s.attached) send({ t: 'data', id, data });
-  });
+  }));
   proc.onExit(({ exitCode }) => {
     s.exitCode = exitCode;
-    if (s.attached) {
-      send({ t: 'exit', id, exitCode });
-      drop(s);
-    }
+    if (s.attached) void (send({ t: 'exit', id, exitCode }), drop(s));
     if (stopping ? !live() : !office && !live()) process.exit(0);
   });
   send({ t: 'spawned', id, pid: proc.pid });
 }
-
-/** Hands a running terminal to the office: one exact checkpoint, then only bytes arriving after it. */
 function attach(id: string) {
   const s = sessions.get(id);
   if (!s || s.exitCode !== undefined) {
@@ -140,13 +83,10 @@ function attach(id: string) {
     send({ t: 'gone', id });
     return;
   }
-  // Ghostty parses synchronously, so every byte received so far is already in `s.term`,
-  // and setting `attached = true` right here ensures only strictly later bytes stream as `data`.
   s.attached = true;
   const snapshot = s.term.checkpoint();
   send({ t: 'attached', id, pid: s.proc.pid, cols: s.cols, rows: s.rows, title: s.title, snapshot });
 }
-
 function onMessage(msg: ToHost) {
   switch (msg.t) {
     case 'spawn':
@@ -162,10 +102,7 @@ function onMessage(msg: ToHost) {
       const s = sessions.get(msg.id);
       if (!s || s.exitCode !== undefined) break;
       try {
-        s.proc.resize(msg.cols, msg.rows);
-        s.term.resize(msg.cols, msg.rows);
-        s.cols = msg.cols;
-        s.rows = msg.rows;
+        void (s.proc.resize(msg.cols, msg.rows), s.term.resize(msg.cols, msg.rows), (s.cols = msg.cols), (s.rows = msg.rows));
         if (s.attached) send({ t: 'resized', id: msg.id, cols: msg.cols, rows: msg.rows });
       } catch {
         // exited between checks
@@ -190,7 +127,6 @@ function onMessage(msg: ToHost) {
       break;
   }
 }
-
 const server = net.createServer((sock) => {
   let authed = false;
   sock.on('error', () => {});
@@ -204,10 +140,8 @@ const server = net.createServer((sock) => {
       return;
     }
     authed = true;
-    // The newest office wins; an older connection still open is a restart that hasn't finished dying.
     if (office && office !== sock) office.destroy();
-    office = sock;
-    clearTimeout(idleTimer);
+    void ((office = sock), clearTimeout(idleTimer));
     for (const s of sessions.values()) s.attached = false;
     send({ t: 'ready', version: PTY_PROTOCOL, sessions: [...sessions.keys()] });
   });
@@ -218,28 +152,21 @@ const server = net.createServer((sock) => {
     if (!stopping) orphaned();
   });
 });
-
-// Another host already answering on this socket serves this office; leave it be.
 const taken = await new Promise<boolean>((resolve) => {
   const probe = net.createConnection(socketPath);
-  probe.on('connect', () => {
-    probe.destroy();
-    resolve(true);
-  });
-  probe.on('error', () => resolve(false));
+  void (probe.on('connect', () => void (probe.destroy(), resolve(true))), probe.on('error', () => resolve(false)));
 });
 if (taken) process.exit(0);
 try {
-  unlinkSync(socketPath); // left behind by a host that died
+  unlinkSync(socketPath);
 } catch {
   // none
 }
-process.umask(0o077); // the socket is created owner-only
+process.umask(0o077);
 server.listen(socketPath);
 idleTimer = setTimeout(() => {
   if (!office && !live()) process.exit(0);
 }, UNCLAIMED_MS);
-
 function safeEq(a: string, b: string) {
   if (a.length !== b.length) return false;
   let r = 0;

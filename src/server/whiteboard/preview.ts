@@ -6,78 +6,42 @@ import { appSignature } from '../whiteboard-apps.js';
 import type { PinnedCard, WhiteboardStore } from '../whiteboard.js';
 import { encodePath, injectSdk } from './http.js';
 import { previewPage, PREVIEW_DIAGNOSTICS, MAX_ERRORS, MAX_MESSAGE } from './preview-page.js';
-
 export const PREVIEW_PATH = '/office/preview/';
 const LIFETIME = 10 * 60_000;
 const MAX_PREVIEWS = 16;
 const key = () => randomBytes(24).toString('base64url');
-
-export interface PreviewReport {
-  contentRev: number;
-  stale: boolean;
-  connected: boolean;
-  errors: string[];
-}
-
-interface Preview {
-  store: WhiteboardStore;
-  worker: string;
-  pin: PinnedCard;
-  host: string;
-  assets: string;
-  expiresAt: number;
-  active(): boolean;
-  connected: boolean;
-  errors: string[];
-  timer: NodeJS.Timeout;
-}
-
-/** A preview holds a snapshot lease, never a live card capability or an office credential. */
+export type PreviewReport = { contentRev: number; stale: boolean; connected: boolean; errors: string[] };
+type Preview = { store: WhiteboardStore; worker: string; pin: PinnedCard; host: string; assets: string; expiresAt: number; active(): boolean; connected: boolean; errors: string[]; timer: NodeJS.Timeout };
 export class AppPreviews {
   private readonly sessions = new Set<Preview>();
-
   constructor(private readonly now = Date.now) {}
-
   private release(p: Preview) {
-    clearTimeout(p.timer);
-    this.sessions.delete(p);
-    p.pin.release();
+    void (clearTimeout(p.timer), this.sessions.delete(p), p.pin.release());
   }
-
   close() {
     for (const p of this.sessions) this.release(p);
   }
-
   private current(p: Preview) {
     const card = findCard(p.store.board, p.pin.card.id);
-    if (!card?.link?.app || card.createdAt !== p.pin.card.createdAt || this.now() >= p.expiresAt || !p.active()) {
-      this.release(p);
-      return undefined;
-    }
+    if (!card?.link?.app || card.createdAt !== p.pin.card.createdAt || this.now() >= p.expiresAt || !p.active()) return this.release(p), undefined;
     return { stale: card.revs.content !== p.pin.key.content || card.link.status !== 'ok' || card.link.app.build?.state !== 'ok' };
   }
-
   private lookup(store: WhiteboardStore, worker: string, card: string) {
     return [...this.sessions].find((p) => p.store === store && p.worker === worker && p.pin.card.id === card);
   }
-
   report(store: WhiteboardStore, worker: string, card: string): PreviewReport | undefined {
     const p = this.lookup(store, worker, card);
     if (!p) return;
     const current = this.current(p);
     if (current) return { ...current, contentRev: p.pin.key.content, connected: p.connected, errors: [...p.errors] };
   }
-
   open(store: WhiteboardStore, worker: string, cardId: string, hookUrl: string, active: () => boolean) {
     const card = findCard(store.board, cardId);
     if (!card) return 'No such card. Use whiteboard_read to list cards.';
     const link = card.link;
     if (!link?.app) return 'Preview needs an app card. Use whiteboard_card action "init" with template "app".';
     const { build, builtSig } = link.app;
-    if (link.status !== 'ok' || build?.state !== 'ok' || !builtSig || card.content?.format !== 'app') {
-      return 'Preview needs a successful build. Check whiteboard_read for build status and errors, then retry.';
-    }
-    // A save can precede the file watcher's debounce, while the last build still says 'ok'.
+    if (link.status !== 'ok' || build?.state !== 'ok' || !builtSig || card.content?.format !== 'app') return 'Preview needs a successful build. Check whiteboard_read for build status and errors, then retry.';
     if (appSignature(link.path) !== builtSig) return 'The app changed since its last build. Wait for the rebuild, then request a new preview.';
     const pin = store.pin(cardId)!;
     const old = this.lookup(store, worker, cardId);
@@ -87,15 +51,12 @@ export class AppPreviews {
     const expiresAt = this.now() + LIFETIME;
     const timer = setTimeout(() => this.release(session), LIFETIME).unref();
     const session: Preview = { store, worker, pin, host, assets: key(), active, connected: false, errors: [], expiresAt, timer };
-    this.sessions.add(session);
-    return { previewUrl: `${hookUrl}${PREVIEW_PATH}${host}`, expiresAt, contentRev: pin.key.content, rev: pin.rev };
+    return this.sessions.add(session), { previewUrl: `${hookUrl}${PREVIEW_PATH}${host}`, expiresAt, contentRev: pin.key.content, rev: pin.rev };
   }
-
   async serve(req: IncomingMessage, res: ServerResponse, url: URL) {
     const origin = `http://127.0.0.1:${req.socket.localPort}`;
     if (`http://${req.headers.host}` !== origin) return send(res, 403, { error: 'Local previews only' });
     const [token, ...path] = url.pathname.slice(PREVIEW_PATH.length).split('/');
-    // The opaque frame sees only its own file key. It cannot load the host's state or submit diagnostics directly.
     const p = [...this.sessions].find((s) => (path.length ? s.assets : s.host) === token);
     const current = p && this.current(p);
     if (!p || !current) return send(res, 404, { error: 'Preview expired or unavailable. Request a new preview.' });
@@ -126,13 +87,8 @@ export class AppPreviews {
       const rel = path.map(decodeURIComponent).join('/');
       const frame = !rel || rel === entry;
       const out = await pin.serve(rel, frame ? {} : { method: req.method, range: req.headers.range });
-      if (frame && out.status === 200) {
-        out.body = Buffer.from(injectSdk(out.body.toString('utf8'), PREVIEW_DIAGNOSTICS));
-        out.headers['content-length'] = String(out.body.length);
-        delete out.headers.etag;
-      }
-      res.writeHead(out.status, { ...out.headers, 'cache-control': 'no-store' });
-      return res.end(req.method === 'GET' ? out.body : undefined);
+      if (frame && out.status === 200) void ((out.body = Buffer.from(injectSdk(out.body.toString('utf8'), PREVIEW_DIAGNOSTICS))), (out.headers['content-length'] = String(out.body.length)), delete out.headers.etag);
+      return res.writeHead(out.status, { ...out.headers, 'cache-control': 'no-store' }), res.end(req.method === 'GET' ? out.body : undefined);
     } catch {
       return send(res, 400, { error: 'Invalid preview request' });
     }

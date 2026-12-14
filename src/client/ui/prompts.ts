@@ -2,13 +2,7 @@ import type { Net } from '../net';
 import { PROMPTS, PROMPT_GROUPS, PROMPT_IDS, fillPrompt, type PromptGroup, type PromptId, type PromptVars } from '../../shared/prompts';
 import { h, openModal } from './dom';
 import { orchestratorIcon } from './icons';
-
-/** One of the office's prompts, filled in. */
-export function officePrompt(id: PromptId, vars: PromptVars = {}): string {
-  return fillPrompt(PROMPTS[id].text, vars);
-}
-
-/** The office's prompts, grouped by where they are used. */
+export const officePrompt = (id: PromptId, vars: PromptVars = {}): string => fillPrompt(PROMPTS[id].text, vars);
 export function openPromptEditor(_net: Net, first: PromptId = PROMPT_IDS[0]) {
   let current = first;
   const list = h('nav.list.prompt-list', { 'aria-label': 'Prompts' });
@@ -19,8 +13,7 @@ export function openPromptEditor(_net: Net, first: PromptId = PROMPT_IDS[0]) {
     list.append(h('h4.eyebrow', {}, group === 'orchestrator' ? orchestratorIcon(12, { animated: false }) : null, PROMPT_GROUPS[group]));
     for (const id of ids) {
       const b = h('button.list-row.prompt-item', { type: 'button', onclick: () => pick(id) }, h('span.list-main', {}, h('span.list-title', {}, PROMPTS[id].label))) as HTMLButtonElement;
-      items.set(id, b);
-      list.append(b);
+      void (items.set(id, b), list.append(b));
     }
   }
   const heading = h('h3');
@@ -38,23 +31,15 @@ export function openPromptEditor(_net: Net, first: PromptId = PROMPT_IDS[0]) {
   const pick = (id: PromptId) => {
     current = id;
     const def = PROMPTS[id];
-    heading.textContent = def.label;
-    used.textContent = def.used;
-    ta.value = def.text;
-    ta.scrollTop = 0;
+    void ((heading.textContent = def.label), (used.textContent = def.used), (ta.value = def.text), (ta.scrollTop = 0));
     const names = Object.entries(def.vars);
     vars.replaceChildren(
       ...(names.length
         ? [h('div.eyebrow.prompt-vars-head', {}, 'Placeholders'), h('div.chips', {}, ...names.map(([name, desc]) => h('span.chip.prompt-var', { title: desc }, h('code', {}, `{{${name}}}`), h('small', {}, desc))))]
         : [h('p.field-hint', {}, 'No placeholders: it’s sent just as it’s written.')]),
     );
-    for (const [item, b] of items) {
-      b.classList.toggle('on', item === current);
-      b.setAttribute('aria-current', String(item === current));
-    }
+    for (const [item, b] of items) void (b.classList.toggle('on', item === current), b.setAttribute('aria-current', String(item === current)));
   };
   const modal = openModal(el, { doing: '📝 reading the office’s prompts' });
-  close.addEventListener('click', () => modal.close());
-  pick(current);
-  setTimeout(() => items.get(current)?.focus(), 30);
+  void (close.addEventListener('click', () => modal.close()), pick(current), setTimeout(() => items.get(current)?.focus(), 30));
 }

@@ -2,24 +2,16 @@ import { once } from 'node:events';
 import { request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tailnetHttpsListener } from '../src/server/tailnet-https.js';
-
-/** Emulate Serve's loopback hop, using the production boundary and real HTTP/WebSocket handlers. */
 export async function tailnetProxy(t: { after(fn: () => unknown): unknown }, office: Server) {
   const origin = 'https://office.example.ts.net:8444';
   const host = new URL(origin).host;
-  const listener = tailnetHttpsListener({
-    origin: () => origin,
-    owner: () => 'owner@example.com',
-    request: (req, res) => office.emit('request', req, res),
-    upgrade: (req, socket, head) => office.emit('upgrade', req, socket, head),
-  });
-  listener.server.listen(0, '127.0.0.1');
-  await once(listener.server, 'listening');
+  const listener = tailnetHttpsListener({ origin: () => origin, owner: () => 'owner@example.com', request: (req, res) => office.emit('request', req, res), upgrade: (req, socket, head) => office.emit('upgrade', req, socket, head) });
+  void (listener.server.listen(0, '127.0.0.1'),
+  await once(listener.server, 'listening'),
   t.after(async () => {
     const closed = once(listener.server, 'close');
-    listener.close();
-    await closed;
-  });
+    void (listener.close(), await closed);
+  }));
   const base = `http://127.0.0.1:${(listener.server.address() as AddressInfo).port}`;
   const fetchViaServe: typeof fetch = async (input, init) => {
     const req = new Request(input, init);
@@ -38,8 +30,7 @@ export async function tailnetProxy(t: { after(fn: () => unknown): unknown }, off
         });
         incoming.on('error', reject);
       });
-      outgoing.on('error', reject);
-      outgoing.end(body);
+      void (outgoing.on('error', reject), outgoing.end(body));
     });
   };
   return { base, origin, host, fetch: fetchViaServe, listener };

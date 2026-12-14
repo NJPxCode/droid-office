@@ -3,8 +3,7 @@ import { restoreStoredImages } from '../office-images.js';
 import { noteAreas } from './formatting.js';
 import { isPlainObject, restoreWorkerResult, restoreWorkerReview, str } from './results.js';
 import { LOG_MAX, OPTION_MAX, OPTIONS_MAX, TASK_MAX, WEIGHT, type SubagentRecord, type TeamEvent, type TeamEventKind, type TeamNote, type TeamWorkers } from './types.js';
-
-export interface TeamPersistedState {
+export type TeamPersistedState = {
   log: TeamEvent[];
   seq: number;
   nudged: Map<string, number>;
@@ -14,32 +13,16 @@ export interface TeamPersistedState {
   subagents: Map<string, SubagentRecord>;
   watched: Map<string, Set<string>>;
   pullStates: Map<string, 'open' | 'merged' | 'closed'>;
-}
-
+};
 export function restoreTeamState(state: TeamPersistedState, filePath: string, workers: TeamWorkers, now: () => number): void {
   try {
-    const raw = JSON.parse(readFileSync(filePath, 'utf8')) as {
-      events?: unknown;
-      nudged?: unknown;
-      seq?: unknown;
-      idleSince?: unknown;
-      statusCursors?: unknown;
-      notes?: unknown;
-      former?: unknown;
-      watched?: unknown;
-      pullStates?: unknown;
-    };
+    const raw = JSON.parse(readFileSync(filePath, 'utf8')) as { events?: unknown; nudged?: unknown; seq?: unknown; idleSince?: unknown; statusCursors?: unknown; notes?: unknown; former?: unknown; watched?: unknown; pullStates?: unknown };
     if (Array.isArray(raw.former))
       for (const entry of raw.former) {
         if (!isPlainObject(entry) || typeof entry.id !== 'string' || typeof entry.name !== 'string' || typeof entry.lead !== 'string') continue;
         const wt =
           isPlainObject(entry.worktree) && typeof entry.worktree.path === 'string' && typeof entry.worktree.branch === 'string'
-            ? {
-                path: entry.worktree.path,
-                branch: entry.worktree.branch,
-                ...(typeof entry.worktree.base === 'string' ? { base: entry.worktree.base } : {}),
-                ...(typeof entry.worktree.from === 'string' ? { from: entry.worktree.from } : {}),
-              }
+            ? { path: entry.worktree.path, branch: entry.worktree.branch, ...(typeof entry.worktree.base === 'string' ? { base: entry.worktree.base } : {}), ...(typeof entry.worktree.from === 'string' ? { from: entry.worktree.from } : {}) }
             : undefined;
         const pr = isPlainObject(entry.pr) && typeof entry.pr.number === 'number' && typeof entry.pr.url === 'string' ? { number: entry.pr.number, url: entry.pr.url } : undefined;
         state.subagents.set(entry.id, {
@@ -60,26 +43,21 @@ export function restoreTeamState(state: TeamPersistedState, filePath: string, wo
         const note = value as Record<string, unknown>;
         if (workers.get(id) && typeof note.text === 'string' && typeof note.at === 'number') state.notes.set(id, { text: str(note.text, 1000).trim(), areas: noteAreas(note.areas), at: note.at });
       }
-    if (raw.watched && typeof raw.watched === 'object' && !Array.isArray(raw.watched)) {
+    if (raw.watched && typeof raw.watched === 'object' && !Array.isArray(raw.watched))
       for (const [leadId, ids] of Object.entries(raw.watched)) {
         if (!Array.isArray(ids) || (!workers.get(leadId) && !workers.buildingAgent?.(leadId))) continue;
         const valid = ids.filter((id): id is string => typeof id === 'string' && id !== leadId && !!workers.get(id));
         if (valid.length) state.watched.set(leadId, new Set(valid));
       }
-    }
-    if (raw.pullStates && typeof raw.pullStates === 'object' && !Array.isArray(raw.pullStates)) {
+    if (raw.pullStates && typeof raw.pullStates === 'object' && !Array.isArray(raw.pullStates))
       for (const [key, pullState] of Object.entries(raw.pullStates)) {
         const workerId = key.split(':')[0];
-        if ((pullState === 'open' || pullState === 'merged' || pullState === 'closed') && workerId && workers.get(workerId)) {
-          state.pullStates.set(key, pullState);
-        }
+        if ((pullState === 'open' || pullState === 'merged' || pullState === 'closed') && workerId && workers.get(workerId)) state.pullStates.set(key, pullState);
       }
-    }
     if (Number.isSafeInteger(raw.seq)) state.seq = raw.seq as number;
     if (raw.idleSince && typeof raw.idleSince === 'object')
       for (const [id, at] of Object.entries(raw.idleSince)) {
         const status = workers.get(id)?.status;
-        // WorkerManager initially restores PTY-backed workers offline, then adopts their saved state.
         if ((status === 'idle' || status === 'done' || status === 'offline') && typeof at === 'number' && Number.isFinite(at) && at <= now()) state.idleSince.set(id, at);
       }
     const kinds = new Set<string>(Object.keys(WEIGHT));
@@ -112,7 +90,6 @@ export function restoreTeamState(state: TeamPersistedState, filePath: string, wo
         ...(typeof x.prUrl === 'string' ? { prUrl: x.prUrl.slice(0, 2000) } : {}),
         ...(x.progress === true ? { progress: true as const } : {}),
         ...(x.watched === true ? { watched: true as const } : {}),
-        // A batch held across a restart wakes its lead: the max-hold ceiling did not survive.
         ...(x.gate === 'silent' ? { gate: 'silent' as const } : {}),
         ...(restoredImages ? { images: restoredImages } : {}),
         ...(restoredResult ? { result: restoredResult } : {}),
@@ -121,21 +98,14 @@ export function restoreTeamState(state: TeamPersistedState, filePath: string, wo
     }
     state.log = state.log.slice(-LOG_MAX);
     if (raw.nudged && typeof raw.nudged === 'object') for (const [k, v] of Object.entries(raw.nudged)) if (typeof v === 'number') state.nudged.set(k, v);
-    if (raw.statusCursors && typeof raw.statusCursors === 'object') {
-      for (const [id, seq] of Object.entries(raw.statusCursors)) if (Number.isSafeInteger(seq) && (seq as number) >= 0) state.statusCursors.set(id, seq as number);
-    }
+    if (raw.statusCursors && typeof raw.statusCursors === 'object') for (const [id, seq] of Object.entries(raw.statusCursors)) if (Number.isSafeInteger(seq) && (seq as number) >= 0) state.statusCursors.set(id, seq as number);
   } catch {
     // nothing kept yet
   }
-  // A lead that didn't come back with the office has nobody to hear its news.
   state.log = state.log.filter((e) => !!workers.get(e.lead) || workers.buildingAgent?.(e.lead));
-  for (const [subId, rec] of state.subagents) {
-    if (!workers.get(rec.lead) && !workers.buildingAgent?.(rec.lead)) state.subagents.delete(subId);
-  }
-  // Cursors and inbox ids name a seq, so it never goes back, even when the newest events left with their lead.
+  for (const [subId, rec] of state.subagents) if (!workers.get(rec.lead) && !workers.buildingAgent?.(rec.lead)) state.subagents.delete(subId);
   state.seq = state.log.reduce((m, e) => Math.max(m, e.seq), Math.max(state.seq, ...state.statusCursors.values()));
 }
-
 export function persistTeamState(state: TeamPersistedState, filePath: string): void {
   try {
     const watched = Object.fromEntries([...state.watched].filter(([, ids]) => ids.size > 0).map(([leadId, ids]) => [leadId, [...ids]]));
@@ -152,9 +122,7 @@ export function persistTeamState(state: TeamPersistedState, filePath: string): v
         ...(Object.keys(watched).length ? { watched } : {}),
         ...(state.pullStates.size ? { pullStates: Object.fromEntries(state.pullStates) } : {}),
       }),
-      {
-        mode: 0o600,
-      },
+      { mode: 0o600 },
     );
   } catch {
     // disk issues shouldn't take the office down

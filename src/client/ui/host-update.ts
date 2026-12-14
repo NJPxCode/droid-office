@@ -4,8 +4,6 @@ import { withToken } from '../token';
 import { h, openModal } from './dom';
 import { windowHeader } from './kit';
 import { confirmDialog } from './prompt';
-
-/** Closing this view never cancels an update on the host. Mutations are never retried. */
 export function openHostUpdate() {
   let closed = false;
   let pending = false;
@@ -16,20 +14,10 @@ export function openHostUpdate() {
   const check = h('button.btn', { type: 'button', disabled: true, onclick: () => void request({ action: 'check' }) }, 'Check for updates');
   const install = h('button.btn.accent.hidden', { type: 'button' }, 'Install and restart');
   const el = h('div.modal', {}, windowHeader('Host desktop app', 'Update the Mac app that runs this office, not this browser.'), h('div.body.stack', {}, status), h('footer', {}, check, install));
-  openModal(el, {
-    onClose: () => {
-      closed = true;
-      clearTimeout(timer);
-      abort.abort();
-    },
-  });
-
+  openModal(el, { onClose: () => void ((closed = true), clearTimeout(timer), abort.abort()) });
   function controls() {
-    check.disabled = pending || state?.supported === false || state?.busy === true;
-    install.classList.toggle('hidden', !state?.canInstall);
-    install.disabled = pending || !state?.supported || state.busy;
+    void ((check.disabled = pending || state?.supported === false || state?.busy === true), install.classList.toggle('hidden', !state?.canInstall), (install.disabled = pending || !state?.supported || state.busy));
   }
-
   install.onclick = () => {
     const version = state?.version;
     if (!version || !state?.canInstall || pending) return;
@@ -37,17 +25,13 @@ export function openHostUpdate() {
       if (!closed) void request({ action: 'install', version });
     });
   };
-
   async function request(command: HostUpdateCommand = { action: 'status' }) {
     if (closed || pending) return;
-    // Keep the confirmed action from racing a poll while its confirmation dialog is open.
     if (command.action === 'status' && document.querySelector('.modal.confirm')) {
       schedule();
       return;
     }
-    clearTimeout(timer);
-    pending = true;
-    controls();
+    void (clearTimeout(timer), (pending = true), controls());
     try {
       const res = await fetch(withToken('/api/host/update'), {
         method: command.action === 'status' ? 'GET' : 'POST',
@@ -71,10 +55,7 @@ export function openHostUpdate() {
       status.replaceChildren(h('p.note.warn', {}, restarting ? 'Waiting for the host to restart. This view reconnects automatically.' : String((err as Error).message || 'Could not reach the host. Reconnecting…')));
     } finally {
       pending = false;
-      if (!closed) {
-        controls();
-        schedule();
-      }
+      if (!closed) void (controls(), schedule());
     }
   }
   function schedule() {

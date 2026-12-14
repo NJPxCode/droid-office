@@ -1,34 +1,14 @@
-// ⚙️ Settings → Appearance (the companions only): the theme gallery, the wallpaper behind the glass,
-// how see-through the glass is and whether the backdrop moves. Saved in this browser
-// (companion-theme.ts + wallpaper-store.ts) and applied live to the whole page.
-
 import { COMPANION_THEMES, DEFAULT_THEME_ID, OG_THEME_ID, companionTheme, companionThemeVars, themePreview, type CompanionTheme, type GlassLevel } from '../../shared/companion-themes';
 import { appearancePrefs, backdropPicture, customWallpaperSrc, isDefaultAppearancePrefs, onAppearancePrefs, onCustomWallpaperSrc, resetAppearancePrefs, setAppearancePrefs, type AppearancePrefs } from './companion-theme';
 import { h } from './dom';
-import { checkGlyph } from './svg/check-glyph';
-import { pictureGlyph } from './svg/picture-glyph';
+import { checkGlyph, pictureGlyph } from './svg/dom';
 import { clearWallpaper, loadWallpaper, onWallpaper, saveWallpaperFile, saveWallpaperUrl, wallpaperUrlError, type CustomWallpaper } from './wallpaper-store';
-
-export interface AppearanceSectionParts {
-  desc: Node;
-  control?: Node;
-  below?: Node[];
-}
-
-export interface ThemeFamilyGroup<T extends Pick<CompanionTheme, 'family'> = CompanionTheme> {
-  family: CompanionTheme['family'];
-  label: string;
-  note: string;
-  themes: T[];
-}
-
-/** Display order and copy for the theme families in the gallery. */
+export type AppearanceSectionParts = { desc: Node; control?: Node; below?: Node[] };
+export type ThemeFamilyGroup<T extends Pick<CompanionTheme, 'family'> = CompanionTheme> = { family: CompanionTheme['family']; label: string; note: string; themes: T[] };
 export const THEME_FAMILY_META: readonly { family: CompanionTheme['family']; label: string; note: string }[] = [
   { family: 'classic', label: 'Classic', note: 'Original flat black and Factory orange' },
   { family: 'artwork', label: 'Artwork', note: '4K scenes with moving ambient light' },
 ];
-
-/** Groups themes in gallery family order (Classic, Artwork), omitting empty families. */
 export function groupThemesByFamily<T extends Pick<CompanionTheme, 'family'>>(themes: readonly T[] = COMPANION_THEMES as unknown as readonly T[]): ThemeFamilyGroup<T>[] {
   const groups: ThemeFamilyGroup<T>[] = [];
   for (const meta of THEME_FAMILY_META) {
@@ -37,26 +17,16 @@ export function groupThemesByFamily<T extends Pick<CompanionTheme, 'family'>>(th
   }
   return groups;
 }
-
-/** Splits each family's flat indices into visual rows of at most `columns` tiles. */
 export function galleryIndexRows(groupSizes: readonly number[], columns: number | readonly number[]): number[][] {
   const rows: number[][] = [];
   let cursor = 0;
   for (const [group, size] of groupSizes.entries()) {
     const cols = Math.max(1, Math.floor(typeof columns === 'number' ? columns : (columns[group] ?? 1)) || 1);
-    for (let i = 0; i < size; i += cols) {
-      rows.push(Array.from({ length: Math.min(cols, size - i) }, (_, k) => cursor + i + k));
-    }
+    for (let i = 0; i < size; i += cols) rows.push(Array.from({ length: Math.min(cols, size - i) }, (_, k) => cursor + i + k));
     cursor += size;
   }
   return rows;
 }
-
-/**
- * Roving-tabindex keyboard navigation across the sectioned gallery. Left/Right step through every
- * theme in order; Up/Down step to the row above or below in the same column (clamping on shorter
- * partial rows); Home and End jump to the first and last theme. Returns null for unrelated keys.
- */
 export function galleryNextIndex(current: number, key: string, groupSizes: readonly number[], columns: number | readonly number[] = 1): number | null {
   const total = groupSizes.reduce((sum, n) => sum + n, 0);
   if (total <= 0 || current < 0 || current >= total) return null;
@@ -72,8 +42,6 @@ export function galleryNextIndex(current: number, key: string, groupSizes: reado
   const targetRow = rows[(r + (key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length];
   return targetRow[Math.min(c, targetRow.length - 1)];
 }
-
-/** Formats a byte count for the custom wallpaper summary. */
 export function formatWallpaperBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
   if (bytes < 1024) return `${Math.round(bytes)} B`;
@@ -81,16 +49,12 @@ export function formatWallpaperBytes(bytes: number): string {
   const mb = bytes / (1024 * 1024);
   return `${mb >= 10 ? Math.round(mb) : mb.toFixed(1)} MB`;
 }
-
-/** Readable title and subtitle for the owner's stored wallpaper. */
 export function describeCustomWallpaper(w: CustomWallpaper): { name: string; detail: string; full: string } {
   if (w.kind === 'file') {
     const name = w.name.trim() || 'Custom picture';
     return { name, detail: `${formatWallpaperBytes(w.blob.size)} · Original file, never re-encoded`, full: name };
   }
-  if (/^data:image\//i.test(w.url)) {
-    return { name: 'Inline image', detail: 'Data URL · Original quality', full: 'Inline image data URL' };
-  }
+  if (/^data:image\//i.test(w.url)) return { name: 'Inline image', detail: 'Data URL · Original quality', full: 'Inline image data URL' };
   try {
     const u = new URL(w.url);
     const tail = decodeURIComponent(u.pathname.split('/').filter(Boolean).pop() ?? '');
@@ -100,56 +64,41 @@ export function describeCustomWallpaper(w: CustomWallpaper): { name: string; det
     return { name: w.url, detail: 'Linked image', full: w.url };
   }
 }
-
-export function themeDescription(theme: CompanionTheme): string {
-  return theme.id === OG_THEME_ID ? 'The original companion: flat black, hairlines and Factory orange.' : `${theme.name}: ${theme.blurb}`;
-}
-
+export const themeDescription = (theme: CompanionTheme): string => (theme.id === OG_THEME_ID ? 'The original companion: flat black, hairlines and Factory orange.' : `${theme.name}: ${theme.blurb}`);
 export function wallpaperDescription(theme: CompanionTheme, wallpaper: AppearancePrefs['wallpaper'], hasCustom: boolean): string {
   if (theme.id === OG_THEME_ID) return 'OG has no backdrop. Pick another theme to show a picture behind the glass.';
   if (wallpaper === 'none') return 'No picture: the theme’s gradient and motion show behind the glass.';
-  if (wallpaper === 'custom') {
-    return hasCustom ? 'Your picture, kept exactly as you chose it. Bright areas get just enough shade to keep text readable.' : 'Drop a picture or paste a link. Until then the theme’s own backdrop shows.';
-  }
+  if (wallpaper === 'custom') return hasCustom ? 'Your picture, kept exactly as you chose it. Bright areas get just enough shade to keep text readable.' : 'Drop a picture or paste a link. Until then the theme’s own backdrop shows.';
   return 'The theme’s full-resolution artwork.';
 }
-
 export function glassDescription(theme: CompanionTheme, glass: GlassLevel): string {
   if (theme.id === OG_THEME_ID) return 'OG’s panels are always opaque.';
   if (glass === 'crystal') return 'Ultra-clear glass with no blur. Shows the sharp backdrop right through the header, sidebar and panes.';
   if (glass === 'clear') return 'Light, airy glass with a soft hint of frost so the backdrop stays clearly visible.';
   if (glass === 'tinted') return 'Balanced translucent tint with gentle blur over the backdrop.';
-  if (glass === 'smoked') return 'Deep, heavily diffused glass that turns bright backdrops into a quiet glow.';
-  if (glass === 'solid') return 'Opaque panels, no blur.';
-  return 'Blurred, tinted glass over the backdrop.';
+  return glass === 'smoked' ? 'Deep, heavily diffused glass that turns bright backdrops into a quiet glow.' : glass === 'solid' ? 'Opaque panels, no blur.' : 'Blurred, tinted glass over the backdrop.';
 }
-
 export function motionDescription(theme: CompanionTheme, motion: AppearancePrefs['motion'], systemReducedMotion = false): string {
   if (theme.id === OG_THEME_ID) return 'OG has no backdrop to animate.';
   if (systemReducedMotion) return 'Held still because your system’s Reduce motion setting is on.';
-  if (motion === 'still') return 'The backdrop holds one still frame.';
-  return 'The backdrop moves at your display’s full frame rate.';
+  return motion === 'still' ? 'The backdrop holds one still frame.' : 'The backdrop moves at your display’s full frame rate.';
 }
-
 const WALLPAPER_LABELS: readonly (readonly [AppearancePrefs['wallpaper'], string])[] = [
   ['theme', 'Theme artwork'],
   ['custom', 'Your picture'],
   ['none', 'None'],
 ];
-
 const DIM_LABELS: readonly (readonly [AppearancePrefs['dim'], string])[] = [
   ['none', 'None'],
   ['low', 'Low'],
   ['medium', 'Medium'],
   ['high', 'High'],
 ];
-
 const BLUR_LABELS: readonly (readonly [AppearancePrefs['blur'], string])[] = [
   ['none', 'None'],
   ['soft', 'Soft'],
   ['strong', 'Strong'],
 ];
-
 export const GLASS_PRESETS: readonly { level: GlassLevel; label: string; hint: string }[] = [
   { level: 'crystal', label: 'Crystal', hint: 'No blur' },
   { level: 'clear', label: 'Clear', hint: 'Light frost' },
@@ -158,14 +107,11 @@ export const GLASS_PRESETS: readonly { level: GlassLevel; label: string; hint: s
   { level: 'smoked', label: 'Smoked', hint: 'Deep frost' },
   { level: 'solid', label: 'Solid', hint: 'Opaque' },
 ];
-
 const MOTION_LABELS: readonly (readonly [AppearancePrefs['motion'], string])[] = [
   ['live', 'Live'],
   ['still', 'Still'],
 ];
-
 let fieldSeq = 0;
-
 function seg<K extends keyof AppearancePrefs>(key: K, label: string, options: readonly (readonly [AppearancePrefs[K], string])[]) {
   const row = h('div.seg', { role: 'radiogroup', 'aria-label': label });
   const buttons = options.map(([value, text]) =>
@@ -187,38 +133,21 @@ function seg<K extends keyof AppearancePrefs>(key: K, label: string, options: re
     const at = prefs[key];
     options.forEach(([value], i) => {
       const on = at === value;
-      buttons[i].classList.toggle('on', on);
-      buttons[i].setAttribute('aria-checked', String(on));
+      void (buttons[i].classList.toggle('on', on), buttons[i].setAttribute('aria-checked', String(on)));
     });
   };
   return { row, paint };
 }
-
-/** Applies a theme's custom properties onto its gallery tile so the mock chrome paints with real tokens. */
 function applyTileVars(el: HTMLElement, theme: CompanionTheme, glass: GlassLevel) {
   const level: GlassLevel = theme.id === OG_THEME_ID ? 'solid' : glass;
   for (const [k, v] of Object.entries(companionThemeVars(theme, level))) el.style.setProperty(k, v);
-  el.dataset.glass = level;
-  el.style.setProperty('--th-tile-backdrop', theme.backdrop.gradient);
-  el.style.setProperty('--th-tile-veil', theme.backdrop.veil ?? 'none');
+  void ((el.dataset.glass = level), el.style.setProperty('--th-tile-backdrop', theme.backdrop.gradient), el.style.setProperty('--th-tile-veil', theme.backdrop.veil ?? 'none'));
   el.style.setProperty('--th-tile-pos', theme.backdrop.position ?? '50% 50%');
 }
-
-/** Builds one theme tile with real backdrop layers and a miniature companion chrome mock. */
 function buildThemeTile(theme: CompanionTheme, onPick: () => void): HTMLButtonElement {
   const previewSrc = themePreview(theme);
   const og = theme.id === OG_THEME_ID;
-
-  const art = previewSrc
-    ? h('img.theme-preview-art', {
-        src: previewSrc,
-        alt: '',
-        loading: 'lazy',
-        decoding: 'async',
-        draggable: 'false',
-      })
-    : null;
-
+  const art = previewSrc ? h('img.theme-preview-art', { src: previewSrc, alt: '', loading: 'lazy', decoding: 'async', draggable: 'false' }) : null;
   const mock = h(
     'span.theme-mock',
     { 'aria-hidden': 'true', class: og ? 'flat' : '' },
@@ -241,15 +170,11 @@ function buildThemeTile(theme: CompanionTheme, onPick: () => void): HTMLButtonEl
       ),
     ),
   );
-
   const preview = h('span.theme-preview', { 'aria-hidden': 'true' }, h('span.theme-preview-bg'), art, h('span.theme-preview-veil'), mock);
-
   const isDefault = theme.id === DEFAULT_THEME_ID;
   const check = h('span.theme-check', { 'aria-hidden': 'true' }, checkGlyph());
   const badges = h('span.theme-badges', {}, isDefault ? h('span.theme-badge', {}, 'Default') : null, check);
-
   const meta = h('span.theme-meta', {}, h('span.theme-title-row', {}, h('span.theme-name', {}, theme.name), badges), h('span.theme-blurb', {}, theme.blurb));
-
   return h(
     'button.theme-tile',
     {
@@ -265,8 +190,6 @@ function buildThemeTile(theme: CompanionTheme, onPick: () => void): HTMLButtonEl
     meta,
   );
 }
-
-/** Builds one glass preset card with a live split preview of raw backdrop next to the preset's glass pane. */
 function buildGlassCard(preset: (typeof GLASS_PRESETS)[number], onPick: () => void) {
   const art = h('img.theme-glass-art', { alt: '', loading: 'lazy', decoding: 'async', draggable: 'false' }) as HTMLImageElement;
   const pane = h('span.theme-glass-pane', {}, h('span.theme-glass-lines', {}, h('span.theme-glass-line'), h('span.theme-glass-line.short')));
@@ -274,42 +197,23 @@ function buildGlassCard(preset: (typeof GLASS_PRESETS)[number], onPick: () => vo
   const meta = h('span.theme-glass-meta', {}, h('span.theme-glass-head', {}, h('span.theme-glass-name', {}, preset.label), h('span.theme-check', { 'aria-hidden': 'true' }, checkGlyph())), h('span.theme-glass-hint', {}, preset.hint));
   const button = h(
     'button.theme-glass-card',
-    {
-      type: 'button',
-      role: 'radio',
-      'aria-checked': 'false',
-      'aria-label': `${preset.label}: ${preset.hint}`,
-      'data-glass-level': preset.level,
-      onclick: onPick,
-    },
+    { type: 'button', role: 'radio', 'aria-checked': 'false', 'aria-label': `${preset.label}: ${preset.hint}`, 'data-glass-level': preset.level, onclick: onPick },
     swatch,
     meta,
   ) as HTMLButtonElement;
   return { button, swatch, art };
 }
-
-/** Counts columns currently laid out in a `.theme-grid` element for vertical arrow navigation. */
 function measuredColumns(grid: HTMLElement | undefined): number {
   if (!grid || typeof getComputedStyle !== 'function') return 3;
   const cols = getComputedStyle(grid).gridTemplateColumns.trim();
-  if (!cols || cols === 'none') return 1;
-  return Math.max(1, cols.split(/\s+/).length);
+  return !cols || cols === 'none' ? 1 : Math.max(1, cols.split(/\s+/).length);
 }
-
 function droppedUri(data: DataTransfer | null): string | undefined {
   const list = data?.getData('text/uri-list') ?? '';
   const first = list.split(/\r?\n/).find((line) => line && !line.startsWith('#'));
   return first?.trim() || undefined;
 }
-
-export function appearanceSettings(): {
-  theme: AppearanceSectionParts;
-  wallpaper: AppearanceSectionParts;
-  glass: AppearanceSectionParts;
-  motion: AppearanceSectionParts;
-  restore: AppearanceSectionParts;
-  dispose: () => void;
-} {
+export function appearanceSettings(): { theme: AppearanceSectionParts; wallpaper: AppearanceSectionParts; glass: AppearanceSectionParts; motion: AppearanceSectionParts; restore: AppearanceSectionParts; dispose: () => void } {
   const groups = groupThemesByFamily(COMPANION_THEMES);
   const groupSizes = groups.map((g) => g.themes.length);
   const orderedThemes = groups.flatMap((g) => g.themes);
@@ -319,21 +223,13 @@ export function appearanceSettings(): {
     0,
     orderedThemes.findIndex((t) => t.id === appearancePrefs().theme),
   );
-
-  const setRoving = (next: number) => {
-    rovingIndex = next;
-    tiles.forEach((tile, i) => {
-      tile.tabIndex = i === rovingIndex ? 0 : -1;
-    });
-  };
-
+  const setRoving = (next: number) => void ((rovingIndex = next), tiles.forEach((tile, i) => void (tile.tabIndex = i === rovingIndex ? 0 : -1)));
   const selectTheme = (index: number) => {
     const picked = orderedThemes[index];
     if (!picked) return;
     setRoving(index);
     if (appearancePrefs().theme !== picked.id) setAppearancePrefs({ theme: picked.id });
   };
-
   const gallery = h(
     'div.theme-gallery',
     { role: 'radiogroup', 'aria-label': 'Theme' },
@@ -346,23 +242,17 @@ export function appearanceSettings(): {
           const index = tiles.length;
           const tile = buildThemeTile(theme, () => selectTheme(index));
           if (single) tile.classList.add('wide');
-          tiles.push(tile);
-          return tile;
+          return tiles.push(tile), tile;
         }),
       );
-      grids.push(grid);
-      return h('div.theme-family', { 'data-family': g.family }, h('div.theme-family-head', {}, h('span.eyebrow', {}, g.label), h('span.theme-family-note', {}, g.note)), grid);
+      return grids.push(grid), h('div.theme-family', { 'data-family': g.family }, h('div.theme-family-head', {}, h('span.eyebrow', {}, g.label), h('span.theme-family-note', {}, g.note)), grid);
     }),
   );
-
   gallery.addEventListener('keydown', (e) => {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
     if (e.key === 'Enter' || e.key === ' ') {
       const focused = tiles.indexOf(e.target as HTMLButtonElement);
-      if (focused >= 0) {
-        e.preventDefault();
-        selectTheme(focused);
-      }
+      if (focused >= 0) void (e.preventDefault(), selectTheme(focused));
       return;
     }
     const active = tiles.indexOf(e.target as HTMLButtonElement);
@@ -374,27 +264,17 @@ export function appearanceSettings(): {
       grids.map((grid) => measuredColumns(grid)),
     );
     if (next === null) return;
-    e.preventDefault();
-    setRoving(next);
-    tiles[next]?.focus();
+    void (e.preventDefault(), setRoving(next), tiles[next]?.focus());
   });
-
-  // ---- Wallpaper & glass controls -----------------------------------------------------------------
   const wallpaper = seg('wallpaper', 'Wallpaper', WALLPAPER_LABELS);
   const dim = seg('dim', 'Dim', DIM_LABELS);
   const blur = seg('blur', 'Blur', BLUR_LABELS);
   const motion = seg('motion', 'Motion', MOTION_LABELS);
-
   let glassRoving = Math.max(
     0,
     GLASS_PRESETS.findIndex((p) => p.level === appearancePrefs().glass),
   );
-  const setGlassRoving = (next: number) => {
-    glassRoving = next;
-    glassCards.forEach((c, i) => {
-      c.button.tabIndex = i === glassRoving ? 0 : -1;
-    });
-  };
+  const setGlassRoving = (next: number) => void ((glassRoving = next), glassCards.forEach((c, i) => void (c.button.tabIndex = i === glassRoving ? 0 : -1)));
   const selectGlass = (index: number) => {
     const picked = GLASS_PRESETS[index];
     if (!picked) return;
@@ -407,35 +287,21 @@ export function appearanceSettings(): {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
     if (e.key === 'Enter' || e.key === ' ') {
       const focused = glassCards.findIndex((c) => c.button === e.target);
-      if (focused >= 0) {
-        e.preventDefault();
-        selectGlass(focused);
-      }
+      if (focused >= 0) void (e.preventDefault(), selectGlass(focused));
       return;
     }
     const active = glassCards.findIndex((c) => c.button === e.target);
     const from = active >= 0 ? active : glassRoving;
     const next = galleryNextIndex(from, e.key, [GLASS_PRESETS.length], measuredColumns(glassGrid));
     if (next === null) return;
-    e.preventDefault();
-    selectGlass(next);
-    glassCards[next]?.button.focus();
+    void (e.preventDefault(), selectGlass(next), glassCards[next]?.button.focus());
   });
-
   const fileInput = h('input', { type: 'file', accept: 'image/*', hidden: true, 'aria-hidden': 'true', tabindex: -1 }) as HTMLInputElement;
   const linkId = `appearance-wallpaper-url-${++fieldSeq}`;
-  const linkInput = h('input.input', {
-    id: linkId,
-    type: 'url',
-    placeholder: 'https://example.com/wallpaper.jpg',
-    'aria-label': 'Paste a link',
-    spellcheck: 'false',
-    autocomplete: 'off',
-  }) as HTMLInputElement;
+  const linkInput = h('input.input', { id: linkId, type: 'url', placeholder: 'https://example.com/wallpaper.jpg', 'aria-label': 'Paste a link', spellcheck: 'false', autocomplete: 'off' }) as HTMLInputElement;
   const useLinkBtn = h('button.btn', { type: 'button' }, 'Use') as HTMLButtonElement;
   const wallError = h('p.field-error.hidden', { role: 'alert' });
   const wallSlot = h('div.wallpaper-slot');
-
   let storedWallpaper: CustomWallpaper | null = null;
   let fallbackBlobUrl: string | null = null;
   let wallTicket = 0;
@@ -443,22 +309,14 @@ export function appearanceSettings(): {
   let wallBusy = false;
   let errorText = '';
   let disposed = false;
-
   const revokeFallbackUrl = () => {
-    if (fallbackBlobUrl) {
-      URL.revokeObjectURL(fallbackBlobUrl);
-      fallbackBlobUrl = null;
-    }
+    if (fallbackBlobUrl) void (URL.revokeObjectURL(fallbackBlobUrl), (fallbackBlobUrl = null));
   };
-
   const setError = (msg: string, fromLink = false) => {
-    errorText = msg;
-    wallError.textContent = msg;
-    wallError.classList.toggle('hidden', !msg);
+    void ((errorText = msg), (wallError.textContent = msg), wallError.classList.toggle('hidden', !msg));
     if (msg && fromLink) linkInput.setAttribute('aria-invalid', 'true');
     else linkInput.removeAttribute('aria-invalid');
   };
-
   const previewUrl = (): string | null => {
     const live = customWallpaperSrc();
     if (live) return live;
@@ -467,18 +325,10 @@ export function appearanceSettings(): {
     if (!fallbackBlobUrl) fallbackBlobUrl = URL.createObjectURL(storedWallpaper.blob);
     return fallbackBlobUrl;
   };
-
-  const paintBusy = () => {
-    useLinkBtn.disabled = wallBusy;
-    useLinkBtn.textContent = wallBusy ? 'Loading…' : 'Use';
-    linkInput.disabled = wallBusy;
-  };
-
+  const paintBusy = () => void ((useLinkBtn.disabled = wallBusy), (useLinkBtn.textContent = wallBusy ? 'Loading…' : 'Use'), (linkInput.disabled = wallBusy));
   const useFile = async (file: File) => {
     const my = ++wallTicket;
-    setError('');
-    wallBusy = true;
-    paintBusy();
+    void (setError(''), (wallBusy = true), paintBusy());
     try {
       await saveWallpaperFile(file);
       if (disposed || my !== wallTicket) return;
@@ -488,24 +338,17 @@ export function appearanceSettings(): {
       if (disposed || my !== wallTicket) return;
       setError(err instanceof Error ? err.message : 'Could not load that picture.');
     } finally {
-      if (!disposed && my === wallTicket) {
-        wallBusy = false;
-        paintBusy();
-      }
+      if (!disposed && my === wallTicket) void ((wallBusy = false), paintBusy());
     }
   };
-
   const useUrl = async (raw = linkInput.value) => {
     const check = wallpaperUrlError(raw);
     if (check) {
-      setError(check, true);
-      linkInput.focus();
+      void (setError(check, true), linkInput.focus());
       return;
     }
     const my = ++wallTicket;
-    setError('');
-    wallBusy = true;
-    paintBusy();
+    void (setError(''), (wallBusy = true), paintBusy());
     try {
       await saveWallpaperUrl(raw);
       if (disposed || my !== wallTicket) return;
@@ -514,19 +357,12 @@ export function appearanceSettings(): {
       if (disposed || my !== wallTicket) return;
       setError(err instanceof Error ? err.message : 'That link didn’t load as a picture.', true);
     } finally {
-      if (!disposed && my === wallTicket) {
-        wallBusy = false;
-        paintBusy();
-      }
+      if (!disposed && my === wallTicket) void ((wallBusy = false), paintBusy());
     }
   };
-
   const removeCustom = async () => {
     const my = ++wallTicket;
-    setError('');
-    // Removing outranks a picture still being checked, which then isn't kept (wallpaper-store.ts).
-    wallBusy = false;
-    paintBusy();
+    void (setError(''), (wallBusy = false), paintBusy());
     try {
       await clearWallpaper();
       if (disposed || my !== wallTicket) return;
@@ -536,24 +372,18 @@ export function appearanceSettings(): {
       setError(err instanceof Error ? err.message : 'Could not remove the picture.');
     }
   };
-
-  fileInput.addEventListener('change', () => {
+  void (fileInput.addEventListener('change', () => {
     const file = fileInput.files?.[0];
     fileInput.value = '';
     if (file) void useFile(file);
-  });
-
-  useLinkBtn.addEventListener('click', () => void useUrl());
-  linkInput.addEventListener('input', () => {
+  }),
+  useLinkBtn.addEventListener('click', () => void useUrl()));
+  void (linkInput.addEventListener('input', () => {
     if (errorText) setError('');
-  });
+  }),
   linkInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.isComposing) {
-      e.preventDefault();
-      void useUrl();
-    }
-  });
-
+    if (e.key === 'Enter' && !e.isComposing) void (e.preventDefault(), void useUrl());
+  }));
   const wireDropZone = (zone: HTMLElement) => {
     const accepts = (e: DragEvent) => !!e.dataTransfer && [...e.dataTransfer.types].some((t) => t === 'Files' || t === 'text/uri-list');
     zone.addEventListener('dragover', (e) => {
@@ -567,21 +397,16 @@ export function appearanceSettings(): {
     });
     zone.addEventListener('drop', (e) => {
       if (!accepts(e)) return;
-      e.preventDefault();
-      zone.classList.remove('dropping');
+      void (e.preventDefault(), zone.classList.remove('dropping'));
       const file = e.dataTransfer?.files?.[0];
       if (file) {
         void useFile(file);
         return;
       }
       const uri = droppedUri(e.dataTransfer);
-      if (uri) {
-        linkInput.value = uri;
-        void useUrl(uri);
-      }
+      if (uri) void ((linkInput.value = uri), void useUrl(uri));
     });
   };
-
   const paintWallSlot = () => {
     if (!storedWallpaper) {
       const chooseBtn = h('button.btn.sm.primary', { type: 'button', onclick: () => fileInput.click() }, 'Choose picture…');
@@ -600,11 +425,9 @@ export function appearanceSettings(): {
         h('small.wallpaper-drop-hint', {}, 'PNG, JPEG, WebP, AVIF, GIF or SVG, kept byte for byte at full quality.'),
         chooseBtn,
       );
-      wireDropZone(drop);
-      wallSlot.replaceChildren(drop);
+      void (wireDropZone(drop), wallSlot.replaceChildren(drop));
       return;
     }
-
     const info = describeCustomWallpaper(storedWallpaper);
     const src = previewUrl();
     const thumb = src ? h('img.wallpaper-thumb', { src, alt: '', decoding: 'async', draggable: 'false' }) : h('span.wallpaper-thumb-empty', { 'aria-hidden': 'true' }, pictureGlyph());
@@ -615,108 +438,65 @@ export function appearanceSettings(): {
       h('div.wallpaper-info', {}, h('b.wallpaper-name', { title: info.full }, info.name), h('small.wallpaper-sub', {}, `${info.detail} · Drop a picture here to replace`)),
       h('div.wallpaper-actions', {}, h('button.btn.sm', { type: 'button', onclick: () => fileInput.click() }, 'Replace…'), h('button.btn.sm.danger', { type: 'button', onclick: () => void removeCustom() }, 'Remove')),
     );
-    wireDropZone(current);
-    wallSlot.replaceChildren(current);
+    void (wireDropZone(current), wallSlot.replaceChildren(current));
   };
-
   const linkField = h('div.field.wallpaper-link', {}, h('label', { for: linkId }, 'Paste a link'), h('div.input-group', {}, linkInput, useLinkBtn), wallError);
-
   const customPanel = h('div.wallpaper-panel', {}, fileInput, wallSlot, linkField);
-
   const tuning = h(
     'div.wallpaper-tuning',
     {},
     h('div.wallpaper-subrow', {}, h('div.wallpaper-sublabel', {}, h('b', {}, 'Dim'), h('small', {}, 'Darkens the picture behind the glass.')), dim.row),
     h('div.wallpaper-subrow', {}, h('div.wallpaper-sublabel', {}, h('b', {}, 'Blur'), h('small', {}, 'Softens the picture behind the glass.')), blur.row),
   );
-
-  // ---- Descriptions & live sync -------------------------------------------------------------------
   const themeDesc = h('small');
   const wallDesc = h('small');
   const glassDesc = h('small');
   const motionDesc = h('small');
-  const restore = h(
-    'button.btn',
-    {
-      type: 'button',
-      onclick: () => {
-        setError('');
-        resetAppearancePrefs();
-      },
-    },
-    'Restore defaults',
-  ) as HTMLButtonElement;
-
+  const restore = h('button.btn', { type: 'button', onclick: () => void (setError(''), resetAppearancePrefs()) }, 'Restore defaults') as HTMLButtonElement;
   const reduceMotion = typeof window !== 'undefined' ? window.matchMedia?.('(prefers-reduced-motion: reduce)') : undefined;
-
   const paint = () => {
     const prefs = appearancePrefs();
     const activeTheme = companionTheme(prefs.theme);
     const og = activeTheme.id === OG_THEME_ID;
     const focusInsideGallery = typeof document !== 'undefined' && gallery.contains(document.activeElement);
     const focusInsideGlass = typeof document !== 'undefined' && glassGrid.contains(document.activeElement);
-
     orderedThemes.forEach((t, i) => {
       const tile = tiles[i];
       const on = t.id === prefs.theme;
-      applyTileVars(tile, t, prefs.glass);
-      tile.classList.toggle('on', on);
-      tile.setAttribute('aria-checked', String(on));
+      void (applyTileVars(tile, t, prefs.glass), tile.classList.toggle('on', on), tile.setAttribute('aria-checked', String(on)));
       if (on && !focusInsideGallery) rovingIndex = i;
     });
     setRoving(rovingIndex);
-
     const swatchPic = og ? null : prefs.wallpaper === 'custom' && customWallpaperSrc() ? customWallpaperSrc() : backdropPicture(prefs, activeTheme, null) ? (themePreview(activeTheme) ?? activeTheme.backdrop.image ?? null) : null;
     glassCards.forEach((card, i) => {
       const preset = GLASS_PRESETS[i];
       const on = preset.level === prefs.glass;
-      applyTileVars(card.button, activeTheme, preset.level);
-      card.button.classList.toggle('on', on);
-      card.button.setAttribute('aria-checked', String(on));
-      card.swatch.classList.toggle('flat', og);
+      void (applyTileVars(card.button, activeTheme, preset.level), card.button.classList.toggle('on', on), card.button.setAttribute('aria-checked', String(on)), card.swatch.classList.toggle('flat', og));
       if (swatchPic) {
         card.art.hidden = false;
         if (card.art.getAttribute('src') !== swatchPic) card.art.src = swatchPic;
-      } else {
-        card.art.hidden = true;
-        card.art.removeAttribute('src');
-      }
+      } else void ((card.art.hidden = true), card.art.removeAttribute('src'));
       if (on && !focusInsideGlass) glassRoving = i;
     });
     setGlassRoving(glassRoving);
-
     for (const s of [wallpaper, dim, blur, motion]) s.paint(prefs);
-
     customPanel.classList.toggle('hidden', prefs.wallpaper !== 'custom');
     const showTuning = prefs.wallpaper === 'custom' ? Boolean(storedWallpaper) : prefs.wallpaper === 'theme' && !og && Boolean(activeTheme.backdrop.image);
-    tuning.classList.toggle('hidden', !showTuning);
-
-    themeDesc.textContent = themeDescription(activeTheme);
-    wallDesc.textContent = wallpaperDescription(activeTheme, prefs.wallpaper, Boolean(storedWallpaper));
-    glassDesc.textContent = glassDescription(activeTheme, prefs.glass);
-    motionDesc.textContent = motionDescription(activeTheme, prefs.motion, Boolean(reduceMotion?.matches));
-
+    void (tuning.classList.toggle('hidden', !showTuning), (themeDesc.textContent = themeDescription(activeTheme)), (wallDesc.textContent = wallpaperDescription(activeTheme, prefs.wallpaper, Boolean(storedWallpaper))));
+    void ((glassDesc.textContent = glassDescription(activeTheme, prefs.glass)), (motionDesc.textContent = motionDescription(activeTheme, prefs.motion, Boolean(reduceMotion?.matches))));
     restore.disabled = isDefaultAppearancePrefs(prefs);
   };
-
   const refreshStoredWallpaper = async () => {
     const my = ++wallLoadTicket;
     const loaded = await loadWallpaper();
     if (disposed || my !== wallLoadTicket) return;
-    revokeFallbackUrl();
-    storedWallpaper = loaded;
+    void (revokeFallbackUrl(), (storedWallpaper = loaded));
     if (loaded?.kind === 'url' && !linkInput.value) linkInput.value = loaded.url;
-    paintWallSlot();
-    paint();
+    void (paintWallSlot(), paint());
   };
-
-  paintWallSlot();
-  paint();
-  void refreshStoredWallpaper();
-
+  void (paintWallSlot(), paint(), void refreshStoredWallpaper());
   const onMotionMedia = () => paint();
   reduceMotion?.addEventListener('change', onMotionMedia);
-
   const offs = [
     onAppearancePrefs(() => {
       if (errorText && appearancePrefs().wallpaper !== 'custom') setError('');
@@ -728,7 +508,6 @@ export function appearanceSettings(): {
       paint();
     }),
   ];
-
   return {
     theme: { desc: themeDesc, below: [gallery] },
     wallpaper: { desc: wallDesc, control: wallpaper.row, below: [customPanel, tuning] },
@@ -736,10 +515,7 @@ export function appearanceSettings(): {
     motion: { desc: motionDesc, control: motion.row },
     restore: { desc: h('small', {}, 'Put every Appearance setting back to how it came.'), control: restore },
     dispose: () => {
-      disposed = true;
-      wallTicket++;
-      revokeFallbackUrl();
-      reduceMotion?.removeEventListener('change', onMotionMedia);
+      void ((disposed = true), wallTicket++, revokeFallbackUrl(), reduceMotion?.removeEventListener('change', onMotionMedia));
       for (const off of offs) off();
     },
   };

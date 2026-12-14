@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { TerminalMirror } from '../src/client/term-mirror.js';
-
 function rig() {
   const writes: string[] = [];
   const callbacks: (() => void)[] = [];
@@ -16,12 +15,8 @@ function rig() {
       reset: () => {},
       resize: () => {},
     },
-    () => {
-      ready++;
-    },
-    () => {
-      requests++;
-    },
+    () => void ready++,
+    () => void requests++,
   );
   return {
     mirror,
@@ -34,60 +29,22 @@ function rig() {
   };
 }
 const snapshot = { data: 'terminal snapshot', cols: 80, rows: 24 };
-
 test('a hidden mirror parses no snapshots or live output and requests one fresh snapshot on return', () => {
   const r = rig();
-  r.mirror.snapshot(snapshot);
-  r.drain();
-  assert.equal(r.mirror.ready, true);
-  assert.equal(r.mirror.setVisible(false), true);
+  void (r.mirror.snapshot(snapshot), r.drain(), assert.equal(r.mirror.ready, true), assert.equal(r.mirror.setVisible(false), true));
   const before = r.writes.length;
-  for (let i = 0; i < 1000; i++) {
-    r.mirror.data('x'.repeat(2048));
-    r.mirror.snapshot(snapshot);
-    assert.equal(r.mirror.setVisible(false), false);
-  }
-  assert.equal(r.writes.length, before);
-  assert.equal(r.mirror.ready, false);
-  assert.equal(r.requests(), 0);
-  assert.equal(r.mirror.setVisible(true), true);
-  assert.equal(r.mirror.setVisible(true), false);
-  assert.equal(r.requests(), 1);
-  r.mirror.data('ignored until snapshot');
-  assert.equal(r.writes.length, before);
-  r.mirror.snapshot({ ...snapshot, data: 'current terminal' });
-  r.drain();
-  r.mirror.data('live again');
-  assert.deepEqual(r.writes.slice(before), ['', 'current terminal', 'live again']);
-  assert.equal(r.ready(), 2);
+  for (let i = 0; i < 1000; i++) void (r.mirror.data('x'.repeat(2048)), r.mirror.snapshot(snapshot), assert.equal(r.mirror.setVisible(false), false));
+  void (assert.equal(r.writes.length, before), assert.equal(r.mirror.ready, false), assert.equal(r.requests(), 0), assert.equal(r.mirror.setVisible(true), true), assert.equal(r.mirror.setVisible(true), false));
+  void (assert.equal(r.requests(), 1), r.mirror.data('ignored until snapshot'), assert.equal(r.writes.length, before), r.mirror.snapshot({ ...snapshot, data: 'current terminal' }), r.drain());
+  void (r.mirror.data('live again'), assert.deepEqual(r.writes.slice(before), ['', 'current terminal', 'live again']), assert.equal(r.ready(), 2));
 });
-
 test('hiding during an asynchronous snapshot invalidates pending callbacks and drops its backlog', () => {
   const r = rig();
-  r.mirror.snapshot(snapshot);
-  r.mirror.data('pending');
-  r.mirror.setVisible(false);
-  r.drain();
-  assert.deepEqual(r.writes, ['']);
-  assert.equal(r.ready(), 0);
-  r.mirror.setVisible(true);
-  r.mirror.snapshot({ ...snapshot, data: 'after restore' });
-  r.mirror.data('next');
-  r.drain();
-  assert.deepEqual(r.writes, ['', '', 'after restore', 'next']);
-  assert.equal(r.mirror.ready, true);
+  void (r.mirror.snapshot(snapshot), r.mirror.data('pending'), r.mirror.setVisible(false), r.drain(), assert.deepEqual(r.writes, ['']), assert.equal(r.ready(), 0), r.mirror.setVisible(true));
+  void (r.mirror.snapshot({ ...snapshot, data: 'after restore' }), r.mirror.data('next'), r.drain(), assert.deepEqual(r.writes, ['', '', 'after restore', 'next']), assert.equal(r.mirror.ready, true));
 });
-
 test('disconnect while hidden does not resume parsing before a new visible snapshot', () => {
   const r = rig();
-  r.mirror.setVisible(false);
-  r.mirror.disconnect();
-  r.mirror.snapshot(snapshot);
-  r.mirror.data('offline');
-  assert.deepEqual(r.writes, []);
-  r.mirror.setVisible(true);
-  assert.equal(r.requests(), 1);
-  r.mirror.snapshot(snapshot);
-  r.drain();
-  assert.equal(r.mirror.ready, true);
+  void (r.mirror.setVisible(false), r.mirror.disconnect(), r.mirror.snapshot(snapshot), r.mirror.data('offline'), assert.deepEqual(r.writes, []), r.mirror.setVisible(true), assert.equal(r.requests(), 1));
+  void (r.mirror.snapshot(snapshot), r.drain(), assert.equal(r.mirror.ready, true));
 });

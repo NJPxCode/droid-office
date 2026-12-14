@@ -2,28 +2,10 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { INCLUDE_FILE, SETUP_FILE, detectSetup, parsePatterns, parseSetupFile, resolveSetup, type ResolvedSetup, type WorktreeSetupFile, type WorktreeSetupOverride, type WorktreeSetupState } from '../shared/worktree-setup.js';
-
-/** A floor's own setup, in its checkout's .droid-office/. */
 const OVERRIDE_FILE = 'worktree-setup.json';
-/** The script a worker's terminal runs before its agent (see SETUP_SCRIPT), in the data dir. */
 const SCRIPT_FILE = 'worktree-setup.cjs';
-/** Where the plans for terminals that haven't run theirs yet wait, in the data dir. */
 const PLANS_DIR = 'setup';
-
-/** Making one worktree ready: what the setup script does in it. */
-export interface SetupStep {
-  /** The new worktree. */
-  dir: string;
-  /** The checkout it was cut from, where the files to copy are. */
-  root: string;
-  /** The repository's folder in a workspace across repositories; none for a worker's only worktree. */
-  label?: string;
-  setup?: string;
-  /** Where the command came from, in words. */
-  from?: string;
-  copy: string[];
-}
-
+export type SetupStep = { dir: string; root: string; label?: string; setup?: string; from?: string; copy: string[] };
 export function readOverride(dataDir: string): WorktreeSetupOverride | undefined {
   try {
     const o = JSON.parse(readFileSync(path.join(dataDir, OVERRIDE_FILE), 'utf8')) as Partial<WorktreeSetupOverride>;
@@ -33,15 +15,11 @@ export function readOverride(dataDir: string): WorktreeSetupOverride | undefined
     return undefined;
   }
 }
-
-/** Saves a floor's own setup; null goes back to the repository's or the detected one. */
 export function writeOverride(dataDir: string, override: WorktreeSetupOverride | null) {
   const file = path.join(dataDir, OVERRIDE_FILE);
   if (!override) return rmSync(file, { force: true });
   writeFileSync(file, JSON.stringify(override, null, 2), { mode: 0o600 });
 }
-
-/** What a checkout itself says about its worktrees: its SETUP_FILE, its INCLUDE_FILE and its lockfiles. */
 export function inspectCheckout(dir: string): Pick<WorktreeSetupState, 'repo' | 'include' | 'detected'> {
   const read = (name: string) => {
     try {
@@ -59,38 +37,22 @@ export function inspectCheckout(dir: string): Pick<WorktreeSetupState, 'repo' | 
   if (detected) out.detected = detected;
   return out;
 }
-
-/** What `inspected` and the floor's own setup add up to; a SETUP_FILE that can't be read counts as none. */
 function resolve(inspected: Pick<WorktreeSetupState, 'repo' | 'include' | 'detected'>, override: WorktreeSetupOverride | undefined): ResolvedSetup {
   const repo: WorktreeSetupFile | undefined = inspected.repo && !('error' in inspected.repo && inspected.repo.error) ? inspected.repo : undefined;
   return resolveSetup({ override, repo, include: inspected.include, detected: inspected.detected });
 }
-
-/** A floor's worktree setup as Settings shows it, read from its checkout now. */
 export function setupState(floor: string, checkout: string, dataDir: string, git: boolean): WorktreeSetupState {
   const inspected = inspectCheckout(checkout);
   const override = readOverride(dataDir);
   return { floor, git, ...inspected, ...(override ? { override } : {}), resolved: resolve(inspected, override) };
 }
-
-/**
- * Making the new worktree `dir`, cut from `root`, ready. The repository's files are read from the
- * worktree, which is on the branch the work starts from; the floor's own setup from `dataDir`.
- * Nothing when there's nothing to run or copy.
- */
 export function setupStep(root: string, dir: string, dataDir: string, label?: string): SetupStep | undefined {
   const inspected = inspectCheckout(dir);
   const r = resolve(inspected, readOverride(dataDir));
-  // Nothing to run and nothing to copy: the agent starts the way it always did.
   if (!r.setup && !copiesFrom(root, r.copy).length) return undefined;
   const from = r.setupFrom === 'office' ? 'set for this floor in Settings' : r.setupFrom === 'repo' ? `from ${SETUP_FILE}` : r.setupFrom === 'detected' ? `from ${r.detectedFrom?.join(' and ')}` : undefined;
   return { dir, root, ...(label ? { label } : {}), ...(r.setup ? { setup: r.setup, from } : {}), copy: r.copy };
 }
-
-/**
- * The untracked files and folders in `root` that match `patterns`, the way the setup script finds
- * them (git's gitignore matching, a folder as one entry), without the office's own data.
- */
 export function copiesFrom(root: string, patterns: string[]): string[] {
   if (!patterns.length) return [];
   try {
@@ -109,31 +71,16 @@ export function copiesFrom(root: string, patterns: string[]): string[] {
     return [];
   }
 }
-
-/** Writes the plan a worker's terminal runs before its agent; the script deletes it once read. */
 export function writePlan(dataDir: string, workerId: string, steps: SetupStep[]): string {
   const dir = path.join(dataDir, PLANS_DIR);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = path.join(dir, `${workerId}.json`);
-  writeFileSync(file, JSON.stringify({ steps }), { mode: 0o600 });
-  return file;
+  return writeFileSync(file, JSON.stringify({ steps }), { mode: 0o600 }), file;
 }
-
-/** Writes SETUP_SCRIPT into the data dir (again on every start, so an upgrade runs the new one). */
 export function writeSetupScript(dataDir: string): string {
   const file = path.join(dataDir, SCRIPT_FILE);
-  writeFileSync(file, SETUP_SCRIPT, { mode: 0o600 });
-  return file;
+  return writeFileSync(file, SETUP_SCRIPT, { mode: 0o600 }), file;
 }
-
-/**
- * Runs in a worker's terminal ahead of its agent, with the office's own node: for each step of the
- * plan file it's given, copies the checkout's untracked files that match the step's patterns into
- * the worktree (clones where the file system can, never over a file that's there), then runs the
- * step's command there with DROID_OFFICE_ROOT_PATH and DROID_OFFICE_WORKTREE_PATH set. It tells the
- * office when it starts and how it went through the worker's own hook URL. It always exits 0: the
- * agent starts either way. Plain CommonJS with no dependencies, so any node can run it.
- */
 const SETUP_SCRIPT = `'use strict';
 const { execFileSync, spawn } = require('child_process');
 const fs = require('fs');

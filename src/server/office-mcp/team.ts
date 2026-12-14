@@ -11,25 +11,18 @@ import { registerAlias, registerInspection, registerStatus } from './team/inspec
 import { registerModelsList, registerTeamModels } from './team/models.js';
 import { registerReporting } from './team/reporting.js';
 import { attachImagesSchema, changesState, readOnly, reply, teamCommands, text, worker } from './team/shared.js';
-
 export const ACTIVE_LEAD_GUIDE = `Subagents are real workers with their own terminals and (by default) git worktrees reporting to you, their lead.
 Have task-authored prerequisites committed before hiring (worktrees see committed state only; leave unrelated changes untouched). Hire one fresh subagent per task, only as many as independent scopes need. Independent scopes touch separate files: assign single-writer edit ownership in each brief, plus goal, dependency context, boundaries, checks and delivery; sibling files can be referenced as read-only context. Subagents share areas/findings via team_board and team_note. Continue a subagent's committed work via from / task.baseBranch set to worker:<name/id> or its absolute worktree path; floor leads omit from for their own current HEAD.
 Hiring and waiting is not enough: run the team as its connective tissue. On wakes/check-ins read team_status and questions_list, inspect relevant worker_diff/worker_log and full reports with team_report_get. Steer drift and relay contract changes via team_message (images attaches uploaded image ids; workers/all: true broadcasts; inspect per-recipient errors). ${MESSAGE_DELIVERY.join(' ')} ${MESSAGE_REPLY} Answer technical questions within the owner's intent; escalate unclear decisions and leave workers at permission prompts untouched for the owner. Record team_review approve before merging (a lead workflow gate, not a server-enforced lock; request_changes routes fixes back). Integrate via team_merge (building agents name target), land foundations first, then have dependent siblings rebase/align and re-verify. Resolve returned conflict hunks in the reported worktree, run combined target checks after review and integration, and dismiss finished subagents with team_dismiss. team_pr requires authorization and a pushed branch. With Wake the lead on, end your turn when nothing else remains; otherwise use team_wait. Subagents can attach produced screenshots/images (or Whiteboard card ids) on team_report so you receive downloadable image ids and Tailnet URLs.`;
-
 export const MODEL_SELECTION_GUIDE = `Model selection: call team_models once per batch and pass an exact model id. Honor owner notes first. Droid Core fallback does not make an exhausted Standard model runnable; Extra Usage only applies when allowed with a positive balance. Use worker_model to switch models (team_message cannot run slash commands).`;
-
 export const soloInstructions = [
   'Subagents are optional: handle focused tasks yourself. Before delegating independent scopes via team_hire, commit task-authored prerequisites first, call team_models once, and assign disjoint single-writer scopes; relay contract changes to working siblings, rebase dependent work onto landed foundations, and dismiss finished subagents.',
   MODEL_SELECTION_GUIDE,
 ].join('\n');
-
 export const instructions = [ACTIVE_LEAD_GUIDE, MODEL_SELECTION_GUIDE].join('\n');
-
 export const subagentInstructions = `You are a subagent reporting to your lead.
 Read team_board before editing shared areas to inspect sibling tasks, status, branches, edit areas and notes, and post short findings or updated edit areas with team_note ([] clears areas; never replaces team_report). Incorporate mid-turn steering from your lead at your next step.
 Finish by calling team_report with your results, verified checks, remaining work, links, optional structured result, and any contract or schema changes your lead must relay to siblings (pass question: true for a blocking question, or progress: true only when ending your turn while a background job you started will wake you on exit), then end your turn. Attach produced screenshots/images (or Whiteboard card ids) via images on team_report and lead_notify so your lead receives downloadable image ids and Tailnet URLs. When your lead is a Grok Bot (office_whoami shows leadPush: true), team_report pushes straight to its webhook on turn end and lead_notify sends immediate mid-turn updates, questions, blockers, or test pings without ending your turn.`;
-
-/** A building agent: Mission Control, no floor or desk, its teams across every floor and the owner's access. */
 function buildingWhoami(deps: OfficeMcpDeps, caller: OfficeMcpCaller) {
   const s = caller.settings;
   const floors = deps.remote?.floors() ?? [];
@@ -70,7 +63,6 @@ function buildingWhoami(deps: OfficeMcpDeps, caller: OfficeMcpCaller) {
     identity,
   );
 }
-
 export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
   const { command, replyFor } = teamCommands(deps);
   server.tool(
@@ -87,19 +79,14 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
     {
       name: 'team_note',
       description: 'Subagents only: post a short finding and optionally update edit areas ([] clears). Active siblings receive notes at tool steps when possible; others read team_board. Never replaces team_report.',
-      inputSchema: z.strictObject({
-        text: z.string().trim().min(1).max(1000).describe('Short finding (1–1000 chars).'),
-        areas: z.array(z.string().trim().min(1).max(200)).max(20).optional().describe('Files or edit areas ([] clears).'),
-      }),
+      inputSchema: z.strictObject({ text: z.string().trim().min(1).max(1000).describe('Short finding (1–1000 chars).'), areas: z.array(z.string().trim().min(1).max(200)).max(20).optional().describe('Files or edit areas ([] clears).') }),
       annotations: changesState,
     },
     officeAccess.subagent,
     async (args, caller) =>
       reply(await ownFloor(caller).team.handle(caller.worker, { action: 'note', ...args }), (body) => {
         if (body.blocked) return String(body.coach ?? 'Not shared: the noise gate read this as chatter.');
-        if (body.traffic === 'record_silently') {
-          return 'Posted on the team board without interrupting working siblings (the noise gate read it as a routine update). Continue your task; report results to your lead with team_report.';
-        }
+        if (body.traffic === 'record_silently') return 'Posted on the team board without interrupting working siblings (the noise gate read it as a routine update). Continue your task; report results to your lead with team_report.';
         return 'Shared with your siblings. Continue your task; report results to your lead with team_report.';
       }),
   );
@@ -215,8 +202,7 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
       return reply(await command(caller, { action: 'dismiss', ...args, pruneWorktree: args.pruneWorktree ?? false }), (body) => `Sent ${body.name} home.${body.note ? ` ${body.note}.` : ''}`);
     },
   );
-  registerModelsList(server, deps);
-  registerInspection(server, deps);
+  void (registerModelsList(server, deps), registerInspection(server, deps));
   server.tool(
     {
       name: 'office_whoami',
@@ -232,7 +218,6 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
       const visitRefusal = floor.visits.cannotVisit(caller.worker);
       const leadPush = Boolean(caller.worker.lead && deps.remote?.store.isGrokBot(caller.worker.lead));
       const linkBase = mcpDeepLinkBase(deps);
-      // SSH workers' files are on another machine: they keep inline Whiteboard content.
       const folder = caller.cwd && !caller.worker.ssh ? ensureCardFolder(caller.cwd, caller.worker.id) : undefined;
       const identity = {
         ...body,
@@ -261,9 +246,5 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
       );
     },
   );
-  registerTeamModels(server, deps);
-  registerHire(server, deps);
-  registerAlias(server, deps);
-  registerReview(server, deps);
-  registerReporting(server, deps);
+  void (registerTeamModels(server, deps), registerHire(server, deps), registerAlias(server, deps), registerReview(server, deps), registerReporting(server, deps));
 }

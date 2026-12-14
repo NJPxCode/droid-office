@@ -1,11 +1,9 @@
 import { action, useCard, useCardState } from './whiteboard';
-
 export function App() {
   const card = useCard();
   const [count, setCount] = useCardState<number>('count');
   const [approved] = useCardState<number>('actions.looks-good.data.clicks');
   const clicks = count ?? 0;
-
   return (
     <main className="app">
       <header className="app-head">

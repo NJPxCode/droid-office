@@ -1,176 +1,62 @@
-/* Web companion (/dashboard, dashboard.ts): the office's workers, terminals and Whiteboard in a desktop browser, without the 3D scene. */
 .companion-background *, .companion-background *::before, .companion-background *::after { animation-play-state: paused !important; }
-/* The companion's own tokens: every surface is the black base, so an OLED screen stays dark; hover and selection show as edges, not lifted fills. */
 .dashboard { --key-h: 18px; --key-border: 1px solid var(--border-strong); --key-depth: 1px; --key-bg: transparent; --key-fg: var(--text-secondary); --surface: var(--bg); --surface-raised: var(--bg); --surface-hover: var(--bg); --text-secondary: #a3a3a3; --border: rgba(255, 255, 255, .075); --border-strong: rgba(255, 255, 255, .14); --text-tertiary: rgba(255, 255, 255, .5); font-size: var(--text-body); line-height: var(--leading-body); min-width: 720px; background: var(--bg); }
-html:has(body.dashboard), body.dashboard { overflow: auto; }
-#dashboard { height: 100%; display: flex; flex-direction: column; }
-#dashboard [hidden], .dashboard [hidden] { display: none !important; }
+html:has(body.dashboard), body.dashboard { overflow: auto; } #dashboard { height: 100%; display: flex; flex-direction: column; } #dashboard [hidden], .dashboard [hidden] { display: none !important; }
 .dash-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.dash-skip { position: fixed; top: -100px; left: var(--space-4); padding: var(--space-3); z-index: 10000; background: var(--surface-raised); color: var(--text); }
-.dash-skip:focus { top: var(--space-4); }
-.dashboard .icon { flex: none; }
-.dashboard #toasts { top: 76px; z-index: 50; }
-.dashboard #toasts .toast { pointer-events: auto; }
-.dashboard .backdrop { background: rgba(0, 0, 0, .7); backdrop-filter: blur(1.5px); }
+.dash-skip { position: fixed; top: -100px; left: var(--space-4); padding: var(--space-3); z-index: 10000; background: var(--surface-raised); color: var(--text); } .dash-skip:focus { top: var(--space-4); } .dashboard .icon { flex: none; }
+.dashboard #toasts { top: 76px; z-index: 50; } .dashboard #toasts .toast { pointer-events: auto; } .dashboard .backdrop { background: rgba(0, 0, 0, .7); backdrop-filter: blur(1.5px); }
 .dashboard .prompt-input { gap: 0; border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-raised); transition: border-color var(--duration) var(--ease), box-shadow var(--duration) var(--ease); }
-.dashboard .prompt-input:hover { border-color: rgba(255, 255, 255, .24); }
-.dashboard .prompt-input:focus-within { border-color: rgba(238, 96, 24, .7); box-shadow: none; }
-.dashboard .prompt-box .field-hint, .dashboard .prompt-box .model-hint { color: var(--text-secondary); }
-.dashboard .prompt-box footer .send-hint { display: none; }
+.dashboard .prompt-input:hover { border-color: rgba(255, 255, 255, .24); } .dashboard .prompt-input:focus-within { border-color: rgba(238, 96, 24, .7); box-shadow: none; }
+.dashboard .prompt-box .field-hint, .dashboard .prompt-box .model-hint { color: var(--text-secondary); } .dashboard .prompt-box footer .send-hint { display: none; }
 .dashboard .modal .prompt-input textarea:is(:focus, :hover) { border-color: transparent; box-shadow: none; }
 .dashboard .prompt-opts .model-label { font: 500 var(--text-body)/var(--leading-body) var(--font-sans); text-transform: none; letter-spacing: 0; color: var(--text); }
 .dashboard .modal .prompt-input textarea { min-height: 96px; padding: var(--space-3) var(--space-3) var(--space-1); border: 0; border-radius: var(--radius-lg) var(--radius-lg) 0 0; background: transparent; box-shadow: none; resize: none; }
-.dashboard .prompt-input > :is(.pimgs, .wt-pastes) { order: 1; padding: var(--space-1) var(--space-3) 0; }
-.dashboard .prompt-input > .prompt-attach { order: 2; padding: var(--space-1) var(--space-2) var(--space-2) var(--space-3); }
-.dashboard .prompt-attach .field-hint { margin: 0; color: var(--text-tertiary); }
-.dashboard .modal footer .grow { color: var(--text-tertiary); }
+.dashboard .prompt-input > :is(.pimgs, .wt-pastes) { order: 1; padding: var(--space-1) var(--space-3) 0; } .dashboard .prompt-input > .prompt-attach { order: 2; padding: var(--space-1) var(--space-2) var(--space-2) var(--space-3); }
+.dashboard .prompt-attach .field-hint { margin: 0; color: var(--text-tertiary); } .dashboard .modal footer .grow { color: var(--text-tertiary); }
 .dashboard :where(.list-row:hover, .menu-item:hover, .prompt-item:hover, .wt-slash-item:hover, .wt-slash-item[aria-selected="true"], .wt-mention-item:hover, .wt-mention-item[aria-selected="true"], .disclosure > summary:hover, .dash-team-toggle:hover) { box-shadow: inset 0 0 0 1px var(--border-strong); }
 .dashboard :is(.input, .modal textarea, .modal input, .modal select):focus { border-color: rgba(238, 96, 24, .6); box-shadow: 0 0 0 3px rgba(238, 96, 24, .1); }
-
-/* A companion theme's backdrop (ui/companion-theme.ts): gradient, artwork, WebGL overlay, dim and veil, fixed under the whole page. OG never creates it. */
-.theme-backdrop { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; contain: strict; }
-.theme-backdrop > * { position: absolute; inset: 0; width: 100%; height: 100%; }
-.theme-backdrop-base { z-index: 0; }
-/* A blurred layer bleeds past the window so its soft edge never shows. The oversized copy lives on
-   its own layer; the base and art keep the viewport crop so changing the glass never rescales them. */
+.theme-backdrop { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; contain: strict; } .theme-backdrop > * { position: absolute; inset: 0; width: 100%; height: 100%; } .theme-backdrop-base { z-index: 0; }
 .theme-backdrop-bleed { z-index: 1; inset: -64px; width: calc(100% + 128px); height: calc(100% + 128px); background-position: center; background-size: cover; background-repeat: no-repeat; }
-.theme-backdrop-stage { z-index: 3; display: block; }
-.theme-backdrop-stage[hidden] { display: none; }
-.theme-backdrop-art { z-index: 2; object-fit: cover; opacity: 0; transition: opacity .6s var(--ease); user-select: none; }
-.theme-backdrop-art.ready { opacity: 1; }
-.theme-backdrop-dim { z-index: 4; transition: background-color .4s var(--ease); }
-.theme-backdrop-veil { z-index: 5; }
+.theme-backdrop-stage { z-index: 3; display: block; } .theme-backdrop-stage[hidden] { display: none; } .theme-backdrop-art { z-index: 2; object-fit: cover; opacity: 0; transition: opacity .6s var(--ease); user-select: none; }
+.theme-backdrop-art.ready { opacity: 1; } .theme-backdrop-dim { z-index: 4; transition: background-color .4s var(--ease); } .theme-backdrop-veil { z-index: 5; }
 @media (prefers-reduced-motion: reduce) { .theme-backdrop-art { transition: none; } }
-
-/* Every theme but OG (companion-theme.ts sets .themed and the --th-* glass on <body>): the page turns to glass over the theme's backdrop. OG never matches these rules, so it stays exactly as it was. */
-::view-transition-old(root), ::view-transition-new(root) { animation-duration: .45s; animation-timing-function: var(--ease); }
-/* The body's own background would paint over the backdrop (which sits at z-index -1 under it). */
-body.themed { background: transparent; }
-.themed .backdrop { background: rgba(0, 0, 0, .5); backdrop-filter: blur(10px) saturate(1.2); }
-.themed .modal { background: var(--th-pop); backdrop-filter: blur(32px) saturate(1.6); }
-.themed .settings-nav { background: transparent; }
-.themed .btn.accent { color: var(--th-accent-ink); }
-.themed .dash-count { color: var(--th-accent-ink); }
-.themed .prompt-input:hover { border-color: color-mix(in srgb, var(--text) 24%, transparent); }
-.themed .prompt-input:focus-within { border-color: var(--th-focus); }
-.themed .effort-card {
-  --ep-card-bg: color-mix(in srgb, var(--text) 4.5%, color-mix(in srgb, var(--bg) 78%, transparent));
-  --ep-card-border: var(--border-strong);
-  --ep-card-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 7%, transparent);
-  --ep-label: var(--text-secondary);
-  --ep-meta: var(--text-tertiary);
-  --ep-track-bg: color-mix(in srgb, var(--text) 7%, color-mix(in srgb, var(--bg) 74%, transparent));
-  --ep-track-border: var(--border);
-  --ep-fill: linear-gradient(90deg, color-mix(in srgb, var(--th-accent2) 55%, var(--accent)), var(--accent));
-  --ep-fill-shadow: 0 0 calc(8px + 12px * var(--ep-p)) var(--th-glow), inset 0 1px 0 rgba(255, 255, 255, .2);
-  --ep-glow: var(--th-glow);
-  --ep-dot: color-mix(in srgb, var(--text) 30%, transparent);
-  --ep-dot-hover: color-mix(in srgb, var(--text) 65%, transparent);
-  --ep-dot-on: color-mix(in srgb, var(--th-accent-ink) 62%, transparent);
-  --ep-dot-on-hover: color-mix(in srgb, var(--th-accent-ink) 90%, transparent);
-  --ep-value-color: var(--text);
-}
-.themed .effort-card .ep-track:focus-visible {
-  box-shadow: inset 0 0 0 1px var(--th-focus), 0 0 0 3px var(--th-focus-ring), var(--ep-track-shadow, inset 0 1px 3px rgba(0, 0, 0, .42));
-}
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: .45s; animation-timing-function: var(--ease); } body.themed { background: transparent; }
+.themed .backdrop { background: rgba(0, 0, 0, .5); backdrop-filter: blur(10px) saturate(1.2); } .themed .modal { background: var(--th-pop); backdrop-filter: blur(32px) saturate(1.6); } .themed .settings-nav { background: transparent; }
+.themed .btn.accent, .themed .dash-count { color: var(--th-accent-ink); } .themed .prompt-input:hover { border-color: color-mix(in srgb, var(--text) 24%, transparent); } .themed .prompt-input:focus-within { border-color: var(--th-focus); }
+.themed .effort-card { --ep-card-bg: color-mix(in srgb, var(--text) 4.5%, color-mix(in srgb, var(--bg) 78%, transparent)); --ep-card-border: var(--border-strong); --ep-card-shadow: inset 0 1px 0 color-mix(in srgb, var(--text) 7%, transparent); --ep-label: var(--text-secondary); --ep-meta: var(--text-tertiary); --ep-track-bg: color-mix(in srgb, var(--text) 7%, color-mix(in srgb, var(--bg) 74%, transparent)); --ep-track-border: var(--border); --ep-fill: linear-gradient(90deg, color-mix(in srgb, var(--th-accent2) 55%, var(--accent)), var(--accent)); --ep-fill-shadow: 0 0 calc(8px + 12px * var(--ep-p)) var(--th-glow), inset 0 1px 0 rgba(255, 255, 255, .2); --ep-glow: var(--th-glow); --ep-dot: color-mix(in srgb, var(--text) 30%, transparent); --ep-dot-hover: color-mix(in srgb, var(--text) 65%, transparent); --ep-dot-on: color-mix(in srgb, var(--th-accent-ink) 62%, transparent); --ep-dot-on-hover: color-mix(in srgb, var(--th-accent-ink) 90%, transparent); --ep-value-color: var(--text); }
+.themed .effort-card .ep-track:focus-visible { box-shadow: inset 0 0 0 1px var(--th-focus), 0 0 0 3px var(--th-focus-ring), var(--ep-track-shadow, inset 0 1px 3px rgba(0, 0, 0, .42)); }
 .themed :is(.input, .modal textarea, .modal input, .modal select):focus { border-color: var(--th-focus); box-shadow: 0 0 0 3px var(--th-focus-ring); }
-
-/* Its glass makes the header a stacking context: lift it over the panes so its menus open above them. */
 .themed .dash-top { position: relative; z-index: 30; background: var(--th-chrome); border-bottom-color: var(--border-strong); backdrop-filter: blur(var(--th-blur)) saturate(var(--th-saturate)); }
-.themed .dash-top-upper { background: rgba(0, 0, 0, .18); }
-.themed .dash-top-lower { background: transparent; }
-.themed .dash-git-pill { background: var(--th-hover); }
-.themed .dash-top .dash-top-btn:hover:where(:not(:disabled)) { background: var(--th-active); }
-.themed .dash-all-workers[aria-pressed=true] { background: var(--th-active); }
-.themed .dash-top .dash-layout-trigger { background: transparent; }
-.themed .dash-top .dash-layout-trigger:hover:where(:not(:disabled)) { background: var(--th-hover); }
-.themed .dash-top .dash-layout-trigger.on { background: var(--th-active); }
-.themed .dash-floor-chip:hover:enabled { background: var(--th-hover); }
-.themed .dash-floor-chip.on { background: var(--th-active); color: var(--text); }
-.themed :is(.dash-quiet-bay, .dash-end-bay) { background: rgba(0, 0, 0, .14); }
-.themed .dash-quiet-bay:hover:enabled, .themed .dash-quiet-bay.open { background: var(--th-active); }
-.themed .dash-end-bay:hover:enabled { background: var(--th-hover); }
-.themed .dash-floor-track { color: color-mix(in srgb, var(--text) 28%, transparent); }
-/* The header's glass is the backdrop root of anything inside it, so its menus can't frost the panes below: they stay opaque. */
-.themed .dash-quiet-pop { border-color: var(--border-strong); background: var(--bg); }
-.themed :is(.dash-quiet-search, .dash-quiet-foot) { background: var(--th-hover); }
-.themed .dash-quiet-section { border-bottom-color: var(--border); background: rgba(0, 0, 0, .16); }
-.themed .dash-quiet-row { border-bottom-color: var(--border); }
-.themed .dash-quiet-row:hover:enabled, .themed .dash-quiet-row.cursor { background: var(--th-active); }
-.themed .dash-quiet-act { background: transparent; }
+.themed .dash-top-upper { background: rgba(0, 0, 0, .18); } .themed .dash-top-lower { background: transparent; } .themed .dash-git-pill { background: var(--th-hover); }
+.themed .dash-top .dash-top-btn:hover:where(:not(:disabled)), .themed .dash-all-workers[aria-pressed=true] { background: var(--th-active); } .themed .dash-top .dash-layout-trigger { background: transparent; }
+.themed .dash-top .dash-layout-trigger:hover:where(:not(:disabled)) { background: var(--th-hover); } .themed .dash-top .dash-layout-trigger.on { background: var(--th-active); }
+.themed .dash-floor-chip:hover:enabled { background: var(--th-hover); } .themed .dash-floor-chip.on { background: var(--th-active); color: var(--text); } .themed :is(.dash-quiet-bay, .dash-end-bay) { background: rgba(0, 0, 0, .14); }
+.themed .dash-quiet-bay:hover:enabled, .themed .dash-quiet-bay.open { background: var(--th-active); } .themed .dash-end-bay:hover:enabled { background: var(--th-hover); }
+.themed .dash-floor-track { color: color-mix(in srgb, var(--text) 28%, transparent); } .themed .dash-quiet-pop { border-color: var(--border-strong); background: var(--bg); }
+.themed :is(.dash-quiet-search, .dash-quiet-foot) { background: var(--th-hover); } .themed .dash-quiet-section { border-bottom-color: var(--border); background: rgba(0, 0, 0, .16); }
+.themed .dash-quiet-row { border-bottom-color: var(--border); } .themed .dash-quiet-row:hover:enabled, .themed .dash-quiet-row.cursor { background: var(--th-active); } .themed .dash-quiet-act { background: transparent; }
 .themed .dash-banner[data-tone=accent] { border-bottom-color: color-mix(in srgb, var(--accent) 30%, transparent); background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 16%, transparent), color-mix(in srgb, var(--accent) 3%, transparent)); }
-
-.themed :is(.dash-side, .floor-chat) { background: var(--th-side); backdrop-filter: blur(var(--th-blur)) saturate(var(--th-saturate)); }
-.themed :is(.fc-presence, .fc-compose) { background: var(--th-hover); }
-.themed .dash-roster-caption, .themed .dash-row-meta { color: var(--text-tertiary); }
-.themed .dash-row-meta-sep { color: color-mix(in srgb, var(--text) 30%, transparent); }
-.themed .dash-worker-team { background: color-mix(in srgb, var(--text) 3%, transparent); }
-.themed .dash-worker-team.has-focus { border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
-.themed .dash-team-toggle:hover { background: var(--th-hover); }
-.themed .dash-row.on .dash-row-open { background: var(--th-hover); }
-.themed .dash-mission { background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 8%, transparent), transparent 64px); }
-.themed :is(.dash-row-floor, .dash-team-chip-floor) { background: var(--th-hover); }
-.themed .dash-team-nav { background: transparent; }
-.themed .dash-team-chip:hover, .themed .dash-team-chip[aria-current=true] { background: var(--th-hover); }
-.themed .dash-team-chip[aria-current=true] { border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
-
-.themed .dash-main { background: transparent; }
-.themed .dash-building { background: var(--th-pane); backdrop-filter: blur(var(--th-blur)) saturate(var(--th-pane-saturate)); }
-.themed .dash-building-worker:hover:enabled { background: var(--th-hover); }
-.themed .dash-pane { border-color: var(--border); background: var(--th-pane); backdrop-filter: blur(var(--th-blur)) saturate(var(--th-pane-saturate)); }
+.themed :is(.dash-side, .floor-chat) { background: var(--th-side); backdrop-filter: blur(var(--th-blur)) saturate(var(--th-saturate)); } .themed :is(.fc-presence, .fc-compose) { background: var(--th-hover); }
+.themed .dash-roster-caption, .themed .dash-row-meta { color: var(--text-tertiary); } .themed .dash-row-meta-sep { color: color-mix(in srgb, var(--text) 30%, transparent); }
+.themed .dash-worker-team { background: color-mix(in srgb, var(--text) 3%, transparent); } .themed .dash-worker-team.has-focus { border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
+.themed .dash-team-toggle:hover, .themed .dash-row.on .dash-row-open { background: var(--th-hover); } .themed .dash-mission { background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 8%, transparent), transparent 64px); }
+.themed :is(.dash-row-floor, .dash-team-chip-floor) { background: var(--th-hover); } .themed .dash-team-nav { background: transparent; }
+.themed .dash-team-chip:hover, .themed .dash-team-chip[aria-current=true] { background: var(--th-hover); } .themed .dash-team-chip[aria-current=true] { border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+.themed .dash-main { background: transparent; } .themed .dash-building { background: var(--th-pane); backdrop-filter: blur(var(--th-blur)) saturate(var(--th-pane-saturate)); }
+.themed .dash-building-worker:hover:enabled { background: var(--th-hover); } .themed .dash-pane { border-color: var(--border); background: var(--th-pane); backdrop-filter: blur(var(--th-blur)) saturate(var(--th-pane-saturate)); }
 .themed .dash-pane.focused { border-color: color-mix(in srgb, var(--accent) 45%, var(--border-strong)); }
 .themed .dash-workspace[data-layout=single] .dash-pane[data-mode=empty] { background: transparent; box-shadow: none; backdrop-filter: none; }
-/* That pane shows the whole picture, so its message sits on its own glass to stay readable over a bright one. */
 .themed .dash-workspace[data-layout=single] .dash-pane[data-mode=empty] .dash-empty { flex: none; max-height: calc(100% - 2 * var(--space-6)); margin: auto; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--th-pane); backdrop-filter: blur(var(--th-blur)) saturate(var(--th-pane-saturate)); }
-.themed[data-glass=solid] :is(.dash-top, .dash-side, .floor-chat, .dash-building, .dash-pane, .dash-workspace[data-layout=single] .dash-pane[data-mode=empty] .dash-empty) { backdrop-filter: none; }
-/* When panels cover the viewport (or on Crystal, where blur is 0), companion-theme.ts applies blur and saturation once on the static backdrop layer instead of per-frame backdrop-filter passes. */
-.themed:is([data-glass=crystal], [data-backdrop=covered]) :is(.dash-top, .dash-side, .floor-chat, .dash-building, .dash-pane) { backdrop-filter: none; }
-.themed[data-glass=crystal] .dash-workspace[data-layout=single] .dash-pane[data-mode=empty] .dash-empty { backdrop-filter: none; }
-.themed .dash-pane-head { border-bottom-color: var(--border); }
-.themed .dash-pane.focused .dash-pane-no { color: var(--th-accent-ink); }
-.themed .dash-pane-head .dash-pane-views.seg > .btn:is(.on, [aria-pressed=true]) { color: var(--text); }
-.themed .dash-pane-head .btn.ghost:where(:not(:hover, :focus-visible, .on, [aria-pressed=true])) { color: var(--text-secondary); }
-.themed .dash-pane-body, .themed .dash-pane[data-mode=terminal] .dash-pane-body { background: transparent; }
-/* One layer of glass per pane: a terminal pane trades the pane's tint for the terminal's, rather than stacking both. */
-.themed .dash-pane[data-mode=terminal] { background: var(--th-term); }
-/* A pane's terminal is an inline .modal.term: the pane's glass is its ground, so nothing under the text paints over it. */
-.themed .modal.term.inline { background: transparent; backdrop-filter: none; }
-.themed .modal.wb.inline { background: transparent; backdrop-filter: none; }
-.themed .modal.wb.inline .wb-grid-wrap { background: transparent; }
+.themed[data-glass=solid] :is(.dash-top, .dash-side, .floor-chat, .dash-building, .dash-pane, .dash-workspace[data-layout=single] .dash-pane[data-mode=empty] .dash-empty), .themed:is([data-glass=crystal], [data-backdrop=covered]) :is(.dash-top, .dash-side, .floor-chat, .dash-building, .dash-pane), .themed[data-glass=crystal] .dash-workspace[data-layout=single] .dash-pane[data-mode=empty] .dash-empty { backdrop-filter: none; }
+.themed .dash-pane-head { border-bottom-color: var(--border); } .themed .dash-pane.focused .dash-pane-no { color: var(--th-accent-ink); }
+.themed .dash-pane-head .dash-pane-views.seg > .btn:is(.on, [aria-pressed=true]) { color: var(--text); } .themed .dash-pane-head .btn.ghost:where(:not(:hover, :focus-visible, .on, [aria-pressed=true])) { color: var(--text-secondary); }
+.themed .dash-pane-body, .themed .dash-pane[data-mode=terminal] .dash-pane-body { background: transparent; } .themed .dash-pane[data-mode=terminal] { background: var(--th-term); }
+.themed .modal.term.inline, .themed .modal.wb.inline { background: transparent; backdrop-filter: none; } .themed .modal.wb.inline .wb-grid-wrap { background: transparent; }
 .companion-artwork .modal.wb:not(.inline) { background: var(--th-pane); backdrop-filter: blur(var(--th-blur)) saturate(var(--th-pane-saturate)); }
-.companion-artwork:is([data-glass=solid], [data-glass=crystal]) .modal.wb:not(.inline) { backdrop-filter: none; }
-.themed .modal.term .term-host { background: transparent; }
-.themed .changes-log { background: transparent; }
-.themed .dash-pane-drop { background: color-mix(in srgb, var(--bg) 82%, transparent); }
-.themed .dash-empty > .btn:not(.accent) { border-color: var(--border-strong); color: var(--text); }
-.themed .dash-pick { background: var(--th-hover); }
-.themed .dash-pick:hover:enabled { background: var(--th-active); }
-.themed .dash-handle::before { background: color-mix(in srgb, var(--accent) 55%, transparent); }
-.themed .dash-handle::after { background: var(--border-strong); }
-.themed .dash-layout-pop { background: var(--bg); }
-.themed .dash-layout[aria-checked=true] { color: var(--text); }
-.themed :is(.dash-layout[aria-checked=true], .dash-layout-now) rect.lead { fill: color-mix(in srgb, var(--accent) 35%, transparent); }
-.themed .dash-preview { border-color: var(--border); background: var(--th-term); color: var(--text); }
+.companion-artwork:is([data-glass=solid], [data-glass=crystal]) .modal.wb:not(.inline) { backdrop-filter: none; } .themed .modal.term .term-host, .themed .changes-log { background: transparent; }
+.themed .dash-pane-drop { background: color-mix(in srgb, var(--bg) 82%, transparent); } .themed .dash-empty > .btn:not(.accent) { border-color: var(--border-strong); color: var(--text); } .themed .dash-pick { background: var(--th-hover); }
+.themed .dash-pick:hover:enabled { background: var(--th-active); } .themed .dash-handle::before { background: color-mix(in srgb, var(--accent) 55%, transparent); } .themed .dash-handle::after { background: var(--border-strong); }
+.themed .dash-layout-pop { background: var(--bg); } .themed .dash-layout[aria-checked=true] { color: var(--text); }
+.themed :is(.dash-layout[aria-checked=true], .dash-layout-now) rect.lead { fill: color-mix(in srgb, var(--accent) 35%, transparent); } .themed .dash-preview { border-color: var(--border); background: var(--th-term); color: var(--text); }
 .themed .dash-preview::before { background: linear-gradient(var(--bg), transparent); opacity: .7; }
-
-/* The Thread keeps its own warm palette in OG; a theme hands it the page's, over the pane's glass. */
-.themed .worker-thread {
-  --bg: inherit;
-  --text: inherit;
-  --text-secondary: inherit;
-  --text-tertiary: inherit;
-  --border: inherit;
-  --border-strong: inherit;
-  --surface: color-mix(in srgb, var(--text) 4%, transparent);
-  --surface-raised: color-mix(in srgb, var(--text) 6%, transparent);
-  --surface-hover: color-mix(in srgb, var(--text) 8%, transparent);
-  --wt-user-bubble: color-mix(in srgb, var(--text) 10%, transparent);
-  --wt-code-bg: color-mix(in srgb, var(--text) 6%, transparent);
-  --wt-tool-label: var(--text-secondary);
-  --wt-input-border: color-mix(in srgb, var(--text) 24%, transparent);
-  --wt-input-hover: color-mix(in srgb, var(--text) 32%, transparent);
-  --wt-input-focus: var(--th-focus);
-  background: transparent;
-}
-.themed .wt-compose-box { background: color-mix(in srgb, var(--bg) 52%, var(--surface-raised)); }
-.themed :is(.wt-latest, .wt-search, .wt-mermaid-menu) { background: var(--th-pop); backdrop-filter: blur(20px) saturate(1.5); }
+.themed .worker-thread { --bg: inherit; --text: inherit; --text-secondary: inherit; --text-tertiary: inherit; --border: inherit; --border-strong: inherit; --surface: color-mix(in srgb, var(--text) 4%, transparent); --surface-raised: color-mix(in srgb, var(--text) 6%, transparent); --surface-hover: color-mix(in srgb, var(--text) 8%, transparent); --wt-user-bubble: color-mix(in srgb, var(--text) 10%, transparent); --wt-code-bg: color-mix(in srgb, var(--text) 6%, transparent); --wt-tool-label: var(--text-secondary); --wt-input-border: color-mix(in srgb, var(--text) 24%, transparent); --wt-input-hover: color-mix(in srgb, var(--text) 32%, transparent); --wt-input-focus: var(--th-focus); background: transparent; }
+.themed .wt-compose-box { background: color-mix(in srgb, var(--bg) 52%, var(--surface-raised)); } .themed :is(.wt-latest, .wt-search, .wt-mermaid-menu) { background: var(--th-pop); backdrop-filter: blur(20px) saturate(1.5); }

@@ -17,8 +17,7 @@ import type { FactoryState } from '../../shared/factory.js';
 import { factoryLimitsActive, factoryModelAvailability, factoryModelTier, factoryOverageWords, factoryWindows, type FactoryLimitsState } from '../../shared/factory-limits.js';
 import { iso } from './text.js';
 import type { WorkerModelCooldown, WorkerQuotaWindow, WorkerRetryStatus } from './types.js';
-
-export interface ProviderQuotaSummary {
+export type ProviderQuotaSummary = {
   provider: string;
   name: string;
   state: 'ok' | 'cooldown' | 'unavailable' | 'unknown';
@@ -36,19 +35,9 @@ export interface ProviderQuotaSummary {
   extraUsageBalanceCents?: number;
   extraUsageAllowed?: boolean;
   overageHint?: string;
-  /** How far the remaining quota goes at the pace the office's workers spend it (any of the provider's models). */
   pace?: UsagePace;
-}
-
-export interface FactoryModelUsage {
-  tier: 'standard' | 'core';
-  windows: WorkerQuotaWindow[];
-  overagePreference: FactoryLimitsState['overagePreference'];
-  extraUsageBalanceCents: number;
-  extraUsageAllowed: boolean;
-  overageHint: string;
-}
-
+};
+export type FactoryModelUsage = { tier: 'standard' | 'core'; windows: WorkerQuotaWindow[]; overagePreference: FactoryLimitsState['overagePreference']; extraUsageBalanceCents: number; extraUsageAllowed: boolean; overageHint: string };
 export function factoryModelUsage(factory: FactoryState | undefined, model: { id: string; custom?: boolean; displayName?: string }, now: number): FactoryModelUsage | undefined {
   const tier = factoryModelTier(model);
   if (!factory?.connection.connected || factory.connection.rejected || !tier || !factoryLimitsActive(factory.limits)) return undefined;
@@ -66,18 +55,9 @@ export function factoryModelUsage(factory: FactoryState | undefined, model: { id
     overageHint: factoryOverageWords(factory.limits),
   };
 }
-
-function formatFactoryWindowReset(w: WorkerQuotaWindow): string {
-  if (w.resetsIn && w.resetsAt) return ` (resets in ${w.resetsIn} at ${w.resetsAt})`;
-  if (w.resetsAt) return ` (reset due since ${w.resetsAt})`;
-  return ' (window not started)';
-}
-
-export function factoryUsageWords(usage: FactoryModelUsage): string {
-  return `Factory ${usage.tier === 'core' ? 'Droid Core' : 'Standard'}: ${usage.windows.map((w) => `${w.name} ${w.leftPercent}% left${formatFactoryWindowReset(w)}`).join(', ')} · ${usage.overageHint}`;
-}
-
-/** Factory tiers remain visible even when the owner's model allowlist has no models in one tier. */
+const formatFactoryWindowReset = (w: WorkerQuotaWindow): string => (w.resetsIn && w.resetsAt ? ` (resets in ${w.resetsIn} at ${w.resetsAt})` : w.resetsAt ? ` (reset due since ${w.resetsAt})` : ' (window not started)');
+export const factoryUsageWords = (usage: FactoryModelUsage): string =>
+  `Factory ${usage.tier === 'core' ? 'Droid Core' : 'Standard'}: ${usage.windows.map((w) => `${w.name} ${w.leftPercent}% left${formatFactoryWindowReset(w)}`).join(', ')} · ${usage.overageHint}`;
 export function summarizeFactoryQuotas(factory: FactoryState | undefined, models: readonly TeamModel[], now: number): ProviderQuotaSummary[] {
   if (!factory?.connection.connected || factory.connection.rejected || !factoryLimitsActive(factory.limits)) return [];
   return (['standard', 'core'] as const).flatMap((tier) => {
@@ -109,7 +89,6 @@ export function summarizeFactoryQuotas(factory: FactoryState | undefined, models
     ];
   });
 }
-
 export function inspectFactoryModelStatus(factory: FactoryState | undefined, model: string | undefined, now: number, retry?: WorkerRetryStatus): WorkerModelCooldown | undefined {
   if (!factory || !model) return undefined;
   const availability = factoryModelAvailability(factory, { id: model }, now);
@@ -135,27 +114,15 @@ export function inspectFactoryModelStatus(factory: FactoryState | undefined, mod
     ...(usage ? { windows: usage.windows, overageHint: usage.overageHint } : {}),
   };
 }
-
 function mapQuotaWindows(usage: ModelUsage | undefined, now: number): WorkerQuotaWindow[] | undefined {
   if (!usage?.windows.length) return undefined;
-  return usage.windows.map((w) => ({
-    name: w.name,
-    leftPercent: w.leftPercent,
-    resetsAt: w.resetsAt !== null ? iso(w.resetsAt) : null,
-    ...(w.resetsAt !== null && w.resetsAt > now ? { resetsIn: durationWords(w.resetsAt - now) } : {}),
-  }));
+  return usage.windows.map((w) => ({ name: w.name, leftPercent: w.leftPercent, resetsAt: w.resetsAt !== null ? iso(w.resetsAt) : null, ...(w.resetsAt !== null && w.resetsAt > now ? { resetsIn: durationWords(w.resetsAt - now) } : {}) }));
 }
-
-/**
- * Combines DroidProxy model availability, subscription quota windows, and live terminal retry signals
- * into one actionable model status with explicit reset countdown and ISO timestamp.
- */
 export function inspectModelStatus(model: string | undefined, availability: ModelAvailability | undefined, usage: ModelUsage | undefined, now: number, retry?: WorkerRetryStatus): WorkerModelCooldown | undefined {
   if (!model) return undefined;
   const windows = mapQuotaWindows(usage, now);
   const provider = usage?.provider ?? (availability && ('provider' in availability ? availability.provider : undefined));
   const pName = provider ? providerName(provider) : undefined;
-
   if (availability?.state === 'exhausted') {
     const until = availability.until;
     const remainingMs = until !== null && until > now ? until - now : undefined;
@@ -173,41 +140,18 @@ export function inspectModelStatus(model: string | undefined, availability: Mode
       ...(windows ? { windows } : {}),
     };
   }
-
-  if (availability && cannotRun(availability)) {
-    return {
-      state: availability.state === 'ok' ? 'ok' : availability.state,
-      model,
-      ...(provider ? { provider, providerName: pName } : {}),
-      summary: availabilityWords(availability, now),
-      ...(windows ? { windows } : {}),
-    };
-  }
-
-  // Usage window at 0% left before the next /models poll, or while Droid is retrying.
+  if (availability && cannotRun(availability))
+    return { state: availability.state === 'ok' ? 'ok' : availability.state, model, ...(provider ? { provider, providerName: pName } : {}), summary: availabilityWords(availability, now), ...(windows ? { windows } : {}) };
   const depleted = usage?.windows.filter((w) => w.leftPercent <= 0) ?? [];
   if (depleted.length) {
-    const backAt = depleted.reduce<number | null>((latest, w) => {
-      if (w.resetsAt === null) return latest;
-      return latest === null || w.resetsAt > latest ? w.resetsAt : latest;
-    }, null);
+    const backAt = depleted.reduce<number | null>((latest, w) => (w.resetsAt === null ? latest : latest === null || w.resetsAt > latest ? w.resetsAt : latest), null);
     const which = depleted.map((w) => w.name).join(', ');
     const remainingMs = backAt !== null && backAt > now ? backAt - now : undefined;
     const resetsIn = remainingMs !== undefined ? durationWords(remainingMs) : undefined;
     const resetsAt = backAt !== null ? iso(backAt) : null;
     const summary = remainingMs !== undefined && resetsIn ? `Out of quota on ${which}, resets in ${resetsIn} (${resetsAt})` : `Out of quota on ${which}${resetsAt ? ` (reset due since ${resetsAt})` : ''}`;
-    return {
-      state: 'cooldown',
-      model,
-      ...(provider ? { provider, providerName: pName } : {}),
-      window: which,
-      resetsAt,
-      ...(remainingMs !== undefined ? { remainingMs, resetsIn } : {}),
-      summary,
-      ...(windows ? { windows } : {}),
-    };
+    return { state: 'cooldown', model, ...(provider ? { provider, providerName: pName } : {}), window: which, resetsAt, ...(remainingMs !== undefined ? { remainingMs, resetsIn } : {}), summary, ...(windows ? { windows } : {}) };
   }
-
   if (retry) {
     const windowSummary = windows?.length ? windows.map((w) => `${w.name} ${w.leftPercent}% left${w.resetsIn ? ` (resets in ${w.resetsIn} at ${w.resetsAt})` : ''}`).join(', ') : undefined;
     return {
@@ -218,10 +162,8 @@ export function inspectModelStatus(model: string | undefined, availability: Mode
       ...(windows ? { windows } : {}),
     };
   }
-
   return undefined;
 }
-
 function inferSubscriptionProvider(model: TeamModel): SubscriptionProviderKey | undefined {
   if (model.subscriptionProvider) return model.subscriptionProvider;
   if (model.usage?.provider) return model.usage.provider;
@@ -232,31 +174,16 @@ function inferSubscriptionProvider(model: TeamModel): SubscriptionProviderKey | 
   if (slug.includes('grok')) return 'grok';
   if (slug.includes('gemini') || slug.includes('ag-')) return 'antigravity';
   if (slug.includes('kimi')) return 'kimi';
-  if (slug.includes('muse')) return 'meta';
-  if (slug.includes('opus') || slug.includes('sonnet') || slug.includes('haiku') || slug.includes('fable') || slug.includes('claude')) return 'claude';
-  return undefined;
+  return slug.includes('muse') ? 'meta' : slug.includes('opus') || slug.includes('sonnet') || slug.includes('haiku') || slug.includes('fable') || slug.includes('claude') ? 'claude' : undefined;
 }
-
-/** The `Subscription quotas:` row a model draws on, by that row's name ("Factory Standard", "ChatGPT"). */
 export function modelPlanName(model: TeamModel): string | undefined {
   if (model.factoryUsage) return model.factoryUsage.tier === 'core' ? 'Factory Droid Core' : 'Factory Standard';
-  if (!isSubscriptionModel(model.id) && !model.usage && !model.subscriptionProvider) return undefined;
-  return subscriptionPlanName(inferSubscriptionProvider(model) ?? model.provider ?? 'subscription');
+  return !isSubscriptionModel(model.id) && !model.usage && !model.subscriptionProvider ? undefined : subscriptionPlanName(inferSubscriptionProvider(model) ?? model.provider ?? 'subscription');
 }
-
 function subscriptionPlanName(key: string): string {
   return isSubscriptionProvider(key) ? providerName(key) : key;
 }
-
-/** "2026-11-16T19:55:10Z": an ISO time without the milliseconds nobody plans around. */
-export function shortIso(at: string): string {
-  return at.replace(/\.\d{3}Z$/, 'Z');
-}
-
-/**
- * Collapses subscription-backed models into one compact quota/cooldown summary per provider
- * so leads can read 5-hour/weekly quota and reset times without scanning dozens of model blocks.
- */
+export const shortIso = (at: string): string => at.replace(/\.\d{3}Z$/, 'Z');
 export function summarizeProviderQuotas(models: readonly TeamModel[], now = Date.now()): ProviderQuotaSummary[] {
   const grouped = new Map<string, { key: SubscriptionProviderKey | string; name: string; models: TeamModel[] }>();
   for (const model of models) {
@@ -264,25 +191,18 @@ export function summarizeProviderQuotas(models: readonly TeamModel[], now = Date
     const key = inferSubscriptionProvider(model) ?? model.provider ?? 'subscription';
     const name = subscriptionPlanName(key);
     let entry = grouped.get(key);
-    if (!entry) {
-      entry = { key, name, models: [] };
-      grouped.set(key, entry);
-    }
+    if (!entry) void ((entry = { key, name, models: [] }), grouped.set(key, entry));
     entry.models.push(model);
   }
-
   const summaries: ProviderQuotaSummary[] = [];
   for (const { key, name, models: list } of grouped.values()) {
     const totalModels = list.length;
     const runnableModels = list.filter((m) => !m.cannotRun && m.enabled !== false).length;
-
-    // Collect distinct windows across models of this provider (e.g. Claude's Weekly (Opus) + Weekly (Sonnet)).
     const windowMap = new Map<string, WorkerQuotaWindow>();
     let accounts: number | undefined;
     let unreadable: string | undefined;
     let staleAge: string | undefined;
     let pace: UsagePace | undefined;
-
     for (const m of list) {
       const u = m.usage;
       if (!u) continue;
@@ -292,17 +212,10 @@ export function summarizeProviderQuotas(models: readonly TeamModel[], now = Date
       if (u.updatedAt !== undefined && u.at - u.updatedAt > USAGE_STALE_MS && !staleAge) staleAge = durationWords(u.at - u.updatedAt);
       for (const w of u.windows) {
         const prev = windowMap.get(w.name);
-        if (!prev || w.leftPercent < prev.leftPercent) {
-          windowMap.set(w.name, {
-            name: w.name,
-            leftPercent: w.leftPercent,
-            resetsAt: w.resetsAt !== null ? iso(w.resetsAt) : null,
-            ...(w.resetsAt !== null && w.resetsAt > now ? { resetsIn: durationWords(w.resetsAt - now) } : {}),
-          });
-        }
+        if (!prev || w.leftPercent < prev.leftPercent)
+          windowMap.set(w.name, { name: w.name, leftPercent: w.leftPercent, resetsAt: w.resetsAt !== null ? iso(w.resetsAt) : null, ...(w.resetsAt !== null && w.resetsAt > now ? { resetsIn: durationWords(w.resetsAt - now) } : {}) });
       }
     }
-
     const activeCooldown = list.find((m) => m.cooldown)?.cooldown;
     const blockedReason = list.find((m) => m.cannotRun)?.cannotRun;
     let state: ProviderQuotaSummary['state'] = 'unknown';
@@ -311,20 +224,13 @@ export function summarizeProviderQuotas(models: readonly TeamModel[], now = Date
     else if (activeCooldown) state = 'cooldown';
     else if (runnableModels > 0) state = 'ok';
     else if (list.some((m) => m.enabled === false)) state = 'unavailable';
-
     summaries.push({
       provider: key,
       name,
       state,
       ...(accounts !== undefined ? { accounts } : {}),
       windows: [...windowMap.values()],
-      ...(activeCooldown
-        ? {
-            cooldownUntil: activeCooldown.until,
-            ...(activeCooldown.resetsIn ? { cooldownIn: activeCooldown.resetsIn } : {}),
-            cooldownWindow: activeCooldown.window,
-          }
-        : {}),
+      ...(activeCooldown ? { cooldownUntil: activeCooldown.until, ...(activeCooldown.resetsIn ? { cooldownIn: activeCooldown.resetsIn } : {}), cooldownWindow: activeCooldown.window } : {}),
       ...(blockedReason && runnableModels === 0 ? { reason: blockedReason } : {}),
       ...(unreadable && !windowMap.size ? { unreadable } : {}),
       ...(staleAge ? { staleAge } : {}),
@@ -335,7 +241,6 @@ export function summarizeProviderQuotas(models: readonly TeamModel[], now = Date
   }
   return summaries;
 }
-
 export function formatProviderQuotas(quotas: readonly ProviderQuotaSummary[]): string {
   if (!quotas.length) return '';
   const rows = quotas.map((q) => {
@@ -346,10 +251,8 @@ export function formatProviderQuotas(quotas: readonly ProviderQuotaSummary[]): s
     if (q.cooldownWindow && q.runnableModels === 0) {
       const reset = q.cooldownIn && q.cooldownUntil ? `resets in ${q.cooldownIn} (${shortIso(q.cooldownUntil)})` : q.cooldownUntil ? `reset due (${shortIso(q.cooldownUntil)})` : 'out of quota';
       parts.push(`out of quota on ${q.cooldownWindow}, ${reset}`);
-    } else if (q.reason && q.runnableModels === 0) {
-      parts.push(q.reason);
-    }
-    if (q.windows.length) {
+    } else if (q.reason && q.runnableModels === 0) parts.push(q.reason);
+    if (q.windows.length)
       parts.push(
         q.windows
           .map((w) => {
@@ -358,9 +261,7 @@ export function formatProviderQuotas(quotas: readonly ProviderQuotaSummary[]): s
           })
           .join(', '),
       );
-    } else if (q.unreadable) {
-      parts.push(`usage couldn't be read (${q.unreadable})`);
-    }
+    else if (q.unreadable) parts.push(`usage couldn't be read (${q.unreadable})`);
     if (q.overageHint) parts.push(q.overageHint);
     if (q.pace && isSubscriptionProvider(q.provider)) parts.push(`pace: ${paceWords(q.pace, q.provider)}`);
     const stale = q.staleAge ? `; read ${q.staleAge} ago` : '';

@@ -17,9 +17,6 @@ import {
   type ScreenPlacement,
 } from '../shared/protocol.js';
 import { getTerminalKitty, SERVER_CELL_PX_H, SERVER_CELL_PX_W, type ServerCellData, type ServerTerminal } from './screen.js';
-
-// Runs in the server only: the PTY host never paints a laptop, so changing this needs no PTY_PROTOCOL bump.
-
 const WTERM_FLAG_BOLD = 0x01;
 const WTERM_FLAG_DIM = 0x02;
 const WTERM_FLAG_ITALIC = 0x04;
@@ -28,44 +25,12 @@ const WTERM_FLAG_REVERSE = 0x20;
 const WTERM_FLAG_INVISIBLE = 0x40;
 const WTERM_FLAG_STRIKETHROUGH = 0x80;
 const WTERM_FLAG_OVERLINE = 0x100;
-
-/** What a laptop or monitor is sent of a terminal: rows by index, `above` when it changed, and visible Kitty images. */
-export interface ScreenFrame {
-  cols: number;
-  rows: number;
-  lines: Record<number, Run[]>;
-  full: boolean;
-  cursor: [number, number];
-  above?: Run[][];
-  placements?: ScreenPlacement[];
-  images?: Record<number, ScreenImage>;
-}
-
-interface RowSpan {
-  id: number;
-  placementId: number;
-  x: number;
-  cols: number;
-  srcCol: number;
-  srcRow: number;
-}
-
-interface RawCell {
-  x: number;
-  width: number;
-  ch: string;
-  fg: number;
-  bg: number;
-  flags: number;
-  phBg?: number;
-}
-
+export type ScreenFrame = { cols: number; rows: number; lines: Record<number, Run[]>; full: boolean; cursor: [number, number]; above?: Run[][]; placements?: ScreenPlacement[]; images?: Record<number, ScreenImage> };
+type RowSpan = { id: number; placementId: number; x: number; cols: number; srcCol: number; srcRow: number };
+type RawCell = { x: number; width: number; ch: string; fg: number; bg: number; flags: number; phBg?: number };
 const EMPTY_SPANS: readonly RowSpan[] = [];
-
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-// These scripts need their neighbours for joining or bidirectional ordering.
 const contextualScript = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Mandaic}\p{Script=Adlam}\p{Script=Mongolian}]/u;
-
 function cellFlags(cell: ServerCellData): number {
   const f = cell.flags;
   const hasUnderline = (f & WTERM_FLAG_UNDERLINE) !== 0 || (cell.underlineStyle !== undefined && cell.underlineStyle !== 'none');
@@ -82,20 +47,8 @@ function cellFlags(cell: ServerCellData): number {
     (hasOverline ? FLAG_OVERLINE : 0)
   );
 }
-
-function cellColor(index: number, rgb?: number): number {
-  if (index >= 0 && index < 256) return index;
-  if (rgb !== undefined) return RGB_FLAG | (rgb & 0xffffff);
-  return -1;
-}
-
-function cellChars(cell: ServerCellData): string {
-  if (cell.chars) return cell.chars;
-  return cell.char ? String.fromCodePoint(cell.char) : ' ';
-}
-
-/** Plain text stays coalesced. Shape complex glyphs together even when a cluster
- * splits across cells; advance by those cells, not by glyph count. */
+const cellColor = (index: number, rgb?: number): number => (index >= 0 && index < 256 ? index : rgb !== undefined ? RGB_FLAG | (rgb & 0xffffff) : -1);
+const cellChars = (cell: ServerCellData): string => (cell.chars ? cell.chars : cell.char ? String.fromCodePoint(cell.char) : ' ');
 class RowRuns {
   readonly runs: Run[] = [];
   private text = '';
@@ -107,9 +60,7 @@ class RowRuns {
     if (flags & FLAG_INVISIBLE) raw = ' '.repeat(width);
     const complex = !(flags & FLAG_INVISIBLE) && (width !== 1 || raw.length !== 1 || raw.charCodeAt(0) > 127);
     if (this.text && (fg !== this.fg || bg !== this.bg || flags !== this.flags || complex !== !!this.widths)) this.flush();
-    this.fg = fg;
-    this.bg = bg;
-    this.flags = flags;
+    void ((this.fg = fg), (this.bg = bg), (this.flags = flags));
     if (complex) {
       const widths = (this.widths ??= []);
       widths[this.text.length] = width;
@@ -126,27 +77,17 @@ class RowRuns {
         let cols = 0;
         for (let i = index; i < index + segment.length; i++) cols += this.widths[i] ?? 0;
         if (contextualScript.test(segment)) {
-          if (word) {
-            word[0] += segment;
-            word[4] = word[4]! + cols;
-          } else {
-            word = [segment, this.fg, this.bg, this.flags, cols];
-            this.runs.push(word);
-          }
+          if (word) void ((word[0] += segment), (word[4] = word[4]! + cols));
+          else void ((word = [segment, this.fg, this.bg, this.flags, cols]), this.runs.push(word));
           batch = undefined;
           continue;
         }
         word = undefined;
-        // Keep whitespace separate for trailing trim and Kitty background clipping.
         const simple = this.widths[index] === cols && cols > 0 && /^\S$/u.test(segment);
-        if (simple && batch && (batch[5] ?? batch[4]) === cols) {
-          batch[0] += segment;
-          batch[4] = batch[4]! + cols;
-          batch[5] = cols;
-        } else {
+        if (simple && batch && (batch[5] ?? batch[4]) === cols) void ((batch[0] += segment), (batch[4] = batch[4]! + cols), (batch[5] = cols));
+        else {
           const run: Run = [segment, this.fg, this.bg, this.flags, cols];
-          this.runs.push(run);
-          batch = simple ? run : undefined;
+          void (this.runs.push(run), (batch = simple ? run : undefined));
         }
       }
       this.widths = undefined;
@@ -154,14 +95,10 @@ class RowRuns {
     this.text = '';
   }
   finish() {
-    this.flush();
-    trimRuns(this.runs);
-    return this.runs;
+    return this.flush(), trimRuns(this.runs), this.runs;
   }
 }
-
 function trimRuns(runs: Run[]) {
-  // Trim trailing default-styled whitespace to keep frames small.
   while (runs.length) {
     const r = runs[runs.length - 1];
     if (r[2] !== -1 || r[3] & (FLAG_INVERSE | DECORATIONS)) break;
@@ -173,7 +110,6 @@ function trimRuns(runs: Run[]) {
     runs.pop();
   }
 }
-
 function extractKittyRow(cols: number, getCell: (col: number) => ServerCellData): { runs: Run[]; spans: readonly RowSpan[] } {
   const row = new RowRuns();
   const spans: RowSpan[] = [];
@@ -190,43 +126,27 @@ function extractKittyRow(cols: number, getCell: (col: number) => ServerCellData)
     let bg = cellColor(cell.bg, cell.bgRgb);
     let flags = cellFlags(cell);
     let phBg: number | undefined;
-
     if (isKittyPlaceholderCell(raw)) {
       const ph = decodeTerminalPlaceholder(cell, prevPh);
       prevPh = ph;
       if (bg !== -1 && !(flags & FLAG_INVERSE)) phBg = bg;
-      ch = ' ';
-      fg = -1;
-      bg = -1;
-      flags = 0;
-      if (ph) {
-        if (curSpan && curSpan.id === ph.imageId && curSpan.placementId === ph.placementId && curSpan.srcRow === ph.row && curSpan.x + curSpan.cols === x && curSpan.srcCol + curSpan.cols === ph.col) {
-          curSpan.cols++;
-        } else {
+      void ((ch = ' '), (fg = -1), (bg = -1), (flags = 0));
+      if (ph)
+        if (curSpan && curSpan.id === ph.imageId && curSpan.placementId === ph.placementId && curSpan.srcRow === ph.row && curSpan.x + curSpan.cols === x && curSpan.srcCol + curSpan.cols === ph.col) curSpan.cols++;
+        else {
           curSpan = { id: ph.imageId, placementId: ph.placementId, x, cols: 1, srcCol: ph.col, srcRow: ph.row };
           spans.push(curSpan);
         }
-      } else {
-        curSpan = null;
-      }
-    } else {
-      prevPh = undefined;
-      curSpan = null;
-    }
-
+      else curSpan = null;
+    } else void ((prevPh = undefined), (curSpan = null));
     cells.push({ x, width, ch, fg, bg, flags, phBg });
   }
-
-  // Drop container background fill from empty space around inline images so it blends into OLED black,
-  // while keeping distinct accent bars (such as a 1-col prompt border) and real text backgrounds.
   if (spans.length) {
     let imgStart = Infinity;
     for (let i = 0; i < spans.length; i++) imgStart = Math.min(imgStart, spans[i].x);
     let lastVisibleCol = 0;
     const hasInk = (c: RawCell) => !(c.flags & FLAG_INVISIBLE) && !!c.ch.trim();
-    for (const c of cells) {
-      if (hasInk(c)) lastVisibleCol = c.x + c.width;
-    }
+    for (const c of cells) if (hasInk(c)) lastVisibleCol = c.x + c.width;
     const blankFrom = Math.max(imgStart, lastVisibleCol);
     for (let i = 0; i < cells.length; i++) {
       const phBg = cells[i].phBg;
@@ -237,15 +157,11 @@ function extractKittyRow(cols: number, getCell: (col: number) => ServerCellData)
         left.bg = -1;
       }
     }
-    for (const c of cells) {
-      if (c.x >= blankFrom && !paintsBlankCell(c.bg, c.flags)) c.bg = -1;
-    }
+    for (const c of cells) if (c.x >= blankFrom && !paintsBlankCell(c.bg, c.flags)) c.bg = -1;
   }
-
   for (const { ch, width, fg, bg, flags } of cells) row.add(ch, width, fg, bg, flags);
   return { runs: row.finish(), spans };
 }
-
 function extractRow(cols: number, getCell: (col: number) => ServerCellData): { runs: Run[]; spans: readonly RowSpan[] } {
   if (cols <= 0) return { runs: [], spans: EMPTY_SPANS };
   const row = new RowRuns();
@@ -254,26 +170,13 @@ function extractRow(cols: number, getCell: (col: number) => ServerCellData): { r
     const width = cell.width ?? 1;
     if (width === 0 || cell.spacerHead) continue;
     const raw = cellChars(cell);
-    if (isKittyPlaceholderCell(raw)) {
-      return extractKittyRow(cols, getCell);
-    }
+    if (isKittyPlaceholderCell(raw)) return extractKittyRow(cols, getCell);
     row.add(raw, width, cellColor(cell.fg, cell.fgRgb), cellColor(cell.bg, cell.bgRgb), cellFlags(cell));
   }
   return { runs: row.finish(), spans: EMPTY_SPANS };
 }
-
-interface MergedSpan extends RowSpan {
-  y: number;
-  rows: number;
-}
-
-/** Tracks which image payloads have already been delivered for a caller's diff state `last`. */
+type MergedSpan = RowSpan & { y: number; rows: number };
 const deliveredImages = new WeakMap<string[], Map<number, string>>();
-
-/**
- * The rows of `term` that changed since `last`, for a laptop or monitor. `last` is updated in place:
- * one key per row, then `above`, image placements and terminal width. An empty `last` gets a full frame.
- */
 export function snapshotScreen(term: ServerTerminal, last: string[]): ScreenFrame | null {
   const core = term.core;
   const cols = core.getCols();
@@ -282,12 +185,10 @@ export function snapshotScreen(term: ServerTerminal, last: string[]): ScreenFram
   const full = last.length !== rows + 3 || last[rows + 2] !== String(cols);
   const lines: Record<number, Run[]> = {};
   let changed = false;
-
   const aboveCount = Math.min(history, screenHistoryRows(cols, rows));
   const above: Run[][] = [];
   const merged: MergedSpan[] = [];
   const activeByKey = new Map<string, MergedSpan>();
-
   const pushRowSpans = (yRel: number, spans: readonly RowSpan[]) => {
     if (!spans.length) {
       if (activeByKey.size) activeByKey.clear();
@@ -297,42 +198,30 @@ export function snapshotScreen(term: ServerTerminal, last: string[]): ScreenFram
     for (const s of spans) {
       const k = `${s.id}:${s.placementId}:${s.x}:${s.cols}:${s.srcCol}`;
       const prev = activeByKey.get(k);
-      if (prev && prev.y + prev.rows === yRel && prev.srcRow + prev.rows === s.srcRow) {
-        prev.rows++;
-        nextActive.set(k, prev);
-      } else {
+      if (prev && prev.y + prev.rows === yRel && prev.srcRow + prev.rows === s.srcRow) void (prev.rows++, nextActive.set(k, prev));
+      else {
         const m: MergedSpan = { ...s, y: yRel, rows: 1 };
-        merged.push(m);
-        nextActive.set(k, m);
+        void (merged.push(m), nextActive.set(k, m));
       }
     }
     activeByKey.clear();
     for (const [k, v] of nextActive) activeByKey.set(k, v);
   };
-
   for (let i = 0; i < aboveCount; i++) {
     const offset = aboveCount - 1 - i;
     const len = Math.min(cols, core.getScrollbackLineLen(offset));
     const { runs, spans } = extractRow(len, (col) => core.getScrollbackCell(offset, col));
-    above.push(runs);
-    pushRowSpans(i - aboveCount, spans);
+    void (above.push(runs), pushRowSpans(i - aboveCount, spans));
   }
-
   for (let y = 0; y < rows; y++) {
     const { runs, spans } = extractRow(cols, (col) => core.getCell(y, col));
     pushRowSpans(y, spans);
     const key = JSON.stringify(runs);
-    if (full || last[y] !== key) {
-      lines[y] = runs;
-      last[y] = key;
-      changed = true;
-    }
+    if (full || last[y] !== key) void ((lines[y] = runs), (last[y] = key), (changed = true));
   }
-
   const aboveKey = JSON.stringify(above);
   const aboveChanged = full || last[rows] !== aboveKey;
   last[rows] = aboveKey;
-
   const kitty = getTerminalKitty(term);
   const maxObserved = new Map<number, { cols: number; rows: number }>();
   for (const m of merged) {
@@ -345,62 +234,31 @@ export function snapshotScreen(term: ServerTerminal, last: string[]): ScreenFram
       if (mr > prev.rows) prev.rows = mr;
     }
   }
-
   const placements: ScreenPlacement[] = merged.map((m) => {
     const img = kitty.graphics.get(m.id);
     const obs = maxObserved.get(m.id);
     const totalCols = Math.max(obs?.cols ?? m.cols, img?.cols ?? (img?.width ? Math.ceil(img.width / SERVER_CELL_PX_W) : 0));
     const totalRows = Math.max(obs?.rows ?? m.rows, img?.rows ?? (img?.height ? Math.ceil(img.height / SERVER_CELL_PX_H) : 0));
-    return {
-      id: m.id,
-      x: m.x,
-      y: m.y,
-      cols: m.cols,
-      rows: m.rows,
-      srcCol: m.srcCol,
-      srcRow: m.srcRow,
-      totalCols: Math.max(1, totalCols),
-      totalRows: Math.max(1, totalRows),
-    };
+    return { id: m.id, x: m.x, y: m.y, cols: m.cols, rows: m.rows, srcCol: m.srcCol, srcRow: m.srcRow, totalCols: Math.max(1, totalCols), totalRows: Math.max(1, totalRows) };
   });
-
-  // Direct (`U !== 1`) Kitty placements overlapping `[history - aboveCount, history + rows)`.
-  if (kitty.directPlacements.length && !core.usingAltScreen()) {
+  if (kitty.directPlacements.length && !core.usingAltScreen())
     for (const p of kitty.directPlacements) {
       if (p.marker.isDisposed || p.marker.line < 0) continue;
       const yRel = p.marker.line - history;
       if (yRel + p.rows <= -aboveCount || yRel >= rows) continue;
       const visY0 = Math.max(-aboveCount, yRel);
       const visY1 = Math.min(rows, yRel + p.rows);
-      placements.push({
-        id: p.imageId,
-        x: p.col,
-        y: visY0,
-        cols: p.cols,
-        rows: visY1 - visY0,
-        srcCol: 0,
-        srcRow: visY0 - yRel,
-        totalCols: p.cols,
-        totalRows: p.rows,
-      });
+      placements.push({ id: p.imageId, x: p.col, y: visY0, cols: p.cols, rows: visY1 - visY0, srcCol: 0, srcRow: visY0 - yRel, totalCols: p.cols, totalRows: p.rows });
     }
-  }
-
   const placementsKey = placements.length ? JSON.stringify(placements) : '';
   const prevPlacementsKey = full ? '' : (last[rows + 1] ?? '');
   const placementsChanged = placementsKey !== prevPlacementsKey;
-  last[rows + 1] = placementsKey;
-  last[rows + 2] = String(cols);
-  last.length = rows + 3;
-
+  void ((last[rows + 1] = placementsKey), (last[rows + 2] = String(cols)), (last.length = rows + 3));
   let sent = deliveredImages.get(last);
-  if (!sent || full) {
-    sent = new Map();
-    deliveredImages.set(last, sent);
-  }
+  if (!sent || full) void ((sent = new Map()), deliveredImages.set(last, sent));
   const images: Record<number, ScreenImage> = {};
   let imagesChanged = false;
-  if (placements.length) {
+  if (placements.length)
     for (const p of placements) {
       const img = kitty.graphics.get(p.id);
       if (!img) continue;
@@ -418,18 +276,7 @@ export function snapshotScreen(term: ServerTerminal, last: string[]): ScreenFram
       };
       imagesChanged = true;
     }
-  }
-
   if (!changed && !aboveChanged && !placementsChanged && !imagesChanged) return null;
   const cursor = core.getCursor();
-  return {
-    cols,
-    rows,
-    lines,
-    full,
-    cursor: [cursor.col, cursor.row],
-    ...(aboveChanged ? { above } : {}),
-    ...(placementsChanged || (full && placements.length) ? { placements } : {}),
-    ...(imagesChanged ? { images } : {}),
-  };
+  return { cols, rows, lines, full, cursor: [cursor.col, cursor.row], ...(aboveChanged ? { above } : {}), ...(placementsChanged || (full && placements.length) ? { placements } : {}), ...(imagesChanged ? { images } : {}) };
 }

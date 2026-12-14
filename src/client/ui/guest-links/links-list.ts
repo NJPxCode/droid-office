@@ -4,8 +4,7 @@ import { canEditLinkFloors, checkFloorUpdate, expiryView, guestCountText, limite
 import { disclosure, emptyState } from '../kit';
 import { call, type Fail } from './api';
 import { createFloorMultiSelect, type FloorMultiSelect } from './floor-picker';
-
-export interface ShareLinksListDeps {
+export type ShareLinksListDeps = {
   floorId?: string;
   getState: () => ShareState | undefined;
   isBusy: () => boolean;
@@ -15,20 +14,17 @@ export interface ShareLinksListDeps {
   finalFail: (r: Fail) => boolean;
   onState: (state: ShareState) => void;
   onReload: () => void;
-}
-
+};
 export function createShareLinksList(deps: ShareLinksListDeps) {
   const linksCount = h('span.share-count');
   const linksList = h('ul.list.boxed.share-links', { 'aria-label': 'Share links' });
   const manageLinks = deps.floorId ? disclosure('Manage office links', linksList) : null;
-
   let editingLinkId: string | undefined;
   let editingSelected: string[] | undefined;
   let editingError = '';
   let editPicker: FloorMultiSelect | undefined;
   let tick: ReturnType<typeof setTimeout> | undefined;
   const expiryCells = new Map<string, { cell: HTMLElement; link: GuestLinkItem }>();
-
   const revoke = async (link: GuestLinkItem, b: HTMLButtonElement) => {
     b.disabled = true;
     const r = await call<ShareState>('DELETE', `/api/guest-links/${encodeURIComponent(link.id)}`);
@@ -39,63 +35,40 @@ export function createShareLinksList(deps: ShareLinksListDeps) {
       if (r.status === 404) deps.onReload();
       return;
     }
-    toast(`🔗 Revoked “${link.label}”${link.guests ? '. Its guests were disconnected.' : ''}`, 'info');
-    deps.onState(r.data);
+    void (toast(`🔗 Revoked “${link.label}”${link.guests ? '. Its guests were disconnected.' : ''}`, 'info'), deps.onState(r.data));
   };
-
   const saveFloors = async (link: GuestLinkItem, ids: string[], saveBtn: HTMLButtonElement) => {
     const last = deps.getState();
     if (!last || deps.isBusy()) return;
     const check = checkFloorUpdate(ids, link, last.targets);
     if (!check.ok) {
-      editingError = check.error;
-      paint(last);
+      void ((editingError = check.error), paint(last));
       return;
     }
-    deps.setBusy(true);
-    saveBtn.disabled = true;
+    void (deps.setBusy(true), (saveBtn.disabled = true));
     const r = await call<ShareState>('PATCH', `/api/guest-links/${encodeURIComponent(link.id)}`, check.body);
     deps.setBusy(false);
     if (deps.isDisposed()) return;
     if (!r.ok) {
       if (!deps.finalFail(r)) {
         editingError = r.error;
-        if (r.status === 404) {
-          editingLinkId = undefined;
-          editingSelected = undefined;
-          editingError = '';
-          toast('That link is no longer active.', 'error');
-          deps.onReload();
-        } else {
+        if (r.status === 404) void ((editingLinkId = undefined), (editingSelected = undefined), (editingError = ''), toast('That link is no longer active.', 'error'), deps.onReload());
+        else {
           const current = deps.getState();
           if (current) paint(current);
         }
       }
       return;
     }
-    editingLinkId = undefined;
-    editingSelected = undefined;
-    editingError = '';
-    toast(`🔗 Updated floors for “${link.label}”`, 'info');
-    deps.onState(r.data);
+    void ((editingLinkId = undefined), (editingSelected = undefined), (editingError = ''), toast(`🔗 Updated floors for “${link.label}”`, 'info'), deps.onState(r.data));
   };
-
   const paint = (state: ShareState) => {
     const now = Date.now();
     const active = state.links.filter((l) => !linkEnded(l, now)).length;
     linksCount.textContent = state.links.length ? `${active} active · ${guestCountText(state.guests).toLowerCase()}` : '';
-    if (manageLinks) {
-      manageLinks.meta.textContent = `${active} active`;
-      manageLinks.classList.toggle('hidden', !state.links.length);
-    }
-    expiryCells.clear();
-    editPicker?.dispose();
-    editPicker = undefined;
-    if (editingLinkId && !state.links.some((l) => l.id === editingLinkId && canEditLinkFloors(state, l, now))) {
-      editingLinkId = undefined;
-      editingSelected = undefined;
-      editingError = '';
-    }
+    if (manageLinks) void ((manageLinks.meta.textContent = `${active} active`), manageLinks.classList.toggle('hidden', !state.links.length));
+    void (expiryCells.clear(), editPicker?.dispose(), (editPicker = undefined));
+    if (editingLinkId && !state.links.some((l) => l.id === editingLinkId && canEditLinkFloors(state, l, now))) void ((editingLinkId = undefined), (editingSelected = undefined), (editingError = ''));
     if (!state.links.length) {
       linksList.replaceChildren(
         h(
@@ -106,7 +79,6 @@ export function createShareLinksList(deps: ShareLinksListDeps) {
       );
       return;
     }
-    // Active links first, newest first; ended ones under them.
     const sorted = [...state.links].sort((a, b) => Number(linkEnded(a, now)) - Number(linkEnded(b, now)) || Date.parse(b.createdAt) - Date.parse(a.createdAt));
     linksList.replaceChildren(
       ...sorted.map((l) => {
@@ -125,15 +97,8 @@ export function createShareLinksList(deps: ShareLinksListDeps) {
             ) as HTMLButtonElement)
           : null;
         editBtn?.addEventListener('click', () => {
-          if (editing) {
-            editingLinkId = undefined;
-            editingSelected = undefined;
-            editingError = '';
-          } else {
-            editingLinkId = l.id;
-            editingSelected = [...guestFloorIds(l)];
-            editingError = '';
-          }
+          if (editing) void ((editingLinkId = undefined), (editingSelected = undefined), (editingError = ''));
+          else void ((editingLinkId = l.id), (editingSelected = [...guestFloorIds(l)]), (editingError = ''));
           const current = deps.getState();
           if (current) paint(current);
         });
@@ -151,22 +116,12 @@ export function createShareLinksList(deps: ShareLinksListDeps) {
           const cancelBtn = h('button.btn.sm.ghost', { type: 'button' }, 'Cancel') as HTMLButtonElement;
           const picker = createFloorMultiSelect({
             ariaLabel: `Floors for ${l.label}`,
-            onChange: (ids) => {
-              editingSelected = ids;
-              editingError = '';
-              errEl.textContent = '';
-              errEl.classList.add('hidden');
-              saveBtn.disabled = deps.isBusy() || !ids.length;
-            },
+            onChange: (ids) => void ((editingSelected = ids), (editingError = ''), (errEl.textContent = ''), errEl.classList.add('hidden'), (saveBtn.disabled = deps.isBusy() || !ids.length)),
           });
-          picker.setOptions(opts, editingSelected ?? guestFloorIds(l));
-          editPicker = picker;
-          saveBtn.disabled = deps.isBusy() || !picker.selected().length;
+          void (picker.setOptions(opts, editingSelected ?? guestFloorIds(l)), (editPicker = picker), (saveBtn.disabled = deps.isBusy() || !picker.selected().length));
           saveBtn.addEventListener('click', () => void saveFloors(l, picker.selected(), saveBtn));
           cancelBtn.addEventListener('click', () => {
-            editingLinkId = undefined;
-            editingSelected = undefined;
-            editingError = '';
+            void ((editingLinkId = undefined), (editingSelected = undefined), (editingError = ''));
             const current = deps.getState();
             if (current) paint(current);
           });
@@ -195,9 +150,7 @@ export function createShareLinksList(deps: ShareLinksListDeps) {
       }),
     );
   };
-
   const clearTick = () => clearTimeout(tick);
-
   const scheduleTick = () => {
     clearTimeout(tick);
     const last = deps.getState();
@@ -209,17 +162,13 @@ export function createShareLinksList(deps: ShareLinksListDeps) {
       let ended = false;
       for (const { cell, link } of expiryCells.values()) {
         const exp = expiryView(link, now);
-        cell.textContent = exp.text;
-        cell.className = `share-expiry ${exp.tone}`;
-        ended ||= exp.ended && link.status === 'active';
+        void ((cell.textContent = exp.text), (cell.className = `share-expiry ${exp.tone}`), (ended ||= exp.ended && link.status === 'active'));
       }
-      // A link just ran out on this clock: drop its Revoke and let the cap and counts follow.
       const current = deps.getState();
       if (ended && current) deps.onState(current);
       else scheduleTick();
     }, delay);
   };
-
   return {
     linksCount,
     linksList,
@@ -228,8 +177,7 @@ export function createShareLinksList(deps: ShareLinksListDeps) {
     scheduleTick,
     clearTick,
     dispose() {
-      clearTimeout(tick);
-      editPicker?.dispose();
+      void (clearTimeout(tick), editPicker?.dispose());
     },
   };
 }

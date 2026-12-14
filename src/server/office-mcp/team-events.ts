@@ -13,26 +13,17 @@ import type { OtherFloorWorker } from '../floor-watch.js';
 import { mcpDeepLinkBase, questionDeepLink, withQuestionDeepLink, workerDeepLink } from './deep-links.js';
 import { officeAccess, officeError, officeResult, ownFloor, type OfficeMcpAccess, type OfficeMcpCaller, type OfficeMcpDeps, type OfficeMcpServer, type OfficeProgress } from './index.js';
 import { floorNamed } from '../remote-office.js';
-
-// Structured team state for bots that manage subagents: compact worker objects, typed events with
-// ids, timestamps and cursors, a long-poll wait, and the questions waiting on the lead.
-
-/** One floor a lead's team is on: its own floor, or every open floor for a building agent. */
-export interface TeamScope {
+export type TeamScope = {
   id: string;
   team: Pick<Team, 'handle' | Exclude<TeamViews, 'isWatching'>> & Partial<Pick<Team, 'isWatching'>>;
   workers: Pick<WorkerManager, 'get' | 'list'> & Partial<Pick<WorkerManager, 'screenLines' | 'screenMenu' | 'write'>>;
-}
-
-/** What a filter or wait may name: every event kind, plus blocked (a subagent needs input in its own terminal). */
+};
 export const EVENT_FILTERS = [...TEAM_EVENT_KINDS, 'blocked'] as const;
 const WAIT_FOR = [...EVENT_FILTERS, 'idle'] as const;
 const WAIT_DEFAULT: (typeof WAIT_FOR)[number][] = ['report', 'question', 'pr', 'blocked', 'idle'];
 const WAIT_DEFAULT_SEC = 30;
 const WAIT_MAX_SEC = 600;
-/** Single-call hold cap so long waits return cleanly with a cursor before ~120–240s HTTP/MCP client timeouts (-32001). */
 export const WAIT_HOLD_MAX_SEC = 90;
-/** Open waits one caller may hold at once, so a looping client can't pile up held requests. */
 const WAITS_PER_CALLER = 4;
 const BEAT_MS = 15_000;
 const SUMMARY_MAX = 240;
@@ -41,7 +32,6 @@ const COMPACT_TASK_MAX = 100;
 const HISTORY_MAX = 20;
 const EVENT_ID = /^team:([a-z0-9-]+):(\d+)$/;
 const ASK_ID = /^ask:([a-z0-9-]+):(.+):([0-9a-f]{12}|permission|terminal)$/;
-
 export const DETAIL_LEVELS = ['compact', 'full'] as const;
 export type DetailLevel = (typeof DETAIL_LEVELS)[number];
 export const STATUS_INCLUDE_GROUPS = ['tools', 'forge', 'notes', 'paths', 'reports', 'links'] as const;
@@ -52,47 +42,23 @@ export const DEFAULT_STATUS_SECTIONS: readonly StatusSection[] = ['workers', 'ne
 export const WAIT_SECTIONS = ['events', 'questions', 'workers'] as const;
 export type WaitSection = (typeof WAIT_SECTIONS)[number];
 export const DEFAULT_WAIT_SECTIONS: readonly WaitSection[] = ['events', 'questions'];
-
-export interface CompactOptions {
-  detail?: DetailLevel;
-  include?: readonly StatusIncludeGroup[];
-  multiFloor?: boolean;
-  imageOrigin?: string;
-  linkBase?: string;
-}
-
-export function resolveDetail(detail?: DetailLevel, verbose?: boolean): DetailLevel {
-  if (detail !== undefined) return detail;
-  return verbose === true ? 'full' : 'compact';
-}
-
-export function includeSet(detail: DetailLevel, include?: readonly StatusIncludeGroup[]): ReadonlySet<StatusIncludeGroup> {
-  if (detail === 'full') return new Set(STATUS_INCLUDE_GROUPS);
-  return new Set(include ?? []);
-}
-
+export type CompactOptions = { detail?: DetailLevel; include?: readonly StatusIncludeGroup[]; multiFloor?: boolean; imageOrigin?: string; linkBase?: string };
+export const resolveDetail = (detail?: DetailLevel, verbose?: boolean): DetailLevel => (detail !== undefined ? detail : verbose === true ? 'full' : 'compact');
+export const includeSet = (detail: DetailLevel, include?: readonly StatusIncludeGroup[]): ReadonlySet<StatusIncludeGroup> => (detail === 'full' ? new Set(STATUS_INCLUDE_GROUPS) : new Set(include ?? []));
 const eventId = (floor: string, seq: number) => `team:${floor}:${seq}`;
 const iso = (at: number) => new Date(at).toISOString();
 function summary(text: string, max = SUMMARY_MAX): string {
   const flat = text.replace(/\s+/g, ' ').trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
-
-/** The event kinds a filter names; blocked is needs_input. */
 export function eventKinds(filters: readonly string[] | undefined): Set<TeamEventKind> | undefined {
   if (!filters) return undefined;
   const kinds = new Set<TeamEventKind>();
-  for (const f of filters) {
+  for (const f of filters)
     if (f === 'blocked') kinds.add('needs_input');
     else if ((TEAM_EVENT_KINDS as string[]).includes(f)) kinds.add(f as TeamEventKind);
-  }
   return kinds;
 }
-
-/**
- * A status cursor: comma-separated event ids, one per floor (`team:<floor>:<seq>`). A bare number is a
- * seq on `own`, the caller's floor, which a building agent doesn't have. Undefined when it isn't one.
- */
 export function parseCursor(value: string, own: string | undefined): Map<string, number> | undefined {
   const cursor = new Map<string, number>();
   for (const part of value.split(',').map((p) => p.trim())) {
@@ -104,28 +70,13 @@ export function parseCursor(value: string, own: string | undefined): Map<string,
   }
   return cursor.size ? cursor : undefined;
 }
-
-export function cursorOf(latest: Record<string, number>): string {
-  return Object.entries(latest)
+export const cursorOf = (latest: Record<string, number>): string =>
+  Object.entries(latest)
     .map(([floor, seq]) => eventId(floor, seq))
     .join(',');
-}
-
 export { withImageOrigin };
-
-export interface CompactPull {
-  number: number;
-  state?: NonNullable<TeamMember['prStatus']>['state'];
-  checks?: NonNullable<TeamMember['prStatus']>['checks'];
-  url?: string;
-}
-
-export interface CompactModelAlert {
-  state: NonNullable<TeamMember['modelStatus']>['state'];
-  summary: string;
-}
-
-/** A subagent (or watched floor worker) as structured status shows it. */
+export type CompactPull = { number: number; state?: NonNullable<TeamMember['prStatus']>['state']; checks?: NonNullable<TeamMember['prStatus']>['checks']; url?: string };
+export type CompactModelAlert = { state: NonNullable<TeamMember['modelStatus']>['state']; summary: string };
 export function compactWorker(m: TeamMember & { terminal?: string; terminalUnavailable?: string }, floor: string, optsOrOrigin?: CompactOptions | string) {
   const opts: CompactOptions = typeof optsOrOrigin === 'string' ? { imageOrigin: optsOrOrigin } : (optsOrOrigin ?? {});
   const detail = opts.detail ?? 'compact';
@@ -135,30 +86,17 @@ export function compactWorker(m: TeamMember & { terminal?: string; terminalUnava
   const reportImages = inc.has('reports') ? withImageOrigin(m.report?.images, opts.imageOrigin) : undefined;
   const branch = m.worktree?.branch ?? m.branch;
   const openQuestionId = m.openQuestion !== undefined ? eventId(floor, m.openQuestion) : undefined;
-
   let modelStatus: TeamMember['modelStatus'] | CompactModelAlert | undefined;
-  if (full) {
-    modelStatus = m.modelStatus;
-  } else if (m.modelStatus && m.modelStatus.state !== 'ok') {
-    modelStatus = { state: m.modelStatus.state, summary: m.modelStatus.summary };
-  } else if (m.retryingModel) {
-    modelStatus = { state: 'retrying', summary: m.retryingModel.detail };
-  } else if (m.modelError) {
-    modelStatus = { state: 'rate_limited', summary: m.modelError };
-  }
-
+  if (full) modelStatus = m.modelStatus;
+  else if (m.modelStatus && m.modelStatus.state !== 'ok') modelStatus = { state: m.modelStatus.state, summary: m.modelStatus.summary };
+  else if (m.retryingModel) modelStatus = { state: 'retrying', summary: m.retryingModel.detail };
+  else if (m.modelError) modelStatus = { state: 'rate_limited', summary: m.modelError };
   let compactPr: CompactPull | undefined;
-  if (inc.has('forge')) {
-    compactPr = m.pr;
-  } else if (m.prStatus) {
-    compactPr = { number: m.prStatus.number, state: m.prStatus.state, checks: m.prStatus.checks };
-  } else if (m.pr) {
-    compactPr = { number: m.pr.number, url: m.pr.url };
-  }
-
+  if (inc.has('forge')) compactPr = m.pr;
+  else if (m.prStatus) compactPr = { number: m.prStatus.number, state: m.prStatus.state, checks: m.prStatus.checks };
+  else if (m.pr) compactPr = { number: m.pr.number, url: m.pr.url };
   const ciValue: TeamMember['ci'] | 'failed' | undefined = inc.has('forge') ? m.ci : m.ci?.state === 'failure' || m.releaseRun?.state === 'failure' ? 'failed' : undefined;
   const taskLabel = full ? m.taskLabel : m.taskLabel?.stale ? ({ stale: true } as const) : undefined;
-
   return {
     id: m.id,
     name: m.name,
@@ -218,8 +156,6 @@ export function compactWorker(m: TeamMember & { terminal?: string; terminalUnava
     ...(m.terminalUnavailable ? { terminalUnavailable: m.terminalUnavailable } : {}),
   };
 }
-
-/** An event with its id and time; full text, result, review and images only when requested. */
 export function compactEvent(
   e: Pick<TeamEvent, 'seq' | 'kind' | 'worker' | 'name' | 'at' | 'text' | 'options' | 'progress' | 'watched' | 'images' | 'result' | 'review' | 'pushedSha' | 'prUrl'>,
   floor: string,
@@ -253,8 +189,6 @@ export function compactEvent(
     ...(!inc.has('reports') && e.images?.length ? { imageCount: e.images.length } : {}),
   };
 }
-
-/** An independent floor worker outside the caller's team, filtered by detail/include. */
 export function compactFloorWorker(o: OtherFloorWorker, defaultFloorId: string | undefined, opts?: CompactOptions) {
   const detail = opts?.detail ?? 'compact';
   const full = detail === 'full';
@@ -278,11 +212,9 @@ export function compactFloorWorker(o: OtherFloorWorker, defaultFloorId: string |
     ...(inc.has('links') ? { deepLink: workerDeepLink(o.id, floorId, opts?.linkBase) } : {}),
   };
 }
-
 export type CompactWorker = ReturnType<typeof compactWorker>;
 export type CompactEvent = ReturnType<typeof compactEvent>;
 export type CompactFloorWorker = ReturnType<typeof compactFloorWorker>;
-
 export function compactFloorWorkersText(workers: readonly CompactFloorWorker[]): string[] {
   if (!workers.length) return [];
   return [
@@ -302,7 +234,6 @@ export function compactFloorWorkersText(workers: readonly CompactFloorWorker[]):
     }),
   ];
 }
-
 export function resultDetailLines(result: WorkerResult | undefined, review?: WorkerReview): string[] {
   const lines: string[] = [];
   if (result) {
@@ -320,7 +251,6 @@ export function resultDetailLines(result: WorkerResult | undefined, review?: Wor
   if (review) lines.push(`Review (${review.verdict} by ${review.by}): ${review.notes}`);
   return lines;
 }
-
 export function compactWorkerText(w: CompactWorker): string {
   const ciObj = typeof w.ci === 'object' ? w.ci : undefined;
   const forgeLines = formatForgeLines({ pr: w.prStatus, ci: ciObj, releaseRun: w.releaseRun });
@@ -351,11 +281,8 @@ export function compactWorkerText(w: CompactWorker): string {
     ...(w.review ? [`Review: ${w.review.verdict} by ${w.review.by} (${summary(w.review.notes)})`] : w.reviewVerdict ? [`Review: ${w.reviewVerdict}`] : []),
   ];
   const line = parts.join(' | ');
-  if (w.terminal !== undefined) return `${line}\nTerminal:\n${w.terminal || '(empty)'}`;
-  if (w.terminalUnavailable) return `${line}\n${w.terminalUnavailable}`;
-  return line;
+  return w.terminal !== undefined ? `${line}\nTerminal:\n${w.terminal || '(empty)'}` : w.terminalUnavailable ? `${line}\n${w.terminalUnavailable}` : line;
 }
-
 export function compactEventText(e: CompactEvent): string {
   const status = e.result?.status ?? e.resultStatus;
   const statusTag = status && status !== 'ok' && !e.progress && e.kind !== 'question' ? ` [${status}]` : '';
@@ -364,8 +291,6 @@ export function compactEventText(e: CompactEvent): string {
   const imagesTag = e.images?.length ? ` [images: ${e.images.map((img) => `${img.id}${img.url ? ` ${img.url}` : ''}`).join(', ')}]` : e.imageCount ? ` [images: ${e.imageCount}]` : '';
   return `[${e.id}] ${e.progress ? 'progress (not finished)' : e.kind} ${e.name}${e.summary ? `: ${e.summary}` : ''}${statusTag}${reviewTag}${imagesTag}`;
 }
-
-/** The floors whose teams a caller's team tools cover: its own, or for a building agent every open floor (or the one named). */
 function teamScopes(caller: OfficeMcpCaller, deps: OfficeMcpDeps, floor?: string): TeamScope[] | string {
   if (caller.building && deps.remote) {
     const all = deps.remote.floors();
@@ -374,11 +299,8 @@ function teamScopes(caller: OfficeMcpCaller, deps: OfficeMcpDeps, floor?: string
     return typeof named === 'string' ? named : [named];
   }
   const own = ownFloor(caller);
-  if (floor && floor !== own.id) return 'Floor workers manage only their own floor';
-  return [own];
+  return floor && floor !== own.id ? 'Floor workers manage only their own floor' : [own];
 }
-
-/** Subagent or watched-worker ids by name or id across scopes; a name on more than one floor, or none, is an error. */
 function watchedWorkers(scopes: TeamScope[], lead: string, names: readonly string[] | undefined): Set<string> | string | undefined {
   if (!names?.length) return undefined;
   const ids = new Set<string>();
@@ -390,26 +312,15 @@ function watchedWorkers(scopes: TeamScope[], lead: string, names: readonly strin
   }
   return ids;
 }
-
 const deskLabel = (w: WorkerInfo) => DESK_BY_ID.get(w.deskId)?.label ?? w.deskId;
 const desk = (w: WorkerInfo | undefined) => (w ? { desk: deskLabel(w) } : {});
-
 function menuHash(menu: Menu): string {
   const shape = { q: menu.question ?? '', m: !!menu.multiSelect, f: menu.freeText, c: menu.choices.map((c) => [c.number, c.label, c.description ?? '']), ...(menu.review ? { review: menu.review } : {}) };
   return createHash('sha256').update(JSON.stringify(shape)).digest('hex').slice(0, 12);
 }
-
-export interface QuestionOption {
+export type QuestionOption = { id: string; label: string; description?: string; selected?: boolean };
+export type OpenQuestion = {
   id: string;
-  label: string;
-  description?: string;
-  selected?: boolean;
-}
-
-/** A question waiting on the lead, as questions_list shows it, like the phone's Asks inbox. */
-export interface OpenQuestion {
-  id: string;
-  /** team: asked with team_report. terminal: an AskUser menu in its terminal. permission: a permission prompt only the person at the desk can answer. */
   kind: 'team' | 'terminal' | 'permission';
   worker: string;
   name: string;
@@ -422,8 +333,7 @@ export interface OpenQuestion {
   takesText: boolean;
   answerable: boolean;
   why?: string;
-}
-
+};
 export function terminalQuestion(scope: TeamScope, w: WorkerInfo): OpenQuestion | undefined {
   if (w.status !== 'needs_input' || w.kind !== 'agent' || w.cloud) return undefined;
   const base = { worker: w.id, name: w.name, floor: scope.id, desk: deskLabel(w), ...(w.waitingSince ? { at: iso(w.waitingSince) } : {}) };
@@ -442,7 +352,6 @@ export function terminalQuestion(scope: TeamScope, w: WorkerInfo): OpenQuestion 
       multiSelect: false,
       takesText: false,
       answerable: false,
-      // The hook says it asks before the menu has drawn.
       why: w.ask?.kind === 'question' ? `Its menu is not on screen yet: list questions again in a moment. ${atDesk}` : atDesk,
     };
   const shown = questionPresentation(menu, [], w.ask);
@@ -457,10 +366,8 @@ export function terminalQuestion(scope: TeamScope, w: WorkerInfo): OpenQuestion 
     answerable: true,
   };
 }
-
-/** Every question waiting on `lead` across scopes: its subagents' team_report questions and their terminal questions. */
-function openQuestions(scopes: TeamScope[], lead: string, watched?: ReadonlySet<string>): OpenQuestion[] {
-  return scopes.flatMap((s) => {
+const openQuestions = (scopes: TeamScope[], lead: string, watched?: ReadonlySet<string>): OpenQuestion[] =>
+  scopes.flatMap((s) => {
     const asked = s.team
       .questions(lead)
       .filter((e) => !watched || watched.has(e.worker))
@@ -486,26 +393,16 @@ function openQuestions(scopes: TeamScope[], lead: string, watched?: ReadonlySet<
       .flatMap((w) => terminalQuestion(s, w) ?? []);
     return [...asked, ...terminal];
   });
-}
-
-function questionText(q: OpenQuestion): string {
-  return [
+const questionText = (q: OpenQuestion): string =>
+  [
     `[${q.id}] ${q.name} (${q.kind}${q.at ? `, ${q.at}` : ''}): ${q.question}`,
     ...q.options.map((o) => `  ${o.id}. ${o.label}${o.description ? ` (${o.description})` : ''}${o.selected ? ' [selected]' : ''}`),
     ...(q.answerable ? [] : [`  Not answerable here: ${q.why}`]),
   ].join('\n');
-}
-
 function compactQuestion(q: OpenQuestion, opts: { full: boolean; links: boolean; linkBase?: string }): OpenQuestion & { deepLink?: string } {
   const { desk: _desk, at: _at, ...core } = q;
-  return {
-    ...core,
-    ...(opts.full && q.desk ? { desk: q.desk } : {}),
-    ...(opts.full && q.at ? { at: q.at } : {}),
-    ...(opts.links ? { deepLink: questionDeepLink(q.worker, q.floor || undefined, q.id, opts.linkBase) } : {}),
-  };
+  return { ...core, ...(opts.full && q.desk ? { desk: q.desk } : {}), ...(opts.full && q.at ? { at: q.at } : {}), ...(opts.links ? { deepLink: questionDeepLink(q.worker, q.floor || undefined, q.id, opts.linkBase) } : {}) };
 }
-
 const workerOut = z.looseObject({
   id: z.string(),
   name: z.string(),
@@ -542,17 +439,12 @@ const questionOut = z.looseObject({
   deepLink: z.string().optional(),
 });
 const statusOutput = { workers: z.array(workerOut), news: z.array(eventOut), cursor: z.string() };
-
 const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 const cursorArg = z.string().trim().min(1).max(4000).describe('Cursor or team:<floor>:<seq> id; considers events after it.');
 export const floorArg = z.string().trim().min(1).max(4096).optional().describe('Building agents only (floor workers omit): floor id, name, or path.');
-
-/** Waiting suits a lead that hears nothing otherwise: an external bot, or one woken by notes with Wake the lead off. */
 const mayWait: OfficeMcpAccess = (c) => officeAccess.team(c) ?? (c.worker.remote || !c.settings.wakeLead ? undefined : 'Wake the lead is on, so a wake note tells you when your team has news: end your turn instead of waiting.');
-
 export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
   const waiting = new Map<string, number>();
-
   server.tool(
     {
       name: 'team_wait',
@@ -606,15 +498,11 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
       try {
         const until = new Set(args.until ?? WAIT_DEFAULT);
         const kinds = eventKinds([...until]);
-        // A remote lead's unheard news stays in office_inbox; without a cursor for that floor it waits for what's new from now.
         const after = new Map(scopes.map((s) => [s.id, since?.has(s.id) ? since.get(s.id)! : caller.worker.remote ? s.team.latest() : undefined]));
         const news = () => scopes.flatMap((s) => s.team.news(lead, { after: after.get(s.id), unread: after.get(s.id) === undefined, kinds, workers: watched }).map((e) => ({ e, floor: s.id })));
         const reasonOf = (events: Matched['events']) => (events[0].e.kind === 'needs_input' && !until.has('needs_input') ? 'blocked' : events[0].e.kind);
         const team = () => scopes.flatMap((s) => s.workers.list().filter((w) => (w.lead === lead || s.team.isWatching?.(lead, w.id)) && (!watched || watched.has(w.id))));
-        // From the hooks' account of the question, not the screen: its menu may draw after the last signal a wait hears.
         const asks = () => team().flatMap((w) => (w.status === 'needs_input' && w.kind === 'agent' && !w.cloud && w.ask?.kind === 'question' ? [`${w.id}:${w.waitingSince ?? 0}:${JSON.stringify(w.ask.questions)}`] : []));
-        // A terminal question or a settled team counts only when it comes about during the wait: one that was
-        // already so would end every default wait at once. Team questions are news, which since already orders.
         const askedBefore = new Set(asks());
         let busy = !team().every(settled);
         const requestedSec = args.timeoutSec ?? WAIT_DEFAULT_SEC;
@@ -632,16 +520,13 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
             const events = news();
             if (events.length) return { reason: reasonOf(events), events };
             if (until.has('question') && asks().some((q) => !askedBefore.has(q))) return { reason: 'question', events: [] };
-            if (until.has('idle')) {
+            if (until.has('idle'))
               if (!team().every(settled)) busy = true;
               else if (busy) return { reason: 'idle', events: [] };
-            }
             return undefined;
           },
         });
         if (signal.aborted) return officeError('Wait cancelled.');
-        // Read the news again beside the cursor: a later signal may have added events after the match, and the
-        // cursor must not pass any event this response leaves out.
         const found = news();
         const cursor = cursorOf(Object.fromEntries(scopes.map((s) => [s.id, s.team.latest()])));
         const matched = !!outcome || found.length > 0;
@@ -700,16 +585,11 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
       }
     },
   );
-
   server.tool(
     {
       name: 'team_report_get',
       description: 'Read one full subagent report or question (by id or worker’s latest) plus recent history, read-only.',
-      inputSchema: z.object({
-        worker: z.string().trim().min(1).max(128).optional().describe('Subagent name or id.'),
-        id: z.string().trim().min(1).max(200).optional().describe('Event id (team:<floor>:<seq>).'),
-        floor: floorArg,
-      }),
+      inputSchema: z.object({ worker: z.string().trim().min(1).max(128).optional().describe('Subagent name or id.'), id: z.string().trim().min(1).max(200).optional().describe('Event id (team:<floor>:<seq>).'), floor: floorArg }),
       outputSchema: z.looseObject({ report: eventOut, history: z.array(eventOut) }),
       annotations: readOnly,
     },
@@ -729,7 +609,6 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
           .map((e) => ({ e, floor: s.id })),
       );
       if (!args.id && new Set(found.map((x) => x.e.worker)).size > 1) {
-        // Reports outlive their subagent, so a name hired again after a dismissal means the one on the team now.
         const onTeam = new Set(scopes.flatMap((s) => s.workers.list().flatMap((w) => (w.lead === lead || s.team.isWatching?.(lead, w.id) ? [w.id] : []))));
         const current = found.filter((x) => onTeam.has(x.e.worker));
         if (new Set(current.map((x) => x.e.worker)).size !== 1) return officeError(`${args.worker} names more than one subagent: use the worker id${scopes.length > 1 ? ' or floor' : ''}.`);
@@ -754,7 +633,6 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
       );
     },
   );
-
   server.tool(
     {
       name: 'questions_list',
@@ -773,7 +651,6 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
       return officeResult(questions.length ? questions.map(questionText).join('\n\n') : 'No questions are waiting on you.', { questions });
     },
   );
-
   server.tool(
     {
       name: 'question_answer',
@@ -807,8 +684,7 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
         if (args.optionId !== undefined && !option) return officeError(`${args.optionId} is not one of this question's options.`);
         const text = [option, args.text].filter(Boolean).join('\n\n');
         const result = await scope.team.handle(caller.worker, { action: 'send', worker: asked.worker, text });
-        if (result.status >= 400) return officeError(typeof result.body.error === 'string' ? result.body.error : 'The answer could not be sent.');
-        return done(asked.name, asked.worker);
+        return result.status >= 400 ? officeError(typeof result.body.error === 'string' ? result.body.error : 'The answer could not be sent.') : done(asked.name, asked.worker);
       }
       const ask = ASK_ID.exec(args.questionId);
       const scope = ask ? scopes.find((s) => s.id === ask[1]) : undefined;
@@ -819,7 +695,6 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
       if (!now?.answerable || now.id !== args.questionId) return officeError('The question changed or was already answered, so nothing was sent. questions_list shows the current one.');
       if (args.optionId !== undefined && args.text !== undefined) return officeError('A terminal question takes optionId or text, not both: text alone types your own answer, and a multi-select takes optionIds with text.');
       const shown = scope.workers.screenMenu?.(w.id);
-      // The menu answered must be the one the id names, not one that replaced it since.
       if (!shown || menuHash(shown) !== args.questionId.slice(args.questionId.lastIndexOf(':') + 1)) return officeError('The question changed or was already answered, so nothing was sent.');
       const number = (id: string) => (/^\d+$/.test(id) ? Number(id) : NaN);
       const reply = args.optionId !== undefined ? { choice: number(args.optionId) } : { ...(args.optionIds !== undefined ? { choices: args.optionIds.map(number) } : {}), ...(args.text !== undefined ? { text: args.text } : {}) };
@@ -837,13 +712,7 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
     },
   );
 }
-
-interface Matched {
-  reason: string;
-  events: { e: TeamEvent; floor: string }[];
-}
-
-/** Resolves with what `check` finds, at once or on the next team signal that makes it true; undefined on timeout or abort. Always unsubscribes. */
+type Matched = { reason: string; events: { e: TeamEvent; floor: string }[] };
 function waitFor(scopes: TeamScope[], opts: { check(): Matched | undefined; timeoutMs: number; signal: AbortSignal; progress: OfficeProgress }): Promise<Matched | undefined> {
   const first = opts.check();
   if (first || opts.signal.aborted) return Promise.resolve(first);
@@ -852,21 +721,17 @@ function waitFor(scopes: TeamScope[], opts: { check(): Matched | undefined; time
     let unsubscribe: (() => void)[] = [];
     const finish = (value: Matched | undefined) => {
       for (const off of unsubscribe) off();
-      unsubscribe = [];
-      clearTimeout(timer);
-      clearInterval(beat);
-      opts.signal.removeEventListener('abort', aborted);
-      resolve(value);
+      void ((unsubscribe = []), clearTimeout(timer), clearInterval(beat), opts.signal.removeEventListener('abort', aborted), resolve(value));
     };
     const aborted = () => finish(undefined);
     const timer = setTimeout(() => finish(undefined), opts.timeoutMs);
     const beat = setInterval(() => opts.progress(Math.round((Date.now() - started) / 1000), 'Waiting for your team'), BEAT_MS);
-    opts.signal.addEventListener('abort', aborted, { once: true });
-    unsubscribe = scopes.map((s) =>
+    void (opts.signal.addEventListener('abort', aborted, { once: true }),
+    (unsubscribe = scopes.map((s) =>
       s.team.subscribe(() => {
         const found = opts.check();
         if (found) finish(found);
       }),
-    );
+    )));
   });
 }

@@ -6,42 +6,23 @@ import type { SshWorker } from '../../shared/factory-cloud.js';
 import { DROP_NAME, dropName } from '../drops.js';
 import { hookScript, HOOK_VERSION, SSH_REMOTE_DIR } from './hook-transport.js';
 import { resolveCommand, shq } from './process.js';
-
 const SSH_TIMEOUT_MS = 90_000;
-
-export interface SshLaunchRequest {
+export type SshLaunchRequest = {
   target: SshWorker;
   workerId: string;
   hookUrl: string;
   hookToken: string;
-  /** The office's local Droid command, which also provides `computer ssh`. */
   agentCmd: string;
   agentPath: string | null;
-  /** Enforced Droid arguments, including --auto high and any resume id. */
   args: readonly string[];
-  /** Output of WorkerLaunchSettings.sshDroidSettings. */
   settings: string;
-  /** Match local Office MCP semantics: stage or remove only the office-owned profile entry. */
   officeMcp?: boolean;
-  /** The connected Factory key, used only by the remote Droid child when its CLI has no login. */
   apiKey?: string;
   systemPrompt?: string;
-}
-
-export interface SshLaunch {
-  file: string;
-  args: string[];
-}
-
-interface Staged {
-  dir: string;
-  user: string;
-  droid: string;
-}
-
+};
+export type SshLaunch = { file: string; args: string[] };
+type Staged = { dir: string; user: string; droid: string };
 type Stage = (request: SshLaunchRequest, port: number) => Promise<Staged>;
-
-/** Prepare a real OpenSSH process whose remote command is an interactive Droid CLI. */
 export async function prepareSshLaunch(request: SshLaunchRequest, stage: Stage = stageRemote): Promise<SshLaunch> {
   const port = randomInt(20_000, 60_000);
   const remote = await stage(request, port);
@@ -85,29 +66,20 @@ export async function prepareSshLaunch(request: SshLaunchRequest, stage: Stage =
     ],
   };
 }
-
 function remoteDroidCommand(request: SshLaunchRequest, remote: Staged, port: number): string {
   const args = ['--settings', `${remote.dir}/settings.json`, ...(request.systemPrompt ? ['--append-system-prompt-file', `${remote.dir}/system.md`] : []), ...request.args];
   const env = ['TERM=xterm-256color', 'COLORTERM=truecolor', `DROID_OFFICE_WORKER_ID=${request.workerId}`, `DROID_OFFICE_HOOK_TOKEN=${request.hookToken}`, `DROID_OFFICE_HOOK_URL=http://127.0.0.1:${port}`];
   const cd = request.target.cwd ? `cd ${shq(request.target.cwd)}` : 'cd';
   const authFile = `${remote.dir}/auth.sh`;
-  // Keep the Factory key out of local SSH arguments. The one-shot file is removed before Droid starts.
   const auth = request.apiKey ? `. ${shq(authFile)} && rm -f ${shq(authFile)} && ` : '';
   return `${cd} && ${auth}exec env ${env.map(shq).join(' ')} ${shq(remote.droid)} ${args.map(shq).join(' ')}`;
 }
-
-/** One throwaway CLI SSH connection stages files and reports the remote user/home/Droid path. */
 async function stageRemote(request: SshLaunchRequest, port: number): Promise<Staged> {
   const connection = {
     type: 'http',
     url: `http://127.0.0.1:${port}/office/mcp`,
     oauth: false,
-    headers: {
-      Authorization: 'Bearer $' + '{DROID_OFFICE_HOOK_TOKEN}',
-      'x-droid-office-worker-id': '$' + '{DROID_OFFICE_WORKER_ID}',
-      // Unlike the URL above, this identifies the office to the MCP server after forwarding.
-      'x-droid-office-url': request.hookUrl,
-    },
+    headers: { Authorization: 'Bearer $' + '{DROID_OFFICE_HOOK_TOKEN}', 'x-droid-office-worker-id': '$' + '{DROID_OFFICE_WORKER_ID}', 'x-droid-office-url': request.hookUrl },
   };
   const payload = JSON.stringify({
     workerId: request.workerId,
@@ -126,8 +98,6 @@ async function stageRemote(request: SshLaunchRequest, port: number): Promise<Sta
     throw new Error(`SSH staging on ${request.target.computerName} returned an unreadable response`);
   }
 }
-
-/** Store a terminal drop on the host that can open it, independently of the worker's PTY tunnel. */
 export async function dropOnSshWorker(request: Pick<SshLaunchRequest, 'target' | 'workerId' | 'agentPath' | 'agentCmd'>, name: string, type: string, body: Buffer): Promise<string> {
   const file = `${randomBytes(4).toString('hex')}-${dropName(name, type)}`;
   const command = `node -e ${shq(REMOTE_DROP_SCRIPT)} ${shq(request.workerId)} ${shq(file)} ${body.length} ${shq(request.target.remoteUser ?? '')}`;
@@ -141,11 +111,8 @@ export async function dropOnSshWorker(request: Pick<SshLaunchRequest, 'target' |
   }
   throw new Error('SSH terminal drop returned an invalid file path');
 }
-
 const SAFE_SSH_USER = /^[a-z_][a-z0-9_.-]*$/i;
 const UNSAFE_STAGED_PATH = /[\0\r\n]/;
-
-/** Rejects malformed remote staging payloads before they reach OpenSSH arguments or shell quoting. */
 export function validateStaged(staged: Partial<Staged>): Staged {
   if (
     typeof staged.dir !== 'string' ||
@@ -156,12 +123,10 @@ export function validateStaged(staged: Partial<Staged>): Staged {
     typeof staged.droid !== 'string' ||
     !staged.droid ||
     UNSAFE_STAGED_PATH.test(staged.droid)
-  ) {
+  )
     throw new Error('incomplete response');
-  }
   return { dir: staged.dir, user: staged.user, droid: staged.droid };
 }
-
 function runRemote({ target, agentPath, agentCmd }: Pick<SshLaunchRequest, 'target' | 'agentPath' | 'agentCmd'>, command: string, input: string | Buffer, action: string): Promise<string> {
   const droid = agentPath ?? resolveCommand(agentCmd) ?? agentCmd;
   const args = ['computer', 'ssh', target.computerName, '--', command];
@@ -171,12 +136,9 @@ function runRemote({ target, agentPath, agentCmd }: Pick<SshLaunchRequest, 'targ
       const detail = stderr.trim().split('\n').slice(-12).join('\n') || `exit ${String(error.code ?? 'unknown')}`;
       reject(new Error(`Could not ${action}: ${detail}`));
     });
-    // A failed connection can close the pipe during a large upload. execFile reports the exit.
-    child.stdin?.on('error', () => {});
-    child.stdin?.end(input);
+    void (child.stdin?.on('error', () => {}), child.stdin?.end(input));
   });
 }
-
 const REMOTE_DROP_SCRIPT = String.raw`
 const fs = require('node:fs');
 const os = require('node:os');
@@ -196,8 +158,6 @@ process.stdin.on('end', () => {
   process.stdout.write(JSON.stringify(file) + '\n');
 });
 `;
-
-/** Runs remotely with Node; no repository files are read or changed. */
 export const REMOTE_STAGE_SCRIPT = String.raw`
 const fs = require('node:fs');
 const os = require('node:os');

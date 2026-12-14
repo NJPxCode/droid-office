@@ -3,11 +3,6 @@ import { COLLAPSE_ICON_SVG, DOWNLOAD_ICON_SVG, EXPAND_ICON_SVG } from '../svg/wh
 import type { DesignTheme } from '../whiteboard-design.js';
 import { FACTORY_ARTIFACT_CSS } from './artifact-css.js';
 import { escapeHtml, humanBytes, type ImageArtifactOptions, safeDownloadName } from './artifact-shared.js';
-
-/**
- * Renders a 1280px Factory Image artifact supporting PNG, JPEG, WebP, GIF, and SVG with interactive
- * transparency checkerboard & light/dark backdrop toggles, full-screen inspection, and exact image anchor preservation (`data-wb-id="image"`).
- */
 export function renderImageArtifact(opts: ImageArtifactOptions): string {
   const theme: DesignTheme = opts.theme === 'light' ? 'light' : 'dark';
   const fmt = opts.imageMime.replace('image/', '').replace('+xml', '').toUpperCase();
@@ -18,7 +13,6 @@ export function renderImageArtifact(opts: ImageArtifactOptions): string {
   const meta = [dims, baseMeta].filter(Boolean).join(' · ');
   const sizeAttrs = opts.width && opts.height ? ` width="${opts.width}" height="${opts.height}"` : '';
   const hasChrome = Boolean(opts.caption?.trim());
-
   return `<!doctype html>
 <html lang="en" data-theme="${theme}">
 <head>

@@ -1,28 +1,12 @@
 #!/usr/bin/env node
-// Input-to-display latency of the app's camera turn, measured against the display, not the page's animation frames.
-//
-// Each trial sends a mouse move to the page through DevTools (Input.dispatchMouseEvent, on a captured mouse) at a recorded
-// process.hrtime, and display-trace (ScreenCaptureKit) says when the display's picture first changed after it. Latency is
-// the displayTime of that frame minus the send time. What this includes: DevTools delivery, the browser's input routing,
-// the office's mouse handler, the next drawn frame, Chromium's compositing and presentation, and the window server's
-// composition for the refresh the frame was shown in. What it excludes: the operating system's own dispatch of a real
-// mouse event to the app (CGEventPost needs Accessibility, which this machine has not granted), the mouse sensor, and the
-// display's scan-out and pixel response after the refresh starts. The same method runs unchanged on any build the app launcher
-// can start, so two builds compare like for like.
-//
-//   node tools/frame-bench/latency.mjs --app "<Droid Office.app>" --clone <office clone> --out <dir> \
-//     --display-trace <binary> [--config remastered-sdr] [--caps 120,60,40] [--trials 80] [--label name]
 import { appendFileSync, mkdirSync, mkdtempSync } from 'node:fs';
 import path from 'node:path';
 import { Cdp } from './cdp.mjs';
 import { launchApp } from './launch.mjs';
 import { captureMouse, installPageHooks, loadOffice, mouse, pct, releaseMouse, sleep, spread, START, startDisplayTrace, storageFor } from './lib.mjs';
-
-/** Per-trial latencies in ms from send times and a display trace. Pure, so tests/ can check it. */
 export function latencies(sends, frames, { window = 250 } = {}) {
   const noise = [];
   for (const s of sends) for (const f of frames) if (f.t < s.t0 - 20e6 && f.t > s.t0 - 220e6) noise.push(f.d);
-  // A scene that is still draws no new frames at all, so noise is usually empty and any changed frame counts.
   const threshold = Math.max(0.3, 5 * pct(noise, 99));
   const out = [];
   for (const s of sends) {
@@ -35,24 +19,19 @@ export function latencies(sends, frames, { window = 250 } = {}) {
   }
   return { threshold, trials: out };
 }
-
 const nowNs = () => process.hrtime.bigint();
-
 async function measure({ cdp, trace, trials, w, h }) {
   const sends = [];
   let x = w / 2;
   for (let i = 0; i < trials; i++) {
-    await sleep(300 + Math.random() * 300);
-    x = x > w / 2 ? w / 2 : w / 2 + 120;
+    void (await sleep(300 + Math.random() * 300), (x = x > w / 2 ? w / 2 : w / 2 + 120));
     const t0 = nowNs();
     await mouse(cdp, 'mouseMoved', x, h / 2);
     const ack = nowNs();
     sends.push({ t0: Number(t0), ack: Number(ack) });
   }
-  await sleep(400);
-  return { sends, frames: await trace.stop() };
+  return await sleep(400), { sends, frames: await trace.stop() };
 }
-
 if (import.meta.url === `file://${process.argv[1]}`) {
   const argv = process.argv.slice(2);
   const arg = (name, fallback) => (argv.includes(`--${name}`) ? argv[argv.indexOf(`--${name}`) + 1] : fallback);
@@ -76,8 +55,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   try {
     await installPageHooks(cdp);
     for (const cap of caps) {
-      await loadOffice(cdp, storageFor(clone, { config, cap }));
-      await cdp.eval(`(async () => { ${START} })()`);
+      void (await loadOffice(cdp, storageFor(clone, { config, cap })), await cdp.eval(`(async () => { ${START} })()`));
       const { w, h } = await captureMouse(cdp);
       const trace = await startDisplayTrace(traceBinary, path.join(out, `latency-${config}-${cap}.json`));
       const { sends, frames } = await measure({ cdp, trace, trials, w, h });
@@ -102,11 +80,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       );
     }
   } catch (err) {
-    code = 1;
-    console.error(`latency: ${err.stack ?? err}`);
+    void ((code = 1), console.error(`latency: ${err.stack ?? err}`));
   } finally {
-    cdp.close();
-    running.quit();
+    void (cdp.close(), running.quit());
   }
   process.exit(code);
 }

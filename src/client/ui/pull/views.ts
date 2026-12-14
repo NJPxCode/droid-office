@@ -8,13 +8,6 @@ import { buildTree, looksGenerated, renderFileDiff, renderThread, repliesOf, Rev
 import { FILES_KEY, getJson, labelWaiters, pref, savePref } from './api';
 import { NOTE_TONE, conflicted, mergeStatus, openMerge } from './merge-status';
 import { REVIEW_BADGE, checksList, commentCard, depthOf, errorBox, labelChip, nodes, setNote, sideSection, spinnerRow } from './ui-helpers';
-
-// ---- Label picker -------------------------------------------------------------------------------
-
-/**
- * Picks an issue's or PR's labels from the repo's own: tick them on and off, then save, and the
- * office's gh or glab account adds and takes off the difference.
- */
 export function openLabels(kind: 'issue' | 'pull', it: GhIssue | GhPull, net: Net, onSaved?: (labels: GhLabel[]) => void) {
   const key = `${kind}:${it.number}`;
   const had = new Set(it.labels.map((l) => l.name));
@@ -26,9 +19,7 @@ export function openLabels(kind: 'issue' | 'pull', it: GhIssue | GhPull, net: Ne
   let error = '';
   let busy = false;
   let timer = 0;
-  /** Each row and the text the filter looks in. */
   const rows = new Map<HTMLElement, string>();
-
   const filter = h('input.input', { type: 'text', placeholder: 'Filter labels…', 'aria-label': 'Filter labels' }) as HTMLInputElement;
   const list = h('ul.list.boxed.gh-labels');
   const none = h('p.gh-quiet.hidden');
@@ -43,12 +34,10 @@ export function openLabels(kind: 'issue' | 'pull', it: GhIssue | GhPull, net: Ne
     h('div.body.stack.tight', {}, filter, list, none, result),
     h('footer', {}, summary, cancel, save),
   );
-
   const changes = () => ({ add: [...on].filter((n) => !had.has(n)), remove: [...had].filter((n) => !on.has(n)) });
   const sync = () => {
     const { add, remove } = changes();
-    save.disabled = busy || (!add.length && !remove.length);
-    save.textContent = busy ? 'Saving…' : 'Save labels';
+    void ((save.disabled = busy || (!add.length && !remove.length)), (save.textContent = busy ? 'Saving…' : 'Save labels'));
     summary.textContent = add.length || remove.length ? [...add.map((l) => `+${l}`), ...remove.map((l) => `−${l}`)].join('  ') : `${on.size} label${on.size === 1 ? '' : 's'} on it`;
     for (const box of list.querySelectorAll('input')) box.disabled = busy;
   };
@@ -66,19 +55,17 @@ export function openLabels(kind: 'issue' | 'pull', it: GhIssue | GhPull, net: Ne
   };
   const row = (l: GhLabel) => {
     const box = h('input', { type: 'checkbox' }) as HTMLInputElement;
-    box.checked = on.has(l.name);
+    void ((box.checked = on.has(l.name)),
     box.addEventListener('change', () => {
       if (box.checked) on.add(l.name);
       else on.delete(l.name);
       sync();
-    });
+    }));
     const li = h('li', {}, h('label.list-row.gh-label-row', {}, h('span.list-icon', {}, box), h('span.list-main', {}, h('span.list-title', {}, labelChip(l)), l.description ? h('span.list-meta', {}, l.description) : null)));
-    rows.set(li, `${l.name}\n${l.description ?? ''}`.toLowerCase());
-    return li;
+    return rows.set(li, `${l.name}\n${l.description ?? ''}`.toLowerCase()), li;
   };
   const render = () => {
     rows.clear();
-    // The ones it has first, then the rest, each A to Z. Worked out once, so a row never jumps away from the pointer.
     const byName = (a: GhLabel, b: GhLabel) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
     const known = new Map((repo ?? []).map((l) => [l.name, l]));
     const mine = it.labels.map((l) => known.get(l.name) ?? l).sort(byName);
@@ -86,47 +73,30 @@ export function openLabels(kind: 'issue' | 'pull', it: GhIssue | GhPull, net: Ne
     list.replaceChildren(...[...mine, ...rest].map(row));
     if (error) list.append(h('li', {}, errorBox(error, load)));
     else if (!repo) list.append(h('li', {}, spinnerRow("Loading the repo's labels…")));
-    applyFilter();
-    sync();
+    void (applyFilter(), sync());
   };
-  const load = () => {
-    error = '';
-    repo = null;
-    render();
+  const load = () =>
+    void ((error = ''),
+    (repo = null),
+    render(),
     getJson<GhLabel[]>('/api/gh/labels')
       .then((l) => (repo = l))
       .catch((err) => (error = (err as Error).message))
-      .finally(render);
-  };
-  const settle = () => {
-    labelWaiters.delete(key);
-    clearTimeout(timer);
-    busy = false;
-  };
-  const fail = (text: string) => {
-    setNote(result, 'bad', text);
-    sync();
-  };
+      .finally(render));
+  const settle = () => void (labelWaiters.delete(key), clearTimeout(timer), (busy = false));
+  const fail = (text: string) => void (setNote(result, 'bad', text), sync());
   const submit = () => {
     const { add, remove } = changes();
     if (busy || (!add.length && !remove.length)) return;
-    busy = true;
-    setNote(result, 'info', h('span.spinner'), `Saving the labels on ${w.site}…`);
-    sync();
+    void ((busy = true), setNote(result, 'info', h('span.spinner'), `Saving the labels on ${w.site}…`), sync());
     labelWaiters.set(key, (msg) => {
       settle();
       if (!msg.labels) return fail(msg.error ?? `${w.site} did not take the labels`);
-      modal.close();
-      onSaved?.(msg.labels);
+      void (modal.close(), onSaved?.(msg.labels));
     });
-    // The office drops messages while it's disconnected, and then no answer comes.
-    timer = window.setTimeout(() => {
-      settle();
-      fail('No answer from the office. Look at the board to see whether the labels changed before saving again.');
-    }, 45_000);
+    timer = window.setTimeout(() => void (settle(), fail('No answer from the office. Look at the board to see whether the labels changed before saving again.')), 45_000);
     net.send({ t: 'gh.labels', kind, number: it.number, add, remove });
   };
-
   filter.addEventListener('input', applyFilter);
   el.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return;
@@ -141,20 +111,12 @@ export function openLabels(kind: 'issue' | 'pull', it: GhIssue | GhPull, net: Ne
     e.preventDefault();
   });
   const modal = openModal(el, { onClose: settle });
-  cancel.addEventListener('click', () => modal.close());
-  save.addEventListener('click', submit);
-  load();
-  setTimeout(() => filter.focus(), 30);
+  void (cancel.addEventListener('click', () => modal.close()), save.addEventListener('click', submit), load(), setTimeout(() => filter.focus(), 30));
 }
-
-/** The button that opens the label picker, after an issue's or PR's labels. */
 export function labelButton(kind: 'issue' | 'pull', it: () => GhIssue | GhPull, net: Net, onSaved: (labels: GhLabel[]) => void) {
   const has = it().labels.length > 0;
   return h('button.btn.sm.gh-label-edit', { type: 'button', title: 'Change the labels', 'aria-label': 'Change the labels', onclick: () => openLabels(kind, it(), net, onSaved) }, has ? 'Edit' : 'Add labels');
 }
-
-// ---- PR sidebar & conversation rendering --------------------------------------------------------
-
 export function renderPullAside(aside: HTMLElement, it: GhPull, detail: GhPullDetail | null, net: Net, onLabelsSaved: (labels: GhLabel[]) => void) {
   const desk = workerForPull(store.workers.values(), it);
   const failing = detail?.checks.filter((c) => c.state === 'fail').length ?? 0;
@@ -196,19 +158,7 @@ export function renderPullAside(aside: HTMLElement, it: GhPull, detail: GhPullDe
     ),
   );
 }
-
-export interface PullConvArgs {
-  thread: HTMLElement;
-  it: GhPull;
-  itemUrl: string;
-  detail: GhPullDetail | null;
-  detailError: string;
-  net: Net;
-  loadAll: () => void;
-  handToWorker: () => void;
-  showInDiff: (c: GhReviewComment) => void;
-}
-
+export type PullConvArgs = { thread: HTMLElement; it: GhPull; itemUrl: string; detail: GhPullDetail | null; detailError: string; net: Net; loadAll: () => void; handToWorker: () => void; showInDiff: (c: GhReviewComment) => void };
 export function renderPullConversation({ thread, it, itemUrl, detail, detailError, net, loadAll, handToWorker, showInDiff }: PullConvArgs) {
   thread.replaceChildren(commentCard({ id: 'body', author: it.author, body: detail?.body ?? it.body, createdAt: it.createdAt, url: it.url }, itemUrl, 'opened this'));
   if (detailError) return thread.append(errorBox(detailError, loadAll));
@@ -239,7 +189,6 @@ export function renderPullConversation({ thread, it, itemUrl, detail, detailErro
   ].sort((a, b) => a.at.localeCompare(b.at));
   thread.append(...items.map((x) => x.node));
   if (!items.length) thread.append(h('p.gh-quiet', {}, 'No comments or reviews yet.'));
-
   const st = mergeStatus(d);
   const box = h('section.gh-mergebox', { class: st.cls }, h('div.note', { class: NOTE_TONE[st.cls] }, st.text), d.checks.length ? checksList(d.checks) : null);
   if (it.state === 'OPEN' && st.can) box.append(h('div.gh-mergebox-go', {}, h('button.btn.primary', { type: 'button', onclick: () => openMerge(it, d, net, handToWorker, loadAll) }, 'Merge…')));
@@ -247,39 +196,17 @@ export function renderPullConversation({ thread, it, itemUrl, detail, detailErro
   else if (it.state === 'OPEN' && !st.can && !d.isDraft) box.append(h('div.gh-mergebox-go', {}, h('button.btn', { type: 'button', onclick: handToWorker }, 'Have a worker fix it & merge')));
   thread.append(box);
 }
-
-// ---- PR Files tab -------------------------------------------------------------------------------
-
-export interface PullFilesPaneHost {
-  itemUrl: string;
-  getFiles: () => DiffFile[] | null;
-  getDetail: () => GhPullDetail | null;
-  getDiffError: () => string;
-  reload: () => void;
-  onReviewedChange: () => void;
-}
-
-export interface PullFilesPane {
-  el: HTMLElement;
-  reviewedCount: () => number;
-  setup: () => void;
-  revealLine: (p: string, side: 'LEFT' | 'RIGHT', line: number | null) => void;
-  focusMain: () => void;
-  handleKeydown: (e: KeyboardEvent) => void;
-}
-
+export type PullFilesPaneHost = { itemUrl: string; getFiles: () => DiffFile[] | null; getDetail: () => GhPullDetail | null; getDiffError: () => string; reload: () => void; onReviewedChange: () => void };
+export type PullFilesPane = { el: HTMLElement; reviewedCount: () => number; setup: () => void; revealLine: (p: string, side: 'LEFT' | 'RIGHT', line: number | null) => void; focusMain: () => void; handleKeydown: (e: KeyboardEvent) => void };
 export function createPullFilesPane(host: PullFilesPaneHost): PullFilesPane {
   const reviewed = new Reviewed(host.itemUrl);
   let mode: 'tree' | 'list' = pref<string>(FILES_KEY, '') === 'list' ? 'list' : 'tree';
   let filter = '';
   let current = '';
   const collapsedDirs = new Set<string>();
-  /** Files you opened or closed yourself; the rest follow the defaults (reviewed ones closed). */
   const open = new Map<string, boolean>();
   const sections = new Map<string, { sec: HTMLElement; body: HTMLElement; box: HTMLInputElement; built: boolean; big: boolean }>();
   const filesPane = h('div.pd');
-
-  /** The files in the order the sidebar lists them, after the filter. */
   let order: DiffFile[] = [];
   const shown = () => {
     const files = host.getFiles();
@@ -288,27 +215,19 @@ export function createPullFilesPane(host: PullFilesPaneHost): PullFilesPane {
     const list = mode === 'tree' ? treeOrder(buildTree(files)) : files;
     return q ? list.filter((f) => f.path.toLowerCase().includes(q)) : list;
   };
-
   const isOpenFile = (f: DiffFile) => open.get(f.path) ?? reviewed.mark(f) !== 'reviewed';
-
   const buildBody = (f: DiffFile) => {
     const s = sections.get(f.path)!;
-    s.body.replaceChildren();
-    s.built = true;
-    s.body.append(renderFileDiff(f, host.getDetail()?.reviewComments ?? [], host.itemUrl));
+    void (s.body.replaceChildren(), (s.built = true), s.body.append(renderFileDiff(f, host.getDetail()?.reviewComments ?? [], host.itemUrl)));
   };
-
   let budget = 0;
   const syncSection = (f: DiffFile) => {
     const s = sections.get(f.path)!;
     const mark = reviewed.mark(f);
     const isOpen = isOpenFile(f);
-    s.sec.classList.toggle('closed', !isOpen);
-    s.sec.classList.toggle('reviewed', mark === 'reviewed');
-    s.box.checked = mark === 'reviewed';
+    void (s.sec.classList.toggle('closed', !isOpen), s.sec.classList.toggle('reviewed', mark === 'reviewed'), (s.box.checked = mark === 'reviewed'));
     s.sec.querySelector('.pd-stale')?.classList.toggle('hidden', mark !== 'stale');
     if (!isOpen || s.built) return;
-    // Big files and lock files wait for a click, so a huge PR doesn't lock up the window.
     if (s.big && !open.get(f.path)) {
       s.body.replaceChildren(
         h(
@@ -322,61 +241,41 @@ export function createPullFilesPane(host: PullFilesPaneHost): PullFilesPane {
     }
     buildBody(f);
   };
-
   const setReviewed = (f: DiffFile, on: boolean, advance = false) => {
-    reviewed.set(f, on);
-    open.delete(f.path);
+    void (reviewed.set(f, on), open.delete(f.path));
     const s = sections.get(f.path);
     const pane = filesPane.querySelector<HTMLElement>('.pd-main');
     syncSection(f);
-    // Closing a file you were reading: keep its header in view instead of jumping past the next one.
     if (on && s && pane && s.sec.offsetTop < pane.scrollTop) pane.scrollTop = s.sec.offsetTop;
     if (on && advance) {
       const next = order.slice(order.indexOf(f) + 1).find((x) => reviewed.mark(x) !== 'reviewed');
       if (next) scrollToFile(next.path);
     }
-    renderSide();
-    host.onReviewedChange();
+    void (renderSide(), host.onReviewedChange());
   };
-
   const scrollToFile = (p: string, reveal = false) => {
     const s = sections.get(p);
     const pane = filesPane.querySelector<HTMLElement>('.pd-main');
     const f = host.getFiles()?.find((x) => x.path === p);
     if (!s || !pane || !f) return;
-    if (reveal && !isOpenFile(f)) {
-      open.set(p, true);
-      syncSection(f);
-    }
-    pane.scrollTop = s.sec.offsetTop;
-    setCurrent(p);
+    if (reveal && !isOpenFile(f)) void (open.set(p, true), syncSection(f));
+    void ((pane.scrollTop = s.sec.offsetTop), setCurrent(p));
   };
-
   const revealLine = (p: string, side: 'LEFT' | 'RIGHT', line: number | null) => {
     const f = host.getFiles()?.find((x) => x.path === p);
     const s = sections.get(p);
     if (!f || !s) return;
-    open.set(p, true);
-    syncSection(f);
+    void (open.set(p, true), syncSection(f));
     if (!s.built) buildBody(f);
     const row = s.body.querySelector<HTMLElement>(side === 'LEFT' ? `.pd-l[data-old="${line}"]:not(.add)` : `.pd-l[data-new="${line}"]`);
     const pane = filesPane.querySelector<HTMLElement>('.pd-main')!;
     if (!row) return scrollToFile(p);
-    // Rows sit in .pd-main's coordinates (it's the positioned ancestor), like the sections.
-    pane.scrollTop = row.offsetTop - pane.clientHeight / 3;
-    row.classList.add('flash');
-    setTimeout(() => row.classList.remove('flash'), 1600);
-    setCurrent(p);
+    void ((pane.scrollTop = row.offsetTop - pane.clientHeight / 3), row.classList.add('flash'), setTimeout(() => row.classList.remove('flash'), 1600), setCurrent(p));
   };
-
   const side = h('aside.pd-side');
   const fileList = h('ul.pd-files', { role: 'tree' });
   const filterInput = h('input.input.sm', { type: 'text', placeholder: 'Filter files…', 'aria-label': 'Filter files' }) as HTMLInputElement;
-  filterInput.addEventListener('input', () => {
-    filter = filterInput.value;
-    renderFiles();
-  });
-
+  filterInput.addEventListener('input', () => void ((filter = filterInput.value), renderFiles()));
   const setCurrent = (p: string) => {
     if (current === p) return;
     current = p;
@@ -386,7 +285,6 @@ export function createPullFilesPane(host: PullFilesPaneHost): PullFilesPane {
       if (on) li.scrollIntoView({ block: 'nearest' });
     }
   };
-
   const checkBtn = (f: DiffFile) => {
     const mark = reviewed.mark(f);
     return h(
@@ -396,17 +294,12 @@ export function createPullFilesPane(host: PullFilesPaneHost): PullFilesPane {
         class: mark,
         title: mark === 'reviewed' ? 'Reviewed — click to unmark' : mark === 'stale' ? 'Changed since you reviewed it' : 'Mark as reviewed',
         'aria-pressed': String(mark === 'reviewed'),
-        onclick: ((e: Event) => {
-          e.stopPropagation();
-          setReviewed(f, mark !== 'reviewed');
-        }) as EventListener,
+        onclick: ((e: Event) => void (e.stopPropagation(), setReviewed(f, mark !== 'reviewed'))) as EventListener,
       },
       mark === 'reviewed' ? '✓' : mark === 'stale' ? '!' : '',
     );
   };
-
   const countComments = (p: string) => host.getDetail()?.reviewComments.filter((c) => c.path === p && !c.replyTo).length ?? 0;
-
   const fileRow = (f: DiffFile, depth: number) => {
     const slash = f.path.lastIndexOf('/');
     const n = countComments(f.path);
@@ -417,14 +310,12 @@ export function createPullFilesPane(host: PullFilesPaneHost): PullFilesPane {
         { 'data-path': f.path, class: `${current === f.path ? 'on' : ''} ${reviewed.mark(f)}`, role: 'treeitem', title: f.path, onclick: () => scrollToFile(f.path, true) },
         checkBtn(f),
         h('span.pd-st', { class: f.status, title: STATUS_WORD[f.status] }, f.status),
-        // The name first and its folder after, so a narrow sidebar cuts the folder, not the name.
         h('span.pd-path', {}, f.path.slice(slash + 1), mode === 'list' && slash >= 0 ? h('span.dir', {}, ` ${f.path.slice(0, slash)}`) : null),
         n ? h('span.pd-c', { title: `${n} comment${n > 1 ? 's' : ''}` }, `💬${n}`) : null,
         h('span.gh-pm', {}, f.binary ? h('span.bin', {}, 'bin') : h('span', {}, h('span.add', {}, `+${f.additions}`), ' ', h('span.del', {}, `−${f.deletions}`))),
       ),
     );
   };
-
   const dirRows = (d: TreeDir, depth: number, visible: Set<DiffFile>, out: HTMLElement[]) => {
     for (const sub of d.dirs) {
       const inside = treeOrder(sub).filter((f) => visible.has(f));
@@ -456,7 +347,6 @@ export function createPullFilesPane(host: PullFilesPaneHost): PullFilesPane {
     }
     for (const f of d.files) if (visible.has(f)) out.push(fileRow(f, depth));
   };
-
   const renderSide = () => {
     const files = host.getFiles();
     if (!files) return;
@@ -471,24 +361,20 @@ export function createPullFilesPane(host: PullFilesPaneHost): PullFilesPane {
     const txt = side.querySelector<HTMLElement>('.pd-done-txt');
     if (txt) txt.textContent = `${done} of ${files.length} file${files.length === 1 ? '' : 's'} reviewed`;
   };
-
   const renderFiles = () => {
     const files = host.getFiles();
-    order = shown();
-    renderSide();
+    void ((order = shown()), renderSide());
     const main = filesPane.querySelector<HTMLElement>('.pd-main');
     if (!main || !files) return;
     main.replaceChildren(...order.map((f) => sections.get(f.path)!.sec));
     if (!order.length) main.append(h('div.pd-note', {}, 'No files match the filter.'));
   };
-
   let spy = 0;
   const setup = () => {
     const files = host.getFiles();
     const diffError = host.getDiffError();
     const was = filesPane.querySelector<HTMLElement>('.pd-main')?.scrollTop ?? 0;
-    filesPane.replaceChildren();
-    sections.clear();
+    void (filesPane.replaceChildren(), sections.clear());
     if (diffError) return filesPane.append(errorBox(diffError, host.reload));
     if (!files) return filesPane.append(spinnerRow('Loading the diff…'));
     const modeBtn = (m: 'tree' | 'list', label: string) =>
@@ -498,8 +384,7 @@ export function createPullFilesPane(host: PullFilesPaneHost): PullFilesPane {
           type: 'button',
           class: mode === m ? 'on' : '',
           onclick: () => {
-            mode = m;
-            savePref(FILES_KEY, m);
+            void ((mode = m), savePref(FILES_KEY, m));
             for (const b of side.querySelectorAll('.pd-mode .btn')) b.classList.toggle('on', b.textContent === label);
             renderFiles();
           },
@@ -537,8 +422,7 @@ export function createPullFilesPane(host: PullFilesPaneHost): PullFilesPane {
         ),
         body,
       );
-      sections.set(f.path, { sec, body, box, built: false, big });
-      syncSection(f);
+      void (sections.set(f.path, { sec, body, box, built: false, big }), syncSection(f));
     }
     main.addEventListener('scroll', () => {
       if (spy) return;
@@ -554,18 +438,14 @@ export function createPullFilesPane(host: PullFilesPaneHost): PullFilesPane {
         if (at) setCurrent(at);
       });
     });
-    filesPane.append(side, main);
-    renderFiles();
-    main.scrollTop = was;
+    void (filesPane.append(side, main), renderFiles(), (main.scrollTop = was));
     if (!current && order[0]) setCurrent(order[0].path);
   };
-
   const step = (dir: 1 | -1) => {
     const i = order.findIndex((f) => f.path === current);
     const next = order[Math.max(0, Math.min(order.length - 1, i + dir))];
     if (next) scrollToFile(next.path, true);
   };
-
   const handleKeydown = (e: KeyboardEvent) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const t = e.target as HTMLElement;
@@ -578,7 +458,6 @@ export function createPullFilesPane(host: PullFilesPaneHost): PullFilesPane {
     } else return;
     e.preventDefault();
   };
-
   return {
     el: filesPane,
     reviewedCount: () => (host.getFiles() ?? []).filter((f) => reviewed.mark(f) === 'reviewed').length,

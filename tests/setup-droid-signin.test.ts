@@ -4,12 +4,6 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fromScreen, startSignIn } from '../src/server/setup/droid-signin.js';
-
-/**
- * A droid that shows what droid 0.249.0 shows signed out (trimmed): the Login menu, then after Enter
- * the device code, and it runs `open` with the code filled in. It writes every byte it reads to
- * keys.txt. FAKE_MODE=other shows a screen the office doesn't know.
- */
 const FAKE = `
 const fs = require('node:fs');
 const { spawnSync } = require('node:child_process');
@@ -55,37 +49,28 @@ process.on('SIGTERM', () => {
 });
 setInterval(() => {}, 1000);
 `;
-
 function fakeDroid(t: test.TestContext, mode = 'login') {
   const dir = mkdtempSync(path.join(tmpdir(), 'setup-signin-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  writeFileSync(path.join(dir, 'fake.cjs'), FAKE);
+  void (t.after(() => rmSync(dir, { recursive: true, force: true })), writeFileSync(path.join(dir, 'fake.cjs'), FAKE));
   const droid = path.join(dir, 'droid');
-  writeFileSync(droid, `#!/bin/sh\nexec '${process.execPath}' '${path.join(dir, 'fake.cjs')}'\n`);
-  chmodSync(droid, 0o755);
+  void (writeFileSync(droid, `#!/bin/sh\nexec '${process.execPath}' '${path.join(dir, 'fake.cjs')}'\n`), chmodSync(droid, 0o755));
   const env: Record<string, string> = { PATH: process.env.PATH ?? '', HOME: dir, FAKE_DIR: dir, FAKE_MODE: mode };
   return {
     dir,
     droid,
     env,
     keys: () => (existsSync(path.join(dir, 'keys.txt')) ? readFileSync(path.join(dir, 'keys.txt'), 'utf8') : ''),
-    /**
-     * Droid is gone: it handled SIGTERM, or the kill took it before it could (a busy runner can be slow to
-     * start it, or to run its handler before SIGKILL).
-     */
     stopped: () => {
       if (existsSync(path.join(dir, 'killed'))) return true;
       if (!existsSync(path.join(dir, 'pid'))) return false;
       try {
-        process.kill(Number(readFileSync(path.join(dir, 'pid'), 'utf8')), 0);
-        return false;
+        return process.kill(Number(readFileSync(path.join(dir, 'pid'), 'utf8')), 0), false;
       } catch (err) {
         return (err as NodeJS.ErrnoException).code === 'ESRCH';
       }
     },
   };
 }
-
 async function until(pred: () => boolean, ms = 10_000) {
   const end = Date.now() + ms;
   while (!pred()) {
@@ -93,42 +78,25 @@ async function until(pred: () => boolean, ms = 10_000) {
     await new Promise((r) => setTimeout(r, 30));
   }
 }
-
 test('the screen text gives the code and the page with the code filled in', () => {
   const screen = 'If the link does not open automatically, please visit https://auth.factory.ai/device and enter code\nTGVC-WFFD to complete authentication.\n\nWaiting for authentication to complete...';
-  assert.deepEqual(fromScreen(screen), { code: 'TGVC-WFFD', url: 'https://auth.factory.ai/device?user_code=TGVC-WFFD' });
-  assert.equal(fromScreen('Waiting for authentication to complete...'), null);
+  void (assert.deepEqual(fromScreen(screen), { code: 'TGVC-WFFD', url: 'https://auth.factory.ai/device?user_code=TGVC-WFFD' }), assert.equal(fromScreen('Waiting for authentication to complete...'), null));
 });
-
 test('sign-in presses Enter once on Login, shows the code, and stops Droid once doctor says signed in', async (t) => {
   const f = fakeDroid(t);
   let signedIn = false;
   let polls = 0;
   const codes: [string, string][] = [];
-  const s = startSignIn({
-    droid: f.droid,
-    env: f.env,
-    tmpRoot: f.dir,
-    pollMs: 50,
-    signedIn: async () => {
-      polls++;
-      return signedIn;
-    },
-    onCode: (code, url) => codes.push([code, url]),
-  });
-  await until(() => codes.length > 0);
-  assert.deepEqual(codes, [['QSMK-CDLX', 'https://auth.factory.ai/device?user_code=QSMK-CDLX']]);
-  await until(() => polls >= 2);
-  signedIn = true;
-  assert.deepEqual(await s.done, { ok: true });
-  await until(f.stopped);
-  assert.equal(f.keys(), '\r');
+  const s = startSignIn({ droid: f.droid, env: f.env, tmpRoot: f.dir, pollMs: 50, signedIn: async () => (polls++, signedIn), onCode: (code, url) => codes.push([code, url]) });
+  void (await until(() => codes.length > 0), assert.deepEqual(codes, [['QSMK-CDLX', 'https://auth.factory.ai/device?user_code=QSMK-CDLX']]), await until(() => polls >= 2), (signedIn = true));
+  void (assert.deepEqual(await s.done, { ok: true }),
+  await until(f.stopped),
+  assert.equal(f.keys(), '\r'),
   assert.deepEqual(
     readdirSync(f.dir).filter((n) => n.startsWith('droid-office-signin-')),
     [],
-  );
+  ));
 });
-
 test('the open shim records the page instead of opening it', async (t) => {
   const f = fakeDroid(t, 'slow-open');
   const s = startSignIn({ droid: f.droid, env: f.env, tmpRoot: f.dir, pollMs: 60_000, signedIn: async () => false, onCode: () => {} });
@@ -141,32 +109,22 @@ test('the open shim records the page instead of opening it', async (t) => {
     }),
   );
   const run = readdirSync(f.dir).find((n) => n.startsWith('droid-office-signin-'));
-  assert.equal(readFileSync(path.join(f.dir, run!, 'opened.txt'), 'utf8'), 'https://auth.factory.ai/device?user_code=QSMK-CDLX\n');
-  s.cancel();
-  assert.deepEqual(await s.done, { ok: false, cancelled: true, error: 'Cancelled' });
-  await until(f.stopped);
-  assert.equal(existsSync(path.join(f.dir, run!)), false);
+  void (assert.equal(readFileSync(path.join(f.dir, run!, 'opened.txt'), 'utf8'), 'https://auth.factory.ai/device?user_code=QSMK-CDLX\n'), s.cancel());
+  void (assert.deepEqual(await s.done, { ok: false, cancelled: true, error: 'Cancelled' }), await until(f.stopped), assert.equal(existsSync(path.join(f.dir, run!)), false));
 });
-
 test('cancel stops Droid', async (t) => {
   const f = fakeDroid(t);
   let code = '';
   const s = startSignIn({ droid: f.droid, env: f.env, tmpRoot: f.dir, signedIn: async () => false, onCode: (c) => (code = c) });
-  await until(() => !!code);
-  s.cancel();
+  void (await until(() => !!code), s.cancel());
   const r = await s.done;
-  assert.equal(r.ok, false);
-  assert.equal(!r.ok && r.cancelled, true);
-  await until(f.stopped);
+  void (assert.equal(r.ok, false), assert.equal(!r.ok && r.cancelled, true), await until(f.stopped));
 });
-
 test('Droid exiting by itself counts as signed in only when doctor says so', async (t) => {
   const f = fakeDroid(t, 'exit');
   const s = startSignIn({ droid: f.droid, env: f.env, tmpRoot: f.dir, pollMs: 60_000, signedIn: async () => false, onCode: () => {} });
   const r = await s.done;
-  assert.equal(r.ok, false);
-  assert.match(!r.ok ? r.error : '', /stopped before it finished/);
-
+  void (assert.equal(r.ok, false), assert.match(!r.ok ? r.error : '', /stopped before it finished/));
   const g = fakeDroid(t, 'exit');
   const ok = startSignIn({ droid: g.droid, env: g.env, tmpRoot: g.dir, pollMs: 60_000, signedIn: async () => existsSync(path.join(g.dir, 'keys.txt')), onCode: () => {} });
   assert.deepEqual(await ok.done, { ok: true });

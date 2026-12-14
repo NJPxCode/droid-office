@@ -4,42 +4,18 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { WEATHERS, type Weather } from '../shared/protocol.js';
 import { MAX_WORKER_LIMIT, parseWorkerLimit } from './machine.js';
-
-export interface Config {
-  /** The office's own folder: the building's data lives in its .droid-office. */
+export type Config = {
   dir: string;
   dataDir: string;
-  /** Where the office looks for existing checkouts to add as floors, unless another folder is picked (see defaultProjectsDir). */
   projectsDir: string;
-  /** The folder that is always a floor (the CLI sets the home folder; unset in tests so they never touch it). */
   homeFloor?: string;
-  /** Factory skills directory for legacy cleanup and locating mcp.json; unset in tests to leave the user's profile alone. */
   skillsDir?: string;
-  /**
-   * Serve external workers' MCP on the tailnet with Tailscale Serve (the CLI sets it unless
-   * DROID_OFFICE_REMOTE_MCP=off; unset in tests, so they never touch a tailnet).
-   */
   remoteMcp?: boolean;
-  /** Start the Tailscale HTTPS gateway. Set by the CLI, unset in tests to avoid changing Serve. */
   tailnetHttps?: boolean;
-  /**
-   * Let external sharing publish the guest backend through Tailscale Funnel while the owner has it on
-   * (the CLI sets it unless DROID_OFFICE_GUEST_SHARING=off; unset in tests, so they never touch Funnel).
-   */
   guestSharing?: boolean;
-  /**
-   * --tailscale-bin / DROID_OFFICE_TAILSCALE_BIN: the only `tailscale` executable the office runs, an
-   * absolute path (a stub in tests and clones). Unset searches PATH and the usual install locations.
-   */
   tailscaleBin?: string;
-  /**
-   * Render Whiteboard cards with the headless Chromium, downloading it on the first render when it's
-   * missing (the CLI sets it; unset in tests, so they never start a browser or a download).
-   */
   renders?: boolean;
-  /** --projects / DROID_OFFICE_PROJECTS: picks the workspace folder, as ⚙️ Settings in the office does. */
   projects?: string;
-  /** Started as `droid-office <dir>`: that checkout is a floor of its own (it's also `dir`). */
   project?: string;
   host: string;
   port: number;
@@ -47,14 +23,10 @@ export interface Config {
   agentArgs: string[];
   tls?: { cert: string; key: string };
   trustProxy: boolean;
-  /** The most workers the office runs at once, across every floor; ⚙️ Settings can't go past it. */
   maxWorkers?: number;
-  /** Where the office is: its sun and live weather follow this city's forecast. */
   city?: string;
-  /** Weather pinned for good, instead of made up or forecast. */
   weather?: Weather;
-}
-
+};
 const HELP = `droid-office — a 3D office where you hire Droid workers at desks and work in their live terminals
 
 Usage:
@@ -123,16 +95,11 @@ Options:
                           testing against a stub CLI (env DROID_OFFICE_TAILSCALE_BIN)
   -h, --help              Show this help
 `;
-
 function takeValue(args: string[], i: number, flag: string): string {
   const v = args[i + 1];
-  if (v === undefined || v.startsWith('--')) {
-    console.error(`droid-office: ${flag} needs a value`);
-    process.exit(2);
-  }
+  if (v === undefined || v.startsWith('--')) void (console.error(`droid-office: ${flag} needs a value`), process.exit(2));
   return v;
 }
-
 function splitArgs(s: string): string[] {
   const out: string[] = [];
   const re = /"([^"]*)"|'([^']*)'|(\S+)/g;
@@ -140,16 +107,8 @@ function splitArgs(s: string): string[] {
   while ((m = re.exec(s))) out.push(m[1] ?? m[2] ?? m[3]);
   return out;
 }
-
-/** Where the office lives when it isn't started in a project: ~/droid-office, or $DROID_OFFICE_HOME. */
-export function officeHome(): string {
-  return path.resolve(process.env.DROID_OFFICE_HOME || path.join(os.homedir(), 'droid-office'));
-}
-
-/** Folders people keep their code in, in the home folder: the first one that's there is the default workspace folder. */
+export const officeHome = (): string => path.resolve(process.env.DROID_OFFICE_HOME || path.join(os.homedir(), 'droid-office'));
 const CODE_FOLDERS = ['Workspace', 'workspace', 'Developer', 'code', 'Code', 'projects', 'Projects', 'repos', 'src', 'dev', 'git', 'GitHub', 'github'];
-
-/** A code folder that's already in `home`, else `fallback`. */
 export function suggestedFolder(fallback: string, home = os.homedir()): string {
   let names: string[] = [];
   try {
@@ -167,15 +126,7 @@ export function suggestedFolder(fallback: string, home = os.homedir()): string {
   }
   return fallback;
 }
-
-/**
- * Where the office looks for checkouts to add as floors unless another folder is picked: a code
- * folder in the home folder if there is one, else the home folder itself.
- */
-export function defaultProjectsDir(): string {
-  return suggestedFolder(os.homedir());
-}
-
+export const defaultProjectsDir = (): string => suggestedFolder(os.homedir());
 function resolveGitCommonDir(dir: string): string | undefined {
   try {
     const dotGit = path.join(dir, '.git');
@@ -196,22 +147,17 @@ function resolveGitCommonDir(dir: string): string | undefined {
     return undefined;
   }
 }
-
-/** Keep the office's own data out of git without touching the project's .gitignore. */
 export function excludeFromGit(dir: string) {
   try {
     const gitDir = resolveGitCommonDir(dir) ?? path.resolve(dir, execFileSync('git', ['rev-parse', '--git-common-dir'], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim());
     const exclude = path.join(gitDir, 'info', 'exclude');
     const cur = existsSync(exclude) ? readFileSync(exclude, 'utf8') : '';
-    if (!cur.split('\n').some((l) => l.trim() === '.droid-office/' || l.trim() === '.droid-office')) {
-      mkdirSync(path.dirname(exclude), { recursive: true });
-      appendFileSync(exclude, `${cur && !cur.endsWith('\n') ? '\n' : ''}.droid-office/\n`);
-    }
+    if (!cur.split('\n').some((l) => l.trim() === '.droid-office/' || l.trim() === '.droid-office'))
+      void (mkdirSync(path.dirname(exclude), { recursive: true }), appendFileSync(exclude, `${cur && !cur.endsWith('\n') ? '\n' : ''}.droid-office/\n`));
   } catch {
     // not a git repo; nothing to exclude
   }
 }
-
 export function loadConfig(argv: string[]): Config {
   let project = '';
   let home = officeHome();
@@ -229,7 +175,6 @@ export function loadConfig(argv: string[]): Config {
   let city = process.env.DROID_OFFICE_CITY || '';
   let weather = process.env.DROID_OFFICE_WEATHER || '';
   let tailscaleBin = process.env.DROID_OFFICE_TAILSCALE_BIN || '';
-
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     switch (a) {
@@ -243,13 +188,12 @@ export function loadConfig(argv: string[]): Config {
         break;
       case '-H':
       case '--host':
-        takeValue(argv, i++, a); // Accepted for old launch scripts, never opens a network listener.
+        takeValue(argv, i++, a);
         break;
       case '--agent':
         agentCmd = takeValue(argv, i++, a);
         break;
       case '--agent-args':
-        // Its value is flags itself ("--model opus"), so a leading -- doesn't mean the value is missing.
         if (argv[i + 1] === undefined) takeValue(argv, i, a);
         agentArgs = splitArgs(argv[++i]);
         break;
@@ -285,65 +229,32 @@ export function loadConfig(argv: string[]): Config {
         tailscaleBin = takeValue(argv, i++, a);
         break;
       default:
-        if (a.startsWith('-')) {
-          console.error(`droid-office: unknown option ${a}\n`);
-          process.stderr.write(HELP);
-          process.exit(2);
-        }
+        if (a.startsWith('-')) void (console.error(`droid-office: unknown option ${a}\n`), process.stderr.write(HELP), process.exit(2));
         project = path.resolve(a);
     }
   }
-
-  // An office already runs in this project (started here before there were floors): carry on with
-  // it and its workers, rather than open an empty building somewhere else.
   const cwd = process.cwd();
   if (!project && !homeGiven && cwd !== home && existsSync(path.join(cwd, '.droid-office', 'config.json'))) project = cwd;
-  if (project && !existsSync(project)) {
-    console.error(`droid-office: directory not found: ${project}`);
-    process.exit(2);
-  }
+  if (project && !existsSync(project)) void (console.error(`droid-office: directory not found: ${project}`), process.exit(2));
   const dir = project || home;
   const projectsDir = defaultProjectsDir();
-  if (!Number.isInteger(port) || port <= 0 || port > 65535) {
-    console.error('droid-office: invalid --port');
-    process.exit(2);
-  }
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) void (console.error('droid-office: invalid --port'), process.exit(2));
   const workerLimit = maxWorkers ? parseWorkerLimit(maxWorkers) : undefined;
-  if (maxWorkers && workerLimit === undefined) {
-    console.error(`droid-office: --max-workers needs a whole number from 1 to ${MAX_WORKER_LIMIT}, e.g. --max-workers 6`);
-    process.exit(2);
-  }
+  if (maxWorkers && workerLimit === undefined) void (console.error(`droid-office: --max-workers needs a whole number from 1 to ${MAX_WORKER_LIMIT}, e.g. --max-workers 6`), process.exit(2));
   weather = weather.trim().toLowerCase();
-  if (weather && !(WEATHERS as readonly string[]).includes(weather)) {
-    console.error(`droid-office: --weather is one of ${WEATHERS.join(', ')}`);
-    process.exit(2);
-  }
-  // Fails closed: a stub that is missing must never fall back to the installed Tailscale.
-  if (tailscaleBin && (!path.isAbsolute(tailscaleBin) || !existsSync(tailscaleBin) || !statSync(tailscaleBin).isFile())) {
-    console.error(`droid-office: --tailscale-bin needs the absolute path of an executable file, not ${JSON.stringify(tailscaleBin)}`);
-    process.exit(2);
-  }
-
+  if (weather && !(WEATHERS as readonly string[]).includes(weather)) void (console.error(`droid-office: --weather is one of ${WEATHERS.join(', ')}`), process.exit(2));
+  if (tailscaleBin && (!path.isAbsolute(tailscaleBin) || !existsSync(tailscaleBin) || !statSync(tailscaleBin).isFile()))
+    void (console.error(`droid-office: --tailscale-bin needs the absolute path of an executable file, not ${JSON.stringify(tailscaleBin)}`), process.exit(2));
   const dataDir = path.join(dir, '.droid-office');
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   if (project) excludeFromGit(dir);
-
-  // The file's presence says an office ran here (see above); it keeps no secrets. LAN access
-  // is a per-start token in memory (see lan.ts), and old password state left here is dropped.
   const cfgPath = path.join(dataDir, 'config.json');
   writeFileSync(cfgPath, '{}\n', { mode: 0o600 });
-
   let tls: Config['tls'];
   if (tlsCert || tlsKey) {
-    if (!tlsCert || !tlsKey) {
-      console.error('droid-office: --tls-cert and --tls-key go together');
-      process.exit(2);
-    }
+    if (!tlsCert || !tlsKey) void (console.error('droid-office: --tls-cert and --tls-key go together'), process.exit(2));
     tls = { cert: readFileSync(tlsCert, 'utf8'), key: readFileSync(tlsKey, 'utf8') };
-  } else if (selfSigned) {
-    tls = { cert: '', key: '' }; // filled in by ensureSelfSigned()
-  }
-
+  } else if (selfSigned) tls = { cert: '', key: '' };
   return {
     dir,
     dataDir,
@@ -362,7 +273,6 @@ export function loadConfig(argv: string[]): Config {
     tailscaleBin: tailscaleBin || undefined,
   };
 }
-
 export async function ensureSelfSigned(cfg: Config): Promise<void> {
   if (!cfg.tls || cfg.tls.cert) return;
   const certPath = path.join(cfg.dataDir, 'tls-cert.pem');
@@ -374,7 +284,5 @@ export async function ensureSelfSigned(cfg: Config): Promise<void> {
   const selfsigned = await import('selfsigned');
   const gen = (selfsigned as any).generate ?? (selfsigned as any).default?.generate;
   const pems = await gen([{ name: 'commonName', value: 'droid-office' }], { days: 825, keySize: 2048 });
-  writeFileSync(certPath, pems.cert, { mode: 0o600 });
-  writeFileSync(keyPath, pems.private, { mode: 0o600 });
-  cfg.tls = { cert: pems.cert, key: pems.private };
+  void (writeFileSync(certPath, pems.cert, { mode: 0o600 }), writeFileSync(keyPath, pems.private, { mode: 0o600 }), (cfg.tls = { cert: pems.cert, key: pems.private }));
 }

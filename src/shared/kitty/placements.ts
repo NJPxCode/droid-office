@@ -1,19 +1,6 @@
-/**
- * Cell size in device pixels that the PTY owner reports for `CSI 16 t` (and `CSI 14 t` window size): a 9×18 CSS
- * cell at 2× density, as Kitty and Ghostty report on Retina displays. Image CLIs downsample each inline image to
- * `cols × cell` by `rows × cell` pixels before sending it (Droid caps images at 12 rows), so this sets the
- * resolution every mirror and the expanded viewer receive. It is also the implied cell size for placements that
- * omit `c`/`r`, so every mirror moves the cursor by the same number of cells as the PTY owner.
- */
 export const KITTY_CELL_PX_W = 18;
 export const KITTY_CELL_PX_H = 36;
-
 export const KITTY_PLACEHOLDER_CHAR = '\udbfb\udeee';
-
-/**
- * Exact 297-entry combining diacritic table from Kitty's `rowcolumn-diacritics.txt`
- * (verified byte-identical to Factory Droid CLI's `wt` table).
- */
 export const KITTY_DIACRITICS: readonly number[] = [
   773, 781, 782, 784, 786, 829, 830, 831, 838, 842, 843, 844, 848, 849, 850, 855, 859, 867, 868, 869, 870, 871, 872, 873, 874, 875, 876, 877, 878, 879, 1155, 1156, 1157, 1158, 1159, 1426, 1427, 1428, 1429, 1431, 1432, 1433, 1436, 1437,
   1438, 1439, 1440, 1441, 1448, 1449, 1451, 1452, 1455, 1476, 1552, 1553, 1554, 1555, 1556, 1557, 1558, 1559, 1623, 1624, 1625, 1626, 1627, 1629, 1630, 1750, 1751, 1752, 1753, 1754, 1755, 1756, 1759, 1760, 1761, 1762, 1764, 1767, 1768,
@@ -24,15 +11,8 @@ export const KITTY_DIACRITICS: readonly number[] = [
   11766, 11767, 11768, 11769, 11770, 11771, 11772, 11773, 11774, 11775, 42607, 42620, 42621, 42736, 42737, 43232, 43233, 43234, 43235, 43236, 43237, 43238, 43239, 43240, 43241, 43242, 43243, 43244, 43245, 43246, 43247, 43248, 43249, 43696,
   43698, 43699, 43703, 43704, 43710, 43711, 43713, 65056, 65057, 65058, 65059, 65060, 65061, 65062, 68111, 68152, 119173, 119174, 119175, 119176, 119177, 119210, 119211, 119212, 119213, 119362, 119363, 119364,
 ];
-
 const DIACRITIC_MAP = new Map<number, number>(KITTY_DIACRITICS.map((cp, idx) => [cp, idx]));
-
-/** Fast check for whether a cell string starts with `U+10EEEE`. */
-export function isKittyPlaceholderCell(chars: string): boolean {
-  return chars.length >= 2 && chars.charCodeAt(0) === 0xdbfb && chars.charCodeAt(1) === 0xdeee;
-}
-
-/** Strips `U+10EEEE` and its trailing combining diacritics from plain-text strings, replacing each cell with `replacement`. */
+export const isKittyPlaceholderCell = (chars: string): boolean => chars.length >= 2 && chars.charCodeAt(0) === 0xdbfb && chars.charCodeAt(1) === 0xdeee;
 export function stripKittyPlaceholders(text: string, replacement = ''): string {
   if (!text.includes(KITTY_PLACEHOLDER_CHAR)) return text;
   let out = '';
@@ -43,36 +23,19 @@ export function stripKittyPlaceholders(text: string, replacement = ''): string {
       while (i < text.length) {
         const cp = text.codePointAt(i)!;
         const step = cp > 0xffff ? 2 : 1;
-        // Skip Kitty row/col diacritics and standard Unicode combining mark blocks.
-        if (DIACRITIC_MAP.has(cp) || (cp >= 0x0300 && cp <= 0x036f) || (cp >= 0x1ab0 && cp <= 0x1aff) || (cp >= 0x1dc0 && cp <= 0x1dff) || (cp >= 0x20d0 && cp <= 0x20ff) || (cp >= 0xfe20 && cp <= 0xfe2f)) {
-          i += step;
-        } else {
-          break;
-        }
+        if (DIACRITIC_MAP.has(cp) || (cp >= 0x0300 && cp <= 0x036f) || (cp >= 0x1ab0 && cp <= 0x1aff) || (cp >= 0x1dc0 && cp <= 0x1dff) || (cp >= 0x20d0 && cp <= 0x20ff) || (cp >= 0xfe20 && cp <= 0xfe2f)) i += step;
+        else break;
       }
       out += replacement;
       continue;
     }
     const cp = text.codePointAt(i)!;
     const step = cp > 0xffff ? 2 : 1;
-    out += text.slice(i, i + step);
-    i += step;
+    void ((out += text.slice(i, i + step)), (i += step));
   }
   return out;
 }
-
-export interface DecodedPlaceholder {
-  imageId: number;
-  placementId: number;
-  row: number;
-  col: number;
-  msb: number;
-}
-
-/**
- * Decodes a single `U+10EEEE` cell given its cell `chars`, foreground 24-bit/palette integer `fgLow24`
- * (`0` if default fg), optional underline color `underlineLow24`, and the previous cell on the same row.
- */
+export type DecodedPlaceholder = { imageId: number; placementId: number; row: number; col: number; msb: number };
 export function decodePlaceholderCell(chars: string, fgLow24: number, underlineLow24 = 0, prev?: DecodedPlaceholder): DecodedPlaceholder | undefined {
   if (!isKittyPlaceholderCell(chars)) return undefined;
   let dCount = 0;
@@ -98,39 +61,24 @@ export function decodePlaceholderCell(chars: string, fgLow24: number, underlineL
   else if (prev && (prev.imageId & 0xffffff) === baseId && prev.placementId === placementId) msb = prev.msb;
   const imageId = (((msb & 0xff) << 24) | baseId) >>> 0;
   if (!imageId) return undefined;
-
   const samePrev = prev && prev.imageId === imageId && prev.placementId === placementId;
   let row = 0;
   let col = 0;
   if (dCount === 0) {
-    if (samePrev) {
-      row = prev.row;
-      col = prev.col + 1;
-    }
+    if (samePrev) void ((row = prev.row), (col = prev.col + 1));
   } else if (dCount === 1) {
     row = d0;
     if (samePrev && prev.row === row) col = prev.col + 1;
-  } else {
-    row = d0;
-    col = d1;
-  }
+  } else void ((row = d0), (col = d1));
   return { imageId, placementId, row, col, msb };
 }
-
-/** Kitty uses a palette index as an ID, not the RGB color it resolves to. */
 export function decodeTerminalPlaceholder(cell: { char: number; chars?: string; fg: number; fgRgb?: number; underlineRgb?: number; underlineColorIndex?: number }, prev?: DecodedPlaceholder): DecodedPlaceholder | undefined {
   if (cell.char !== KITTY_PLACEHOLDER_CHAR.codePointAt(0)) return;
   const fg = cell.fg >= 0 && cell.fg < 256 ? cell.fg : (cell.fgRgb ?? 0);
   return decodePlaceholderCell(cell.chars ?? KITTY_PLACEHOLDER_CHAR, fg, cell.underlineColorIndex ?? cell.underlineRgb, prev);
 }
-
-/**
- * Extracts an explicit 24-bit/palette underline color (`placement_id`) from an xterm `CellData`
- * without letting xterm's default `getUnderlineColor()` fallback leak `fgColor` when no underline color was set.
- */
 export function cellUnderlineId(cell: unknown): number {
   const c = cell as { hasExtendedAttrs?: () => number | boolean; extended?: { underlineColor?: number }; getUnderlineColor?: () => number } | null | undefined;
   const uc = c?.hasExtendedAttrs?.() ? c.extended?.underlineColor : 0;
-  if (!uc || uc === -1 || (uc & 0x03000000) === 0) return 0;
-  return (c?.getUnderlineColor?.() ?? 0) & 0xffffff;
+  return !uc || uc === -1 || (uc & 0x03000000) === 0 ? 0 : (c?.getUnderlineColor?.() ?? 0) & 0xffffff;
 }

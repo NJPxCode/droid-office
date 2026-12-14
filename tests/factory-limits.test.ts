@@ -2,8 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { emptyFactoryState } from '../src/shared/factory.js';
 import { emptyLimits, factoryLimitsActive, factoryModelAvailability, factoryModelGate, factoryModelTier, factoryOverageWords, factoryWindows, type FactoryLimitsState } from '../src/shared/factory-limits.js';
-
-// Owner's DOFF-930 GET /api/billing/limits capture, without account identifiers or credentials.
 export const CAPTURE = {
   usesTokenRateLimitsBilling: true,
   hasActiveSubscription: true,
@@ -24,20 +22,15 @@ export const CAPTURE = {
   extraUsageBalanceCents: 0,
   extraUsageAllowed: true,
 } satisfies Omit<FactoryLimitsState, 'fetchedAt' | 'error'>;
-
 const NOW = Date.parse('2026-11-14T05:45:00Z');
 function account() {
   const factory = emptyFactoryState();
-  factory.connection.connected = true;
-  factory.limits = { ...structuredClone(CAPTURE), fetchedAt: NOW, error: null };
-  return factory;
+  return (factory.connection.connected = true), (factory.limits = { ...structuredClone(CAPTURE), fetchedAt: NOW, error: null }), factory;
 }
 const standard = { id: 'claude-opus-5-5' };
 const core = { id: 'glm-5.3-flash' };
-
 test('limits start unknown; raw windows and null resets remain distinct', () => {
-  assert.equal(emptyLimits().usesTokenRateLimitsBilling, null);
-  assert.equal(factoryLimitsActive(emptyLimits()), false);
+  void (assert.equal(emptyLimits().usesTokenRateLimitsBilling, null), assert.equal(factoryLimitsActive(emptyLimits()), false));
   const factory = account();
   assert.ok(factoryLimitsActive(factory.limits));
   assert.deepEqual(
@@ -48,89 +41,51 @@ test('limits start unknown; raw windows and null resets remain distinct', () => 
       ['Monthly', 15, Date.parse(CAPTURE.limits.core.monthly.windowEnd)],
     ],
   );
-  factory.limits.limits.core!.weekly.windowEnd = null;
-  assert.equal(factoryWindows(factory.limits, 'core')[1].resetsAt, NOW + 251109000);
-  assert.deepEqual(factoryWindows(emptyLimits(), 'standard'), []);
+  void ((factory.limits.limits.core!.weekly.windowEnd = null), assert.equal(factoryWindows(factory.limits, 'core')[1].resetsAt, NOW + 251109000), assert.deepEqual(factoryWindows(emptyLimits(), 'standard'), []));
 });
-
 test('the verified catalog, not model name or cost, classifies Core; Router is hosted Standard', () => {
   for (const id of ['glm-5.3-flash', 'kimi-k3', 'qwen3.8-max', 'deepseek-v4.1-flash', 'mistral-large-4', 'minimax-m3', 'inkling', 'nemotron-3-ultra', 'beam-1.0', 'oss-latest-fast']) assert.equal(factoryModelTier({ id }), 'core', id);
   for (const id of ['auto', 'auto-fast', 'gpt-6.1', 'claude-haiku-5-5', 'gemini-3-flash', 'droid-core']) assert.equal(factoryModelTier({ id, displayName: 'Droid Core' }), 'standard', id);
-  assert.equal(factoryModelTier({ ...core, custom: true }), undefined);
-  assert.equal(factoryModelTier({ id: 'custom:droidproxy:gpt-6.1-sol' }), undefined);
+  void (assert.equal(factoryModelTier({ ...core, custom: true }), undefined), assert.equal(factoryModelTier({ id: 'custom:droidproxy:gpt-6.1-sol' }), undefined));
 });
-
 test('unknown, disconnected, rejected, failed and Enterprise limits fail open', () => {
   const factory = account();
-  factory.limits.limits.standard!.fiveHour.usedPercent = 100;
-  factory.connection.connected = false;
-  assert.equal(factoryModelAvailability(factory, standard, NOW), undefined);
-  factory.connection.connected = true;
-  factory.connection.rejected = '401';
-  assert.equal(factoryModelAvailability(factory, standard, NOW), undefined);
-  delete factory.connection.rejected;
-  factory.limits.error = 'Read failed';
-  assert.equal(factoryModelAvailability(factory, standard, NOW), undefined);
-  factory.limits.error = null;
-  factory.limits.usesTokenRateLimitsBilling = false;
-  assert.equal(factoryModelAvailability(factory, standard, NOW), undefined);
-  factory.limits = emptyLimits();
-  assert.equal(factoryModelAvailability(factory, standard, NOW), undefined);
+  void ((factory.limits.limits.standard!.fiveHour.usedPercent = 100), (factory.connection.connected = false), assert.equal(factoryModelAvailability(factory, standard, NOW), undefined), (factory.connection.connected = true));
+  void ((factory.connection.rejected = '401'), assert.equal(factoryModelAvailability(factory, standard, NOW), undefined), delete factory.connection.rejected, (factory.limits.error = 'Read failed'));
+  void (assert.equal(factoryModelAvailability(factory, standard, NOW), undefined), (factory.limits.error = null), (factory.limits.usesTokenRateLimitsBilling = false));
+  void (assert.equal(factoryModelAvailability(factory, standard, NOW), undefined), (factory.limits = emptyLimits()), assert.equal(factoryModelAvailability(factory, standard, NOW), undefined));
 });
-
 test('each Standard window gates at 100% with the earliest exhausted reset and a bare refusal', () => {
   for (const key of ['fiveHour', 'weekly', 'monthly'] as const) {
     const factory = account();
-    factory.limits.limits.standard![key].usedPercent = 99.999;
-    assert.equal(factoryModelAvailability(factory, standard, NOW)?.state, 'ok');
-    factory.limits.limits.standard![key].usedPercent = 100;
+    void ((factory.limits.limits.standard![key].usedPercent = 99.999), assert.equal(factoryModelAvailability(factory, standard, NOW)?.state, 'ok'), (factory.limits.limits.standard![key].usedPercent = 100));
     const availability = factoryModelAvailability(factory, standard, NOW)!;
-    assert.equal(availability.state, 'exhausted', key);
-    assert.equal(availability.until, Date.parse(factory.limits.limits.standard![key].windowEnd!));
-    assert.match(availability.reason, /Droid Core fallback/);
-    assert.equal(factoryModelAvailability(factory, core, NOW)?.state, 'ok');
-    assert.equal(factoryModelGate(factory, standard, NOW), `Factory ${availability.window.toLowerCase()} limit reached.`);
+    void (assert.equal(availability.state, 'exhausted', key), assert.equal(availability.until, Date.parse(factory.limits.limits.standard![key].windowEnd!)), assert.match(availability.reason, /Droid Core fallback/));
+    void (assert.equal(factoryModelAvailability(factory, core, NOW)?.state, 'ok'), assert.equal(factoryModelGate(factory, standard, NOW), `Factory ${availability.window.toLowerCase()} limit reached.`));
   }
   const factory = account();
-  factory.limits.limits.standard!.fiveHour.usedPercent = 100;
-  factory.limits.limits.standard!.weekly.usedPercent = 103;
-  assert.equal(factoryModelAvailability(factory, standard, NOW)?.window, '5-hour');
+  void ((factory.limits.limits.standard!.fiveHour.usedPercent = 100), (factory.limits.limits.standard!.weekly.usedPercent = 103), assert.equal(factoryModelAvailability(factory, standard, NOW)?.window, '5-hour'));
   const firstReset = Date.parse(CAPTURE.limits.standard.fiveHour.windowEnd);
-  assert.equal(factoryModelAvailability(factory, standard, firstReset)?.state, 'exhausted');
-  assert.equal(factoryModelAvailability(factory, standard, firstReset + 1)?.window, 'Weekly');
+  void (assert.equal(factoryModelAvailability(factory, standard, firstReset)?.state, 'exhausted'), assert.equal(factoryModelAvailability(factory, standard, firstReset + 1)?.window, 'Weekly'));
   assert.equal(factoryModelAvailability(factory, standard, Date.parse(CAPTURE.limits.standard.weekly.windowEnd) + 1)?.state, 'ok');
 });
-
 test('Extra Usage needs the preference, permission and a positive balance, and does not bypass Core', () => {
   const factory = account();
-  factory.limits.limits.standard!.fiveHour.usedPercent = 100;
-  factory.limits.overagePreference = 'extraUsage';
-  assert.equal(factoryModelAvailability(factory, standard, NOW)?.state, 'exhausted');
-  assert.match(factoryOverageWords(factory.limits), /\$0.00/);
-  factory.limits.extraUsageBalanceCents = 1;
-  assert.equal(factoryModelAvailability(factory, standard, NOW)?.state, 'ok');
-  factory.limits.extraUsageAllowed = false;
-  assert.equal(factoryModelAvailability(factory, standard, NOW)?.state, 'exhausted');
-  factory.limits.extraUsageAllowed = true;
-  factory.limits.overagePreference = 'droidCore';
-  assert.equal(factoryModelAvailability(factory, standard, NOW)?.state, 'exhausted');
+  void ((factory.limits.limits.standard!.fiveHour.usedPercent = 100), (factory.limits.overagePreference = 'extraUsage'), assert.equal(factoryModelAvailability(factory, standard, NOW)?.state, 'exhausted'));
+  void (assert.match(factoryOverageWords(factory.limits), /\$0.00/), (factory.limits.extraUsageBalanceCents = 1), assert.equal(factoryModelAvailability(factory, standard, NOW)?.state, 'ok'));
+  void ((factory.limits.extraUsageAllowed = false), assert.equal(factoryModelAvailability(factory, standard, NOW)?.state, 'exhausted'), (factory.limits.extraUsageAllowed = true));
+  void ((factory.limits.overagePreference = 'droidCore'), assert.equal(factoryModelAvailability(factory, standard, NOW)?.state, 'exhausted'));
   for (const key of ['fiveHour', 'weekly', 'monthly'] as const) {
     const blocked = account();
-    blocked.limits.limits.core![key].usedPercent = 100;
-    blocked.limits.extraUsageBalanceCents = 1000;
-    blocked.limits.overagePreference = 'extraUsage';
+    void ((blocked.limits.limits.core![key].usedPercent = 100), (blocked.limits.extraUsageBalanceCents = 1000), (blocked.limits.overagePreference = 'extraUsage'));
     assert.equal(factoryModelAvailability(blocked, core, NOW)?.state, 'exhausted', key);
   }
 });
-
 test('no active subscription blocks only hosted models, and missing Core data is unknown', () => {
   const factory = account();
   factory.limits.hasActiveSubscription = false;
   for (const model of [standard, core, { id: 'auto' }]) assert.equal(factoryModelAvailability(factory, model, NOW)?.state, 'unavailable');
-  assert.equal(factoryModelAvailability(factory, { ...standard, custom: true }, NOW), undefined);
-  assert.equal(factoryModelAvailability(factory, { id: 'custom:local' }, NOW), undefined);
-  factory.limits.hasActiveSubscription = true;
-  delete factory.limits.limits.core;
-  assert.equal(factoryModelAvailability(factory, core, NOW), undefined);
+  void (assert.equal(factoryModelAvailability(factory, { ...standard, custom: true }, NOW), undefined), assert.equal(factoryModelAvailability(factory, { id: 'custom:local' }, NOW), undefined));
+  void ((factory.limits.hasActiveSubscription = true), delete factory.limits.limits.core, assert.equal(factoryModelAvailability(factory, core, NOW), undefined));
   assert.equal(factoryModelGate(factory, standard, NOW), undefined);
 });

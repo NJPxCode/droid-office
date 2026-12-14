@@ -19,41 +19,25 @@ import {
 } from '../shared/thread-live.js';
 import type { ThreadEntry } from '../shared/worker-thread.js';
 import type { ActiveToolCall } from './worker-queue.js';
-
-/** What the server knows of a local worker's turn, gathered by its WorkerManager (see threadLive). */
-export interface ThreadLiveInputs {
+export type ThreadLiveInputs = {
   sessionId?: string;
   status: WorkerStatus;
-  /** When its current working stretch started. */
   workingSince?: number;
-  /** Its activity line: compaction says so (hooks' COMPACTING). */
   activity?: string;
   ask?: WorkerAsk;
-  /** The session raising its needs_input, and the tool it asks about. */
   asking?: { session: string; tool?: string };
-  /** Running tool calls by session (PreToolUse to PostToolUse). */
   activeTool: ReadonlyMap<string, ActiveToolCall>;
-  /** Its terminal's rows now. */
   screen?: readonly string[];
-  /** The office's name for a model id. */
   modelName?(id: string): string | undefined;
-  /** The model id the office knows by this name. */
   modelId?(name: string): string | undefined;
-  /** A rewind the office is driving in its terminal. */
   rewind?: { entryId: string; since: number };
-}
-
-/** How often a session's settings file is looked at again while it's watched. */
+};
 const SETTINGS_RECHECK_MS = 500;
 const OUTPUT_LINES = 40;
-/** Hooks name the compaction they wait on (worker-runtime/hooks.ts COMPACTING). */
 const COMPACTING = /compacting/i;
-
 const str = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
 const object = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
 const leaf = (name = '') => name.split(/[.:/]/).at(-1)?.toLowerCase() ?? '';
-
-/** A session's `<id>.settings.json`, as Droid 1.12 writes it beside the conversation file. */
 export function readSessionSettings(raw: unknown): ThreadSessionSettings {
   const s = object(raw);
   const out: ThreadSessionSettings = {};
@@ -63,53 +47,19 @@ export function readSessionSettings(raw: unknown): ThreadSessionSettings {
   }
   return out;
 }
-
-interface SettingsCache {
-  file: string;
-  checkedAt: number;
-  mtimeMs: number;
-  value?: ThreadSessionSettings;
-}
-
-interface WorkerLive {
-  sessionId?: string;
-  rev: number;
-  digest?: string;
-  working: ThreadLiveWorking;
-  phaseSince: number;
-  /** First seen, by the start of the text it streams. */
-  stream?: { key: string; since: number };
-  settings?: SettingsCache;
-}
-
-export interface ThreadLiveResult {
-  live: ThreadLive;
-  /** Whether anything but `at` differs from the last one. */
-  changed: boolean;
-}
-
-/**
- * Keeps each watched worker's `thread.live`: works out the phase, running tools, the message being
- * written and the session's settings from what the office knows now, and bumps `rev` only when that
- * differs from the last one.
- */
+type SettingsCache = { file: string; checkedAt: number; mtimeMs: number; value?: ThreadSessionSettings };
+type WorkerLive = { sessionId?: string; rev: number; digest?: string; working: ThreadLiveWorking; phaseSince: number; stream?: { key: string; since: number }; settings?: SettingsCache };
+export type ThreadLiveResult = { live: ThreadLive; changed: boolean };
 export class ThreadLiveTracker {
   private workers = new Map<string, WorkerLive>();
-
   constructor(private now: () => number = Date.now) {}
-
   forget(workerId: string): void {
     this.workers.delete(workerId);
   }
-
-  /** `entries` are the conversation's newest canonical rows; `file` its conversation file. */
   async compute(workerId: string, inputs: ThreadLiveInputs, entries: readonly ThreadEntry[], file?: string): Promise<ThreadLiveResult> {
     const now = this.now();
     let state = this.workers.get(workerId);
-    if (!state || state.sessionId !== inputs.sessionId) {
-      state = { sessionId: inputs.sessionId, rev: state?.rev ?? 0, working: 'idle', phaseSince: now };
-      this.workers.set(workerId, state);
-    }
+    if (!state || state.sessionId !== inputs.sessionId) void ((state = { sessionId: inputs.sessionId, rev: state?.rev ?? 0, working: 'idle', phaseSince: now }), this.workers.set(workerId, state));
     const screen = inputs.screen ? readLiveScreen(inputs.screen) : undefined;
     const busy = !inputs.rewind && (inputs.status === 'working' || inputs.status === 'starting' || inputs.status === 'needs_input');
     const waitingFor = busy ? this.waiting(inputs) : undefined;
@@ -120,26 +70,17 @@ export class ThreadLiveTracker {
     else if (busy && screen?.working) working = screen.working;
     else if (busy && inputs.activeTool.size) working = 'executing_tool';
     else if (busy) working = 'working';
-
     let stream: ThreadLive['stream'];
     if (screen && !screen.side && (working === 'working' || working === 'thinking')) {
       const shown = readScreenStream(screen.transcript);
-      // Terminal prose has neither Markdown nor a message id. After Send it can still be the
-      // previous reply followed by the user's prompt. Publish replies only from the session file.
       if (shown?.kind === 'thinking' && !landed(shown.text, entries)) {
         const key = `${shown.kind}:${textSignature(shown.text).slice(0, 40)}`;
         if (state.stream?.key !== key) state.stream = { key, since: now };
-        stream = { ...shown, since: state.stream.since };
-        // A thought being written on screen is the evidence of thinking.
-        working = 'thinking';
+        void ((stream = { ...shown, since: state.stream.since }), (working = 'thinking'));
       }
     }
     if (!stream) state.stream = undefined;
-    if (working !== state.working) {
-      state.working = working;
-      state.phaseSince = now;
-    }
-
+    if (working !== state.working) void ((state.working = working), (state.phaseSince = now));
     const tools = busy ? this.tools(inputs, entries, screen?.transcript) : [];
     let waiting: ThreadLive['waiting'];
     if (waitingFor) {
@@ -147,12 +88,10 @@ export class ThreadLiveTracker {
       waiting = { kind: waitingFor.kind, ...(tool ? { toolId: tool.id } : {}) };
       for (const t of tools) if (tool && t.id === tool.id) t.phase = 'waiting_permission';
     }
-
     const settings = await this.settings(state, file, now);
     const shown = screen?.model ? modelOnScreen(screen.model) : undefined;
     const merged: ThreadSessionSettings | undefined = settings || shown ? { ...settings } : undefined;
     if (merged && shown) {
-      // Droid rewrites the settings file a while after /model or Tab; its mode line shows the change at once.
       const filed = merged.model ? inputs.modelName?.(merged.model) : undefined;
       if (!merged.model || (filed !== undefined && filed !== shown.name)) {
         const id = inputs.modelId?.(shown.name);
@@ -165,7 +104,6 @@ export class ThreadLiveTracker {
       const name = merged.model ? inputs.modelName?.(merged.model) : undefined;
       if (name ?? shown?.name) merged.modelName = name ?? shown?.name;
     }
-
     const fallbackLabel = busy ? workingLabel(working, tools[0]?.name) : undefined;
     const label = inputs.rewind ? 'Rewinding conversation...' : busy ? (screen?.label ?? fallbackLabel) : undefined;
     const body: Omit<ThreadLive, 'rev' | 'at'> = {
@@ -184,24 +122,16 @@ export class ThreadLiveTracker {
     };
     const digest = JSON.stringify(body);
     const changed = digest !== state.digest;
-    if (changed) {
-      state.digest = digest;
-      state.rev++;
-    }
+    if (changed) void ((state.digest = digest), state.rev++);
     return { live: { rev: state.rev, at: now, ...body }, changed };
   }
-
   private waiting(inputs: ThreadLiveInputs): { kind: NonNullable<ThreadLive['waiting']>['kind']; tool?: string } | undefined {
     if (inputs.status !== 'needs_input') return undefined;
     const ask = inputs.ask;
     if (ask?.kind === 'question') return { kind: 'question', tool: 'AskUser' };
     const tool = ask?.tool ?? inputs.asking?.tool;
-    if (tool === 'ExitSpecMode') return { kind: 'spec', tool };
-    if (ask?.kind === 'permission') return { kind: 'permission', tool };
-    return { kind: 'other', ...(tool ? { tool } : {}) };
+    return tool === 'ExitSpecMode' ? { kind: 'spec', tool } : ask?.kind === 'permission' ? { kind: 'permission', tool } : { kind: 'other', ...(tool ? { tool } : {}) };
   }
-
-  /** The turn's calls still without a result, and the subagents' running ones. */
   private tools(inputs: ThreadLiveInputs, entries: readonly ThreadEntry[], transcript?: readonly string[]): ThreadLiveTool[] {
     let start = entries.length;
     while (start > 0 && !(entries[start - 1].role === 'user' && entries[start - 1].kind === 'text')) start--;
@@ -219,7 +149,7 @@ export class ThreadLiveTracker {
       if (claimed.has(call) || session === own) continue;
       out.push({ name: call.tool, startedAt: call.startedAt, phase: 'running', session });
     }
-    if (transcript) {
+    if (transcript)
       for (const tool of out) {
         if (tool.session || (leaf(tool.name) !== 'execute' && leaf(tool.name) !== 'bash')) continue;
         const entry = open.find((e) => e.id === tool.id);
@@ -229,10 +159,8 @@ export class ThreadLiveTracker {
         tool.output = shown.output.split('\n').slice(-OUTPUT_LINES).join('\n');
         if (shown.more !== undefined) tool.more = shown.more;
       }
-    }
     return out;
   }
-
   private async settings(state: WorkerLive, file: string | undefined, now: number): Promise<ThreadSessionSettings | undefined> {
     if (!file || !state.sessionId) return undefined;
     const target = path.join(path.dirname(file), `${state.sessionId}.settings.json`);
@@ -243,15 +171,13 @@ export class ThreadLiveTracker {
     if (!info) return cache.value;
     if (info.mtimeMs === cache.mtimeMs) return cache.value;
     try {
-      cache.value = readSessionSettings(JSON.parse(await readFile(target, 'utf8')));
-      cache.mtimeMs = info.mtimeMs;
+      void ((cache.value = readSessionSettings(JSON.parse(await readFile(target, 'utf8')))), (cache.mtimeMs = info.mtimeMs));
     } catch {
       // Droid rewrites the file in place: a half-written one is read again next time.
     }
     return cache.value;
   }
 }
-
 function safeJson(text: string | undefined): unknown {
   if (!text) return undefined;
   try {
@@ -260,15 +186,12 @@ function safeJson(text: string | undefined): unknown {
     return undefined;
   }
 }
-
-/** Whether a message read off the screen is already in the conversation file. */
 function landed(text: string, entries: readonly ThreadEntry[]): boolean {
   const shown = textSignature(text);
   if (!shown) return true;
   for (let i = entries.length - 1; i >= 0; i--) {
     const entry = entries[i];
     if (entry.role === 'user' && entry.kind === 'text') {
-      // A multiline prompt can itself contain a terminal-style thought header.
       const echo = entry.text?.includes('Thinking:') ? readScreenStream(entry.text.split('\n')) : undefined;
       return echo?.kind === 'thinking' && textSignature(echo.text).startsWith(shown);
     }

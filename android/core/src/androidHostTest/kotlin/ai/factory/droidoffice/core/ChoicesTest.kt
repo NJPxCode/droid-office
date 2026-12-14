@@ -1,11 +1,9 @@
 package ai.factory.droidoffice.core
-
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-
 class ChoicesTest {
     @Test
     fun capturedDroid171ReviewSubmitsWithEnterAndBindsEveryAnswer() {
@@ -30,7 +28,6 @@ class ChoicesTest {
             lines.filterNot { it.contains("Enter Submit") },
         )) assertNull(Choices.read(invalid))
     }
-
     @Test
     fun capturedDroid1250ReviewAndCustomHintsAreRecognized() {
         val lines = javaClass.getResource("/askuser-1.25.0-review.txt")!!.readText().lines()
@@ -50,12 +47,7 @@ class ChoicesTest {
         )
         assertEquals(Keys.ENTER, Choices.keys(menu, menu.choices.single()))
         assertFalse(Choices.takesText(menu))
-        for (footer in listOf(
-            "   Enter submit · ⇧Tab edit · Esc stop Droid",
-            "   Enter submit · ← edit · Esc stop Droid",
-            "   Enter submit · ⇧Tab edit · Esc back · Ctrl+X skip",
-            "   Enter submit · ⇧Tab edit",
-        )) {
+        for (footer in listOf("   Enter submit · ⇧Tab edit · Esc stop Droid", "   Enter submit · ← edit · Esc stop Droid", "   Enter submit · ⇧Tab edit · Esc back · Ctrl+X skip", "   Enter submit · ⇧Tab edit")) {
             assertEquals(menu, Choices.read(lines.dropLast(2) + footer + ""))
         }
         assertNull(Choices.read(lines + "The worker continued."))
@@ -66,7 +58,6 @@ class ChoicesTest {
         assertFalse(Choices.onTextRow(listOf("   Enter choose · Tab questions · Esc stop Droid · Space/1–3")))
         assertFalse(Choices.onTextRow(listOf("   Enter submit   ⇧Tab edit   Esc stop Droid")))
     }
-
     @Test
     fun preservesTheQuestionAndExplanationWithoutThreadHistory() {
         val header = listOf("  Ask User", "  ● Memories → ● Sessions → ○ Analytics → ○ CI-and-Appwrite", "")
@@ -80,7 +71,6 @@ class ChoicesTest {
         assertEquals(expected, Choices.read(header + listOf("  Install the analytics plugin on example.com for droid-office?", "  It's free token-usage analytics across your agent sessions.") + answers)?.question)
         assertEquals(expected, Choices.read(header + question + listOf("", "  https://example.com/questions/1?tab=changes", "") + answers)?.question)
     }
-
     @Test
     fun readsAnAskUserMenuAndItsQuestion() {
         val menu = Choices.read(
@@ -105,7 +95,6 @@ class ChoicesTest {
         assertEquals(true, Choices.takesText(menu))
         assertEquals("3" + "bonjour.txt" + Keys.ENTER, Choices.textKeys(menu, "bonjour.txt"))
     }
-
     @Test
     fun readsDroidsAskUserBoxWithDescriptionsAndItsOwnAnswerRow() {
         val menu = Choices.read(
@@ -137,7 +126,6 @@ class ChoicesTest {
         assertFalse(Choices.onTextRow(listOf("  ↑/↓ Navigate · Space/Enter/1-9 Select · ESC stop agent")))
         assertTrue(Choices.onTextRow(listOf("  > salut", "", "  Enter Submit answer • ← back to options • ESC stop agent", "")))
     }
-
     @Test
     fun aHintUnderTheLastChoiceIsNotItsDescription() {
         val menu = Choices.read(listOf("Pick one?", "1. red", "2. green", "Press a number to answer"))!!
@@ -145,7 +133,6 @@ class ChoicesTest {
         assertFalse(menu.freeText)
         assertNull(Choices.textKeys(menu, "blue"))
     }
-
     @Test
     fun sameQuestionAndChoicesIsTheSameMenu() {
         val a = Choices.read(listOf("Pick one?", "1. red", "2. green"))!!
@@ -155,21 +142,9 @@ class ChoicesTest {
         assertFalse(Choices.same(a, c))
         assertFalse(Choices.same(a, null))
     }
-
     @Test
     fun aPointerMenuIsAnsweredWithArrowsAndEnter() {
-        val menu = Choices.read(
-            listOf(
-                "Do you trust the files in this folder?",
-                "/tmp/do-qa-test",
-                "",
-                "> 1. Yes, proceed",
-                "  2. Yes, and remember this folder",
-                "  3. No, exit",
-                "",
-                "Enter to confirm · Esc to exit",
-            ),
-        )!!
+        val menu = Choices.read(listOf("Do you trust the files in this folder?", "/tmp/do-qa-test", "", "> 1. Yes, proceed", "  2. Yes, and remember this folder", "  3. No, exit", "", "Enter to confirm · Esc to exit"))!!
         assertEquals(0, menu.pointer)
         assertEquals("Do you trust the files in this folder?", menu.question)
         assertEquals(Keys.ENTER, Choices.keys(menu, menu.choices[0]))
@@ -177,28 +152,11 @@ class ChoicesTest {
         val moved = menu.copy(pointer = 2)
         assertEquals(Keys.UP + Keys.ENTER, Choices.keys(moved, moved.choices[1]))
     }
-
     @Test
     fun aListTheAgentWroteHigherUpIsNotAMenu() {
-        val lines = listOf(
-            "Plan:",
-            "1. Read the code",
-            "2. Fix the bug",
-            "3. Run the tests",
-            "",
-            "Reading src/main.ts",
-            "Reading src/server.ts",
-            "Editing src/server.ts",
-            "Running npm test",
-            "All 42 tests passed",
-            "Committing",
-            "Done",
-            "",
-            "> ",
-        )
+        val lines = listOf("Plan:", "1. Read the code", "2. Fix the bug", "3. Run the tests", "", "Reading src/main.ts", "Reading src/server.ts", "Editing src/server.ts", "Running npm test", "All 42 tests passed", "Committing", "Done", "", "> ")
         assertNull(Choices.read(lines))
     }
-
     @Test
     fun needsAtLeastTwoChoicesNumberedFromOne() {
         assertNull(Choices.read(listOf("1. only one")))
@@ -206,24 +164,15 @@ class ChoicesTest {
         assertNull(Choices.read(emptyList()))
         assertNull(Choices.read(listOf("", "  ")))
     }
-
     @Test
     fun aBreakInTheNumberingEndsTheMenu() {
         val menu = Choices.read(listOf("1. stale", "Pick one?", "1. red", "2. green"))!!
         assertEquals(listOf("red", "green"), menu.choices.map { it.label })
         assertEquals("Pick one?", menu.question)
     }
-
     @Test
     fun readsTheRunsOfAScreen() {
-        val screen = ScreenState(
-            cols = 40,
-            rows = 3,
-            lines = listOf(listOf(Run("Continue?")), listOf(Run("❯ "), Run("1. Yes")), listOf(Run("  2. No"))),
-            cursorX = 0,
-            cursorY = 0,
-            version = 1,
-        )
+        val screen = ScreenState(cols = 40, rows = 3, lines = listOf(listOf(Run("Continue?")), listOf(Run("❯ "), Run("1. Yes")), listOf(Run("  2. No"))), cursorX = 0, cursorY = 0, version = 1)
         val menu = Choices.read(screen)!!
         assertEquals(listOf(Choice(1, "Yes"), Choice(2, "No")), menu.choices)
         assertEquals(0, menu.pointer)

@@ -1,232 +1,25 @@
-/* --- MANAGED FONT IMPORTS START (do not edit manually) --- */
-/* INTERNAL USE NAME: Heading */
-@import url('https://fonts.googleapis.com/css2?family=Geist+Mono:ital,wght@0,100;0,200;0,300;0,400;0,500;0,600;0,700;0,800;0,900;1,100;1,200;1,300;1,400;1,500;1,600;1,700;1,800;1,900&display=swap');
-/* INTERNAL USE NAME: Body */
-@import url('https://fonts.googleapis.com/css2?family=Geist:ital,wght@0,100;0,200;0,300;0,400;0,500;0,600;0,700;0,800;0,900;1,100;1,200;1,300;1,400;1,500;1,600;1,700;1,800;1,900&display=swap');
-/* --- MANAGED FONT IMPORTS END --- */
-
-/* @import url() FONT IMPORTS MUST ALWAYS BE AT THE VERY TOP OF THIS FILE, ABOVE THE TAILWIND IMPORTS — DO NOT DELETE THIS COMMENT */
-
-/* CRITICAL: THE FOLLOWING TAILWIND IMPORTS MUST NEVER BE DELETED OR REORDERED — DO NOT DELETE THIS COMMENT */
+@import url('https://fonts.googleapis.com/css2?family=Geist+Mono:ital,wght@0,100..900;1,100..900&family=Geist:ital,wght@0,100..900;1,100..900&display=swap');
 @import 'tailwindcss';
-
 @theme {
-  --color-bg-void: var(--bg-void);
-  --color-bg-base: var(--bg-base);
-  --color-bg-panel: var(--bg-panel);
-  --color-bg-raised: var(--bg-raised);
-  --color-bg-hover: var(--bg-hover);
-  --color-bg-active: var(--bg-active);
-  --color-bg-input: var(--bg-input);
-  --color-bg-sidebar: var(--bg-sidebar);
-  --color-bg-titlebar: var(--bg-titlebar);
-  --color-line-faint: var(--line-faint);
-  --color-line: var(--line);
-  --color-line-strong: var(--line-strong);
-  --color-text: var(--text);
-  --color-text-dim: var(--text-dim);
-  --color-text-faint: var(--text-faint);
-  --color-text-ghost: var(--text-ghost);
-  --color-accent: var(--accent);
-  --color-accent-bright: var(--accent-bright);
-  --color-accent-deep: var(--accent-deep);
-  --color-accent-dim: var(--accent-dim);
-  --color-purple: var(--purple);
-  --color-purple-dim: var(--purple-dim);
-  --color-amber: var(--amber);
-  --color-amber-dim: var(--amber-dim);
-  --color-green: var(--green);
-  --color-green-dim: var(--green-dim);
-  --color-red: var(--red);
-  --color-red-dim: var(--red-dim);
-  --color-blue: var(--blue);
-  --color-blue-dim: var(--blue-dim);
-  --color-status-queued: var(--status-queued);
-  --color-status-running: var(--status-running);
-  --color-status-success: var(--status-success);
-  --color-status-fail: var(--status-fail);
-  --color-status-skipped: var(--status-skipped);
-  --color-status-accepted: var(--status-accepted);
-  --color-status-rejected: var(--status-rejected);
-  --color-status-failed: var(--status-failed);
-  --color-status-killed: var(--status-killed);
-  --color-btn-primary-label-on-light-fill: var(
-    --btn-primary-label-on-light-fill
-  );
-  --color-btn-primary-hover-fill: var(--btn-primary-hover-fill);
-  --color-accents-refiner: var(--accents-refiner);
-  --color-accents-planner: var(--accents-planner);
-  --color-accents-builder: var(--accents-builder);
-  --color-accents-scout: var(--accents-scout);
-  --color-accents-finisher: var(--accents-finisher);
-  --color-accents-reviewer: var(--accents-reviewer);
-  --color-accents-documenter: var(--accents-documenter);
-  --color-text-xs: var(--text-xs);
-  --color-text-sm: var(--text-sm);
-  --color-text-base: var(--text-base);
-  --color-text-lg: var(--text-lg);
-  --color-text-xl: var(--text-xl);
-  --color-text-2-xl: var(--text-2-xl);
-  --color-text-3-xl: var(--text-3-xl);
-
-  --shadow-sm: var(--shadow-sm);
-  --shadow-shadow: var(--shadow-shadow);
-  --shadow-lg: var(--shadow-lg);
-
-  --font-heading: 'Geist Mono', ui-monospace, 'SF Mono', Menlo, monospace;
-  --font-body:
-    Geist, -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui,
-    sans-serif;
+--color-bg-void: var(--bg-void);
+--color-bg-panel: var(--bg-panel);
+--color-bg-raised: var(--bg-raised);
+--color-line-faint: var(--line-faint);
+--color-line: var(--line);
+--color-line-strong: var(--line-strong);
+--color-text: var(--text);
+--color-text-dim: var(--text-dim);
+--color-text-faint: var(--text-faint);
+--color-accent: var(--accent);
+--color-accent-bright: var(--accent-bright);
+--font-heading: 'Geist Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+--font-body: Geist, -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
 }
-
-/*
-  The default border color has changed to `currentcolor` in Tailwind CSS v4,
-  so we've added these compatibility styles to make sure everything still
-  looks the same as it did with Tailwind CSS v3.
-
-  If we ever want to remove these styles, we need to add an explicit border
-  color utility to any element that depends on these defaults.
-*/
 @layer base {
-  *,
-  ::after,
-  ::before,
-  ::backdrop,
-  ::file-selector-button {
-    border-color: var(--color-gray-200, currentcolor);
-  }
+*, ::after, ::before, ::backdrop, ::file-selector-button { border-color: var(--color-gray-200, currentcolor); }
+button:not(:disabled), [role='button']:not(:disabled) { cursor: pointer; }
+body { font-family: var(--font-body, inherit); }
+h1, h2, h3, h4, h5, h6 { font-family: var(--font-heading, var(--font-body, inherit)); }
 }
-
-/*
-  Tailwind CSS v4 Preflight gives buttons the browser's default cursor; keep the
-  v3 pointer cursor.
-*/
-@layer base {
-  button:not(:disabled),
-  [role='button']:not(:disabled) {
-    cursor: pointer;
-  }
-}
-
-/* END TAILWIND IMPORTS — ALL OTHER CSS MUST GO BELOW THIS LINE */
-
-:root,
-:root[data-brand='factory'] {
-  --bg-void: #020202;
-  --bg-base: #020202;
-  --bg-panel: #0a0a0a;
-  --bg-raised: #101010;
-  --bg-hover: #161616;
-  --bg-active: #1b1b1b;
-  --bg-input: #050505;
-  --bg-sidebar: #050505;
-  --bg-titlebar: #020202;
-  --line-faint: rgba(255, 255, 255, 0.05);
-  --line: rgba(255, 255, 255, 0.09);
-  --line-strong: rgba(255, 255, 255, 0.18);
-  --text: #eeeeee;
-  --text-dim: #8c8c8c;
-  --text-faint: rgba(255, 255, 255, 0.32);
-  --text-ghost: rgba(255, 255, 255, 0.2);
-  --accent: #ee6018;
-  --accent-bright: #ef6f2e;
-  --accent-deep: #d15010;
-  --accent-dim: #ee601822;
-  --purple: #a78bfa;
-  --purple-dim: #a78bfa22;
-  --amber: #f5a623;
-  --amber-dim: #f5a62322;
-  --green: #34d399;
-  --green-dim: #34d39922;
-  --red: #ef4444;
-  --red-dim: #ef444422;
-  --blue: #60a5fa;
-  --blue-dim: #60a5fa22;
-  --status-queued: var(--text-faint);
-  --status-running: var(--accent);
-  --status-success: var(--green);
-  --status-fail: var(--red);
-  --status-skipped: var(--text-faint);
-  --status-accepted: var(--green);
-  --status-rejected: var(--amber);
-  --status-failed: var(--red);
-  --status-killed: var(--text-faint);
-  --btn-primary-label-on-light-fill: #020202;
-  --btn-primary-hover-fill: #ffffff;
-  --accents-refiner: #b87a9e;
-  --accents-planner: #9b7ede;
-  --accents-builder: #4fa8b8;
-  --accents-scout: #d19a3d;
-  --accents-finisher: #5b8fd9;
-  --accents-reviewer: #e0605f;
-  --accents-documenter: #3cb87a;
-  --s1: 4px;
-  --s2: 8px;
-  --s3: 12px;
-  --s4: 16px;
-  --s5: 20px;
-  --s6: 24px;
-  --s8: 32px;
-  --s10: 40px;
-  --s12: 48px;
-  --s16: 64px;
-  --r-sm: 3px;
-  --r: 4px;
-  --r-lg: 6px;
-  --r-xl: 8px;
-  --r-full: 999px;
-  --shadow-sm: none;
-  --shadow-shadow: none;
-  --shadow-lg: none;
-  --ease: cubic-bezier(0.4, 0, 0.2, 1);
-  --fast: 120ms;
-  --normal: 150ms;
-  --slow: 300ms;
-  --sidebar-w: 264px;
-  --sidebar-w-collapsed: 56px;
-  --titlebar-h: 52px;
-  --lane-h: 44px;
-  --lane-gap: 6px;
-  --font: 'Geist', -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
-  --font-mono: 'Geist Mono', ui-monospace, 'SF Mono', Menlo, monospace;
-  --text-xs: 12px;
-  --text-sm: 14px;
-  --text-base: 16px;
-  --text-lg: 18px;
-  --text-xl: 22px;
-  --text-2-xl: 28px;
-  --text-3-xl: 36px;
-  --leading-tight: 1.25;
-  --leading: 1.5;
-  --leading-loose: 1.7;
-  --label-size: 11px;
-  --label-tracking: 0.08em;
-  --eyebrow-tracking: 0.16em;
-}
-/* --- MANAGED TYPOGRAPHY VARS START (do not edit manually) --- */
-html {
-  --font-body: Geist, -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
-  --font-heading: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
-}
-/* --- MANAGED TYPOGRAPHY VARS END --- */
-
-/* --- BASE TYPOGRAPHY START (do not edit manually) --- */
-@layer base {
-  body {
-    font-family: var(--font-body, inherit);
-  }
-  h1,
-  h2,
-  h3,
-  h4,
-  h5,
-  h6 {
-    font-family: var(--font-heading, var(--font-body, inherit));
-  }
-}
-/* --- BASE TYPOGRAPHY END --- */
-
-/* Tailwind inlines these in place, after the managed typography blocks. */
+:root, :root[data-brand='factory'] { --bg-void: #020202; --bg-panel: #0a0a0a; --bg-raised: #101010; --line-faint: rgba(255, 255, 255, 0.05); --line: rgba(255, 255, 255, 0.09); --line-strong: rgba(255, 255, 255, 0.18); --text: #eeeeee; --text-dim: #8c8c8c; --text-faint: rgba(255, 255, 255, 0.32); --accent: #ee6018; --accent-bright: #ef6f2e; --amber: #f5a623; --green: #34d399; --red: #ef4444; --r-full: 999px; --font: 'Geist', -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif; --font-body: Geist, -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif; --font-heading: 'Geist Mono', ui-monospace, 'SF Mono', Menlo, monospace; }
 @import './styles/reset.css';
-@import './styles/primitives.css';
-@import './styles/shell.css';

@@ -1,29 +1,13 @@
 import * as THREE from 'three';
-
-export interface ProbeAtlas {
-  width: number;
-  height: number;
-  depth: number;
-  data: Float32Array;
-}
-
-export const axisProbeUniforms = {
-  rmAxisSH: { value: null as THREE.Data3DTexture | null },
-  rmAxisReady: { value: 0 },
-};
-
-/**
- * Evaluate the same L2 light for the six axis normals once per finished bake, not per fragment.
- * Keep signed irradiance and the source padding: interpolation must happen before the zero clamp.
- */
+export type ProbeAtlas = { width: number; height: number; depth: number; data: Float32Array };
+export const axisProbeUniforms = { rmAxisSH: { value: null as THREE.Data3DTexture | null }, rmAxisReady: { value: 0 } };
 export function axisProbeTexture({ width, height, depth, data }: ProbeAtlas): THREE.Data3DTexture {
-  if (!Number.isInteger(width) || width < 1 || !Number.isInteger(height) || height < 1 || !Number.isInteger(depth) || depth < 28 || depth % 7 !== 0 || data.length !== width * height * depth * 4) {
+  if (!Number.isInteger(width) || width < 1 || !Number.isInteger(height) || height < 1 || !Number.isInteger(depth) || depth < 28 || depth % 7 !== 0 || data.length !== width * height * depth * 4)
     throw new RangeError('Invalid packed probe atlas');
-  }
   const voxels = width * height * (depth / 7);
   const stride = voxels * 4;
   const output = new Float32Array(stride * 6);
-  for (let i = 0; i < voxels; i++) {
+  for (let i = 0; i < voxels; i++)
     for (let c = 0; c < 3; c++) {
       const coefficient = (n: number) => {
         const packed = n * 3 + c;
@@ -38,16 +22,9 @@ export function axisProbeTexture({ width, height, depth, data }: ProbeAtlas): TH
       const values = [base + diff + x, base + diff - x, base - diff + y, base - diff - y, base + zz + z, base + zz - z];
       for (let slot = 0; slot < 6; slot++) output[slot * stride + i * 4 + c] = values[slot];
     }
-  }
   const texture = new THREE.Data3DTexture(output, width, height, (depth / 7) * 6);
-  texture.format = THREE.RGBAFormat;
-  texture.type = THREE.FloatType;
-  texture.minFilter = texture.magFilter = THREE.LinearFilter;
-  texture.needsUpdate = true;
-  return texture;
+  return (texture.format = THREE.RGBAFormat), (texture.type = THREE.FloatType), (texture.minFilter = texture.magFilter = THREE.LinearFilter), (texture.needsUpdate = true), texture;
 }
-
-/** One trilinear fetch on axis-aligned faces; unchanged SH evaluation for every other normal. */
 export const AXIS_PROBE_GLSL = /* glsl */ `
 #if NUM_LIGHT_PROBE_GRIDS > 0
 uniform highp sampler3D rmAxisSH;

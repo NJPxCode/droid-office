@@ -1,29 +1,9 @@
-import * as THREE from 'three';
-import { toon } from './toon';
-
-/** Both leaves or neither: keep the original sliding groups, controls and collision timing. */
+import type * as THREE from 'three';
+import { restyle, toon } from './toon';
 export function installElevatorPanels(source: THREE.Object3D, elevator: THREE.Object3D): boolean {
-  const pairs = ['Left', 'Right'].map((side) => ({
-    mount: elevator.getObjectByName(`elevator-panel-${side.toLowerCase()}`),
-    part: source.getObjectByName(`ElevatorPanel${side}`),
-  }));
-  if (pairs.some(({ mount, part }) => !mount || !part)) return false;
-  const materials = new Map<THREE.Material, THREE.MeshToonMaterial>();
-  const convert = (source: THREE.MeshStandardMaterial) => {
-    let material = materials.get(source);
-    if (!material) {
-      material = toon(source.color, source.name === 'LiftSeal' ? {} : { finish: 'metal' });
-      materials.set(source, material);
-    }
-    return material;
-  };
-  for (const { mount, part } of pairs) {
-    const model = part!.clone(true);
-    model.traverse((object) => {
-      if (object instanceof THREE.Mesh) object.material = Array.isArray(object.material) ? object.material.map(convert) : convert(object.material);
-    });
-    mount!.clear();
-    mount!.add(model);
-  }
+  const pairs = ['Left', 'Right'].map((s) => ({ mount: elevator.getObjectByName(`elevator-panel-${s.toLowerCase()}`), part: source.getObjectByName(`ElevatorPanel${s}`) }));
+  if (pairs.some((p) => !p.mount || !p.part)) return false;
+  const cache = new Map<THREE.Material, THREE.Material>();
+  for (const { mount, part } of pairs) void (mount!.clear(), mount!.add(restyle(part!.clone(true), (m) => toon(m.color, m.name === 'LiftSeal' ? {} : { finish: 'metal' }), cache)));
   return true;
 }

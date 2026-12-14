@@ -3,87 +3,48 @@ import path from 'node:path';
 import { isAgentEffort, type AgentChoice, type PromptsState } from '../shared/protocol.js';
 import { PROMPTS, fillPrompt, isPromptId, type PromptId, type PromptVars } from '../shared/prompts.js';
 import { validateWorkerEffort, validateWorkerModel } from './agents.js';
-
-/** What the floors read: a prompt as the office has it now, and what workers start on. */
-export interface PromptSource {
-  text(id: PromptId): string;
-  /** The worker picked in Settings, when one was. */
-  agent(): AgentChoice | undefined;
-}
-
-/** A prompt's text, from `source` when there is one, else the default. */
-export function officePrompt(source: PromptSource | undefined, id: PromptId, vars: PromptVars = {}): string {
-  return fillPrompt(source ? source.text(id) : PROMPTS[id].text, vars);
-}
-
-/** Why the office can't start `c` as a worker, if it can't. */
-export function agentChoiceProblem(c: AgentChoice): string | undefined {
-  return validateWorkerModel('agent', c.model) ?? validateWorkerEffort('agent', c.effort);
-}
-
-/**
- * The office's prompts and the default worker model and effort, shared across the building.
- */
+export type PromptSource = { text(id: PromptId): string; agent(): AgentChoice | undefined };
+export const officePrompt = (source: PromptSource | undefined, id: PromptId, vars: PromptVars = {}): string => fillPrompt(source ? source.text(id) : PROMPTS[id].text, vars);
+export const agentChoiceProblem = (c: AgentChoice): string | undefined => validateWorkerModel('agent', c.model) ?? validateWorkerEffort('agent', c.effort);
 export class OfficePrompts implements PromptSource {
   private saved: PromptsState = { custom: {} };
   private path: string;
-
   constructor(
     dataDir: string,
     private onState: (state: PromptsState) => void,
   ) {
-    this.path = path.join(dataDir, 'prompts.json');
-    this.restore();
+    void ((this.path = path.join(dataDir, 'prompts.json')), this.restore());
   }
-
   state(): PromptsState {
     return { custom: { ...this.saved.custom }, ...(this.saved.agent ? { agent: { ...this.saved.agent } } : {}) };
   }
-
   text(id: PromptId): string {
     return PROMPTS[id].text;
   }
-
   agent(): AgentChoice | undefined {
     const a = this.saved.agent;
     return a && { ...(a.model ? { model: a.model } : {}), ...(a.effort ? { effort: a.effort } : {}) };
   }
-
-  /** Prompts are read-only. */
   setPrompt(id: unknown, _text: string | null, _by: string): string | undefined {
-    if (!isPromptId(id)) return 'Unknown prompt';
-    return 'Prompts are read-only';
+    return !isPromptId(id) ? 'Unknown prompt' : 'Prompts are read-only';
   }
-
-  /** Picks the worker a new one starts on when nobody picks; null goes back to Droid's own default. */
   setAgent(choice: AgentChoice | null, by: string): string | undefined {
-    if (!choice) {
-      delete this.saved.agent;
-      this.changed();
-      return undefined;
-    }
+    if (!choice) return delete this.saved.agent, this.changed(), undefined;
     const why = this.problem(choice);
-    if (why) return why;
-    this.saved.agent = { ...(choice.model ? { model: choice.model } : {}), ...(choice.effort ? { effort: choice.effort } : {}), by, at: Date.now() };
-    this.changed();
-    return undefined;
+    return why ? why : ((this.saved.agent = { ...(choice.model ? { model: choice.model } : {}), ...(choice.effort ? { effort: choice.effort } : {}), by, at: Date.now() }), this.changed(), undefined);
   }
-
   private problem(c: AgentChoice): string | undefined {
     return agentChoiceProblem(c);
   }
-
   private changed() {
-    this.persist();
-    this.onState(this.state());
+    void (this.persist(), this.onState(this.state()));
   }
-
   private restore() {
     let raw: Partial<PromptsState>;
     try {
       raw = JSON.parse(readFileSync(this.path, 'utf8'));
     } catch {
-      return; // never changed: the defaults
+      return;
     }
     const a = raw?.agent as (Partial<AgentChoice> & { by?: unknown; at?: unknown }) | undefined;
     if (a) {
@@ -92,7 +53,6 @@ export class OfficePrompts implements PromptSource {
     }
     if (Object.keys(raw?.custom ?? {}).length) this.persist();
   }
-
   private persist() {
     try {
       writeFileSync(this.path, JSON.stringify(this.saved, null, 2), { mode: 0o600 });

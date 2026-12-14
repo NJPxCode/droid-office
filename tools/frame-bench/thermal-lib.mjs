@@ -1,4 +1,3 @@
-// Pure validation and statistics for thermal.mjs. A cap is not proof of an actual load.
 export const mean = (values) => (values.length ? values.reduce((a, b) => a + b, 0) / values.length : null);
 const finite = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null);
 export const stats = (values) => {
@@ -6,8 +5,6 @@ export const stats = (values) => {
   return valid.length ? { n: valid.length, mean: mean(valid), min: Math.min(...valid), max: Math.max(...valid) } : null;
 };
 export const temperatures = (rows) => ({ cpu: mean(rows.map((r) => r.cpuC)), gpu: mean(rows.map((r) => r.gpuC)) });
-
-/** macmon 0.10 NDJSON. Missing fan/power counters are unknown, never zero. */
 export function sensorSample(value, at, phase) {
   const cpuC = finite(value.temp?.cpu_temp_avg),
     gpuC = finite(value.temp?.gpu_temp_avg);
@@ -27,7 +24,6 @@ export function sensorSample(value, at, phase) {
     systemW: finite(value.sys_power),
   };
 }
-
 export function coolingStatus(samples, { cpuMax, gpuMax, stability, window = 30 }, now) {
   const recent = samples.filter((row) => row.phase === 'cooldown').slice(-window);
   if (recent.length !== window || now - recent.at(-1).at > 2500 || recent.at(-1).at - recent[0].at < (window - 3) * 1000) return { ready: false };
@@ -39,13 +35,10 @@ export function coolingStatus(samples, { cpuMax, gpuMax, stability, window = 30 
   const stable = Math.abs(last.cpu - first.cpu) < stability && Math.abs(last.gpu - first.gpu) < stability;
   return { ...current, stable, ready: stable && current.cpu <= cpuMax && current.gpu <= gpuMax };
 }
-
 export function validatePacing(report, fps, seconds) {
   if (!Number.isFinite(report?.fps) || report.fpsCap !== fps || Math.abs(report.fps - fps) > fps * 0.025) throw new Error(`actual drawn rate ${report?.fps} FPS does not match requested ${fps} FPS`);
   if (!(report.frames >= fps * seconds * 0.95 && report.spanMs >= seconds * 950)) throw new Error(`frame report covers only ${report.frames} frames / ${report.spanMs} ms, expected ${seconds} seconds`);
 }
-
-/** FrameStats retains only 7,200 samples. Read/reset short chunks rather than losing half a 120 FPS trial. */
 export function combinePacing(chunks, fps, seconds) {
   if (!chunks.length) throw new Error('no frame chunks');
   const sum = (key) => chunks.reduce((total, chunk) => total + chunk.report[key], 0);
@@ -53,15 +46,12 @@ export function combinePacing(chunks, fps, seconds) {
   const frames = sum('frames'),
     spanMs = sum('spanMs');
   const report = { fpsCap: fps, frames, spanMs, fps: (frames * 1000) / spanMs, missed: sum('missed'), repeated: sum('repeated'), chunks };
-  validatePacing(report, fps, seconds);
-  return report;
+  return validatePacing(report, fps, seconds), report;
 }
-
 export function validatePresenter(report, fps, backend) {
   if (backend !== 'native') return;
   if (!Number.isFinite(report?.fps) || Math.abs(report.fps - fps) > fps * 0.05) throw new Error(`native presented rate ${report?.fps} FPS does not match requested ${fps} FPS`);
 }
-
 export function summarizeTrials(trials) {
   const first = trials[0];
   if (!first) throw new Error('no valid trials');
@@ -78,8 +68,7 @@ export function summarizeTrials(trials) {
       row.configuration.weather !== first.configuration.weather
     )
       throw new Error('cannot compare different frame rates, backends, quality settings or protocols');
-    validatePacing(row.pacing, row.fps, row.measurementSeconds);
-    validatePresenter(row.presenter, row.fps, row.backend);
+    void (validatePacing(row.pacing, row.fps, row.measurementSeconds), validatePresenter(row.presenter, row.fps, row.backend));
   }
   const summary = {};
   for (const variant of ['before', 'after']) {

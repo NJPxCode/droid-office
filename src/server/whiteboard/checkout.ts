@@ -1,26 +1,8 @@
-// Checking out a card (docs/whiteboard.md, "Checkout"): which of a pinned card's stored files become
-// an editable export in the caller's card folder, what the new link points at, and what the stored
-// page held that its files can't carry.
-
 import path from 'node:path';
 import type { Card, LinkRender } from '../../shared/whiteboard.js';
 import { stripFrontmatter } from '../../shared/whiteboard/markdown-parser.js';
-
-export interface ExportPlan {
-  /** Stored files to write, by their path in the export. */
-  files: { rel: string; hash: string }[];
-  /** What the new link follows, relative to the export: a file, or '' for the export folder itself. */
-  target: string;
-  dir: boolean;
-  entry?: string;
-  /** Render options for the new link; `poster` relative to the export until it's placed. */
-  render?: LinkRender;
-  notes: string[];
-}
-
+export type ExportPlan = { files: { rel: string; hash: string }[]; target: string; dir: boolean; entry?: string; render?: LinkRender; notes: string[] };
 const MEDIA = /^(?:image|video|poster)\.[a-z0-9]+$/i;
-
-/** What checking out this card exports, or why it can't be. */
 export function exportPlan(card: Card, readText: (hash: string) => string | undefined): ExportPlan | string {
   if (card.kind === 'canvas') return `Card "${card.id}" is a canvas: there is no file to check out. Add marks to it instead.`;
   const content = card.content;
@@ -60,8 +42,6 @@ export function exportPlan(card: Card, readText: (hash: string) => string | unde
     notes: format === 'app' ? ["This app card's source wasn't kept: the export is its stored build, as a plain folder card."] : [],
   };
 }
-
-/** What a generated Markdown page shows that its document.md doesn't say (older cards' buttons and theme). */
 function markdownHints(page: string, markdown: string): string[] {
   const notes: string[] = [];
   const card = /<div class="md-actions" data-wb-id="actions-card">([\s\S]*?)<\/div>\s*<\/div>/.exec(page)?.[1];
@@ -78,24 +58,18 @@ function markdownHints(page: string, markdown: string): string[] {
     });
     if (actions.length) notes.push(`Not exported: the card's buttons, which only its generated page held. Add this to document.md to restore them:\n\`\`\`wb-actions\n${JSON.stringify(actions, null, 2)}\n\`\`\``);
   }
-  if (/<html\b[^>]*\bdata-theme="light"/.test(page) && stripFrontmatter(markdown).meta.theme !== 'light') {
+  if (/<html\b[^>]*\bdata-theme="light"/.test(page) && stripFrontmatter(markdown).meta.theme !== 'light')
     notes.push('Not exported: the light theme, which only its generated page held. Add this frontmatter to the top of document.md to restore it:\n---\ntheme: light\n---');
-  }
   return notes;
 }
-
 function decode(s: string): string {
   return s.replace(/&(amp|quot|#39|lt|gt);/g, (_all, e: string) => ({ amp: '&', quot: '"', '#39': "'", lt: '<', gt: '>' })[e] ?? '');
 }
-
-/** `<folder>/<card id>`, or `<card id>-2`, `-3`… when that's taken: an export never overwrites. */
 export function exportName(taken: (name: string) => boolean, cardId: string): string {
   const base = cardId.replace(/[^\w.-]+/g, '-').replace(/^[.-]+/, '') || 'card';
   if (!taken(base)) return base;
   for (let n = 2; ; n++) if (!taken(`${base}-${n}`)) return `${base}-${n}`;
 }
-
-/** Whether `file` is `folder` or inside it. */
 export function isInside(file: string, folder: string): boolean {
   const rel = path.relative(path.resolve(folder), path.resolve(file));
   return !rel || (!rel.startsWith('..') && !path.isAbsolute(rel));

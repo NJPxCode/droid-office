@@ -9,8 +9,7 @@ import type { createFloorNavigation } from './floors';
 import type { createLayoutMenu } from './layouts';
 import type { createDashboardSidebar } from './sidebar';
 import { ordered, type DashboardWorkspace } from './workspace';
-
-interface KeyOptions {
+type KeyOptions = {
   nativeCompanion: boolean;
   connection: DashboardConnection;
   workspace: DashboardWorkspace;
@@ -24,8 +23,7 @@ interface KeyOptions {
   goFloor(id: string): void;
   openHere(id: string, focus?: boolean): void;
   hire(deskId?: string, targetPane?: number): void;
-}
-
+};
 export function bindDashboardKeys({ nativeCompanion, connection, workspace, floorNav, layoutMenu, sidebar, dialogs, busy, showingWorkers, showWorkers, goFloor, openHere, hire }: KeyOptions) {
   const { live } = connection;
   const { panes, inMission, workerOf, changeLayout, toggleMaxPane, changed } = workspace;
@@ -35,9 +33,7 @@ export function bindDashboardKeys({ nativeCompanion, connection, workspace, floo
   const { showLayouts } = layoutMenu;
   function selectAuto() {
     const { ws } = workspace;
-    autoLayout(ws, ordered(), workspace.keepSlot);
-    changed();
-    panes[ws.focused]?.focusContent();
+    void (autoLayout(ws, ordered(), workspace.keepSlot), changed(), panes[ws.focused]?.focusContent());
   }
   if (nativeCompanion) {
     window.addEventListener('droid-office:auto-layout', () => {
@@ -59,8 +55,6 @@ export function bindDashboardKeys({ nativeCompanion, connection, workspace, floo
       if (w && !busy.has(w.id)) sendHome(w);
     });
   }
-
-  // Capture Command chords even inside terminals and composers. Other keys belong to their editor.
   window.addEventListener(
     'keydown',
     (e) => {
@@ -70,7 +64,6 @@ export function bindDashboardKeys({ nativeCompanion, connection, workspace, floo
       workspaceShortcut(
         e,
         (command) => {
-          // A single-worker link's one pane stays as it is.
           if (connection.abilities.worker && (command.action === 'layout' || command.action === 'auto' || command.action === 'pane' || command.action === 'worker')) return;
           switch (command.action) {
             case 'floors':
@@ -78,10 +71,7 @@ export function bindDashboardKeys({ nativeCompanion, connection, workspace, floo
               break;
             case 'floorIndex': {
               const target = store.floors[command.index];
-              if (target) {
-                showQuiet(false);
-                goFloor(target.id);
-              }
+              if (target) void (showQuiet(false), goFloor(target.id));
               break;
             }
             case 'floor': {

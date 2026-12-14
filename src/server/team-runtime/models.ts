@@ -8,16 +8,7 @@ import { hireRefusal } from '../subscriptions/map.js';
 import { factoryModelUsage, summarizeFactoryQuotas, summarizeProviderQuotas } from '../worker-status.js';
 import { clip, no, ok, str } from './formatting.js';
 import type { TeamModel, TeamReply, TeamRuntimeContext } from './types.js';
-
-/**
- * The model a subagent runs when its lead leaves --model out: the Subagents setting, else the
- * office's default worker, else droid's own default (`droidDefault`, from its model list).
- */
-export function defaultModel(ctx: TeamRuntimeContext, droidDefault?: string): string | undefined {
-  return (ctx.opts.settings().agent ?? ctx.workers.officeDefault)?.model ?? droidDefault;
-}
-
-/** Droid's model list (cached briefly by the office), or nothing when droid can't say. */
+export const defaultModel = (ctx: TeamRuntimeContext, droidDefault?: string): string | undefined => (ctx.opts.settings().agent ?? ctx.workers.officeDefault)?.model ?? droidDefault;
 export async function fetchCatalogue(ctx: TeamRuntimeContext): Promise<DroidModelCatalogue | undefined> {
   try {
     return await ctx.opts.models?.();
@@ -25,15 +16,11 @@ export async function fetchCatalogue(ctx: TeamRuntimeContext): Promise<DroidMode
     return undefined;
   }
 }
-
-/** What subscriptions say about `model`: undefined when it can run, or nobody can tell. */
 export function blockedModel(ctx: TeamRuntimeContext, model: string | undefined): ModelAvailability | undefined {
   if (!model) return undefined;
   const a = ctx.opts.availability?.(model);
   return cannotRun(a) ? a : undefined;
 }
-
-/** Why a worker on `model` can't run now, as team_models says it; undefined when it can. */
 export function whyNotModel(ctx: TeamRuntimeContext, model: string, descriptor?: DroidModelOption): string | undefined {
   if (descriptor?.disabled) return descriptor.disabledReason ?? 'Switched off in Droid.';
   const a = blockedModel(ctx, model);
@@ -42,11 +29,6 @@ export function whyNotModel(ctx: TeamRuntimeContext, model: string, descriptor?:
   const f = factory ? factoryModelAvailability(factory, descriptor ?? { id: model }, ctx.now()) : undefined;
   return f && f.state !== 'ok' ? f.reason : undefined;
 }
-
-/**
- * Why a subagent can't be hired on `model` (`undefined`: the default), naming the models the lead
- * may pick that can run; undefined when it can. `named`: the lead asked for it with --model.
- */
 export async function refuseModel(ctx: TeamRuntimeContext, model: string | undefined, named: boolean, list: readonly SubagentModel[] | undefined, catalogue: DroidModelCatalogue | undefined): Promise<string | undefined> {
   try {
     await ctx.opts.recheckFactoryLimits?.();
@@ -68,11 +50,6 @@ export async function refuseModel(ctx: TeamRuntimeContext, model: string | undef
   const shown = fine.slice(0, 8);
   return `${head}${which} Pick one that can: ${shown.join(', ')}${fine.length > shown.length ? `, and ${fine.length - shown.length} more in team_models` : ''}.`;
 }
-
-/**
- * Why `caller` can't spawn a worker on `model` (`undefined` when omitted) through office_worker_spawn:
- * outside the allowlist (resolved default included), or a model that can't run now. Undefined when it can.
- */
 export async function refuseSpawnModel(ctx: TeamRuntimeContext, _caller: WorkerInfo, model?: string, cloud = false): Promise<string | undefined> {
   const list = modelList(ctx.opts.settings());
   const explicit = model?.trim() ? model.trim() : undefined;
@@ -80,21 +57,11 @@ export async function refuseSpawnModel(ctx: TeamRuntimeContext, _caller: WorkerI
   const officeModel = ctx.workers.officeDefault?.model;
   const catalogue = await fetchCatalogue(ctx);
   let resolved = explicit;
-  if (resolved === undefined) {
-    if (cloud) {
-      resolved = officeModel && !officeModel.startsWith('custom:') ? officeModel : undefined;
-    } else {
-      resolved = officeModel ?? catalogue?.defaultModel;
-    }
-  }
-  if (outsideModelList(list, resolved)) return outsideModelListMessage(resolved ? clip(resolved, 60) : undefined, list!, named);
-  return resolved ? refuseModel(ctx, resolved, named, list, catalogue) : undefined;
+  if (resolved === undefined)
+    if (cloud) resolved = officeModel && !officeModel.startsWith('custom:') ? officeModel : undefined;
+    else resolved = officeModel ?? catalogue?.defaultModel;
+  return outsideModelList(list, resolved) ? outsideModelListMessage(resolved ? clip(resolved, 60) : undefined, list!, named) : resolved ? refuseModel(ctx, resolved, named, list, catalogue) : undefined;
 }
-
-/**
- * What a subagent runs: what its lead asked for, else the Subagents setting, else the office
- * default. When `list` is set, the resolved model (explicit or default) must be on `list`.
- */
 export function resolveModelChoice(ctx: TeamRuntimeContext, b: Record<string, unknown>, droidDefault: string | undefined, list: readonly SubagentModel[] | undefined): Partial<AgentChoice> | string {
   const s = ctx.opts.settings();
   const model = typeof b.model === 'string' && b.model.trim() ? b.model.trim() : undefined;
@@ -103,18 +70,11 @@ export function resolveModelChoice(ctx: TeamRuntimeContext, b: Record<string, un
   const resolved = model ?? defaultModel(ctx, droidDefault);
   if (outsideModelList(list, resolved)) return outsideModelListMessage(resolved ? clip(resolved, 60) : undefined, list!, model !== undefined);
   if (model === undefined && effort === undefined) return s.agent ? { ...s.agent } : {};
-  // A worker hired with no model starts on the office default, effort and all, so what the lead
-  // leaves out comes from the setting, else from that default.
   const base = s.agent ?? ctx.workers.officeDefault;
   const pickedModel = model ?? base?.model;
   const pickedEffort = effort ?? base?.effort;
   return { ...(pickedModel ? { model: pickedModel } : {}), ...(pickedEffort ? { effort: pickedEffort } : {}) };
 }
-
-/**
- * The models a lead may give a subagent, with what it needs to choose: credit multiplier,
- * provider, efforts and the owner's note. With no list in Settings, every current model droid has.
- */
 export async function handleModels(ctx: TeamRuntimeContext, caller: WorkerInfo, includeDisabled = false): Promise<TeamReply> {
   const why = ctx.cannotHire(caller);
   if (why) return no(403, why);
@@ -146,13 +106,9 @@ export async function handleModels(ctx: TeamRuntimeContext, caller: WorkerInfo, 
       ...(until !== null && until > now ? { remainingMs: until - now, resetsIn: durationWords(until - now) } : {}),
     });
     let cooldown: TeamModel['cooldown'];
-    if (factoryAvailability?.state === 'exhausted') {
-      cooldown = cooldownFor(factoryAvailability.until, factoryAvailability.window);
-    } else if (avail?.state === 'exhausted') {
-      cooldown = cooldownFor(avail.until, avail.window || emptyWin?.name || 'quota');
-    } else if (emptyWin) {
-      cooldown = cooldownFor(emptyWin.resetsAt, emptyWin.name);
-    }
+    if (factoryAvailability?.state === 'exhausted') cooldown = cooldownFor(factoryAvailability.until, factoryAvailability.window);
+    else if (avail?.state === 'exhausted') cooldown = cooldownFor(avail.until, avail.window || emptyWin?.name || 'quota');
+    else if (emptyWin) cooldown = cooldownFor(emptyWin.resetsAt, emptyWin.name);
     return {
       id,
       name: m?.displayName ?? id,
@@ -183,25 +139,13 @@ export async function handleModels(ctx: TeamRuntimeContext, caller: WorkerInfo, 
     : allowed
       ? allowed.filter((a) => !known.get(a.id)?.disabled).map((a) => describe(a.id, known.get(a.id), a.note))
       : (catalogue?.models ?? []).filter((m) => !m.legacy).map((m) => describe(m.id, m));
-  // With no allowlist, surface an unlisted configured default so the lead sees what omitting --model runs.
   if (fallback && !models.some((m) => m.id === fallback)) {
     const model = describe(fallback, known.get(fallback));
     models.unshift({ ...model, ...(includeDisabled ? { enabled: !model.cannotRun } : {}) });
   }
   const quotas = [...summarizeFactoryQuotas(factory, models, now), ...summarizeProviderQuotas(models, now)];
-  return ok({
-    restricted: !!allowed,
-    models,
-    ...(quotas.length ? { quotas } : {}),
-    ...(fallback ? { defaultModel: fallback } : {}),
-    ...(catalogue ? {} : { unavailable: true }),
-  });
+  return ok({ restricted: !!allowed, models, ...(quotas.length ? { quotas } : {}), ...(fallback ? { defaultModel: fallback } : {}), ...(catalogue ? {} : { unavailable: true }) });
 }
-
-/**
- * Switches a subagent (or, for a building agent, any floor worker it follows) to the model `b.model`
- * names: an exact id or name, or the words the owner would type into Droid's /model filter.
- */
 export async function handleSwitchModel(ctx: TeamRuntimeContext, lead: WorkerInfo, b: Record<string, unknown>): Promise<TeamReply> {
   const w = ctx.resolve(lead, b.worker);
   if (typeof w === 'string') return no(404, w);
@@ -220,14 +164,11 @@ export async function handleSwitchModel(ctx: TeamRuntimeContext, lead: WorkerInf
   const hit = matchModel(query, list ? pool.filter((m) => list.some((a) => a.id === m.id)) : pool);
   if ('error' in hit) {
     const outside = list ? matchModel(query, pool) : undefined;
-    if (list && outside && !('error' in outside)) return no(403, outsideModelListMessage(clip(outside.model.id, 60), list));
-    return no(404, hit.error);
+    return list && outside && !('error' in outside) ? no(403, outsideModelListMessage(clip(outside.model.id, 60), list)) : no(404, hit.error);
   }
   const target = hit.model;
   const efforts = target.supportedReasoningEfforts;
-  if (effort && efforts && !efforts.includes(effort)) {
-    return no(400, efforts.length ? `${target.displayName} takes effort ${efforts.join('/')}.` : `${target.displayName} has no reasoning effort to pick: leave effort out.`);
-  }
+  if (effort && efforts && !efforts.includes(effort)) return no(400, efforts.length ? `${target.displayName} takes effort ${efforts.join('/')}.` : `${target.displayName} has no reasoning effort to pick: leave effort out.`);
   const refused = await refuseModel(ctx, target.id, true, list, catalogue);
   if (refused) return no(409, refused);
   const result = await ctx.workers.switchModel(w.id, { id: target.id, name: target.displayName }, effort);

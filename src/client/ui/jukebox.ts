@@ -3,20 +3,11 @@ import { soundCloudUrl } from '../../shared/soundcloud';
 import type { Net } from '../net';
 import { store } from '../state';
 import { h, openModal, toast } from './dom';
-
-/** The jukebox: what's on, the tunes to pick from, skip and stop, and a box for a stream. */
 export function openJukebox(net: Net, openVolume: () => void) {
   const close = h('button.btn.icon.close', { 'aria-label': 'Close' }, '✕');
   const now = h('div.jb-now');
   const list = h('ul.list.boxed.jb-tunes');
-  const url = h('input.input', {
-    id: 'jb-stream',
-    type: 'text',
-    placeholder: 'https://… SoundCloud, internet radio, or an .mp3',
-    'aria-label': 'Stream or audio file link',
-    spellcheck: 'false',
-    autocomplete: 'off',
-  }) as HTMLInputElement;
+  const url = h('input.input', { id: 'jb-stream', type: 'text', placeholder: 'https://… SoundCloud, internet radio, or an .mp3', 'aria-label': 'Stream or audio file link', spellcheck: 'false', autocomplete: 'off' }) as HTMLInputElement;
   const playUrl = h('button.btn', { type: 'button' }, 'Play');
   const volume = h('button.btn', { type: 'button' }, 'Your volume');
   const el = h(
@@ -42,9 +33,7 @@ export function openJukebox(net: Net, openVolume: () => void) {
     ),
     h('footer', {}, h('span.grow', {}, 'Louder the closer you are to the lounge.'), volume),
   );
-
   const button = (label: string, title: string, send: () => void, primary = false) => h(primary ? 'button.btn.sm.primary' : 'button.btn.sm', { type: 'button', title, onclick: send }, label);
-
   const render = () => {
     const j = store.jukebox;
     const stream = j.track === STREAM;
@@ -78,37 +67,25 @@ export function openJukebox(net: Net, openVolume: () => void) {
         const pick = () => {
           if (!playing) net.send({ t: 'jukebox.play', track: t.id });
         };
-        li.addEventListener('click', pick);
-        li.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            pick();
-          }
-        });
-        return li;
+        return (
+          li.addEventListener('click', pick),
+          li.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') void (e.preventDefault(), pick());
+          }),
+          li
+        );
       }),
     );
   };
-
   const play = () => {
     const u = checkStreamUrl(url.value);
-    if ('error' in u) {
-      toast(u.error, 'warn');
-      return url.focus();
-    }
-    net.send({ t: 'jukebox.play', url: u.url });
-    url.value = '';
+    if ('error' in u) return toast(u.error, 'warn'), url.focus();
+    void (net.send({ t: 'jukebox.play', url: u.url }), (url.value = ''));
   };
-  playUrl.addEventListener('click', play);
+  void (playUrl.addEventListener('click', play),
   url.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') play();
-  });
-
+  }));
   const modal = openModal(el, { doing: '🎵 at the jukebox', onClose: store.on('jukebox', render) });
-  close.addEventListener('click', () => modal.close());
-  volume.addEventListener('click', () => {
-    modal.close();
-    openVolume();
-  });
-  render();
+  void (close.addEventListener('click', () => modal.close()), volume.addEventListener('click', () => void (modal.close(), openVolume())), render());
 }

@@ -4,7 +4,6 @@ import { PROMPT_IMAGES_MAX } from '../../../shared/drops.js';
 import { OfficeImageStore, type StoredImageMeta } from '../../office-images.js';
 import { officeAccess, officeError, officeResult, ownFloor, type OfficeMcpCaller, type OfficeMcpDeps, type OfficeMcpServer } from '../index.js';
 import { changesState, reply, text } from './shared.js';
-
 export function registerReporting(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
   const resultSchema = z
     .strictObject({
@@ -29,13 +28,7 @@ export function registerReporting(server: OfficeMcpServer, deps: OfficeMcpDeps):
           z.strictObject({
             path: z.string().trim().min(1).max(1024),
             hunks: z
-              .array(
-                z.strictObject({
-                  header: z.string().max(400).optional(),
-                  ours: z.string().max(4000).optional(),
-                  theirs: z.string().max(4000).optional(),
-                }),
-              )
+              .array(z.strictObject({ header: z.string().max(400).optional(), ours: z.string().max(4000).optional(), theirs: z.string().max(4000).optional() }))
               .max(50)
               .optional(),
           }),
@@ -48,10 +41,7 @@ export function registerReporting(server: OfficeMcpServer, deps: OfficeMcpDeps):
   const grokSubagent = (caller: OfficeMcpCaller): string | undefined => {
     const why = officeAccess.subagent(caller);
     if (why) return why;
-    if (!caller.worker.lead || !deps.remote?.store.isGrokBot(caller.worker.lead)) {
-      return 'Only subagents whose lead is a Grok Bot with webhook push enabled use lead_notify; report with team_report instead.';
-    }
-    return undefined;
+    return !caller.worker.lead || !deps.remote?.store.isGrokBot(caller.worker.lead) ? 'Only subagents whose lead is a Grok Bot with webhook push enabled use lead_notify; report with team_report instead.' : undefined;
   };
   const reportImagesSchema = z
     .array(z.string().trim().min(1).max(1024))
@@ -63,20 +53,9 @@ export function registerReporting(server: OfficeMcpServer, deps: OfficeMcpDeps):
     const floor = ownFloor(caller);
     if (caller.worker.ssh && explicit?.length) return { ok: false, error: 'Picture attachments are not available to SSH workers yet.' };
     let store = deps.images ?? deps.remote?.images ?? fallbackStores.get(floor);
-    if (!store) {
-      store = new OfficeImageStore(path.join(floor.dir, '.droid-office'));
-      fallbackStores.set(floor, store);
-    }
+    if (!store) void ((store = new OfficeImageStore(path.join(floor.dir, '.droid-office'))), fallbackStores.set(floor, store));
     const drops = floor.workers.stagedPicture ? { stagedPicture: (id: string) => floor.workers.stagedPicture!(id) } : undefined;
-    const res = store.ingestWorkerReportImages({
-      explicit,
-      text: caller.worker.ssh ? undefined : reportText,
-      cwd: caller.cwd ?? floor.dir,
-      floorDir: floor.dir,
-      workerId: caller.worker.id,
-      drops,
-      whiteboard: floor.whiteboard,
-    });
+    const res = store.ingestWorkerReportImages({ explicit, text: caller.worker.ssh ? undefined : reportText, cwd: caller.cwd ?? floor.dir, floorDir: floor.dir, workerId: caller.worker.id, drops, whiteboard: floor.whiteboard });
     return res.ok ? { ok: true, images: res.images, store } : res;
   };
   server.tool(
@@ -133,7 +112,7 @@ export function registerReporting(server: OfficeMcpServer, deps: OfficeMcpDeps):
         { worker: caller.worker, floor: { id: floor.id, name: floor.name, dir: floor.dir } },
         { ...notifyArgs, ...(ingested.images.length ? { images: ingested.images } : {}), ...(quiet ? { quiet } : {}) },
       );
-      if (sent.deferred) {
+      if (sent.deferred)
         return officeResult(`Recorded in ${sent.lead}'s office_inbox (${sent.ackId}) without waking it: the noise gate read this as a routine update, so it rides along with the next webhook push. Continue your task.`, {
           lead: sent.lead,
           kind: args.kind,
@@ -142,7 +121,6 @@ export function registerReporting(server: OfficeMcpServer, deps: OfficeMcpDeps):
           ...(sent.ackId ? { ackId: sent.ackId } : {}),
           ...(sent.images?.length ? { images: sent.images } : {}),
         });
-      }
       if (!sent.ok) {
         const saved = sent.ackId ? ` Saved in ${sent.lead}'s office_inbox (${sent.ackId}), so nothing was lost.` : '';
         return officeError(`Webhook push to ${sent.lead} failed (${sent.error ?? 'delivery failed'}).${saved}`, 'webhook_failed');
@@ -187,20 +165,14 @@ export function registerReporting(server: OfficeMcpServer, deps: OfficeMcpDeps):
       if (!ingested.ok) return officeError(ingested.error);
       const result = await floor.team.handle(caller.worker, { action: 'report', ...reportArgs, ...(ingested.images.length ? { images: ingested.images } : {}) });
       if (result.status >= 400) return reply(result, () => '');
-      if (ingested.images.length) {
-        result.body.images = ingested.store.withUrls(ingested.images, caller.remoteOrigin);
-      }
+      if (ingested.images.length) result.body.images = ingested.store.withUrls(ingested.images, caller.remoteOrigin);
       const leadId = caller.worker.lead;
       let webhookNote = '';
       if (leadId && deps.remote?.store.isGrokBot(leadId)) {
         const latest = floor.team.reports(leadId, caller.worker.id).at(-1);
         const receipt = await deps.remote.pushTeamReport(floor.id, leadId, latest);
         if (receipt) {
-          result.body.webhook = {
-            pushed: receipt.ok,
-            ...(receipt.status !== undefined ? { status: receipt.status } : {}),
-            ...(receipt.error ? { error: receipt.error } : {}),
-          };
+          result.body.webhook = { pushed: receipt.ok, ...(receipt.status !== undefined ? { status: receipt.status } : {}), ...(receipt.error ? { error: receipt.error } : {}) };
           webhookNote = receipt.ok ? ' Pushed to its Grok Bot webhook.' : ` Saved in its inbox (webhook push failed: ${receipt.error ?? 'delivery failed'}).`;
         }
       }

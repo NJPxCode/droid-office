@@ -4,19 +4,12 @@ import type { ThreadEntry } from '../../shared/worker-thread';
 import type { WorkerAsk } from '../../shared/protocol';
 import { h, openModal } from './dom';
 import { windowHeader } from './kit';
-
-export interface QuestionDraft {
-  text: string;
-  choices?: number[];
-}
-export interface QuestionState {
+export type QuestionDraft = { text: string; choices?: number[] };
+export type QuestionState = {
   menu: Menu;
   entries: readonly ThreadEntry[];
-  /** The worker's pending ask from its hooks, which has the whole text (see WorkerInfo.ask). */
   ask?: WorkerAsk;
-  /** What this client sent for earlier questions of the same questionnaire, by 1-based position. */
   answers?: Readonly<Record<number, string>>;
-  /** Whether the questionnaire ends with Droid's terminal Review screen (cloud workers send on the last question). */
   hasReview?: boolean;
   enabled: boolean;
   sending: boolean;
@@ -24,31 +17,16 @@ export interface QuestionState {
   current: boolean;
   connected: boolean;
   supported?: boolean;
-}
+};
 export type QuestionReply = { choice?: number; choices?: number[]; text?: string };
-
-/** Enter right after the next question appears belongs to the previous one, not to this one. */
 const SETTLE_MS = 400;
-
 function feedbackMessage(state: QuestionState, name: string, hasRaw: boolean, at: number, questionCount: number, following?: QuestionStep): string {
   if (state.sending) return 'Sending your answer…';
-  if (state.answered) {
-    if (state.menu.review || !following) return `Sent. ${name} is continuing.`;
-    if (following.review) return 'Answer sent. Opening the review…';
-    return `Answer sent. Opening question ${at + 2} of ${questionCount}…`;
-  }
+  if (state.answered) return state.menu.review || !following ? `Sent. ${name} is continuing.` : following.review ? 'Answer sent. Opening the review…' : `Answer sent. Opening question ${at + 2} of ${questionCount}…`;
   if (!state.connected) return 'Disconnected. Your draft is kept. Nothing will be sent automatically.';
-  if (state.supported === false) {
-    return hasRaw ? 'This office version cannot safely submit checkbox answers. Update the host, or use Raw TTY.' : 'This office version cannot safely submit checkbox answers. Update the host.';
-  }
-  if (!state.current) return 'This question changed or was answered elsewhere. Review the current question before sending.';
-  return 'Your draft stays here if you go back to the thread.';
+  if (state.supported === false) return hasRaw ? 'This office version cannot safely submit checkbox answers. Update the host, or use Raw TTY.' : 'This office version cannot safely submit checkbox answers. Update the host.';
+  return !state.current ? 'This question changed or was answered elsewhere. Review the current question before sending.' : 'Your draft stays here if you go back to the thread.';
 }
-
-/**
- * One scrollable answer surface for a whole questionnaire, with pinned navigation and submit
- * controls. It follows the worker from question to question (update) until the series ends.
- */
 export function openQuestionWorkspace(opts: { name: string; state: QuestionState; draft: QuestionDraft; onDraft(): void; reply(value: QuestionReply, menu: Menu): Promise<void>; review(): void; raw?(): void; onClose(): void }) {
   let state = opts.state;
   let key = '';
@@ -65,19 +43,7 @@ export function openQuestionWorkspace(opts: { name: string; state: QuestionState
   const keys = h('span.qw-keys', { 'aria-hidden': 'true' }, '1–9 pick · Enter submits');
   const submit = h('button.btn.accent', { type: 'submit' }, 'Submit answer');
   const review = h('button.btn', { type: 'button', onclick: opts.review, hidden: true }, 'Show current question');
-  const raw = opts.raw
-    ? h(
-        'button.btn.ghost',
-        {
-          type: 'button',
-          onclick: () => {
-            modal.close();
-            opts.raw?.();
-          },
-        },
-        'Raw TTY',
-      )
-    : null;
+  const raw = opts.raw ? h('button.btn.ghost', { type: 'button', onclick: () => void (modal.close(), opts.raw?.()) }, 'Raw TTY') : null;
   const back = h('button.btn.ghost', { type: 'button', onclick: () => modal.close() }, 'Back to thread');
   const form = h(
     'form.modal.question-workspace',
@@ -97,10 +63,7 @@ export function openQuestionWorkspace(opts: { name: string; state: QuestionState
   });
   const locked = () => !state.enabled || state.supported === false;
   const updateSelection = () => {
-    for (const input of body.querySelectorAll<HTMLInputElement>('input[name="answer-choice"]')) {
-      input.checked = selected.has(Number(input.value));
-      input.closest('label')?.classList.toggle('on', input.checked);
-    }
+    for (const input of body.querySelectorAll<HTMLInputElement>('input[name="answer-choice"]')) void ((input.checked = selected.has(Number(input.value))), input.closest('label')?.classList.toggle('on', input.checked));
     count.textContent = state.menu.review ? 'Final review' : state.menu.multiSelect ? `${selected.size} selected` : selected.size ? '1 answer selected' : 'Choose an answer';
     const hasText = !!opts.draft.text.trim();
     submit.disabled = submitting || locked() || (!state.menu.review && !selected.size && !hasText);
@@ -108,8 +71,7 @@ export function openQuestionWorkspace(opts: { name: string; state: QuestionState
   const paintSteps = () => {
     const next = JSON.stringify(steps);
     if (next === stepsKey) return;
-    stepsKey = next;
-    stepBar.hidden = !steps.length;
+    void ((stepsKey = next), (stepBar.hidden = !steps.length));
     stepBar.replaceChildren(
       ...steps.map((step, index) =>
         h(
@@ -129,31 +91,21 @@ export function openQuestionWorkspace(opts: { name: string; state: QuestionState
     const questionCount = asked.filter((step) => !step.review).length;
     const at = asked.findIndex((step) => step.state === 'current');
     const following = at >= 0 ? asked[at + 1] : undefined;
-    // Once sent, the bar moves on before the worker draws its next question.
     steps = asked;
-    if (state.answered && following && at >= 0) {
-      steps = asked.map((step, index) => {
-        if (index === at) return { ...step, state: 'done' as const, ...(state.answers?.[at + 1] ? { answer: state.answers[at + 1] } : {}) };
-        if (index === at + 1) return { ...step, state: 'current' as const };
-        return step;
-      });
-    }
+    if (state.answered && following && at >= 0)
+      steps = asked.map((step, index) => (index === at ? { ...step, state: 'done' as const, ...(state.answers?.[at + 1] ? { answer: state.answers[at + 1] } : {}) } : index === at + 1 ? { ...step, state: 'current' as const } : step));
     paintSteps();
     const nextKey = JSON.stringify([state.menu.question, state.menu.choices.map((c) => [c.number, c.label, c.description]), state.menu.multiSelect, state.menu.review, display]);
     if (key !== nextKey) {
       const first = !key;
-      key = nextKey;
-      movedAt = Date.now();
-      selected = new Set(opts.draft.choices ?? state.menu.choices.filter((c) => c.selected).map((c) => c.number));
+      void ((key = nextKey), (movedAt = Date.now()), (selected = new Set(opts.draft.choices ?? state.menu.choices.filter((c) => c.selected).map((c) => c.number))));
       const instructions = state.menu.multiSelect ? 'Select all that apply' : 'Select one answer';
       const text = h('textarea.input.qw-text', { rows: 3, maxlength: 20000, 'aria-label': 'Your own answer', placeholder: state.menu.multiSelect ? 'Add your own answer (optional)…' : 'Or write your own answer…' });
       text.value = opts.draft.text;
       text.addEventListener('input', () => {
         opts.draft.text = text.value;
         if (!state.menu.multiSelect && text.value.trim()) selected.clear();
-        opts.draft.choices = [...selected];
-        opts.onDraft();
-        updateSelection();
+        void ((opts.draft.choices = [...selected]), opts.onDraft(), updateSelection());
       });
       const pairs = state.menu.review ? reviewAnswers(state.menu.review) : [];
       body.replaceChildren(
@@ -182,16 +134,10 @@ export function openQuestionWorkspace(opts: { name: string; state: QuestionState
                 ...display.choices.map((choice) => {
                   const input = h('input', { type: state.menu.multiSelect ? 'checkbox' : 'radio', name: 'answer-choice', value: choice.number });
                   input.addEventListener('change', () => {
-                    if (!state.menu.multiSelect) {
-                      selected.clear();
-                      text.value = '';
-                      opts.draft.text = '';
-                    }
+                    if (!state.menu.multiSelect) void (selected.clear(), (text.value = ''), (opts.draft.text = ''));
                     if (input.checked) selected.add(choice.number);
                     else selected.delete(choice.number);
-                    opts.draft.choices = [...selected];
-                    opts.onDraft();
-                    updateSelection();
+                    void ((opts.draft.choices = [...selected]), opts.onDraft(), updateSelection());
                   });
                   return h(
                     'label.qw-choice',
@@ -206,9 +152,7 @@ export function openQuestionWorkspace(opts: { name: string; state: QuestionState
           !display.complete ? h('p.qw-source-note', {}, opts.raw ? 'Showing the terminal’s readable text. If anything is missing, open Raw TTY.' : 'Showing the question’s readable text.') : null,
         ),
       );
-      body.scrollTop = 0;
-      keys.hidden = !!state.menu.review;
-      // A new question takes focus only from this window (or from nowhere), never from elsewhere on the page.
+      void ((body.scrollTop = 0), (keys.hidden = !!state.menu.review));
       const active = document.activeElement;
       if (first || !active || active === document.body || !active.isConnected || form.contains(active))
         requestAnimationFrame(() => {
@@ -217,26 +161,20 @@ export function openQuestionWorkspace(opts: { name: string; state: QuestionState
         });
     }
     for (const input of body.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')) input.disabled = locked();
-    feedback.textContent = feedbackMessage(state, opts.name, Boolean(opts.raw), at, questionCount, following);
-    review.hidden = state.current || state.sending || state.answered || !state.connected;
-    submit.textContent = state.sending ? 'Sending…' : state.menu.review ? 'Submit answers' : following ? 'Submit and continue' : 'Submit answer';
-    updateSelection();
+    void ((feedback.textContent = feedbackMessage(state, opts.name, Boolean(opts.raw), at, questionCount, following)), (review.hidden = state.current || state.sending || state.answered || !state.connected));
+    void ((submit.textContent = state.sending ? 'Sending…' : state.menu.review ? 'Submit answers' : following ? 'Submit and continue' : 'Submit answer'), updateSelection());
   };
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     if (submit.disabled) return;
     const text = opts.draft.text.trim();
-    submitting = true;
-    updateSelection();
+    void ((submitting = true), updateSelection());
     let payload: QuestionReply;
     if (state.menu.review) payload = { choice: 1 };
     else if (state.menu.multiSelect) payload = { choices: [...selected], ...(text ? { text } : {}) };
     else if (text) payload = { text };
     else payload = { choice: [...selected][0] };
-    void opts.reply(payload, state.menu).finally(() => {
-      submitting = false;
-      updateSelection();
-    });
+    void opts.reply(payload, state.menu).finally(() => void ((submitting = false), updateSelection()));
   });
   form.addEventListener('keydown', (event) => {
     const target = event.target;
@@ -252,8 +190,7 @@ export function openQuestionWorkspace(opts: { name: string; state: QuestionState
     if (/^[1-9]$/.test(event.key) && !typing && !event.metaKey && !event.ctrlKey && !event.altKey) {
       const input = body.querySelector<HTMLInputElement>(`input[name="answer-choice"][value="${event.key}"]:enabled`);
       if (!input) return;
-      event.preventDefault();
-      input.focus({ preventScroll: true });
+      void (event.preventDefault(), input.focus({ preventScroll: true }));
       if (input.type === 'checkbox' || !input.checked) input.click();
       input.scrollIntoView({ block: 'nearest' });
       return;
@@ -262,14 +199,8 @@ export function openQuestionWorkspace(opts: { name: string; state: QuestionState
     const controls = [...form.querySelectorAll<HTMLElement>('button:enabled, input:enabled, textarea:enabled')].filter((control) => control.getClientRects().length > 0);
     const first = controls[0];
     const last = controls.at(-1);
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last?.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first?.focus();
-    }
+    if (event.shiftKey && document.activeElement === first) void (event.preventDefault(), last?.focus());
+    else if (!event.shiftKey && document.activeElement === last) void (event.preventDefault(), first?.focus());
   });
-  update(state);
-  return { update, close: () => modal.close() };
+  return update(state), { update, close: () => modal.close() };
 }

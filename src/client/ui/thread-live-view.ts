@@ -1,29 +1,8 @@
 import type { ThreadEntry } from '../../shared/worker-thread';
-
-/**
- * The parts of a `thread.live` message (see the live layer in `src/shared/thread-live.ts`) the Thread's
- * shell reads, checked field by field because an older or newer office may send more or less.
- */
-export interface LiveTool {
-  id?: string;
-  session?: string;
-  name: string;
-  startedAt: number;
-  phase: 'running' | 'waiting_permission';
-  output?: string;
-  more?: number;
-}
-
-export interface LiveSettings {
-  model?: string;
-  modelName?: string;
-  reasoningEffort?: string;
-  interactionMode?: string;
-}
-
-export interface LiveView {
+export type LiveTool = { id?: string; session?: string; name: string; startedAt: number; phase: 'running' | 'waiting_permission'; output?: string; more?: number };
+export type LiveSettings = { model?: string; modelName?: string; reasoningEffort?: string; interactionMode?: string };
+export type LiveView = {
   rev: number;
-  /** Server clock when computed, for timers: `skew` is this client's clock minus it. */
   at: number;
   skew: number;
   status: string;
@@ -36,29 +15,15 @@ export interface LiveView {
   tools: LiveTool[];
   waiting?: { kind: string; toolId?: string };
   settings?: LiveSettings;
-  /** Droid's side chat (/btw) as the terminal shows it, while it is open. */
   side?: { text: string };
-}
-
+};
 const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 const obj = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);
-
 function settingsOf(raw: unknown): LiveSettings | undefined {
   const s = obj(raw);
-  if (!s) return undefined;
-  return {
-    model: str(s.model),
-    modelName: str(s.modelName),
-    reasoningEffort: str(s.reasoningEffort),
-    interactionMode: str(s.interactionMode),
-  };
+  return !s ? undefined : { model: str(s.model), modelName: str(s.modelName), reasoningEffort: str(s.reasoningEffort), interactionMode: str(s.interactionMode) };
 }
-
-/**
- * The live view in [msg] for [workerId] and [sessionId], or undefined when it is not one, is for another
- * worker or session, or is not newer than [previous] (each message replaces the last one wholesale).
- */
 export function liveFrom(msg: unknown, workerId: string, sessionId: string | undefined, previous: LiveView | undefined, now = Date.now()): LiveView | undefined {
   const m = obj(msg);
   if (m?.t !== 'thread.live' || m.workerId !== workerId) return undefined;
@@ -70,7 +35,6 @@ export function liveFrom(msg: unknown, workerId: string, sessionId: string | und
   if (!live || rev === undefined || at === undefined || !status) return undefined;
   if (previous && rev <= previous.rev) return undefined;
   const stream = obj(live.stream);
-  // Older offices sent a plaintext reply scraped from the terminal here. Only thoughts are live.
   const thought = stream?.kind === 'thinking' ? str(stream.text) : undefined;
   const waiting = obj(live.waiting);
   const sideText = str(obj(live.side)?.text);
@@ -101,9 +65,5 @@ export function liveFrom(msg: unknown, workerId: string, sessionId: string | und
     ...(sideText !== undefined ? { side: { text: sideText } } : {}),
   };
 }
-
-/** Epoch ms an entry was written, once the office sends it. */
 export const entryAt = (entry: ThreadEntry | undefined): number | undefined => num((entry as { at?: unknown } | undefined)?.at);
-
-/** How long the model thought before a thinking entry landed, once the office sends it. */
 export const entryTook = (entry: ThreadEntry | undefined): number | undefined => num((entry as { tookMs?: unknown } | undefined)?.tookMs);

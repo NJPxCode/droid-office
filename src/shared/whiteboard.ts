@@ -1,108 +1,117 @@
-// The Whiteboard's model (docs/whiteboard.md): one board per floor, its cards and their marks, the
-// operations that change it, and the one pure reducer the server and the client both run. The server
-// applies every accepted batch with `applyOps` and sends the same batch to the windows as a patch, so
-// a window that applies it to the board it has lands on exactly the server's board.
-//
-// Only the current state is kept. "Changed since you last looked" comes from stamps: each
-// independently editable piece carries the revision and the author of its last change, each reader
-// has a read point per card, and removals leave a tombstone until every reader has seen them.
-
-import { type Author, type Board, type Card, findCard, MAX_OPS_PER_BATCH, type ReaderId, readerOf, type Stamp, type Tombstone } from './whiteboard-model/model.js';
-import type { Op } from './whiteboard-model/operations.js';
-import { advanced, readPoint } from './whiteboard-model/read-points.js';
-import { parseStatePathKey } from './whiteboard-model/state.js';
-import { Tx } from './whiteboard-model/transaction.js';
-import { isAuthor, isObject, OpFail } from './whiteboard-model/validation.js';
-
-export { isContentPath } from './whiteboard-model/card-content.js';
-export {
-  ACTIONS_KEY,
-  type ActionPing,
-  type Anchor,
-  type AppLink,
-  type ArtifactFormat,
-  BUILD_STATES,
-  type BuildState,
-  type BuildStatus,
-  type Author,
-  type Board,
-  type Box,
-  CANONICAL_WIDTH,
-  type Card,
-  type CardContent,
-  type CardFormat,
-  type CardKind,
-  type CardLink,
-  type CardView,
-  cardFormat,
-  type LinkRender,
-  cardsNewestFirst,
-  type ElementAnchor,
-  emptyBoard,
-  type FileRef,
-  findCard,
-  IMAGE_CARD_MIMES,
-  type Json,
-  MAX_ASSET_BYTES,
-  MAX_BUILD_LOG,
-  MAX_CARD_BYTES,
-  MAX_CARDS,
-  MAX_COMMENT_LENGTH,
-  MAX_FILES_PER_CARD,
-  MAX_FLOOR_BYTES,
-  MAX_HTML_BYTES,
-  MAX_PING_LABEL_LENGTH,
-  MAX_PING_TEXT_LENGTH,
-  MAX_STATE_BYTES,
-  MAX_STICKY_TEXT_LENGTH,
-  MAX_TITLE_LENGTH,
-  type Message,
-  OWNER,
-  OWNER_AUTHOR,
-  type Picture,
-  PICTURE_MIMES,
-  type PieceKind,
-  PINGED_KEY,
-  type Point,
-  type PointAnchor,
-  type ReaderId,
-  readerOf,
-  type Selection,
-  type Stamp,
-  type StateObject,
-  type Sticky,
-  type StickyColor,
-  STICKY_COLORS,
-  STICKY_SIZE,
-  type Thread,
-  type Tombstone,
-  TOMBSTONE_TTL_MS,
-  VIDEO_MIMES,
-} from './whiteboard-model/model.js';
-export { isServerOnly, type Op, type OpName } from './whiteboard-model/operations.js';
-export { pruneTombstones, readPoint } from './whiteboard-model/read-points.js';
-export { jsonEqual, parseStatePath, parseStatePathKey, pickState, pinged, stateAt, statePathKey, utf8Length } from './whiteboard-model/state.js';
-
-export interface OpError {
-  /** The failing operation's index in the batch, or -1 when the batch as a whole was refused. */
-  index: number;
-  op?: string;
-  /** Why, on its own. */
-  reason: string;
-  /** Which operation failed and why, for people and agents. */
-  message: string;
+import { advanced, isAuthor, isObject, OpFail, parseStatePathKey, Tx } from './whiteboard-model/tx.js';
+export { isContentPath, isServerOnly, jsonEqual, parseStatePath, parseStatePathKey, pickState, pinged, pruneTombstones, readPoint, stateAt, statePathKey, utf8Length, type Op, type OpName } from './whiteboard-model/tx.js';
+export const CANONICAL_WIDTH = 1280;
+export const TOMBSTONE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+export const KB = 1024;
+export const MB = 1024 * KB;
+export const MAX_CARDS = 200;
+export const MAX_TITLE_LENGTH = 120;
+export const MAX_HTML_BYTES = 2 * MB;
+export const MAX_ASSET_BYTES = 100 * MB;
+export const MAX_CARD_BYTES = 100 * MB;
+export const MAX_FLOOR_BYTES = 1024 * MB;
+export const MAX_FILES_PER_CARD = 500;
+export const MAX_STATE_BYTES = 256 * KB;
+export const MAX_STATE_DEPTH = 32;
+export const MAX_STATE_KEY_LENGTH = 200;
+export const MAX_ACTION_NAME_LENGTH = 100;
+export const MAX_PING_TEXT_LENGTH = 4_000;
+export const MAX_PING_LABEL_LENGTH = 120;
+export const MAX_COMMENT_LENGTH = 10_000;
+export const MAX_STICKY_TEXT_LENGTH = 2_000;
+export const MAX_THREADS_PER_CARD = 300;
+export const MAX_MESSAGES_PER_THREAD = 200;
+export const MAX_STICKIES_PER_CARD = 300;
+export const MAX_PICTURES_PER_CARD = 100;
+export const MAX_OPS_PER_BATCH = 1000;
+export const MAX_COORD = 1_000_000;
+export const MIN_MARK_SIZE = 16;
+export const MAX_MARK_SIZE = 8192;
+export const STICKY_COLORS = { yellow: '#ffd866', pink: '#ff9fc6', blue: '#8fd3ff', green: '#a6e3a1', orange: '#ffb070', purple: '#cdb4ff' } as const;
+export type StickyColor = keyof typeof STICKY_COLORS;
+export const STICKY_SIZE = { w: 200, h: 160 } as const;
+export const PICTURE_MIMES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'] as const;
+export const IMAGE_CARD_MIMES = [...PICTURE_MIMES, 'image/svg+xml'] as const;
+export const VIDEO_MIMES = ['video/mp4', 'video/webm', 'video/quicktime', 'video/ogg'] as const;
+export const ARTIFACT_FORMATS = ['html', 'markdown', 'video', 'image', 'app'] as const;
+export type ArtifactFormat = (typeof ARTIFACT_FORMATS)[number];
+export const ACTIONS_KEY = 'actions';
+export const PINGED_KEY = 'pinged';
+export type ActionPing = { text: string; label?: string };
+export type ReaderId = string;
+export const OWNER: ReaderId = 'owner';
+export type Author = { kind: 'owner' } | { kind: 'worker'; id: string; name: string; color: string };
+export const OWNER_AUTHOR: Author = { kind: 'owner' };
+export const readerOf = (author: Author): ReaderId => (author.kind === 'owner' ? OWNER : author.id);
+export type Stamp = { rev: number; author: Author };
+export type Point = { x: number; y: number };
+export type Box = { x: number; y: number; w: number; h: number };
+export type PointAnchor = { kind: 'point'; point: Point };
+export type ElementAnchor = { kind: 'element'; wbId?: string; selector?: string; quote?: string; offset: Point; point: Point };
+export type Anchor = PointAnchor | ElementAnchor;
+export type FileRef = { hash: string; size: number; mime: string };
+export type CardContent = { entry: string; files: Record<string, FileRef>; format?: ArtifactFormat; missing?: { ref: string; reason: string }[] };
+export type LinkRender = { caption?: string; poster?: string; theme?: 'dark' | 'light' };
+export const BUILD_STATES = ['installing', 'building', 'ok', 'failed', 'off'] as const;
+export type BuildState = (typeof BUILD_STATES)[number];
+export const MAX_BUILD_LOG = 4 * KB;
+export type BuildStatus = { state: BuildState; at: number; log?: string };
+export type AppLink = { builtSig?: string; build?: BuildStatus };
+export type CardLink = { path: string; dir?: boolean; status: 'ok' | 'broken'; reason?: string; author: Author; render?: LinkRender; app?: AppLink };
+export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+export type StateObject = { [key: string]: Json };
+export type Message = { id: string; author: Author; text: string; at: number; stamp: Stamp };
+export type Thread = { id: string; anchor: Anchor; detached?: boolean; resolved: boolean; messages: Message[]; stamps: { resolved: Stamp; anchor: Stamp } };
+export type Sticky = { id: string; text: string; color: StickyColor; anchor: Anchor; box: Box; detached?: boolean; stamps: { text: Stamp; color: Stamp; box: Stamp; anchor: Stamp } };
+export type Picture = { id: string; file: FileRef; anchor: Anchor; box: Box; detached?: boolean; stamps: { file: Stamp; box: Stamp; anchor: Stamp } };
+export type CardView = { x: number; y: number; w: number; h: number };
+export type CardKind = 'html' | 'canvas';
+export type CardFormat = CardKind | ArtifactFormat;
+export function cardFormat(card: Pick<Card, 'kind' | 'content'>): CardFormat {
+  if (card.kind === 'canvas') return 'canvas';
+  const c = card.content;
+  if (!c) return 'html';
+  if (c.format) return c.format;
+  const names = Object.keys(c.files);
+  if (Object.hasOwn(c.files, 'document.md')) return 'markdown';
+  if (names.length <= 4 && names.some((n) => /^video\//i.test(c.files[n].mime))) return 'video';
+  if (names.length === 2 && c.entry === 'index.html') {
+    const other = names.find((n) => n !== 'index.html');
+    if (other && /^image\./i.test(other) && /^image\//i.test(c.files[other].mime)) return 'image';
+  }
+  return 'html';
 }
-
+export type Card = {
+  id: string;
+  kind: CardKind;
+  title: string;
+  author: Author;
+  createdAt: number;
+  updatedAt: number;
+  content?: CardContent;
+  link?: CardLink;
+  state: StateObject;
+  view?: CardView;
+  threads: Thread[];
+  stickies: Sticky[];
+  pictures: Picture[];
+  stamps: { title: Stamp; content?: Stamp; state: Record<string, Stamp> };
+  revs: { content: number; state: number; marks: number };
+};
+export type Selection = { kind: 'grid' } | { kind: 'card'; id: string };
+export type PieceKind = 'card' | 'thread' | 'message' | 'sticky' | 'picture' | 'state';
+export type Tombstone = { kind: PieceKind; id: string; card: string; parent?: string; rev: number; author: Author; at: number };
+export type Board = { v: 1; rev: number; cards: Card[]; selection: Selection; reads: Record<ReaderId, Record<string, number>>; tombstones: Tombstone[] };
+export const emptyBoard = (): Board => ({ v: 1, rev: 0, cards: [], selection: { kind: 'grid' }, reads: {}, tombstones: [] });
+export const findCard = (board: Board, id: string): Card | undefined => board.cards.find((c) => c.id === id);
+export const cardsNewestFirst = (board: Board): Card[] =>
+  board.cards
+    .slice()
+    .reverse()
+    .sort((a, b) => b.createdAt - a.createdAt);
+export type OpError = { index: number; op?: string; reason: string; message: string };
 export type ApplyResult = { ok: true; board: Board } | { ok: false; error: OpError };
-
-/**
- * Applies a batch, all of it or none of it. The whole batch is one revision: every piece it changes is
- * stamped `{ rev, author: actor }`, and the board's revision becomes `rev`, which must be after the
- * board's. `now` is the time the server accepted it (ms), for times on cards, messages, actions and
- * tombstones, so replaying a patch gives the same board. A failure names the operation and changes
- * nothing. The board passed in is never modified.
- */
-export function applyOps(board: Board, ops: readonly Op[], actor: Author, rev: number, now: number): ApplyResult {
+export function applyOps(board: Board, ops: readonly import('./whiteboard-model/tx.js').Op[], actor: Author, rev: number, now: number): ApplyResult {
   const batch = (reason: string): ApplyResult => ({ ok: false, error: { index: -1, reason, message: reason } });
   if (!isAuthor(actor)) return batch('The actor must be the owner or a worker with an id, a name and a color');
   if (!Number.isSafeInteger(rev) || rev <= board.rev) return batch(`Revision ${rev} must be after the board's revision ${board.rev}`);
@@ -110,7 +119,7 @@ export function applyOps(board: Board, ops: readonly Op[], actor: Author, rev: n
   if (!Array.isArray(ops) || ops.length === 0) return batch('There are no operations to apply');
   if (ops.length > MAX_OPS_PER_BATCH) return batch(`A batch holds at most ${MAX_OPS_PER_BATCH} operations (got ${ops.length})`);
   const tx = new Tx(board, actor, rev, now);
-  for (let i = 0; i < ops.length; i++) {
+  for (let i = 0; i < ops.length; i++)
     try {
       tx.apply(ops[i]);
     } catch (e) {
@@ -118,28 +127,12 @@ export function applyOps(board: Board, ops: readonly Op[], actor: Author, rev: n
       const name = isObject(ops[i]) && typeof ops[i].op === 'string' ? ops[i].op : undefined;
       return { ok: false, error: { index: i, op: name, reason: e.message, message: `Operation ${i}${name ? ` (${name})` : ''} failed: ${e.message}. Nothing was changed.` } };
     }
-  }
   return { ok: true, board: tx.finish() };
 }
-
-/** Applies a patch the server sent: the same batch, actor, revision and time the server applied. */
-export function applyPatch(board: Board, patch: BoardPatch): ApplyResult {
-  return applyOps(board, patch.ops, patch.actor, patch.rev, patch.at);
-}
-
-/** A card file path's shape: `…/.droid-office/cards/<worker>/…` (the server checks the folder it's in). */
+export const applyPatch = (board: Board, patch: BoardPatch): ApplyResult => applyOps(board, patch.ops, patch.actor, patch.rev, patch.at);
 const CARD_FILE = /(?:^|[\\/])\.droid-office[\\/]cards[\\/][^\\/.][^\\/]*[\\/][^\\/]/;
-
-/**
- * Whether the owner's window offers Edit Markdown on a linked card: a Markdown card following a file in
- * a card folder, with a healthy link. The write-back route makes the real decision.
- */
-export function canEditLinkedMarkdown(card: Pick<Card, 'link' | 'content'>): boolean {
-  return card.content?.format === 'markdown' && card.link?.status === 'ok' && !card.link.dir && /\.(?:md|markdown)$/i.test(card.link.path) && CARD_FILE.test(card.link.path);
-}
-
-// ---- Reading: changed marks ----
-
+export const canEditLinkedMarkdown = (card: Pick<Card, 'link' | 'content'>): boolean =>
+  card.content?.format === 'markdown' && card.link?.status === 'ok' && !card.link.dir && /\.(?:md|markdown)$/i.test(card.link.path) && CARD_FILE.test(card.link.path);
 export type PieceRef =
   | { kind: 'title' }
   | { kind: 'content' }
@@ -148,8 +141,6 @@ export type PieceRef =
   | { kind: 'message'; thread: string; id: string }
   | { kind: 'sticky'; id: string; field: 'text' | 'color' | 'box' | 'anchor' }
   | { kind: 'picture'; id: string; field: 'file' | 'box' | 'anchor' };
-
-/** Every stamped piece of a card. */
 function cardPieces(card: Card): { ref: PieceRef; stamp: Stamp }[] {
   const out: { ref: PieceRef; stamp: Stamp }[] = [{ ref: { kind: 'title' }, stamp: card.stamps.title }];
   if (card.stamps.content) out.push({ ref: { kind: 'content' }, stamp: card.stamps.content });
@@ -162,20 +153,8 @@ function cardPieces(card: Card): { ref: PieceRef; stamp: Stamp }[] {
   for (const p of card.pictures) for (const field of ['file', 'box', 'anchor'] as const) out.push({ ref: { kind: 'picture', id: p.id, field }, stamp: p.stamps[field] });
   return out;
 }
-
-/** Changed for a reader: after their read point, by someone else. */
-function isChanged(stamp: Pick<Stamp, 'rev' | 'author'>, reader: ReaderId, since: number): boolean {
-  return stamp.rev > since && readerOf(stamp.author) !== reader;
-}
-
-export interface CardChanges {
-  changed: boolean;
-  pieces: PieceRef[];
-  /** Removals the reader hasn't seen; for a removed card, its own tombstone. */
-  removed: Tombstone[];
-}
-
-/** What changed on a card (or a removed card) for a reader since they last read it. */
+const isChanged = (stamp: Pick<Stamp, 'rev' | 'author'>, reader: ReaderId, since: number) => stamp.rev > since && readerOf(stamp.author) !== reader;
+export type CardChanges = { changed: boolean; pieces: PieceRef[]; removed: Tombstone[] };
 export function changesFor(board: Board, reader: ReaderId, cardId: string): CardChanges {
   const since = readPoint(board, reader, cardId);
   const card = findCard(board, cardId);
@@ -183,63 +162,25 @@ export function changesFor(board: Board, reader: ReaderId, cardId: string): Card
   const removed = board.tombstones.filter((t) => t.card === cardId && isChanged(t, reader, since));
   return { changed: pieces.length > 0 || removed.length > 0, pieces: pieces.map((p) => p.ref), removed };
 }
-
-export function cardChanged(board: Board, reader: ReaderId, cardId: string): boolean {
-  return changesFor(board, reader, cardId).changed;
-}
-
-/** The board's changes for a reader: the cards on it that changed, and the cards removed since they last read them. */
+export const cardChanged = (board: Board, reader: ReaderId, cardId: string): boolean => changesFor(board, reader, cardId).changed;
 export function boardChanges(board: Board, reader: ReaderId): { cards: string[]; removed: Tombstone[] } {
   const cards = board.cards.filter((c) => cardChanged(board, reader, c.id)).map((c) => c.id);
   const removed = board.tombstones.filter((t) => t.kind === 'card' && isChanged(t, reader, readPoint(board, reader, t.card)));
   return { cards, removed };
 }
-
-/**
- * Moves a reader's read point for each of these cards to `rev` (a snapshot revision no later than the
- * board's), never backwards. Cards neither on the board nor tombstoned are skipped. The board passed in
- * is never modified; the revision doesn't change. The `read` operation does the same inside a batch.
- */
-export function advanceReads(board: Board, reader: ReaderId, cardIds: readonly string[], rev: number): Board {
-  return { ...board, reads: advanced(board, board.reads, reader, cardIds, rev) };
-}
-
-// ---- Wire types (wrapped by the `whiteboard` messages in protocol.ts) ----
-
-/** A batch the server applied, sent to every window so it can apply the same batch with `applyPatch`. */
-export interface BoardPatch {
-  rev: number;
-  at: number;
-  actor: Author;
-  ops: Op[];
-}
-
-/**
- * What a client (an office tab or Office MCP tool call) sends: its server-issued epoch and the
- * batch's sequence number in that epoch, which make a retry recognisable and applied once.
- */
-export interface OpEnvelope {
-  epoch: string;
-  seq: number;
-  ops: Op[];
-}
-
+export const advanceReads = (board: Board, reader: ReaderId, cardIds: readonly string[], rev: number): Board => ({ ...board, reads: advanced(board, board.reads, reader, cardIds, rev) });
+import { readPoint } from './whiteboard-model/tx.js';
+export type BoardPatch = { rev: number; at: number; actor: Author; ops: import('./whiteboard-model/tx.js').Op[] };
+export type OpEnvelope = { epoch: string; seq: number; ops: import('./whiteboard-model/tx.js').Op[] };
 export type WhiteboardUpdate =
-  /** The whole board, on connect and on resync, with the epoch this connection numbers its batches in. */
   | { kind: 'snapshot'; board: Board; epoch: string }
   | { kind: 'patch'; patch: BoardPatch }
-  /** The batch is committed, at this revision (also sent for a retry that was already applied). */
   | { kind: 'ack'; epoch: string; seq: number; rev: number }
-  /** The batch failed validation and changed nothing. */
   | { kind: 'rejected'; epoch: string; seq: number; reason: 'invalid'; error: OpError }
-  /** The epoch is no longer in the server's record, so the batch can't be proved new: keep it as a draft. */
   | { kind: 'rejected'; epoch: string; seq: number; reason: 'expired' };
-
-/** An envelope from untrusted input, or why it isn't one. The operations themselves are checked by `applyOps`. */
 export function parseEnvelope(v: unknown): OpEnvelope | string {
   if (!isObject(v)) return 'The envelope must be an object';
   if (typeof v.epoch !== 'string' || !v.epoch || v.epoch.length > 100) return 'The envelope needs its epoch';
   if (!Number.isSafeInteger(v.seq) || (v.seq as number) < 1) return 'The envelope needs a sequence number from 1';
-  if (!Array.isArray(v.ops)) return 'The envelope needs a list of operations';
-  return { epoch: v.epoch, seq: v.seq as number, ops: v.ops };
+  return !Array.isArray(v.ops) ? 'The envelope needs a list of operations' : { epoch: v.epoch, seq: v.seq as number, ops: v.ops };
 }

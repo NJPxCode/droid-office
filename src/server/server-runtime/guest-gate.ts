@@ -1,8 +1,3 @@
-// The WebSocket half of guest enforcement (share links, see guest-links.ts and shared/guest-policy.ts):
-// every message a guest connection sends passes admit() before the message switch, and every accepted
-// write is written to the guest audit with its target and a one-line detail. Refusals are silent, or one
-// generic error to that guest, and are never audited.
-
 import type { GuestAudit } from '../guest-audit.js';
 import type { GuestGrant, GuestLinks } from '../guest-links.js';
 import type { Floor } from '../floor.js';
@@ -10,29 +5,22 @@ import { GUEST_CLOSE_DISABLED, GUEST_CLOSE_ENDED, type GuestAuditAction, type Gu
 import { GUEST_REFUSED, guestAdmit, guestSeesWorker, repoFloors, type GuestAdmitted, type GuestWorld } from '../../shared/guest-policy.js';
 import type { ClientMsg, WorkerInfo } from '../../shared/protocol.js';
 import type { Client, SendTo } from './client.js';
-
-/** Scope checks' view of the building: which open floor each desk or cloud worker sits on. */
 export function guestWorld(floors: Map<string, Floor>): GuestWorld {
+  const find = (workerId: string) => {
+    for (const f of floors.values()) {
+      const w = f.workers.get(workerId) ?? f.cloud.get(workerId);
+      if (w) return { floor: f.id, w };
+    }
+    return undefined;
+  };
   return {
-    floorOf(workerId) {
-      for (const f of floors.values()) if (f.workers.get(workerId) || f.cloud.get(workerId)) return f.id;
-      return undefined;
+    floorOf: (id) => find(id)?.floor,
+    isOpen: (id) => floors.has(id),
+    reposOf: (id) => {
+      const hit = find(id);
+      return hit ? repoFloors(hit.w) : undefined;
     },
-    isOpen: (floorId) => floors.has(floorId),
-    reposOf(workerId) {
-      for (const f of floors.values()) {
-        const w = f.workers.get(workerId) ?? f.cloud.get(workerId);
-        if (w) return repoFloors(w);
-      }
-      return undefined;
-    },
-    kindOf(workerId) {
-      for (const f of floors.values()) {
-        const w = f.workers.get(workerId) ?? f.cloud.get(workerId);
-        if (w) return w.kind;
-      }
-      return undefined;
-    },
+    kindOf: (id) => find(id)?.w.kind,
     visitOf(visitId) {
       for (const f of floors.values()) {
         const v = f.visits.participants(visitId);
@@ -42,38 +30,18 @@ export function guestWorld(floors: Map<string, Floor>): GuestWorld {
     },
   };
 }
-
-/** How a guest's toasts, created-by and score names read: its link's label. */
-export function guestName(grant: Pick<GuestGrant, 'label'>): string {
-  return `${grant.label} (guest)`;
-}
-
-interface GuestGateContext {
-  floors: Map<string, Floor>;
-  guestLinks: Pick<GuestLinks, 'check'>;
-  guestAudit: Pick<GuestAudit, 'record' | 'tty'>;
-  sendTo: SendTo;
-  /** A worker's card, the Orchestrator's included (for its name and pending ask). */
-  workerInfo(workerId: string): WorkerInfo | undefined;
-}
-
+export const guestName = (grant: Pick<GuestGrant, 'label'>): string => `${grant.label} (guest)`;
+type GuestGateContext = { floors: Map<string, Floor>; guestLinks: Pick<GuestLinks, 'check'>; guestAudit: Pick<GuestAudit, 'record' | 'tty'>; sendTo: SendTo; workerInfo(workerId: string): WorkerInfo | undefined };
 const clip = (s: unknown, n = 160): string => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim().slice(0, n) : '');
-/** A Droid permission prompt's "no" choices; anything else picked on one approves it. */
 const DENY = /^\s*(no\b|deny|reject|cancel|don['’]?t|skip|abort)/i;
-
-/** One audit line for an accepted guest write: what it did, readable by the owner. */
 export function guestAuditDetail(msg: ClientMsg, worker: Pick<WorkerInfo, 'ask'> | undefined): { action?: GuestAuditAction; detail?: string } {
   switch (msg.t) {
     case 'worker.prompt':
     case 'orchestrator.prompt':
       return { detail: clip(msg.prompt) || undefined };
     case 'worker.answer': {
-      const labels =
-        typeof msg.choice === 'number'
-          ? [msg.menu?.choices?.find((c) => c?.number === msg.choice)?.label ?? `#${msg.choice}`]
-          : Array.isArray(msg.choices)
-            ? msg.choices.map((n) => msg.menu?.choices?.find((c) => c?.number === n)?.label ?? `#${n}`)
-            : [];
+      const label = (n: number) => msg.menu?.choices?.find((c) => c?.number === n)?.label ?? `#${n}`;
+      const labels = typeof msg.choice === 'number' ? [label(msg.choice)] : Array.isArray(msg.choices) ? msg.choices.map(label) : [];
       const typed = clip(msg.text);
       const answer = typed || labels.map((l) => clip(l, 80)).join(', ');
       if (worker?.ask?.kind === 'permission') {
@@ -81,8 +49,7 @@ export function guestAuditDetail(msg: ClientMsg, worker: Pick<WorkerInfo, 'ask'>
         const about = clip(worker.ask.command ?? worker.ask.file ?? worker.ask.tool, 80);
         return { action: deny ? 'permission.deny' : 'permission.approve', detail: [about, answer].filter(Boolean).join(': ') || undefined };
       }
-      const question = clip(msg.menu?.question, 80);
-      return { detail: [question, answer].filter(Boolean).join(' → ') || undefined };
+      return { detail: [clip(msg.menu?.question, 80), answer].filter(Boolean).join(' → ') || undefined };
     }
     case 'worker.spawn':
       return { detail: [msg.kind === 'shell' ? 'Shell' : msg.cloud ? 'Cloud worker' : 'Worker', clip(msg.prompt, 140)].filter(Boolean).join(': ') };
@@ -136,10 +103,8 @@ export function guestAuditDetail(msg: ClientMsg, worker: Pick<WorkerInfo, 'ask'>
       return {};
   }
 }
-
 export function createGuestGate({ floors, guestLinks, guestAudit, sendTo, workerInfo }: GuestGateContext) {
   const world = guestWorld(floors);
-
   const targetOf = (admitted: GuestAdmitted): GuestAuditTarget => {
     const t = admitted.target;
     if (t.kind === 'missionControl' || t.kind === 'none') return { kind: 'missionControl' };
@@ -149,30 +114,16 @@ export function createGuestGate({ floors, guestLinks, guestAudit, sendTo, worker
     const name = workerInfo(t.workerId)?.name;
     return { kind: 'worker', ...floorPart, workerId: t.workerId, ...(name ? { workerName: name } : {}) };
   };
-
   return {
     world,
-    /**
-     * Whether `c` may have the office act on worker `workerId` beyond the one its message named: the owner
-     * always, a guest as admission decides (where the worker sits and every floor it works in). One that
-     * has left took those floors with it: only an office-wide link still sees it.
-     */
     sees(c: Client, workerId: string): boolean {
       if (!c.guest) return true;
       const floorId = world.floorOf(workerId);
-      if (!floorId) return c.guest.session.scope === 'office';
-      return world.isOpen(floorId) && guestSeesWorker(c.guest, workerId, floorId, world.reposOf(workerId), world.kindOf(workerId));
+      return !floorId ? c.guest.session.scope === 'office' : world.isOpen(floorId) && guestSeesWorker(c.guest, workerId, floorId, world.reposOf(workerId), world.kindOf(workerId));
     },
-    /**
-     * Whether guest connection `c` may send `msg`: its link still open, then the policy. A refused
-     * message gets the generic error when it asked for a receipt, and nothing else.
-     */
     admit(c: Client & { guest: GuestGrant }, msg: ClientMsg): GuestAdmitted | undefined {
       const ended = guestLinks.check(c.guest.linkId);
-      if (ended) {
-        c.ws.close(ended === 'disabled' ? GUEST_CLOSE_DISABLED : GUEST_CLOSE_ENDED, ended);
-        return undefined;
-      }
+      if (ended) return c.ws.close(ended === 'disabled' ? GUEST_CLOSE_DISABLED : GUEST_CLOSE_ENDED, ended), undefined;
       const admitted = guestAdmit(c.guest, msg, c.floor, world);
       if (!admitted) {
         const requestId = typeof msg?.requestId === 'string' ? msg.requestId.slice(0, 64) : '';
@@ -180,12 +131,10 @@ export function createGuestGate({ floors, guestLinks, guestAudit, sendTo, worker
       }
       return admitted;
     },
-    /** Writes an accepted guest write to the audit (terminal input coalesced into bursts). */
     record(c: Client & { guest: GuestGrant }, msg: ClientMsg, admitted: GuestAdmitted, ask: WorkerInfo['ask']) {
       if (!admitted.write || !admitted.audit) return;
       const target = targetOf(admitted);
       if (msg.t === 'term.input') {
-        // Only an open terminal takes input; the switch refuses the rest.
         if (typeof msg.workerId === 'string' && c.attached.has(msg.workerId) && typeof msg.data === 'string') guestAudit.tty({ grant: c.guest, target }, msg.data);
         return;
       }

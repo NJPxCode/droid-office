@@ -1,23 +1,5 @@
 @import '@wterm/dom/css';
-
-.office-wterm.wterm {
-  /* Glass belongs to the pane. Native reversed text and block cursors use opaque --term-bg. */
-  background-color: var(--term-app-bg, var(--office-pane-bg, var(--term-bg)));
-  box-sizing: border-box;
-  width: 100%;
-  /* WTerm locks height to its initial row count when autoResize is off. The host
-     owns the viewport box, separately from the dimensions of the shared PTY. */
-  height: 100% !important;
-  padding: 0;
-  border-radius: 0;
-  box-shadow: none;
-}
-.modal.term .office-wterm { padding: 8px 4px 4px 10px; }
-/* The part of a block element its glyph leaves empty shows the pane, like an
-   empty cell; shades blend with it. Reverse video and block cursors keep --term-bg. */
-.office-wterm { --term-block-bg: transparent; }
-.office-wterm ::selection { background: var(--term-selection-bg); }
+.office-wterm.wterm { background-color: var(--term-app-bg, var(--office-pane-bg, var(--term-bg))); box-sizing: border-box; width: 100%; height: 100% !important; padding: 0; border-radius: 0; box-shadow: none; }
+.modal.term .office-wterm { padding: 8px 4px 4px 10px; } .office-wterm { --term-block-bg: transparent; } .office-wterm ::selection { background: var(--term-selection-bg); }
 .wterm-kitty-screen .term-kitty-expand { position: absolute; z-index: 3; width: 26px; height: 26px; padding: 0; display: grid; place-items: center; border: 1px solid var(--border-strong); border-radius: var(--radius); background: rgba(14, 14, 16, .86); backdrop-filter: blur(6px); color: var(--text-secondary); cursor: pointer; pointer-events: auto; box-shadow: 0 2px 8px rgba(0, 0, 0, .5); transition: background 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out; }
-.wterm-kitty-screen .term-kitty-expand:hover { background: var(--surface-hover); border-color: var(--accent); color: var(--text); }
-.wterm-kitty-screen .term-kitty-expand:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
-.wterm-kitty-screen .term-kitty-expand[hidden] { display: none; }
+.wterm-kitty-screen .term-kitty-expand:hover { background: var(--surface-hover); border-color: var(--accent); color: var(--text); } .wterm-kitty-screen .term-kitty-expand:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; } .wterm-kitty-screen .term-kitty-expand[hidden] { display: none; }

@@ -1,20 +1,12 @@
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { jitterAt, renderSize, type GraphicsSettings } from '../graphics';
-
 const VERT = /* glsl */ `
 varying vec2 vUv;
 void main() {
   vUv = uv;
   gl_Position = vec4(position.xy, 0.0, 1.0);
 }`;
-
-/**
- * Temporal upscaling: this frame's jittered, low-resolution samples are filtered onto the output grid and blended
- * into last frame's output, reprojected by the camera's motion through the depth buffer. History that no longer
- * matches what this frame sees around the pixel is clipped to that neighbourhood's colour range, which is what keeps
- * moving workers from leaving trails.
- */
 const RESOLVE = /* glsl */ `
 uniform sampler2D tCurrent;
 uniform sampler2D tDepth;
@@ -116,8 +108,6 @@ void main() {
   vec3 history = clipToBox(max(lo, mean - gamma * sigma), min(hi, mean + gamma * sigma), toYCoCg(sampleHistory(prevUv)));
   gl_FragColor = vec4(fromYCoCg(mix(history, current, alpha)), 1.0);
 }`;
-
-/** AMD's contrast-adaptive sharpening on the way to the screen: it sharpens flat areas more than edges, so they don't ring. */
 const OUTPUT = /* glsl */ `
 uniform sampler2D tColor;
 uniform vec2 texel;
@@ -140,14 +130,7 @@ void main() {
   vec3 w = amp * (-1.0 / mix(8.0, 5.0, sharpness));
   gl_FragColor = vec4(clamp((e + (b + d + f + h) * w) / (1.0 + 4.0 * w), 0.0, 1.0), 1.0);
 }`;
-
 const screenMaterial = (fragmentShader: string, uniforms: Record<string, THREE.IUniform>) => new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader, uniforms, depthTest: false, depthWrite: false });
-
-/**
- * Draws the scene at a share of the screen's resolution and brings it up to the screen: with temporal anti-aliasing
- * (TAA, or TAAU below full resolution), or with a bilinear stretch and sharpening. At full resolution without TAA it
- * stays out of the way and the scene draws straight to the canvas with its MSAA, as it always has.
- */
 export class Upscaler {
   private settings: Pick<GraphicsSettings, 'scale' | 'taa' | 'sharpen'> = { scale: 1, taa: false, sharpen: 0.5 };
   private target: THREE.WebGLRenderTarget | null = null;
@@ -174,44 +157,29 @@ export class Upscaler {
   private readonly present = screenMaterial(OUTPUT, { tColor: { value: null }, texel: { value: new THREE.Vector2() }, sharpness: { value: 0 } });
   private readonly resolveQuad = new FullScreenQuad(this.resolve);
   private readonly presentQuad = new FullScreenQuad(this.present);
-
   constructor(private readonly renderer: THREE.WebGLRenderer) {}
-
-  /** Off at full resolution without TAA: the scene draws straight to the canvas. */
   get active(): boolean {
     return this.settings.taa || this.settings.scale < 1;
   }
-
-  /**
-   * The full-screen passes and the target each one draws to. The resolve writes the half-float history;
-   * the present draws to the canvas. The scene target itself matches the canvas's shader key.
-   */
   shaderPasses(): { material: THREE.ShaderMaterial; pipeline: 'float' | 'canvas' }[] {
     return [
       { material: this.resolve, pipeline: 'float' },
       { material: this.present, pipeline: 'canvas' },
     ];
   }
-
   configure(g: Pick<GraphicsSettings, 'scale' | 'taa' | 'sharpen'>) {
     const rebuild = g.scale !== this.settings.scale || g.taa !== this.settings.taa;
     this.settings = { scale: g.scale, taa: g.taa, sharpen: g.sharpen };
     if (rebuild) this.disposeTargets();
   }
-
-  /** Forget the history: the next frame starts fresh. For a cut (a teleport, a floor change), not ordinary motion. */
   reset() {
     this.historyValid = false;
   }
-
-  /** What the scene is drawn at and what it is shown at, in device pixels. */
   sizes(): { render: { width: number; height: number }; output: { width: number; height: number } } {
     this.renderer.getDrawingBufferSize(this.output);
     const output = { width: this.output.x, height: this.output.y };
     return { render: this.active ? renderSize(output.width, output.height, this.settings.scale) : output, output };
   }
-
-  /** Draws the frame `drawScene` renders with `camera` to the canvas, through the render target when upscaling or TAA is on. */
   draw(camera: THREE.PerspectiveCamera, drawScene: () => void) {
     if (!this.active) {
       drawScene();
@@ -220,68 +188,34 @@ export class Upscaler {
     const { render, output } = this.sizes();
     const target = this.ensureTargets(render, output);
     const taa = this.settings.taa;
-
-    camera.updateMatrixWorld();
-    this.viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    void (camera.updateMatrixWorld(), this.viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     const jitter = taa ? jitterAt(this.frame, this.settings.scale) : { x: 0, y: 0 };
     if (taa) {
-      this.savedProjection.copy(camera.projectionMatrix);
-      this.savedProjectionInverse.copy(camera.projectionMatrixInverse);
-      // Shifts the whole image by `jitter` input pixels: content meant for uv lands at uv + jitter / size.
-      camera.projectionMatrix.elements[8] -= (2 * jitter.x) / render.width;
-      camera.projectionMatrix.elements[9] -= (2 * jitter.y) / render.height;
-      camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+      void (this.savedProjection.copy(camera.projectionMatrix), this.savedProjectionInverse.copy(camera.projectionMatrixInverse), (camera.projectionMatrix.elements[8] -= (2 * jitter.x) / render.width));
+      void ((camera.projectionMatrix.elements[9] -= (2 * jitter.y) / render.height), camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert());
     }
     this.renderer.setRenderTarget(target);
     try {
       drawScene();
     } finally {
-      // A throw mid-draw must not leave the camera jittered or the canvas unbound for everything after it.
-      if (taa) {
-        camera.projectionMatrix.copy(this.savedProjection);
-        camera.projectionMatrixInverse.copy(this.savedProjectionInverse);
-      }
+      if (taa) void (camera.projectionMatrix.copy(this.savedProjection), camera.projectionMatrixInverse.copy(this.savedProjectionInverse));
       this.renderer.setRenderTarget(null);
     }
-
     let shown = target.texture;
     if (taa && this.history) {
       const write = this.history[1 - this.read];
       const u = this.resolve.uniforms;
-      u.tCurrent.value = target.texture;
-      u.tDepth.value = target.depthTexture;
-      u.tHistory.value = this.history[this.read].texture;
-      u.inputSize.value.set(render.width, render.height);
-      u.outputSize.value.set(output.width, output.height);
-      u.jitter.value.set(jitter.x, jitter.y);
-      u.invViewProj.value.copy(this.viewProj).invert();
-      u.prevViewProj.value.copy(this.prevViewProj);
-      u.historyValid.value = this.historyValid ? 1 : 0;
-      this.renderer.setRenderTarget(write);
-      this.resolveQuad.render(this.renderer);
-      shown = write.texture;
-      this.read = 1 - this.read;
-      this.prevViewProj.copy(this.viewProj);
-      this.historyValid = true;
-      this.frame++;
+      void ((u.tCurrent.value = target.texture), (u.tDepth.value = target.depthTexture), (u.tHistory.value = this.history[this.read].texture), u.inputSize.value.set(render.width, render.height));
+      void (u.outputSize.value.set(output.width, output.height), u.jitter.value.set(jitter.x, jitter.y), u.invViewProj.value.copy(this.viewProj).invert(), u.prevViewProj.value.copy(this.prevViewProj));
+      void ((u.historyValid.value = this.historyValid ? 1 : 0), this.renderer.setRenderTarget(write), this.resolveQuad.render(this.renderer), (shown = write.texture), (this.read = 1 - this.read));
+      void (this.prevViewProj.copy(this.viewProj), (this.historyValid = true), this.frame++);
     }
-
     const p = this.present.uniforms;
-    p.tColor.value = shown;
-    p.texel.value.set(1 / output.width, 1 / output.height);
-    p.sharpness.value = this.settings.sharpen;
-    this.renderer.setRenderTarget(null);
-    this.presentQuad.render(this.renderer);
+    void ((p.tColor.value = shown), p.texel.value.set(1 / output.width, 1 / output.height), (p.sharpness.value = this.settings.sharpen), this.renderer.setRenderTarget(null), this.presentQuad.render(this.renderer));
   }
-
   dispose() {
-    this.disposeTargets();
-    this.resolve.dispose();
-    this.present.dispose();
-    this.resolveQuad.dispose();
-    this.presentQuad.dispose();
+    void (this.disposeTargets(), this.resolve.dispose(), this.present.dispose(), this.resolveQuad.dispose(), this.presentQuad.dispose());
   }
-
   private ensureTargets(render: { width: number; height: number }, output: { width: number; height: number }): THREE.WebGLRenderTarget {
     const stale = !!this.target && (this.target.width !== render.width || this.target.height !== render.height);
     const historyStale = !!this.history && (this.history[0].width !== output.width || this.history[0].height !== output.height);
@@ -289,38 +223,25 @@ export class Upscaler {
     if (!this.target) {
       const taa = this.settings.taa;
       const target = new THREE.WebGLRenderTarget(render.width, render.height, {
-        // Eight bits are enough for what the canvas itself would hold: the colour arrives here already sRGB-encoded.
-        // RGBA8 named outright, or three.js would pick SRGB8_ALPHA8 for an sRGB texture and encode it a second time.
         type: THREE.UnsignedByteType,
         internalFormat: 'RGBA8',
         colorSpace: THREE.SRGBColorSpace,
-        // TAA reads single samples and depth; the plain stretch keeps the canvas's 4× MSAA instead.
         samples: taa ? 0 : 4,
-        // three.js's depthTexture setter throws on undefined, so the key is only there with TAA.
         ...(taa ? { depthTexture: new THREE.DepthTexture(render.width, render.height, THREE.FloatType) } : {}),
         minFilter: THREE.LinearFilter,
         magFilter: THREE.LinearFilter,
       });
-      // three.js writes linear light to a render target and sRGB only to the canvas (and to XR targets). Marked as
-      // one, this target gets the canvas's sRGB-encoded output, so transparent glass, smoke and glows blend exactly
-      // as they do drawn straight to the canvas.
-      (target as unknown as { isXRRenderTarget: boolean }).isXRRenderTarget = true;
-      this.target = target;
+      void (((target as unknown as { isXRRenderTarget: boolean }).isXRRenderTarget = true), (this.target = target));
     }
     if (this.settings.taa && !this.history) {
       const make = () => new THREE.WebGLRenderTarget(output.width, output.height, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
-      this.history = [make(), make()];
-      this.historyValid = false;
+      void ((this.history = [make(), make()]), (this.historyValid = false));
     }
     return this.target;
   }
-
   private disposeTargets() {
-    this.target?.depthTexture?.dispose();
-    this.target?.dispose();
-    this.target = null;
+    void (this.target?.depthTexture?.dispose(), this.target?.dispose(), (this.target = null));
     for (const h of this.history ?? []) h.dispose();
-    this.history = null;
-    this.historyValid = false;
+    void ((this.history = null), (this.historyValid = false));
   }
 }

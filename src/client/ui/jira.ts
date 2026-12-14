@@ -6,40 +6,22 @@ import { h, openModal, timeAgo } from './dom';
 import { markdown } from './markdown';
 import { card } from './boards';
 import { emptyState } from './kit';
-
-// The Jira tab of a floor's issue board, read only: every direct child of its epic in To Do, In
-// Progress and Done, and the window behind each card with the ticket's description and comments.
-
-export interface JiraActions {
-  /** Start a worker on a ready-made prompt (shown for editing first). */
-  assign(prompt: string, title: string): void;
-}
-
+export type JiraActions = { assign(prompt: string, title: string): void };
 type SetupMsg = Extract<ServerMsg, { t: 'jira.setup' }>;
 const setupWaiters = new Set<(msg: SetupMsg) => void>();
-
-/** Main feeds server messages through here so the settings hear how connecting or setting the epic went. */
 export function routeJiraMessage(msg: ServerMsg) {
   if (msg.t === 'jira.setup') for (const fn of setupWaiters) fn(msg);
 }
-
-/** Hears the answers to connecting Jira and setting the floor's epic; returns the unlisten. */
-export function onJiraSetup(fn: (msg: SetupMsg) => void): () => void {
-  setupWaiters.add(fn);
-  return () => setupWaiters.delete(fn);
-}
-
+export const onJiraSetup = (fn: (msg: SetupMsg) => void): (() => void) => (setupWaiters.add(fn), () => setupWaiters.delete(fn));
 async function ticketDetail(key: string): Promise<JiraTicketDetail> {
   const floor = store.floor ? `&floor=${encodeURIComponent(store.floor)}` : '';
   const r = await fetch(withToken(`/api/jira/ticket?key=${encodeURIComponent(key)}${floor}`), { credentials: 'same-origin' });
   if (!r.ok) throw new Error((await r.json().catch(() => null))?.error ?? `HTTP ${r.status}`);
   return r.json() as Promise<JiraTicketDetail>;
 }
-
 const CATEGORY_CLASS: Record<JiraTicket['category'], string> = { new: 'idle', indeterminate: 'working', done: 'done' };
-
-function ticketCard(t: JiraTicket, onclick: () => void) {
-  return card(
+const ticketCard = (t: JiraTicket, onclick: () => void) =>
+  card(
     h('a', { href: t.url, target: '_blank', rel: 'noopener noreferrer', onclick: ((e: Event) => e.stopPropagation()) as EventListener, title: 'Open in Jira' }, t.key),
     t.summary,
     [h('span.pill', { class: CATEGORY_CLASS[t.category] }, t.status), t.type ? h('span.jira-type', {}, t.type) : ''],
@@ -47,9 +29,6 @@ function ticketCard(t: JiraTicket, onclick: () => void) {
     t.updated ? timeAgo(t.updated) : '',
     onclick,
   );
-}
-
-/** Draws the Jira tab into `body`: To Do, In Progress and Done, left to right. */
 export function renderJiraBoard(body: HTMLElement, actions: JiraActions) {
   const st = store.jiraBoard;
   const scrolled = [...body.querySelectorAll('.column > ul')].map((ul) => ul.scrollTop);
@@ -71,12 +50,8 @@ export function renderJiraBoard(body: HTMLElement, actions: JiraActions) {
   }
   body.querySelectorAll('.column > ul').forEach((ul, i) => (ul.scrollTop = scrolled[i] ?? 0));
 }
-
-function commentCard(c: JiraComment) {
-  return h('article.gh-card', {}, h('header', {}, h('b', {}, c.author), h('span', {}, 'commented'), h('span.when', { title: c.created ? new Date(c.created).toLocaleString() : '' }, c.created ? timeAgo(c.created) : '')), markdown(c.body));
-}
-
-/** The window behind a ticket's card: its description and comments, read only. */
+const commentCard = (c: JiraComment) =>
+  h('article.gh-card', {}, h('header', {}, h('b', {}, c.author), h('span', {}, 'commented'), h('span.when', { title: c.created ? new Date(c.created).toLocaleString() : '' }, c.created ? timeAgo(c.created) : '')), markdown(c.body));
 export function openTicket(first: JiraTicket, actions: JiraActions) {
   let it: JiraTicket = first;
   let detail: JiraTicketDetail | null = null;
@@ -87,7 +62,6 @@ export function openTicket(first: JiraTicket, actions: JiraActions) {
   const meta = h('div.gh-meta');
   const thread = h('div.gh-items');
   const handBtn = h('button.btn.primary', { type: 'button' }, 'Hand to a worker') as HTMLButtonElement;
-
   const el = h(
     'div.modal.xl.gh-window.issue.jira-ticket',
     { role: 'dialog', 'aria-label': `Jira ticket ${it.key}` },
@@ -96,12 +70,8 @@ export function openTicket(first: JiraTicket, actions: JiraActions) {
     h('div.gh-body', {}, h('div.gh-conv', {}, h('div.gh-detail.single', {}, h('div.gh-col', {}, thread)))),
     h('footer', {}, h('a.grow.gh-open', { href: it.url, target: '_blank', rel: 'noopener noreferrer' }, 'Open in Jira ↗'), h('div.gh-actions', {}, h('div.gh-group', {}, handBtn))),
   );
-
   const renderFrame = () => {
-    pill.className = `pill ${CATEGORY_CLASS[it.category]}`;
-    pill.textContent = it.status;
-    title.title = it.summary;
-    title.replaceChildren(h('span.gh-ref', {}, it.key), ' ', it.summary);
+    void ((pill.className = `pill ${CATEGORY_CLASS[it.category]}`), (pill.textContent = it.status), (title.title = it.summary), title.replaceChildren(h('span.gh-ref', {}, it.key), ' ', it.summary));
     meta.replaceChildren(
       h('span.jira-type', {}, it.type || 'Ticket'),
       it.priority ? h('span', {}, `⚑ ${it.priority}`) : '',
@@ -119,31 +89,21 @@ export function openTicket(first: JiraTicket, actions: JiraActions) {
   let generation = 0;
   function load() {
     const g = ++generation;
-    error = '';
-    render();
+    void ((error = ''), render());
     ticketDetail(it.key)
       .then((d) => {
         if (g !== generation) return;
-        detail = d;
-        it = { ...it, ...d };
+        void ((detail = d), (it = { ...it, ...d }));
       })
       .catch((err) => g === generation && (error = (err as Error).message))
       .finally(() => g === generation && (renderFrame(), render()));
   }
-
-  handBtn.addEventListener('click', () => {
-    modal.close();
-    actions.assign(ticketPrompt({ key: it.key, summary: it.summary, description: detail?.description, url: it.url }), `🎫 Hand ${it.key} to a worker`);
-  });
-
+  handBtn.addEventListener('click', () => void (modal.close(), actions.assign(ticketPrompt({ key: it.key, summary: it.summary, description: detail?.description, url: it.url }), `🎫 Hand ${it.key} to a worker`)));
   const unsub = store.on('jiraBoard', () => {
     const fresh = store.jiraBoard?.items.find((t) => t.key === it.key);
     if (!fresh) return;
-    it = { ...it, ...fresh };
-    renderFrame();
+    void ((it = { ...it, ...fresh }), renderFrame());
   });
   const modal = openModal(el, { doing: `🎫 reading ${it.key}`, onClose: unsub });
-  close.addEventListener('click', () => modal.close());
-  renderFrame();
-  load();
+  void (close.addEventListener('click', () => modal.close()), renderFrame(), load());
 }

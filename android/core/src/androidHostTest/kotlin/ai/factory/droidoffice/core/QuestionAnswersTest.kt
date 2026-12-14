@@ -1,5 +1,4 @@
 package ai.factory.droidoffice.core
-
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -8,7 +7,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-
 class QuestionAnswersTest {
     private val checkbox = Choices.read(listOf(
         "  Ask User",
@@ -24,7 +22,6 @@ class QuestionAnswersTest {
         "  Next",
         "  ↑/↓ Navigate · Space Toggle · Enter Select",
     ))!!
-
     @Test
     fun checkboxStateIsNotThePointerAndDoesNotBecomePartOfTheLabel() {
         assertTrue(checkbox.multiSelect)
@@ -35,7 +32,6 @@ class QuestionAnswersTest {
         assertEquals("What does managing several agents simultaneously mean to you?", checkbox.question)
         assertEquals("with live status while working in one conversation", checkbox.choices[0].description)
     }
-
     @Test
     fun togglingOnlyChangesTheLocalDesiredSet() {
         val first = QuestionAnswers.toggle(checkbox, listOf(2), 1)
@@ -46,14 +42,12 @@ class QuestionAnswersTest {
         assertNull(Choices.textKeys(checkbox, "my answer"))
         assertNull(Choices.toTextRow(checkbox.copy(pointer = checkbox.choices.size + 1)))
     }
-
     @Test
     fun singleSelectionIsNotAutomaticallySubmittedEither() {
         val single = checkbox.copy(multiSelect = false)
         assertEquals(listOf(1), QuestionAnswers.toggle(single, listOf(2), 1))
         assertEquals(listOf(2), QuestionAnswers.toggle(single, listOf(1), 2))
     }
-
     @Test
     fun sendCarriesTheFullDesiredSetAndScreenMetadataNotAChoiceShortcut() {
         val wire = OfficeJson.parseToJsonElement(ClientMsg.workerAnswer("w", checkbox, "receipt", "floor", choices = listOf(1, 2))).jsonObject
@@ -68,7 +62,6 @@ class QuestionAnswersTest {
         assertFalse(receipt.ok)
         assertEquals("Update the office", receipt.error)
     }
-
     @Test
     fun multiSelectionMayIncludeAnAdditionalTypedAnswerWithoutDroppingChecks() {
         assertTrue(QuestionAnswers.valid(checkbox, null, listOf(1, 2), "A third way"))
@@ -82,7 +75,6 @@ class QuestionAnswersTest {
         assertEquals("Also this", combined.getValue("text").jsonPrimitive.content)
         assertEquals("2", combined.getValue("choices").jsonArray.single().jsonPrimitive.content)
     }
-
     @Test
     fun onlyPointerAndCheckboxStateMayChangeWithoutInvalidatingTheMenu() {
         assertTrue(Choices.same(checkbox, checkbox.copy(pointer = 3, choices = checkbox.choices.map { it.copy(selected = it.selected != true) })))
@@ -90,7 +82,6 @@ class QuestionAnswersTest {
         assertFalse(Choices.same(checkbox, checkbox.copy(freeText = false)))
         assertFalse(Choices.same(checkbox, checkbox.copy(choices = checkbox.choices.map { it.copy(description = "changed") })))
     }
-
     @Test
     fun customAnswerFocusKeepsTheSameMenuWhenThePlaceholderIsReplaced() {
         val custom = Choices.read(listOf("Pick?", "  1. [ ] One", "  2. [x] Two", "  > My custom answer", "  Submit", "  Enter Add answer · back to options"))!!
@@ -98,7 +89,6 @@ class QuestionAnswersTest {
         assertTrue(Choices.onTextRow(listOf("Enter Add answer · back to options")))
         assertTrue(Choices.read(listOf("Pick?", "  1. [ ] One", "  2. [x] Two", "  > Saved custom answer", "  Submit"))!!.freeText)
     }
-
     @Test
     fun longWrappedAnswersKeepEveryDescriptionLine() {
         val lines = listOf("Question?", "  1. First") + (1..10).map { "     First description paragraph $it" } +

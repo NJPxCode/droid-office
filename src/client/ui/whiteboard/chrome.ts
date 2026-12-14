@@ -9,8 +9,7 @@ import { confirmDelete, openAddCard, openBuildLog, openEditLinkedMarkdown, openE
 import { authorColor, authorName, buildLabel, cardFormatBadge, changedCount, copyForAgent, newId, selectedOnBoard } from '../whiteboard-view';
 import type { createBoardGrid } from './grid';
 import type { ApplyBoardOps } from './types';
-
-interface ChromeOptions {
+type ChromeOptions = {
   net: Net;
   floor: string;
   inline: boolean;
@@ -29,17 +28,14 @@ interface ChromeOptions {
   getGrid(): ReturnType<typeof createBoardGrid>;
   alive(): boolean;
   apply: ApplyBoardOps;
-}
-
+};
 function buildBadge(card: Card) {
   const build = card.link?.app?.build;
   if (!build || build.state === 'ok') return null;
   const label = buildLabel(card);
   if (build.state === 'failed') return h('button.pill.needs_input.wb-build-pill', { type: 'button', title: 'See the build log', 'aria-haspopup': 'dialog', onclick: () => openBuildLog(card) }, label);
-  if (build.state === 'off') return h('span.pill', { title: 'Settings → Subagents & visits → Build app cards automatically is off' }, label);
-  return h('span.pill.working', { title: `Since ${timeAgo(build.at)}` }, label);
+  return build.state === 'off' ? h('span.pill', { title: 'Settings → Subagents & visits → Build app cards automatically is off' }, label) : h('span.pill.working', { title: `Since ${timeAgo(build.at)}` }, label);
 }
-
 export function createBoardChrome({ net, floor, inline, readOnly, queueOffline, el, bars, titleEl, sub, actions, back, navSlot, board, cardId, go, getGrid, alive, apply }: ChromeOptions) {
   const sync = store.whiteboard;
   const appStatus = h('div.wb-app-status', { role: 'status' });
@@ -51,23 +47,18 @@ export function createBoardChrome({ net, floor, inline, readOnly, queueOffline, 
     const card = cardId();
     const c = b && card ? findCard(b, card) : undefined;
     if (inline) {
-      // Apps own every pixel of the frame. Keep the pane controls and live build status outside it.
       if (!c || cardFormat(c) !== 'app') return appStatus.remove();
       const build = c.link?.app?.build;
       const key = `${c.id}:${build?.at}:${build?.state}:${c.title}`;
-      // Don't reannounce the status or drop focus from the log button on every state write.
       if (appStatus.parentElement && key === shownBuild) return;
-      shownBuild = key;
-      appStatus.replaceChildren(buildBadge(c) ?? h('span.wb-sub-badge', {}, 'APP'));
+      void ((shownBuild = key), appStatus.replaceChildren(buildBadge(c) ?? h('span.wb-sub-badge', {}, 'APP')));
       if (!appStatus.parentElement) el.prepend(appStatus);
       return;
     }
     const { selecting, selected, paintSelection, startSelecting, stopSelecting, deleteSelected, currentNeighbors } = getGrid();
     back.classList.toggle('hidden', !c);
     if (!c) {
-      navSlot.classList.add('hidden');
-      navSlot.replaceChildren();
-      titleEl.replaceChildren('Whiteboard');
+      void (navSlot.classList.add('hidden'), navSlot.replaceChildren(), titleEl.replaceChildren('Whiteboard'));
       const n = b ? cardsNewestFirst(b).length : 0;
       if (selecting && b) {
         const ids = selectedOnBoard(b, selected);
@@ -103,11 +94,7 @@ export function createBoardChrome({ net, floor, inline, readOnly, queueOffline, 
           h('button.btn.sm.icon', { type: 'button', disabled: !nav.next, title: 'Older card (])', 'aria-label': 'Next card', onclick: () => nav.next && go(nav.next) }, '›'),
         ),
       );
-    } else {
-      navSlot.classList.add('hidden');
-      navSlot.replaceChildren();
-    }
-
+    } else void (navSlot.classList.add('hidden'), navSlot.replaceChildren());
     const input = titleEl.querySelector<HTMLInputElement>('input.wb-title');
     if (readOnly) titleEl.replaceChildren(h('span.wb-title', { title: c.title }, c.title));
     else if (input && document.activeElement === input) {
@@ -125,16 +112,13 @@ export function createBoardChrome({ net, floor, inline, readOnly, queueOffline, 
       t.addEventListener('keydown', (e) => {
         e.stopPropagation();
         if (e.key === 'Enter') t.blur();
-        if (e.key === 'Escape') {
-          t.value = c.title;
-          t.blur();
-        }
+        if (e.key === 'Escape') void ((t.value = c.title), t.blur());
       });
-      t.addEventListener('blur', () => {
+      void (t.addEventListener('blur', () => {
         commit();
         if (document.activeElement === document.body) el.focus({ preventScroll: true });
-      });
-      titleEl.replaceChildren(t);
+      }),
+      titleEl.replaceChildren(t));
     }
     const fmt = cardFormat(c);
     const link = c.link ? (c.link.status === 'ok' ? h('span.pill.done', { title: `Follows ${c.link.path}` }, 'Linked') : h('span.pill.needs_input', { title: c.link.reason ?? 'The linked file is gone' }, 'Link broken')) : null;
@@ -144,46 +128,20 @@ export function createBoardChrome({ net, floor, inline, readOnly, queueOffline, 
     if (build) parts.push(build);
     if (c.link?.status === 'broken' && c.link.reason) parts.push(h('span.wb-link-why', { title: c.link.reason }, c.link.reason));
     sub.replaceChildren(...parts);
-
-    // A linked card's file belongs to its worker: only the owner's own window edits it, never a share link's guest.
     const editMdBtn =
       fmt === 'markdown' && (!c.link || (canEditLinkedMarkdown(c) && !guestTokenOn()))
-        ? h(
-            'button.btn.sm',
-            {
-              type: 'button',
-              title: c.link ? `Edit ${c.link.path}, the file this card follows` : 'Edit this Markdown card in place',
-              onclick: () => void editMarkdownCard(c),
-            },
-            'Edit Markdown',
-          )
+        ? h('button.btn.sm', { type: 'button', title: c.link ? `Edit ${c.link.path}, the file this card follows` : 'Edit this Markdown card in place', onclick: () => void editMarkdownCard(c) }, 'Edit Markdown')
         : null;
     const copyBtn = h('button.btn.sm', { type: 'button', title: 'Copy a line that names this card, to paste into a prompt' }, 'Copy for agent');
-    copyBtn.addEventListener('click', async () => {
-      copyBtn.textContent = (await copy(copyForAgent(c))) ? '✓ Copied' : 'Copy failed';
-      setTimeout(() => (copyBtn.textContent = 'Copy for agent'), 1600);
-    });
+    copyBtn.addEventListener('click', async () => void ((copyBtn.textContent = (await copy(copyForAgent(c))) ? '✓ Copied' : 'Copy failed'), setTimeout(() => (copyBtn.textContent = 'Copy for agent'), 1600)));
     if (readOnly) return actions.replaceChildren(copyBtn);
     actions.replaceChildren(
       ...(editMdBtn ? [editMdBtn] : []),
       copyBtn,
       h('button.btn.sm', { type: 'button', onclick: () => openPing(net, { floor, card: c }) }, 'Ping a worker'),
-      h(
-        'button.btn.sm.danger',
-        {
-          type: 'button',
-          onclick: () =>
-            confirmDelete([c.title], () => {
-              // Off the card first, so its going isn't news; the board puts the wall back on the grid itself.
-              go(null, false);
-              void apply([{ op: 'card.rm', card: c.id }], 'Deleting the card');
-            }),
-        },
-        'Delete',
-      ),
+      h('button.btn.sm.danger', { type: 'button', onclick: () => confirmDelete([c.title], () => void (go(null, false), void apply([{ op: 'card.rm', card: c.id }], 'Deleting the card'))) }, 'Delete'),
     );
   }
-
   function paintBars() {
     const f = sync.floor(floor);
     const state = sync.state(floor);
@@ -213,24 +171,7 @@ export function createBoardChrome({ net, floor, inline, readOnly, queueOffline, 
     }
     if (f.lastError && f.lastError !== dismissedError) {
       const err = f.lastError;
-      out.push(
-        h(
-          'div.note.bad.wb-draft',
-          {},
-          h('span.grow', {}, `The office refused an edit: ${err.message}`),
-          h(
-            'button.btn.sm.ghost',
-            {
-              type: 'button',
-              onclick: () => {
-                dismissedError = err;
-                paintBars();
-              },
-            },
-            'Dismiss',
-          ),
-        ),
-      );
+      out.push(h('div.note.bad.wb-draft', {}, h('span.grow', {}, `The office refused an edit: ${err.message}`), h('button.btn.sm.ghost', { type: 'button', onclick: () => void ((dismissedError = err), paintBars()) }, 'Dismiss')));
     }
     if (notice) {
       const n = notice;
@@ -241,29 +182,8 @@ export function createBoardChrome({ net, floor, inline, readOnly, queueOffline, 
             'div.note.info.wb-draft',
             {},
             h('span.grow', {}, `${n.by} put `, h('em', {}, c.title), ' on the wall'),
-            h(
-              'button.btn.sm',
-              {
-                type: 'button',
-                onclick: () => {
-                  notice = null;
-                  go(n.card, false);
-                },
-              },
-              'Open it',
-            ),
-            h(
-              'button.btn.sm.ghost.icon',
-              {
-                type: 'button',
-                'aria-label': 'Dismiss',
-                onclick: () => {
-                  notice = null;
-                  paintBars();
-                },
-              },
-              '✕',
-            ),
+            h('button.btn.sm', { type: 'button', onclick: () => void ((notice = null), go(n.card, false)) }, 'Open it'),
+            h('button.btn.sm.ghost.icon', { type: 'button', 'aria-label': 'Dismiss', onclick: () => void ((notice = null), paintBars()) }, '✕'),
           ),
         );
     }
@@ -271,11 +191,8 @@ export function createBoardChrome({ net, floor, inline, readOnly, queueOffline, 
   }
   function newCanvas() {
     const id = newId('c');
-    void apply([{ op: 'card.create', card: id, kind: 'canvas', title: 'Untitled canvas' }], 'Making the canvas');
-    go(id);
-    setTimeout(() => titleEl.querySelector<HTMLInputElement>('input.wb-title')?.select(), 60);
+    void (void apply([{ op: 'card.create', card: id, kind: 'canvas', title: 'Untitled canvas' }], 'Making the canvas'), go(id), setTimeout(() => titleEl.querySelector<HTMLInputElement>('input.wb-title')?.select(), 60));
   }
-
   function addCard() {
     openAddCard(floor, async (ops, id) => {
       const ok = await apply(ops, 'Adding the card');
@@ -283,7 +200,6 @@ export function createBoardChrome({ net, floor, inline, readOnly, queueOffline, 
       return ok;
     });
   }
-
   async function readMarkdown(c: Card): Promise<{ markdown: string; hash: string } | undefined> {
     const mdRef = c.content?.files['document.md'];
     if (!mdRef) return undefined;
@@ -294,13 +210,10 @@ export function createBoardChrome({ net, floor, inline, readOnly, queueOffline, 
       return undefined;
     }
   }
-
   async function editMarkdownCard(c: Card) {
     const read = await readMarkdown(c);
     if (c.link) {
-      // document.md holds the file's exact bytes, so its hash is the file's as the card last read it.
       if (!read) return toast("The card's Markdown couldn't be read. Try again once the office is back.", 'warn');
-      // The card as it is now: after a relink, its new file, author and hash, read together.
       const latest = async () => {
         const now = board() && findCard(board()!, c.id);
         if (!now?.link) return undefined;
@@ -314,15 +227,7 @@ export function createBoardChrome({ net, floor, inline, readOnly, queueOffline, 
   function shown(by: string, id: string) {
     if (cardId() === id) return;
     if (notice) clearTimeout(notice.timer);
-    notice = {
-      by,
-      card: id,
-      timer: window.setTimeout(() => {
-        notice = null;
-        paintBars();
-      }, 15_000),
-    };
-    paintBars();
+    void ((notice = { by, card: id, timer: window.setTimeout(() => void ((notice = null), paintBars()), 15_000) }), paintBars());
   }
   return {
     paintHeader,

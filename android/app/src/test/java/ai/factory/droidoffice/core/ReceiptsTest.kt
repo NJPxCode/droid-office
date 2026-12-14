@@ -1,19 +1,14 @@
 package ai.factory.droidoffice.core
-
 import java.io.File
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-
 class ReceiptsTest {
     private fun dir(): File = Files.createTempDirectory("receipts").toFile().also { it.deleteOnExit() }
-
     private fun queue(vararg texts: String) = ThreadQueue().apply { texts.forEach { sent(it, hasImage = false, after = 4) } }
-
-    @Test
-    fun aSnapshotComesBackForItsKeyOnly() {
+    @Test fun aSnapshotComesBackForItsKeyOnly() {
         val r = Receipts(dir())
         val q = queue("first", "second")
         assertEquals(Receipts.Saved.Kept, r.save("o/f/w", q.snapshot()))
@@ -21,9 +16,7 @@ class ReceiptsTest {
         assertEquals(Receipts.Loaded.Found(null), r.load("o/f/other"))
         assertEquals(listOf("first", "second"), ThreadQueue((r.load("o/f/w") as Receipts.Loaded.Found).snapshot).pending.map { it.text })
     }
-
-    @Test
-    fun noReceiptsLeftRemovesTheFile() {
+    @Test fun noReceiptsLeftRemovesTheFile() {
         val d = dir()
         val r = Receipts(d)
         r.save("o/f/w", queue("a").snapshot())
@@ -31,9 +24,7 @@ class ReceiptsTest {
         assertEquals(Receipts.Loaded.Found(null), r.load("o/f/w"))
         assertEquals(0, d.listFiles()!!.size)
     }
-
-    @Test
-    fun thirtyTwoLongMessagesFitAndAnythingLargerIsRefusedAndForgotten() {
+    @Test fun thirtyTwoLongMessagesFitAndAnythingLargerIsRefusedAndForgotten() {
         val r = Receipts(dir())
         val full = ThreadQueue().apply { repeat(32) { sent("m$it " + "x".repeat(19_990), hasImage = false, after = 1) } }
         val snapshot = full.snapshot()
@@ -41,37 +32,26 @@ class ReceiptsTest {
         assertEquals(Receipts.Saved.Kept, r.save("o/f/w", snapshot))
         assertTrue(Receipts.restorable(full, snapshot))
         assertEquals(32, ThreadQueue((r.load("o/f/w") as Receipts.Loaded.Found).snapshot).pending.size)
-        // Too large: refused, and the older copy goes too, so it can't come back stale.
         assertEquals(Receipts.Saved.TooLarge, r.save("o/f/w", "x".repeat(Receipts.MAX_CHARS + 1)))
         assertEquals(Receipts.Loaded.Found(null), r.load("o/f/w"))
     }
-
-    @Test
-    fun aMessageTheQueueCannotRestoreIsSaidToBeUnrestorable() {
+    @Test fun aMessageTheQueueCannotRestoreIsSaidToBeUnrestorable() {
         val q = queue("short", "y".repeat(20_001))
         assertFalse(Receipts.restorable(q, q.snapshot()))
         val ok = queue("short")
         assertTrue(Receipts.restorable(ok, ok.snapshot()))
     }
-
-    @Test
-    fun onlyTheMostRecentlyWrittenWorkersAreKept() {
+    @Test fun onlyTheMostRecentlyWrittenWorkersAreKept() {
         val d = dir()
         val r = Receipts(d)
         val q = queue("a").snapshot()
-        // Write times a second apart, whatever the file system's clock resolution.
         val base = System.currentTimeMillis() - 100_000
-        repeat(Receipts.MAX_WORKERS + 3) { i ->
-            r.save("o/f/w$i", q)
-            d.listFiles { f -> f.name.endsWith(".json") }!!.maxBy { it.lastModified() }.setLastModified(base + i * 1_000L)
-        }
+        repeat(Receipts.MAX_WORKERS + 3) { i -> r.save("o/f/w$i", q); d.listFiles { f -> f.name.endsWith(".json") }!!.maxBy { it.lastModified() }.setLastModified(base + i * 1_000L) }
         assertEquals(Receipts.MAX_WORKERS, d.listFiles { f -> f.name.endsWith(".json") }!!.size)
         assertEquals(Receipts.Loaded.Found(null), r.load("o/f/w0"))
         assertEquals(Receipts.Loaded.Found(q), r.load("o/f/w${Receipts.MAX_WORKERS + 2}"))
     }
-
-    @Test
-    fun forgettingAnOfficeForgetsItsWorkersOnly() {
+    @Test fun forgettingAnOfficeForgetsItsWorkersOnly() {
         val r = Receipts(dir())
         val q = queue("a").snapshot()
         r.save("o1/f/w", q)
@@ -82,11 +62,8 @@ class ReceiptsTest {
         assertEquals(Receipts.Loaded.Found(null), r.load("o1/g/v"))
         assertEquals(Receipts.Loaded.Found(q), r.load("o2/f/w"))
     }
-
-    @Test
-    fun aDiskErrorIsReportedNotThrown() {
+    @Test fun aDiskErrorIsReportedNotThrown() {
         val d = dir()
-        // A file where the directory should be: nothing can be written under it.
         val blocked = File(d, "blocked").apply { writeText("") }
         val r = Receipts(blocked)
         assertEquals(Receipts.Saved.Failed, r.save("o/f/w", queue("a").snapshot()))
@@ -96,9 +73,7 @@ class ReceiptsTest {
         d.listFiles { f -> f.name.endsWith(".json") }!!.single().let { it.delete(); it.mkdir() }
         assertTrue(unreadable.load("o/f/w") is Receipts.Loaded.Failed)
     }
-
-    @Test
-    fun receiptsMadeBeforeTheDiskAnsweredJoinWhatItHeld() {
+    @Test fun receiptsMadeBeforeTheDiskAnsweredJoinWhatItHeld() {
         val loaded = ThreadQueue(queue("from disk").snapshot())
         val early = queue("typed early")
         val merged = Receipts.merge(loaded, early)

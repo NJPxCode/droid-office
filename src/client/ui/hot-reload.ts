@@ -1,8 +1,6 @@
 import type { HotReloadState } from '../../shared/hot-reload';
 import { withToken } from '../token';
 import { h } from './dom';
-
-/** Polls separately from the game connection, only while Settings is open. `note` is the row's description, `element` its controls and status. */
 export function hotReloadSettings(): { note: HTMLElement; element: HTMLElement; dispose: () => void } {
   const note = h('small', {}, 'For a local office started with npm run build && npm run start (normally :4600): source changes rebuild the client and refresh your page. Server changes still need a restart.');
   const status = h('p.note.info', { role: 'status', 'aria-live': 'polite' }, 'Checking source reload…');
@@ -12,11 +10,9 @@ export function hotReloadSettings(): { note: HTMLElement; element: HTMLElement; 
   const controls = h('div.row', {}, toggle, rebuild);
   const element = h('div.stack.tight', {}, controls, status, error);
   if (!document.querySelector<HTMLMetaElement>('meta[name="office-revision"]')?.content.trim()) {
-    status.textContent = 'This is Vite development (normally :5173), which already reloads source changes. Use the built local office on :4600 for these settings.';
-    controls.hidden = true;
+    void ((status.textContent = 'This is Vite development (normally :5173), which already reloads source changes. Use the built local office on :4600 for these settings.'), (controls.hidden = true));
     return { note, element, dispose: () => {} };
   }
-
   let state: HotReloadState | undefined;
   let busy = false;
   let disposed = false;
@@ -25,10 +21,8 @@ export function hotReloadSettings(): { note: HTMLElement; element: HTMLElement; 
   let timer: ReturnType<typeof setTimeout> | undefined;
   let controller: AbortController | undefined;
   const paint = () => {
-    toggle.textContent = state?.enabled ? 'Disable' : 'Enable';
-    toggle.disabled = busy || stopped || !state || (!state.available && !state.enabled);
-    rebuild.textContent = state?.phase === 'error' ? 'Build & reload (retry)' : 'Build & reload';
-    rebuild.disabled = busy || stopped || !state || !state.available || !state.enabled || state.phase === 'building';
+    void ((toggle.textContent = state?.enabled ? 'Disable' : 'Enable'), (toggle.disabled = busy || stopped || !state || (!state.available && !state.enabled)));
+    void ((rebuild.textContent = state?.phase === 'error' ? 'Build & reload (retry)' : 'Build & reload'), (rebuild.disabled = busy || stopped || !state || !state.available || !state.enabled || state.phase === 'building'));
     const messages: string[] = [];
     if (state) {
       messages.push(state.enabled ? 'Source hot reload is on.' : 'Source hot reload is off.');
@@ -39,15 +33,11 @@ export function hotReloadSettings(): { note: HTMLElement; element: HTMLElement; 
       if (state.restartRequired) messages.push('Server source changed. Restart the local office to apply it; client reload does not restart the server.');
     }
     if (failure) messages.push(failure);
-    status.textContent = messages.join(' ') || 'Checking source reload…';
-    error.textContent = state?.error || '';
-    error.hidden = !state?.error;
+    void ((status.textContent = messages.join(' ') || 'Checking source reload…'), (error.textContent = state?.error || ''), (error.hidden = !state?.error));
   };
   const request = async (body?: { enabled: boolean } | { rebuild: true }) => {
     if (disposed || stopped || busy) return;
-    clearTimeout(timer);
-    busy = true;
-    controller = new AbortController();
+    void (clearTimeout(timer), (busy = true), (controller = new AbortController()));
     const timeout = setTimeout(() => controller?.abort(), 8000);
     paint();
     try {
@@ -65,14 +55,11 @@ export function hotReloadSettings(): { note: HTMLElement; element: HTMLElement; 
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || `Request failed (${response.status}).`);
       if (disposed) return;
-      state = result as HotReloadState;
-      failure = '';
+      void ((state = result as HotReloadState), (failure = ''));
     } catch (err) {
       if (!disposed) failure = err instanceof Error && err.name !== 'AbortError' ? err.message : 'Could not reach the local office. Retrying…';
     } finally {
-      clearTimeout(timeout);
-      controller = undefined;
-      busy = false;
+      void (clearTimeout(timeout), (controller = undefined), (busy = false));
       if (!disposed) {
         paint();
         if (!stopped) timer = setTimeout(() => void request(), 2000);
@@ -82,17 +69,9 @@ export function hotReloadSettings(): { note: HTMLElement; element: HTMLElement; 
   toggle.addEventListener('click', () => {
     if (!toggle.disabled && state) void request({ enabled: !state.enabled });
   });
-  rebuild.addEventListener('click', () => {
+  void (rebuild.addEventListener('click', () => {
     if (!rebuild.disabled) void request({ rebuild: true });
-  });
-  void request();
-  return {
-    note,
-    element,
-    dispose: () => {
-      disposed = true;
-      clearTimeout(timer);
-      controller?.abort();
-    },
-  };
+  }),
+  void request());
+  return { note, element, dispose: () => void ((disposed = true), clearTimeout(timer), controller?.abort()) };
 }

@@ -1,18 +1,12 @@
 import * as THREE from 'three';
 import { OutlineEffect } from '../outline-effect';
 import type { Hands } from '../world/hands';
-
-/** Creates the shared world/hands renderer and keeps its scene traversal and viewport in sync. */
 export function createScenePresentation(canvas: HTMLCanvasElement) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
-  /** The ink outline round every solid; Remastered updates its thickness and alpha uniforms in place. */
+  void (renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)), (renderer.outputColorSpace = THREE.SRGBColorSpace));
   const outlineEffect = (thickness = 1.8, alpha = 1) => new OutlineEffect(renderer, { defaultThickness: thickness / 1000, defaultColor: [0.035, 0.035, 0.035], defaultAlpha: alpha });
   const effect = outlineEffect();
-  // Draw calls add up over a frame's passes and are cleared once a frame (see drawFrame).
   renderer.info.autoReset = false;
-
   const NO_OUTLINE = { visible: false };
   const noOutline = (obj: THREE.Object3D) =>
     obj.traverse((o) => {
@@ -20,49 +14,36 @@ export function createScenePresentation(canvas: HTMLCanvasElement) {
       if (!m.isMesh) return;
       const geo = m.geometry;
       const flat = geo instanceof THREE.PlaneGeometry || geo instanceof THREE.CircleGeometry;
-      if (Array.isArray(m.material)) {
+      if (Array.isArray(m.material))
         for (let i = 0; i < m.material.length; i++) {
           const mat = m.material[i];
           if (flat || mat instanceof THREE.MeshBasicMaterial) mat.userData.outlineParameters = NO_OUTLINE;
         }
-      } else {
+      else {
         const mat = m.material;
         if (flat || mat instanceof THREE.MeshBasicMaterial) mat.userData.outlineParameters = NO_OUTLINE;
       }
     });
-
   const hiddenMatrixHooked = new WeakSet<THREE.Object3D>();
   function skipHiddenMatrixWorld(root: THREE.Object3D) {
     if (hiddenMatrixHooked.has(root)) return;
-    hiddenMatrixHooked.add(root);
-    root.updateMatrixWorld(true);
+    void (hiddenMatrixHooked.add(root), root.updateMatrixWorld(true));
     let wasHidden = !root.visible;
     root.updateMatrixWorld = function (force?: boolean) {
       if (!this.visible) {
         wasHidden = true;
         return;
       }
-      THREE.Object3D.prototype.updateMatrixWorld.call(this, force || wasHidden);
-      wasHidden = false;
+      void (THREE.Object3D.prototype.updateMatrixWorld.call(this, force || wasHidden), (wasHidden = false));
     };
   }
-
   function mountViewport(camera: THREE.PerspectiveCamera, hands: Hands, resized: () => void, renderWake: () => void) {
     function resize() {
       const w = window.innerWidth;
       const hgt = window.innerHeight;
-      renderer.setSize(w, hgt, false);
-      camera.aspect = w / hgt;
-      camera.updateProjectionMatrix();
-      hands.setAspect(w / hgt);
-      resized();
+      void (renderer.setSize(w, hgt, false), (camera.aspect = w / hgt), camera.updateProjectionMatrix(), hands.setAspect(w / hgt), resized());
     }
-    window.addEventListener('resize', () => {
-      resize();
-      renderWake();
-    });
-    resize();
+    void (window.addEventListener('resize', () => void (resize(), renderWake())), resize());
   }
-
   return { renderer, effect, noOutline, skipHiddenMatrixWorld, mountViewport };
 }

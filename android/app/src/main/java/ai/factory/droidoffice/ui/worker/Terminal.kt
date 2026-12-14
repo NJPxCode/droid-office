@@ -1,92 +1,35 @@
 package ai.factory.droidoffice.ui.worker
-
-import ai.factory.droidoffice.core.ClientMsg
-import ai.factory.droidoffice.core.ORCHESTRATOR_ID
-import ai.factory.droidoffice.core.PageMsg
-import ai.factory.droidoffice.core.ScreenState
-import ai.factory.droidoffice.core.Tags
-import ai.factory.droidoffice.core.TermEvent
-import ai.factory.droidoffice.core.TermPage
-import ai.factory.droidoffice.core.TermPalette
-import ai.factory.droidoffice.core.TermView
+import ai.factory.droidoffice.core.*
 import ai.factory.droidoffice.session.Phase
 import ai.factory.droidoffice.ui.LocalGraph
-import ai.factory.droidoffice.ui.components.Spinner
-import ai.factory.droidoffice.ui.components.tagged
+import ai.factory.droidoffice.ui.components.*
 import ai.factory.droidoffice.ui.theme.Palette
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.animation.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.text
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
-
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 private val TermBg = Color(TermPalette.BACKGROUND)
-
-/** Both native views are passive renderers. Only the live, attached feed can grant a clipboard write. */
 internal abstract class TerminalPage(private val onMessage: (TerminalPage, PageMsg) -> Unit, private val onGone: (TerminalPage) -> Unit) {
     private var ready = false
     protected var ended = false
         private set
     private var hasSnapshot = false
     var clipboardWritable: () -> Boolean = { false }
-    val listener: (TermEvent) -> Unit = { event ->
-        if (event is TermEvent.Snapshot) hasSnapshot = true
-        send(TermPage.event(event, hasSnapshot && clipboardWritable()))
-    }
-
-    protected fun receive(msg: PageMsg) {
-        if (ended) return
-        if (msg == PageMsg.Ready) {
-            if (ready) return
-            ready = true
-        }
-        onMessage(this, msg)
-    }
-
-    protected fun rendererGone() {
-        if (ended) return
-        ended = true
-        onGone(this)
-    }
-
+    val listener: (TermEvent) -> Unit = { event -> if (event is TermEvent.Snapshot) hasSnapshot = true; send(TermPage.event(event, hasSnapshot && clipboardWritable())) }
+    protected fun receive(msg: PageMsg) { if (ended) return; if (msg == PageMsg.Ready) { if (ready) return; ready = true }; onMessage(this, msg) }
+    protected fun rendererGone() { if (ended) return; ended = true; onGone(this) }
     fun send(script: String) { if (ready && !ended) evaluate(script) }
     fun writeClipboard(text: String) { if (ready && !ended && clipboardWritable()) copyIfAttached(text) }
     fun destroy() {
@@ -95,7 +38,6 @@ internal abstract class TerminalPage(private val onMessage: (TerminalPage, PageM
         typeDirectly(false)
         disposeView()
     }
-
     protected abstract fun evaluate(script: String)
     protected abstract fun copyIfAttached(text: String)
     protected abstract fun disposeView()
@@ -103,32 +45,10 @@ internal abstract class TerminalPage(private val onMessage: (TerminalPage, PageM
     abstract fun setCsiEnter(enabled: Boolean)
     @Composable abstract fun Surface(modifier: Modifier, unframed: Boolean, drawn: Boolean)
 }
-
-/**
- * A worker's terminal: the office's own stream in wterm (see [TerminalPage]), with its history.
- * A swipe scrolls back through it, or scrolls a full-screen program. In [TermView.Desktop] the
- * PTY's grid is scaled to fit; in [TermView.Phone] the text stays readable and [onFit] reports the
- * grid that fits, for the PTY to adopt. The view follows new output while it's at the bottom.
- *
- * [screen] is the office's `screen` frame of it, the text a `uiautomator dump` and TalkBack read.
- */
-@Composable
-internal fun Terminal(
-    workerId: String,
-    screen: ScreenState?,
-    view: TermView,
-    live: Boolean,
-    modifier: Modifier = Modifier,
-    navigation: TerminalNavigation,
-    onFit: (PageMsg.Fit) -> Unit = {},
-    directInput: Boolean = false,
-    csiEnter: Boolean = false,
-    onKittyFlags: (Int) -> Unit = {},
-) {
+@Composable internal fun Terminal(workerId: String, screen: ScreenState?, view: TermView, live: Boolean, modifier: Modifier = Modifier, navigation: TerminalNavigation, onFit: (PageMsg.Fit) -> Unit = {}, directInput: Boolean = false, csiEnter: Boolean = false, onKittyFlags: (Int) -> Unit = {}) {
     val connection = LocalGraph.current.connection
     val data by connection.data.collectAsStateWithLifecycle()
     val fontScale = LocalDensity.current.fontScale
-    // A new page whenever the WebView's renderer goes away; it starts from a fresh snapshot.
     var generation by remember(workerId) { mutableIntStateOf(0) }
     var drawn by remember(workerId, generation) { mutableStateOf(false) }
     var unavailable by remember(workerId, generation) { mutableStateOf(false) }
@@ -140,41 +60,22 @@ internal fun Terminal(
     val latestScale by rememberUpdatedState(fontScale)
     val art = Palette.artwork
     val unframed = themedPhoneWorker
-    val colors = remember(art, unframed) {
-        val ink = art?.terminal
-        val ground = ink?.background?.let { if (unframed) "${it}00" else it }
-        TermPage.colors(ink?.foreground, ink?.cursor, ground, ink?.selection)
-    }
+    val colors = remember(art, unframed) { val ink = art?.terminal; val ground = ink?.background?.let { if (unframed) "${it}00" else it }; TermPage.colors(ink?.foreground, ink?.cursor, ground, ink?.selection) }
     val latestColors by rememberUpdatedState(colors)
     val latestKittyFlags by rememberUpdatedState(onKittyFlags)
-    val workerName = if (workerId == ORCHESTRATOR_ID) {
-        data.mission?.orchestrator?.agent?.worker?.name ?: "Orchestrator"
-    } else {
-        data.deskWorker(workerId)?.name
-    }
-
+    val workerName = if (workerId == ORCHESTRATOR_ID) { data.mission?.orchestrator?.agent?.worker?.name ?: "Orchestrator" } else { data.deskWorker(workerId)?.name }
     val page = key(workerId, generation) {
         rememberTerminalPage(
-            onMessage = { p, msg ->
-                when (msg) {
+            onMessage = { p, msg -> when (msg) {
                     PageMsg.Ready -> {
                         navigation.setRenderer(p)
                         p.send(latestColors)
                         p.send(TermPage.config(latestScale, latestView))
                         val feed = connection.feed(workerId)
-                        // Only this attached owner stream can write. A queued WebView callback
-                        // may outlive the socket, the worker, or even the office it came from.
-                        p.clipboardWritable = {
-                            latestLive && feed != null && connection.feed(workerId) === feed &&
-                                connection.link.value.phase == Phase.Connected && connection.data.value.synced
-                        }
+                        p.clipboardWritable = { latestLive && feed != null && connection.feed(workerId) === feed && connection.link.value.phase == Phase.Connected && connection.data.value.synced }
                         if (feed == null || !feed.listen(p.listener)) connection.resnapshot(workerId)
                     }
-                    PageMsg.Drawn -> {
-                        unavailable = false
-                        drawn = true
-                        navigation.onDrawn()
-                    }
+                    PageMsg.Drawn -> { unavailable = false; drawn = true; navigation.onDrawn() }
                     is PageMsg.Matches -> if (navigation.page === p) navigation.accept(msg)
                     is PageMsg.SearchClosed -> if (navigation.page === p) navigation.closed(msg.request)
                     is PageMsg.ClipboardWrite -> if (!unavailable) p.writeClipboard(msg.text)
@@ -190,52 +91,18 @@ internal fun Terminal(
             onGone = { p -> navigation.detach(p); generation++ },
         )
     }
-    DisposableEffect(page) {
-        onDispose {
-            navigation.detach(page)
-            connection.feed(workerId)?.unlisten(page.listener)
-            page.destroy()
-        }
-    }
+    DisposableEffect(page) { onDispose { navigation.detach(page); connection.feed(workerId)?.unlisten(page.listener); page.destroy() } }
     LaunchedEffect(page, view) { page.send(TermPage.view(view)) }
     LaunchedEffect(page, colors) { page.send(colors) }
     LaunchedEffect(page, fontScale) { page.send(TermPage.config(fontScale, view)) }
     val typing = directInput && TermPage.acceptsInput(live, drawn, unavailable)
     LaunchedEffect(page, typing) { page.typeDirectly(typing) }
     LaunchedEffect(page, csiEnter) { page.setCsiEnter(csiEnter) }
-
-    Box(
-        modifier.then(if (unframed) Modifier else Modifier.border(1.dp, Palette.Border, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).background(TermBg))
-            .tagged(Tags.Worker.TERMINAL)
-            .semantics {
-                // TalkBack speaks the description; the whole screen is the node's text, so a
-                // `uiautomator dump` reads the terminal without a screenshot.
-                contentDescription = "Terminal: " + (screen?.lastLine() ?: "nothing on it yet")
-                if (screen != null) text = AnnotatedString(screen.text())
-            },
-    ) {
-        key(page) {
-            page.Surface(Modifier.fillMaxSize(), unframed, drawn)
-        }
-        if (unavailable) {
-            Text(TERMINAL_UNAVAILABLE, Modifier.align(Alignment.Center).padding(16.dp))
-        } else if (!drawn) {
-            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                Spinner(Modifier.size(22.dp))
-                Spacer(Modifier.height(10.dp))
-                Text("Opening the terminal…", style = MaterialTheme.typography.bodySmall)
-            }
-        }
+    Box(modifier.then(if (unframed) Modifier else Modifier.border(1.dp, Palette.Border, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).background(TermBg)).tagged(Tags.Worker.TERMINAL).semantics { contentDescription = "Terminal: " + (screen?.lastLine() ?: "nothing on it yet"); if (screen != null) text = AnnotatedString(screen.text()) }) {
+        key(page) { page.Surface(Modifier.fillMaxSize(), unframed, drawn) }
+        if (unavailable) { Text(TERMINAL_UNAVAILABLE, Modifier.align(Alignment.Center).padding(16.dp)) } else if (!drawn) { Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) { Spinner(Modifier.size(22.dp)); Spacer(Modifier.height(10.dp)); Text("Opening the terminal…", style = MaterialTheme.typography.bodySmall) } }
         AnimatedVisibility(drawn && !atBottom, Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp), enter = fadeIn(), exit = fadeOut()) {
-            Row(
-                Modifier.clip(RoundedCornerShape(50)).background(Palette.SurfaceHigh).clickable { page.send(TermPage.scrollToBottom()) }
-                    .tagged(Tags.Worker.LATEST).then(if (unframed) Modifier.heightIn(min = 48.dp) else Modifier).padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(16.dp), tint = Palette.Text)
-                Spacer(Modifier.width(4.dp))
-                Text("Latest", style = MaterialTheme.typography.labelMedium)
-            }
+            Row(Modifier.clip(RoundedCornerShape(50)).background(Palette.SurfaceHigh).clickable { page.send(TermPage.scrollToBottom()) }.tagged(Tags.Worker.LATEST).then(if (unframed) Modifier.heightIn(min = 48.dp) else Modifier).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.KeyboardArrowDown, null, Modifier.size(16.dp), tint = Palette.Text); Spacer(Modifier.width(4.dp)); Text("Latest", style = MaterialTheme.typography.labelMedium) }
         }
     }
     viewingImage?.let { image -> KittyPictureViewer(image, about = workerName) { viewingImage = null } }

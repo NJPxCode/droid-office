@@ -3,25 +3,15 @@ import { h, timeAgo } from '../dom';
 import { appendAudit, auditActionText, auditTargetText, refreshAudit } from '../guest-links-model';
 import { emptyState } from '../kit';
 import { call, type Fail } from './api';
-
 const AUDIT_PAGE = 25;
-
-export interface ShareAuditListDeps {
-  floorId?: string;
-  isDisposed: () => boolean;
-  isStopped: () => boolean;
-  finalFail: (r: Fail) => boolean;
-}
-
+export type ShareAuditListDeps = { floorId?: string; isDisposed: () => boolean; isStopped: () => boolean; finalFail: (r: Fail) => boolean };
 export function createShareAuditList(deps: ShareAuditListDeps) {
   const auditList = h('ol.list.boxed.share-audit', { 'aria-label': 'Guest activity, newest first' });
   const auditMore = h('button.btn.sm.hidden', { type: 'button' }, 'Show older') as HTMLButtonElement;
   const auditNote = h('p.note.bad.hidden', { role: 'status' });
-
   let audit: GuestAuditEntry[] = [];
   let auditNext: string | undefined;
   let auditLoaded = false;
-
   const paint = () => {
     auditMore.classList.toggle('hidden', !auditNext);
     if (!audit.length) {
@@ -46,7 +36,6 @@ export function createShareAuditList(deps: ShareAuditListDeps) {
       }),
     );
   };
-
   const load = async (mode: 'refresh' | 'older') => {
     if (deps.floorId || deps.isDisposed() || deps.isStopped()) return;
     if (mode === 'older' && !auditNext) return;
@@ -57,26 +46,17 @@ export function createShareAuditList(deps: ShareAuditListDeps) {
     auditMore.disabled = false;
     if (deps.isDisposed()) return;
     if (!r.ok) {
-      if (!deps.finalFail(r)) {
-        auditNote.textContent = `Could not read guest activity: ${r.error}`;
-        auditNote.classList.remove('hidden');
-      }
+      if (!deps.finalFail(r)) void ((auditNote.textContent = `Could not read guest activity: ${r.error}`), auditNote.classList.remove('hidden'));
       return;
     }
-    auditNote.classList.add('hidden');
-    auditLoaded = true;
-    if (mode === 'older') {
-      audit = appendAudit(audit, r.data.entries);
-      auditNext = r.data.next;
-    } else {
+    void (auditNote.classList.add('hidden'), (auditLoaded = true));
+    if (mode === 'older') void ((audit = appendAudit(audit, r.data.entries)), (auditNext = r.data.next));
+    else {
       const { entries, reset } = refreshAudit(audit, r.data.entries);
       audit = entries;
       if (reset) auditNext = r.data.next;
     }
     paint();
   };
-
-  auditMore.addEventListener('click', () => void load('older'));
-
-  return { auditList, auditMore, auditNote, paint, load };
+  return auditMore.addEventListener('click', () => void load('older')), { auditList, auditMore, auditNote, paint, load };
 }

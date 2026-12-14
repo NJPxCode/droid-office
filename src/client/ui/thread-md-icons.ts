@@ -1,19 +1,10 @@
-// Lucide stroke icons for Thread Markdown (code blocks, tables, alerts, lightboxes), drawn like icons.ts.
-
-import { mdIcon, type MdIconName } from './svg/thread-md-icons';
-
+import { type MdIconName, mdIcon } from './svg/dom';
 export { mdIcon, type MdIconName };
-
-/** Copies `text`, then shows `doneLabel` and a check on `btn` (icon-only) for `ms`, as Factory's copy buttons do. */
 export function wireIconCopy(btn: HTMLButtonElement, getText: () => string, labels: { idle: string; done: string }, opts: { size?: number; ms?: number } = {}): void {
   const size = opts.size ?? 12;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const show = (done: boolean) => {
-    btn.replaceChildren(mdIcon(done ? 'check' : 'copy', size));
-    btn.setAttribute('aria-label', done ? labels.done : labels.idle);
-    btn.title = done ? labels.done : labels.idle;
-    btn.classList.toggle('copied', done);
-  };
+  const show = (done: boolean) =>
+    void (btn.replaceChildren(mdIcon(done ? 'check' : 'copy', size)), btn.setAttribute('aria-label', done ? labels.done : labels.idle), (btn.title = done ? labels.done : labels.idle), btn.classList.toggle('copied', done));
   show(false);
   btn.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -24,10 +15,7 @@ export function wireIconCopy(btn: HTMLButtonElement, getText: () => string, labe
       .then(() => {
         show(true);
         if (timer !== undefined) clearTimeout(timer);
-        timer = setTimeout(() => {
-          timer = undefined;
-          show(false);
-        }, opts.ms ?? 2000);
+        timer = setTimeout(() => ((timer = undefined), show(false)), opts.ms ?? 2000);
       })
       .catch(() => {});
   });

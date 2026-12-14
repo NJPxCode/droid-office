@@ -1,25 +1,7 @@
-import * as THREE from 'three';
-import { toon } from './toon';
-
-/** Swap only the chair's contents: seating and swivel code keep the same group and transform. */
+import type * as THREE from 'three';
+import { metalOnly, restyle } from './toon';
 export function installTaskChairs(source: THREE.Object3D, chairs: Iterable<THREE.Group>): void {
-  const model = source.clone(true);
+  const model = restyle(source.clone(true), metalOnly);
   model.name = 'task-chair';
-  const materials = new Map<THREE.Material, THREE.Material>();
-  model.traverse((object) => {
-    if (!(object instanceof THREE.Mesh)) return;
-    const convert = (source: THREE.MeshStandardMaterial): THREE.Material => {
-      let material = materials.get(source);
-      if (!material) {
-        material = toon(source.color, source.metalness > 0.5 ? { finish: 'metal' } : {});
-        materials.set(source, material);
-      }
-      return material;
-    };
-    object.material = Array.isArray(object.material) ? object.material.map(convert) : convert(object.material);
-  });
-  for (const chair of chairs) {
-    chair.clear();
-    chair.add(model.clone(true));
-  }
+  for (const chair of chairs) void (chair.clear(), chair.add(model.clone(true)));
 }

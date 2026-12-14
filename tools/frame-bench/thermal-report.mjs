@@ -1,13 +1,10 @@
 #!/usr/bin/env node
-// Local static artifacts for a completed ABBA series. No network, profile or account data.
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mean, summarizeTrials } from './thermal-lib.mjs';
-
 const escapeHtml = (value) => String(value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const number = (value, digits = 2) => (typeof value === 'number' && Number.isFinite(value) ? value.toFixed(digits) : 'unknown');
-
 export function traceSvg(trials, samples) {
   const traces = trials.map((trial, i) => {
     const rows = samples[i].filter((r) => r.at >= trial.loadAt && r.at <= trial.finishAt);
@@ -16,14 +13,9 @@ export function traceSvg(trials, samples) {
     for (const row of rows) {
       const bin = Math.floor((row.at - trial.loadAt) / 5000);
       const group = groups.get(bin) ?? [];
-      group.push(row);
-      groups.set(bin, group);
+      void (group.push(row), groups.set(bin, group));
     }
-    return {
-      label: trial.label,
-      variant: trial.variant,
-      values: [...groups.entries()].map(([bin, values]) => ({ second: bin * 5 + 2.5, cpu: mean(values.map((r) => r.cpuC)), gpu: mean(values.map((r) => r.gpuC)) })),
-    };
+    return { label: trial.label, variant: trial.variant, values: [...groups.entries()].map(([bin, values]) => ({ second: bin * 5 + 2.5, cpu: mean(values.map((r) => r.cpuC)), gpu: mean(values.map((r) => r.gpuC)) })) };
   });
   const all = traces.flatMap((t) => t.values.flatMap((v) => [v.cpu, v.gpu]));
   const minimum = Math.floor(Math.min(...all)) - 1,
@@ -58,7 +50,6 @@ export function traceSvg(trials, samples) {
   parts.push('<text x="65" y="404" fill="#efad71" font-size="12">A1 original, solid · A2 original, dashed</text>', '<text x="615" y="404" fill="#79bee9" font-size="12">B1 optimized, solid · B2 optimized, dashed</text>', '</g></svg>');
   return parts.join('\n');
 }
-
 export function thermalHtml(summary, trials) {
   const table = trials
     .map(
@@ -82,7 +73,6 @@ export function thermalHtml(summary, trials) {
 <section data-wb-id="thermal-limits"><h2>Limits</h2><ul>${summary.limits.map((limit) => `<li>${escapeHtml(limit)}</li>`).join('')}</ul><p>Warmup ${trials[0].warmupSeconds}s; measurement ${trials[0].measurementSeconds}s. No room-temperature control. Inspect machine.json, protocol.json and raw sensors.jsonl before attributing a difference to the code.</p></section>
 <small>Raw measurements stay local. Report generated without network access.</small></main></html>`;
 }
-
 function writeThermalReport(out) {
   const trials = ['A1', 'B1', 'B2', 'A2'].map((label) => JSON.parse(readFileSync(path.join(out, label, 'result.json'), 'utf8')));
   const summary = summarizeTrials(trials);
@@ -92,17 +82,12 @@ function writeThermalReport(out) {
       .split('\n')
       .map((line) => JSON.parse(line)),
   );
-  writeFileSync(path.join(out, 'temperature-traces.svg'), traceSvg(trials, samples));
-  writeFileSync(path.join(out, 'report.html'), thermalHtml(summary, trials));
-  return { out, ...summary.afterMinusBefore };
+  return writeFileSync(path.join(out, 'temperature-traces.svg'), traceSvg(trials, samples)), writeFileSync(path.join(out, 'report.html'), thermalHtml(summary, trials)), { out, ...summary.afterMinusBefore };
 }
-
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (process.argv[1] === fileURLToPath(import.meta.url))
   try {
     if (process.argv.length !== 3) throw new Error('usage: node tools/frame-bench/thermal-report.mjs RESULTS_DIR');
     console.log(writeThermalReport(path.resolve(process.argv[2])));
   } catch (error) {
-    console.error(`thermal-report: ${error.message}`);
-    process.exitCode = 1;
+    void (console.error(`thermal-report: ${error.message}`), (process.exitCode = 1));
   }
-}

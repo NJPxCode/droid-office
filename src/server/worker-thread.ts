@@ -9,7 +9,6 @@ import { hideOfficeText, OFFICE_SAYS } from '../shared/prompts.js';
 import { DROID_SESSIONS_DIR } from './droid-session.js';
 import { imageAddress, imageAt, imageRef, IMAGES_PER_ENTRY, promptPictures } from './thread-images.js';
 import { WorkspaceTexts } from './thread-workspace.js';
-
 const PAGE_SIZE = 500;
 const FIELD_CHARS = 12_000;
 const RESPONSE_BYTES = 900_000;
@@ -17,46 +16,11 @@ const LINE_BYTES = 4 * 1024 * 1024;
 const CHUNK_BYTES = 64 * 1024;
 const TRUNCATED = '\n[… truncated]';
 const SESSION_ID = /^[a-zA-Z0-9-]{1,160}$/;
-
-/** What the office types into a worker's session itself (notices, worker deliveries): the worker's to read, never the owner's. */
 const OFFICE_MESSAGE = /^Droid Office (?:notice|delivery)\b/;
-
-export interface ThreadSession {
-  sessionId: string;
-  cwd: string;
-  /** Ignore text preceding an Office /clear, even if Droid keeps the same session file. */
-  since?: number;
-  /** The worker's own drops folder: a prompt shows the pictures sent with it only from there. */
-  drops?: string;
-  /** Its conversation file, as its hooks named it (transcript_path): looked at before searching. */
-  transcript?: string;
-}
-
-export interface ThreadPage {
-  sessionId?: string;
-  entries: ThreadEntry[];
-  hasMore: boolean;
-  presentation?: ThreadPresentation;
-  error?: string;
-}
-
-interface Projection {
-  text: string;
-  since: number;
-  entries: ThreadEntry[];
-  tools: Map<string, ThreadEntry>;
-  bytes: number;
-  seq: number;
-  dropped: boolean;
-  before: number;
-  drops?: string;
-  /** The reason the office last blocked a Stop with, until the user message carrying it (see officeHook). */
-  blocked?: string;
-  /** The timestamp of the record read last, for how long the next message took. */
-  lastAt?: number;
-}
-
-interface CachedSession {
+export type ThreadSession = { sessionId: string; cwd: string; since?: number; drops?: string; transcript?: string };
+export type ThreadPage = { sessionId?: string; entries: ThreadEntry[]; hasMore: boolean; presentation?: ThreadPresentation; error?: string };
+type Projection = { text: string; since: number; entries: ThreadEntry[]; tools: Map<string, ThreadEntry>; bytes: number; seq: number; dropped: boolean; before: number; drops?: string; blocked?: string; lastAt?: number };
+type CachedSession = {
   file?: string;
   stamp?: string;
   inode?: string;
@@ -69,19 +33,12 @@ interface CachedSession {
   projection: Projection;
   refresh?: Promise<void>;
   pages: Map<number, Promise<ThreadPage>>;
-  /** The window's rows for one file state and busy flag: polls between changes reuse them. */
   rows?: { key: string; rows: ThreadRow[] };
-  /** Cached edited file paths for one transcript `stamp`. */
   editedPaths?: { stamp: string; paths: string[] };
-  /** Cached latest page for `before === undefined` when `rows.key` has not changed. */
   latestPage?: { key: string; page: ThreadPage };
-  /** When its Task calls were last matched to their subagents' sessions, and how many were. */
   linked?: { at: number; count: number };
-}
-
+};
 const object = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
-
-/** Only printable content is projected; transport metadata is never serialized. */
 function clean(value: unknown, limit = FIELD_CHARS, byOwner = false): string {
   if (typeof value !== 'string') return '';
   const text = hideOfficeText(value, byOwner)
@@ -90,21 +47,8 @@ function clean(value: unknown, limit = FIELD_CHARS, byOwner = false): string {
     .trim();
   return text.length > limit ? text.slice(0, limit) + TRUNCATED : text;
 }
-
-function pretty(value: unknown): string {
-  return clean(
-    JSON.stringify(
-      value,
-      (key, item: unknown) => {
-        if (/^(signature|signatureProvider|encrypted.*|system.?prompt|systemInfo.*|hook.*|userMessageSource|data)$/i.test(key)) return undefined;
-        if (typeof item === 'string') return clean(item);
-        return item;
-      },
-      2,
-    ),
-  );
-}
-
+const pretty = (value: unknown): string =>
+  clean(JSON.stringify(value, (key, item: unknown) => (/^(signature|signatureProvider|encrypted.*|system.?prompt|systemInfo.*|hook.*|userMessageSource|data)$/i.test(key) ? undefined : typeof item === 'string' ? clean(item) : item), 2));
 function contentText(content: unknown): string {
   if (typeof content === 'string') return clean(content);
   if (!Array.isArray(content)) return '';
@@ -119,11 +63,6 @@ function contentText(content: unknown): string {
       .join('\n'),
   );
 }
-
-/**
- * A call made inside a Script records only a stand-in for a picture it returned, without the data: the
- * picture itself arrives in the Script's own result (Droid's `image()`).
- */
 function pictureStandIn(content: unknown): boolean {
   if (typeof content !== 'string' || !content.startsWith('{"type":"image"')) return false;
   try {
@@ -133,32 +72,22 @@ function pictureStandIn(content: unknown): boolean {
     return false;
   }
 }
-
-/** A record's own timestamp, when it has one. */
 function stamp(row: Record<string, unknown>): { at?: number } {
   const at = typeof row.timestamp === 'string' ? Date.parse(row.timestamp) : NaN;
   return Number.isFinite(at) ? { at } : {};
 }
-
 const leaf = (name = '') => name.split(/[.:/]/).at(-1)?.toLowerCase() ?? '';
-
 const projection = (before = Infinity, since = 0, drops?: string): Projection => ({ text: '', since, entries: [], tools: new Map(), bytes: 0, seq: 0, dropped: false, before, drops });
 const entryBytes = (entry: ThreadEntry) => Buffer.byteLength(JSON.stringify(entry));
-
-/** A bounded recent window, with disk scans only for explicit older-page requests. */
 export class WorkerThreadReader {
   private sessions = new Map<string, CachedSession>();
   private files = new WorkspaceTexts();
-  /** Each session file's opening record, as far as subagents go: who started it, from which call. */
   private heads = new Map<string, { calling?: string; tool?: string }>();
-
   constructor(
     private root = DROID_SESSIONS_DIR,
     private limits = { sessions: 16, entries: 1000, bytes: 2 * 1024 * 1024 },
     private textOnly = false,
   ) {}
-
-  /** Synchronous best-effort paths for immediate `fs.watch` binding before async canonical discovery completes. */
   sessionPathsSync(source: ThreadSession): { file?: string; dir: string; root: string } | undefined {
     const { sessionId, cwd, transcript } = source;
     if (!SESSION_ID.test(sessionId) || !path.isAbsolute(cwd)) return undefined;
@@ -168,16 +97,12 @@ export class WorkerThreadReader {
     if (cached && existsSync(cached)) return { file: cached, dir: path.dirname(cached), root: this.root };
     if (transcript && path.basename(transcript) === name) {
       const rel = path.relative(this.root, transcript);
-      if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
-        return { ...(existsSync(transcript) ? { file: transcript } : {}), dir: path.dirname(transcript), root: this.root };
-      }
+      if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return { ...(existsSync(transcript) ? { file: transcript } : {}), dir: path.dirname(transcript), root: this.root };
     }
     const dir = path.join(this.root, cwd.replace(/[^a-zA-Z0-9-]/g, '-'));
     const guess = path.join(dir, name);
     return { ...(existsSync(guess) ? { file: guess } : {}), dir, root: this.root };
   }
-
-  /** Canonical `.jsonl` file (when created) and expected session directory for `fs.watch` subscriptions. */
   async sessionPaths(source: ThreadSession): Promise<{ file?: string; dir: string; root: string } | undefined> {
     const { sessionId, cwd, transcript } = source;
     if (!SESSION_ID.test(sessionId) || !path.isAbsolute(source.cwd)) return undefined;
@@ -187,33 +112,23 @@ export class WorkerThreadReader {
     const name = `${sessionId}.jsonl`;
     if (transcript && path.basename(transcript) === name) {
       const rel = path.relative(this.root, transcript);
-      if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
-        return { dir: path.dirname(transcript), root: this.root };
-      }
+      if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return { dir: path.dirname(transcript), root: this.root };
     }
-    // Droid may name the folder after the cwd as given or as resolved (symlinked tmp or worktree paths), as find() allows.
     const canonical = await realpath(cwd).catch(() => cwd);
     const dirs = [cwd, canonical].map((p) => path.join(this.root, p.replace(/[^a-zA-Z0-9-]/g, '-')));
     return { dir: dirs.find((d) => existsSync(d)) ?? dirs[1], root: this.root };
   }
-
-  /** Independent text window: a long stretch of tools cannot evict the conversation. */
   async readText(source: ThreadSession): Promise<string | undefined> {
     const page = await this.read(source);
     if (page.error) return;
     return this.sessions.get(JSON.stringify([source.cwd, source.sessionId, source.since ?? 0]))?.projection.text;
   }
-
-  /** Reads the projected visible text together with the underlying file stamp so unchanged callers can skip hashing. */
   async readTextWithStamp(source: ThreadSession): Promise<{ text: string; stamp?: string } | undefined> {
     const page = await this.read(source);
     if (page.error) return;
     const cached = this.sessions.get(JSON.stringify([source.cwd, source.sessionId, source.since ?? 0]));
-    if (!cached?.projection.text) return undefined;
-    return { text: cached.projection.text, stamp: cached.stamp };
+    return !cached?.projection.text ? undefined : { text: cached.projection.text, stamp: cached.stamp };
   }
-
-  /** `busy` is whether the worker is in a turn: only then can the newest activity still be working. */
   async read(source: ThreadSession, before?: number, busy = false): Promise<ThreadPage> {
     const { sessionId, cwd } = source;
     if (!SESSION_ID.test(sessionId) || !path.isAbsolute(cwd)) return this.unavailable();
@@ -226,12 +141,9 @@ export class WorkerThreadReader {
         if (!idle) return this.unavailable('Conversation reader is busy. Try again shortly.');
         this.sessions.delete(idle[0]);
       }
-      cached = this.empty(source.since, source.drops);
-      this.sessions.set(key, cached);
+      void ((cached = this.empty(source.since, source.drops)), this.sessions.set(key, cached));
     }
-    // Map order is the bounded LRU, including a worker changing session or cwd.
-    this.sessions.delete(key);
-    this.sessions.set(key, cached);
+    void (this.sessions.delete(key), this.sessions.set(key, cached));
     const state = cached;
     try {
       if (!state.refresh) state.refresh = this.refresh(state, source).finally(() => (state.refresh = undefined));
@@ -240,21 +152,16 @@ export class WorkerThreadReader {
       const oldest = state.projection.entries[0]?.seq ?? Infinity;
       if (before === undefined || !state.projection.dropped || before > oldest) {
         if (!this.textOnly) await this.linkChildren(state, sessionId);
-        // Edit diffs are numbered from the files as they are now, so the rows change when those do.
         let files: Awaited<ReturnType<WorkspaceTexts['read']>> | undefined;
         if (!this.textOnly) {
           const stampKey = state.stamp ?? '';
-          if (state.editedPaths?.stamp !== stampKey) {
-            state.editedPaths = { stamp: stampKey, paths: editedFilePaths(state.projection.entries) };
-          }
+          if (state.editedPaths?.stamp !== stampKey) state.editedPaths = { stamp: stampKey, paths: editedFilePaths(state.projection.entries) };
           files = await this.files.read(cwd, state.editedPaths.paths);
         }
         const key = `${state.stamp}:${busy}:${files?.key ?? ''}:${state.linked?.count ?? 0}`;
         if (state.rows?.key !== key) state.rows = { key, rows: presentThread(state.projection.entries, busy, { fileText: files?.text }) };
         if (before === undefined) {
-          if (state.latestPage?.key !== key) {
-            state.latestPage = { key, page: { sessionId, ...this.page(state.projection, undefined, state.rows.rows) } };
-          }
+          if (state.latestPage?.key !== key) state.latestPage = { key, page: { sessionId, ...this.page(state.projection, undefined, state.rows.rows) } };
           return state.latestPage.page;
         }
         return { sessionId, ...this.page(state.projection, before, state.rows.rows) };
@@ -262,22 +169,13 @@ export class WorkerThreadReader {
       let page = state.pages.get(before);
       if (!page) {
         if (state.pages.size >= 4) return this.unavailable('Conversation reader is busy. Try again shortly.');
-        page = this.older(state.file, sessionId, before, source.drops, cwd).finally(() => state.pages.delete(before));
-        state.pages.set(before, page);
+        void ((page = this.older(state.file, sessionId, before, source.drops, cwd).finally(() => state.pages.delete(before))), state.pages.set(before, page));
       }
       return await page;
     } catch {
-      // A disappearing/replaced file must never keep serving another session's stale cache.
-      Object.assign(state, this.empty(source.since, source.drops));
-      return this.unavailable('The local conversation could not be read. Try again shortly.');
+      return Object.assign(state, this.empty(source.since, source.drops)), this.unavailable('The local conversation could not be read. Try again shortly.');
     }
   }
-
-  /**
-   * Gives each Task call the session of the subagent it started. Droid opens a subagent's file, beside
-   * its caller's, with `session_start` naming the calling session and tool call; a call still
-   * unmatched is looked for again at most once a second.
-   */
   private async linkChildren(state: CachedSession, sessionId: string, now = Date.now()): Promise<void> {
     if (!state.file) return;
     const open = state.projection.entries.filter((e) => e.kind === 'tool' && leaf(e.name) === 'task' && !e.child);
@@ -288,15 +186,10 @@ export class WorkerThreadReader {
     for (const entry of open) {
       const child = found.get(entry.id.slice('tool:'.length));
       if (!child) continue;
-      state.projection.bytes -= entryBytes(entry);
-      entry.child = child;
-      state.projection.bytes += entryBytes(entry);
-      linked++;
+      void ((state.projection.bytes -= entryBytes(entry)), (entry.child = child), (state.projection.bytes += entryBytes(entry)), linked++);
     }
     state.linked = { at: now, count: count + linked };
   }
-
-  /** Subagent sessions in `dir` started by `sessionId`, by the id of the Task call that started each. */
   private async children(dir: string, sessionId: string): Promise<Map<string, string>> {
     const out = new Map<string, string>();
     const names = await readdir(dir).catch(() => [] as string[]);
@@ -310,8 +203,6 @@ export class WorkerThreadReader {
     }
     return out;
   }
-
-  /** A session file's opening record, read once: undefined until its first line is complete. */
   private async head(file: string): Promise<{ calling?: string; tool?: string } | undefined> {
     const known = this.heads.get(file);
     if (known) return known;
@@ -328,28 +219,19 @@ export class WorkerThreadReader {
         start = {};
       }
       const head = start.type === 'session_start' ? { calling: clean(start.callingSessionId, 160) || undefined, tool: clean(start.callingToolUseId, 160) || undefined } : {};
-      this.heads.set(file, head);
-      return head;
+      return this.heads.set(file, head), head;
     } finally {
       await handle.close();
     }
   }
-
-  /**
-   * The conversation of a subagent `source`'s worker started, to read like its own: only a session whose
-   * file sits beside the worker's and names the worker's session as its caller.
-   */
   async childSession(source: ThreadSession, child: string): Promise<ThreadSession | undefined> {
     if (!SESSION_ID.test(child) || child === source.sessionId || !SESSION_ID.test(source.sessionId) || !path.isAbsolute(source.cwd)) return undefined;
     const parent = this.sessions.get(JSON.stringify([source.cwd, source.sessionId, source.since ?? 0]))?.file ?? (await this.find(source));
     if (!parent) return undefined;
     const file = path.join(path.dirname(parent), `${child}.jsonl`);
     const head = await this.head(file);
-    if (head?.calling !== source.sessionId) return undefined;
-    return { sessionId: child, cwd: source.cwd, transcript: file, ...(source.drops ? { drops: source.drops } : {}) };
+    return head?.calling !== source.sessionId ? undefined : { sessionId: child, cwd: source.cwd, transcript: file, ...(source.drops ? { drops: source.drops } : {}) };
   }
-
-  /** The menu number, single-line preview and full prompt text for a user text entry's rewind point. */
   async rewindPoint(source: ThreadSession, entryId: string): Promise<{ number: number; preview: string; text: string } | undefined> {
     const selected = /^(.*):(?:text|\d+)$/.exec(entryId);
     if (!selected || entryId.length > 170) return undefined;
@@ -383,11 +265,9 @@ export class WorkerThreadReader {
     }
     return found;
   }
-
   private unavailable(error = 'Conversation is unavailable for this worker.'): ThreadPage {
     return { entries: [], hasMore: false, error };
   }
-
   private empty(since = 0, drops?: string): CachedSession {
     return {
       size: 0,
@@ -404,10 +284,8 @@ export class WorkerThreadReader {
       linked: undefined,
     };
   }
-
   private async find({ sessionId, cwd, transcript }: ThreadSession): Promise<string | undefined> {
     const name = `${sessionId}.jsonl`;
-    // Where the worker's own hooks say its conversation is, when that's in the sessions folder.
     if (transcript && path.basename(transcript) === name) {
       const rel = path.relative(this.root, transcript);
       const inside = !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
@@ -431,7 +309,6 @@ export class WorkerThreadReader {
       )
         return guess;
     }
-    // Match Droid's discovery fallback, but validate the recorded cwd before using a fallback.
     for (const directory of await readdir(this.root, { withFileTypes: true }).catch(() => [])) {
       if (!directory.isDirectory()) continue;
       const file = path.join(this.root, directory.name, name);
@@ -451,7 +328,6 @@ export class WorkerThreadReader {
     }
     return undefined;
   }
-
   private async refresh(state: CachedSession, source: ThreadSession): Promise<void> {
     state.file ??= await this.find(source);
     if (!state.file) return;
@@ -467,29 +343,18 @@ export class WorkerThreadReader {
         const tail = await this.bytes(handle, state.position - state.tail.length, state.tail.length);
         reset = !head.equals(state.head) || !tail.equals(state.tail);
       }
-      if (reset) {
-        state.position = 0;
-        state.pending = Buffer.alloc(0);
-        state.oversized = false;
-        state.projection = projection(Infinity, state.projection.since, state.projection.drops);
-      }
-      await this.consume(handle, state, info.size);
-      state.head = await this.bytes(handle, 0, Math.min(256, state.position));
-      state.tail = await this.bytes(handle, Math.max(0, state.position - 256), Math.min(256, state.position));
-      state.inode = inode;
-      state.size = info.size;
-      state.stamp = stamp;
+      if (reset) void ((state.position = 0), (state.pending = Buffer.alloc(0)), (state.oversized = false), (state.projection = projection(Infinity, state.projection.since, state.projection.drops)));
+      void (await this.consume(handle, state, info.size), (state.head = await this.bytes(handle, 0, Math.min(256, state.position))));
+      void ((state.tail = await this.bytes(handle, Math.max(0, state.position - 256), Math.min(256, state.position))), (state.inode = inode), (state.size = info.size), (state.stamp = stamp));
     } finally {
       await handle.close();
     }
   }
-
   private async bytes(handle: FileHandle, position: number, size: number): Promise<Buffer> {
     const buffer = Buffer.alloc(size);
     const { bytesRead } = await handle.read(buffer, 0, size, position);
     return buffer.subarray(0, bytesRead);
   }
-
   private async consume(handle: FileHandle, state: CachedSession, end: number): Promise<void> {
     while (state.position < end) {
       const chunk = await this.bytes(handle, state.position, Math.min(CHUNK_BYTES, end - state.position));
@@ -499,27 +364,16 @@ export class WorkerThreadReader {
       let start = 0;
       for (let at = chunk.indexOf(10); at >= 0; at = chunk.indexOf(10, start)) {
         const part = chunk.subarray(start, at);
-        if (!state.oversized && state.pending.length + part.length <= LINE_BYTES) {
-          await this.record(state.projection, Buffer.concat([state.pending, part]).toString('utf8'), chunkStart + start - state.pending.length);
-        } else {
-          this.add(state.projection, { id: `oversized:${state.projection.seq}`, role: 'system', kind: 'notice', text: 'A conversation record was too large to display.' });
-        }
-        state.pending = Buffer.alloc(0);
-        state.oversized = false;
-        start = at + 1;
+        if (!state.oversized && state.pending.length + part.length <= LINE_BYTES) await this.record(state.projection, Buffer.concat([state.pending, part]).toString('utf8'), chunkStart + start - state.pending.length);
+        else this.add(state.projection, { id: `oversized:${state.projection.seq}`, role: 'system', kind: 'notice', text: 'A conversation record was too large to display.' });
+        void ((state.pending = Buffer.alloc(0)), (state.oversized = false), (start = at + 1));
       }
-      if (start < chunk.length && !state.oversized) {
-        if (state.pending.length + chunk.length - start > LINE_BYTES) {
-          state.pending = Buffer.alloc(0);
-          state.oversized = true;
-        } else {
-          state.pending = Buffer.concat([state.pending, chunk.subarray(start)]);
-        }
-      }
+      if (start < chunk.length && !state.oversized)
+        if (state.pending.length + chunk.length - start > LINE_BYTES) void ((state.pending = Buffer.alloc(0)), (state.oversized = true));
+        else state.pending = Buffer.concat([state.pending, chunk.subarray(start)]);
     }
     // The final unterminated record stays pending, and is never parsed until its newline arrives.
   }
-
   private trim(state: Projection): void {
     while (state.entries.length > this.limits.entries || state.bytes > this.limits.bytes) {
       const removed = state.entries.shift();
@@ -529,17 +383,13 @@ export class WorkerThreadReader {
       state.dropped = true;
     }
   }
-
   private add(state: Projection, value: Omit<ThreadEntry, 'seq'>): void {
     const entry = { ...value, seq: state.seq++ };
     if (entry.seq >= state.before) return;
-    state.entries.push(entry);
-    state.bytes += entryBytes(entry);
+    void (state.entries.push(entry), (state.bytes += entryBytes(entry)));
     if (entry.kind === 'tool') state.tools.set(entry.id, entry);
     this.trim(state);
   }
-
-  /** `offset` is where the line starts in the file: a picture's id points back at it. */
   private async record(state: Projection, line: string, offset: number): Promise<void> {
     let row: Record<string, unknown>;
     try {
@@ -549,14 +399,12 @@ export class WorkerThreadReader {
     }
     if (this.textOnly && row.type !== 'message') return;
     const id = clean(row.id, 160) || `record:${state.seq}`;
-    // Any record, hooks included, ends the wait before the next message: a thought took since then.
     const before = state.lastAt;
     const { at } = stamp(row);
     if (at !== undefined) state.lastAt = at;
     const when = at !== undefined ? { at } : {};
     if (row.type === 'agent_turn_outcome') {
       const reason = clean(row.reason, 80);
-      // Droid writes the outcome without a timestamp of its own: the turn ended with its last record.
       const end = at ?? before;
       this.add(state, {
         id: `turn:${clean(row.turnId, 160) || id}:${reason}`,
@@ -585,7 +433,6 @@ export class WorkerThreadReader {
       return;
     }
     if (row.type === 'compaction_state') {
-      // A provider switch re-serializes the conversation without the model summarizing it: not a compaction to show.
       if (row.summaryKind !== 'provider_switch_serialization') this.add(state, { id: `compaction:${id}`, role: 'system', kind: 'notice', name: 'compaction', text: 'Compacted', ...when });
       return;
     }
@@ -598,7 +445,6 @@ export class WorkerThreadReader {
     }
     if ([message.visibility, row.visibility].some((visibility) => visibility !== undefined && visibility !== 'both' && visibility !== 'user_only')) return;
     if (message.userMessageSource && message.userMessageSource !== 'cli_tui') return;
-    // Slash skills append a separate CLI acknowledgement, not another owner prompt.
     if (message.role === 'user' && message.visibility === 'user_only' && /^Skill "[^"\r\n]+" activated$/.test(contentText(message.content))) return;
     const role = message.role;
     const timestamp = at ?? NaN;
@@ -631,9 +477,7 @@ export class WorkerThreadReader {
         const toolId = clean(part.tool_use_id, 160);
         const tool = state.tools.get(`tool:${toolId}`);
         if (!tool) continue;
-        state.bytes -= entryBytes(tool);
-        tool.output = pictureStandIn(part.content) ? IMAGE_PLACEHOLDER : contentText(part.content);
-        tool.error = part.is_error === true;
+        void ((state.bytes -= entryBytes(tool)), (tool.output = pictureStandIn(part.content) ? IMAGE_PLACEHOLDER : contentText(part.content)), (tool.error = part.is_error === true));
         const images = Array.isArray(part.content)
           ? part.content
               .slice(0, 1024)
@@ -669,21 +513,14 @@ export class WorkerThreadReader {
       } else if (part.type === 'image') {
         const image = imageRef(part, `${offset}.${index}.x`);
         this.add(state, { id: partId, role, kind: 'notice', text: IMAGE_PLACEHOLDER, ...(image ? { images: [image] } : {}), ...when });
-      } else if (part.type === 'text') {
-        await this.text(state, partId, role, clean(part.text, FIELD_CHARS, role === 'user'), at);
-      } else if (part.type === 'thinking') {
+      } else if (part.type === 'text') await this.text(state, partId, role, clean(part.text, FIELD_CHARS, role === 'user'), at);
+      else if (part.type === 'thinking') {
         const text = clean(part.thinking);
-        // The message is written when the model finishes it: since the record before, it was thinking.
         const took = at !== undefined && before !== undefined && at >= before ? { tookMs: at - before } : {};
         if (text) this.add(state, { id: partId, role, kind: 'thinking', text, ...when, ...took });
       }
     }
   }
-
-  /**
-   * The Thread hides a Script that has calls under it, so its pictures go to the calls inside it that
-   * returned a picture: one each when the counts match, otherwise all of them to the last such call.
-   */
   private givePictures(state: Projection, script: ThreadEntry, images: ThreadImage[]): void {
     let scope = state.entries.filter((entry) => entry.kind === 'tool' && entry.scriptId === script.id);
     if (!scope.length) {
@@ -693,22 +530,11 @@ export class WorkerThreadReader {
     }
     const calls = scope.filter((entry) => entry.kind === 'tool' && !entry.images && entry.output === IMAGE_PLACEHOLDER);
     if (!calls.length) return;
-    const give = (entry: ThreadEntry, pictures: ThreadImage[]) => {
-      state.bytes -= entryBytes(entry);
-      entry.images = pictures;
-      state.bytes += entryBytes(entry);
-    };
+    const give = (entry: ThreadEntry, pictures: ThreadImage[]) => void ((state.bytes -= entryBytes(entry)), (entry.images = pictures), (state.bytes += entryBytes(entry)));
     if (calls.length === images.length) calls.forEach((entry, i) => give(entry, [images[i]]));
     else give(calls[calls.length - 1], images);
-    state.bytes -= entryBytes(script);
-    delete script.images;
-    state.bytes += entryBytes(script);
+    void ((state.bytes -= entryBytes(script)), delete script.images, (state.bytes += entryBytes(script)));
   }
-
-  /**
-   * The record of a hook run, which never shows. The reason the office gave for blocking a Stop is
-   * kept to hide the user message that carries it next.
-   */
   private officeHook(state: Projection, message: Record<string, unknown>): void {
     if (message.hookEventName !== 'Stop') return;
     const results = Array.isArray(message.hookResults) ? message.hookResults.slice(0, 16) : [];
@@ -724,11 +550,8 @@ export class WorkerThreadReader {
       if (out.decision === 'block' && typeof out.reason === 'string' && out.reason.startsWith(OFFICE_SAYS)) state.blocked = clean(out.reason);
     }
   }
-
-  /** A message's text. The owner's prompt shows the pictures it was sent with instead of where the office kept them. */
   private async text(state: Projection, id: string, role: 'user' | 'assistant', text: string, at?: number): Promise<void> {
     const when = at !== undefined ? { at } : {};
-    // The reason the office blocked a Stop with comes back as a user message: it's the office's, not the owner's.
     if (role === 'user' && state.blocked !== undefined && text === state.blocked) {
       state.blocked = undefined;
       return;
@@ -738,11 +561,6 @@ export class WorkerThreadReader {
     if (sent) this.add(state, { id, role, kind: 'text', text: sent.text, images: sent.images, ...when });
     else if (text) this.add(state, { id, role, kind: 'text', text, ...when });
   }
-
-  /**
-   * A picture from the worker's session by the id its entry carries: the record is read again from
-   * its offset in the file, so the thread's window never holds image data.
-   */
   async image(source: ThreadSession, id: string): Promise<{ type: ThreadImage['type']; body: Buffer } | undefined> {
     const address = imageAddress(id);
     if (!address || !SESSION_ID.test(source.sessionId) || !path.isAbsolute(source.cwd)) return undefined;
@@ -758,15 +576,13 @@ export class WorkerThreadReader {
         const chunk = await this.bytes(handle, at, 256 * 1024);
         if (!chunk.length) return undefined;
         const newline = chunk.indexOf(10);
-        parts.push(newline < 0 ? chunk : chunk.subarray(0, newline));
-        length += chunk.length;
-        if (newline >= 0) {
+        void (parts.push(newline < 0 ? chunk : chunk.subarray(0, newline)), (length += chunk.length));
+        if (newline >= 0)
           try {
             return imageAt(JSON.parse(Buffer.concat(parts).toString('utf8')), address);
           } catch {
             return undefined;
           }
-        }
         at += chunk.length;
       }
       return undefined;
@@ -774,7 +590,6 @@ export class WorkerThreadReader {
       await handle.close();
     }
   }
-
   private page(state: Projection, before = Infinity, rows?: readonly ThreadRow[], fileText?: ThreadFileText): Omit<ThreadPage, 'sessionId'> {
     const candidates = state.entries.filter((entry) => entry.seq < before);
     const entries = candidates.slice(-PAGE_SIZE).map((entry) => ({ ...entry }));
@@ -783,11 +598,9 @@ export class WorkerThreadReader {
       const removed = entries.shift();
       if (removed) bytes -= entryBytes(removed) + 1;
     }
-    // Rows come from the whole window, so a group that began before this page keeps its first entry and counts.
     const presentation: ThreadPresentation = { version: THREAD_MODEL_VERSION, rows: pageRows(rows ?? presentThread(state.entries, false, { fileText }), entries, before) };
     return { entries, hasMore: candidates.length > entries.length || (state.dropped && before > 0), presentation };
   }
-
   private async older(file: string, sessionId: string, before: number, drops: string | undefined, cwd: string): Promise<ThreadPage> {
     const state = this.empty();
     state.projection = projection(before, 0, drops);

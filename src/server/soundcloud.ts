@@ -1,14 +1,8 @@
 import { SOUNDCLOUD_STATION_MAX_TRACKS, soundCloudStationUrl, type SoundCloudStation } from '../shared/soundcloud.js';
-
 const MAX_PAGE_BYTES = 2 * 1024 * 1024;
 const UNAVAILABLE = "SoundCloud couldn't load this station's public tracks. Try a public track or playlist link instead.";
 type Result = SoundCloudStation | { status: number; error: string };
-
-function record(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value);
-}
-
-/** Read JSON, never execute the station page's scripts or use its API credentials. */
+const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 export function parseSoundCloudStation(html: string, url: string): SoundCloudStation | undefined {
   const stationUrl = soundCloudStationUrl(url);
   if (!stationUrl) return;
@@ -29,21 +23,12 @@ export function parseSoundCloudStation(html: string, url: string): SoundCloudSta
     return;
   }
 }
-
-/** Only fetch canonical public station pages on SoundCloud, with no redirects. */
 export async function resolveSoundCloudStation(raw: string, fetcher: typeof fetch = fetch): Promise<Result> {
   const url = soundCloudStationUrl(raw);
   if (!url) return { status: 400, error: 'Paste a SoundCloud artist-station or track-station link' };
   try {
-    const res = await fetcher(url, {
-      redirect: 'error',
-      signal: AbortSignal.timeout(10_000),
-      headers: { accept: 'text/html', 'user-agent': 'Mozilla/5.0 (compatible; droid-office)' },
-    });
-    if (!res.ok || !res.body || Number(res.headers.get('content-length')) > MAX_PAGE_BYTES) {
-      await res.body?.cancel();
-      return { status: 502, error: UNAVAILABLE };
-    }
+    const res = await fetcher(url, { redirect: 'error', signal: AbortSignal.timeout(10_000), headers: { accept: 'text/html', 'user-agent': 'Mozilla/5.0 (compatible; droid-office)' } });
+    if (!res.ok || !res.body || Number(res.headers.get('content-length')) > MAX_PAGE_BYTES) return await res.body?.cancel(), { status: 502, error: UNAVAILABLE };
     const reader = res.body.getReader();
     const chunks: Buffer[] = [];
     let size = 0;
@@ -51,10 +36,7 @@ export async function resolveSoundCloudStation(raw: string, fetcher: typeof fetc
       const { done, value } = await reader.read();
       if (done) break;
       size += value.length;
-      if (size > MAX_PAGE_BYTES) {
-        await reader.cancel();
-        return { status: 502, error: UNAVAILABLE };
-      }
+      if (size > MAX_PAGE_BYTES) return await reader.cancel(), { status: 502, error: UNAVAILABLE };
       chunks.push(Buffer.from(value));
     }
     return parseSoundCloudStation(Buffer.concat(chunks).toString('utf8'), url) ?? { status: 502, error: UNAVAILABLE };

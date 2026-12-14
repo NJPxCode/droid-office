@@ -1,22 +1,15 @@
 import type { WorkerInfo } from '../../shared/protocol.js';
 import { RESULT_STATUSES, REVIEW_VERDICTS, TASK_MAX, type ResultStatus, type ReviewVerdict, type TeamEvent, type WorkerResult, type WorkerReview } from './types.js';
-
 const RESULT_SUMMARY_MAX = 2000;
 const RESULT_ITEM_MAX = 1000;
 const HUNK_TEXT_MAX = 4000;
-
 export const str = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\r\n?/g, '\n').slice(0, max) : '');
-
-export function isPlainObject(v: unknown): v is Record<string, unknown> {
-  return v !== null && typeof v === 'object' && !Array.isArray(v);
-}
-
+export const isPlainObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 export function prNumberFromUrl(url: string | undefined): number | undefined {
   if (!url) return undefined;
   const n = Number(/\/(?:pull|merge_requests)\/(\d+)(?:$|[/?#])/.exec(url)?.[1]);
   return Number.isSafeInteger(n) && n > 0 ? n : undefined;
 }
-
 export function parseStringList(value: unknown, label: string, maxItems: number, maxLen: number): string[] | string {
   if (!Array.isArray(value) || value.length > maxItems) return `${label} takes an array of at most ${maxItems} strings.`;
   const out: string[] = [];
@@ -28,7 +21,6 @@ export function parseStringList(value: unknown, label: string, maxItems: number,
   }
   return out;
 }
-
 export function parseWorkerResult(raw: unknown): WorkerResult | string {
   if (!isPlainObject(raw)) return 'result must be an object with status and summary.';
   if (typeof raw.status !== 'string' || !(RESULT_STATUSES as readonly string[]).includes(raw.status)) return `result.status must be one of ${RESULT_STATUSES.join(', ')}.`;
@@ -83,15 +75,8 @@ export function parseWorkerResult(raw: unknown): WorkerResult | string {
     }
     if (parsedConflicts.length) conflicts = parsedConflicts;
   }
-  return {
-    status: raw.status as ResultStatus,
-    summary,
-    ...(artifacts ? { artifacts } : {}),
-    ...(remaining?.length ? { remaining } : {}),
-    ...(conflicts ? { conflicts } : {}),
-  };
+  return { status: raw.status as ResultStatus, summary, ...(artifacts ? { artifacts } : {}), ...(remaining?.length ? { remaining } : {}), ...(conflicts ? { conflicts } : {}) };
 }
-
 export function buildWorkerResult(explicit: WorkerResult | undefined, fallback: { status: ResultStatus; summary: string; prUrl?: string; prNumber?: number; sha?: string }): WorkerResult {
   const base = explicit ?? { status: fallback.status, summary: fallback.summary };
   const prev = base.artifacts;
@@ -113,35 +98,17 @@ export function buildWorkerResult(explicit: WorkerResult | undefined, fallback: 
     ...(base.conflicts?.length ? { conflicts: base.conflicts.map((c) => ({ path: c.path, ...(c.hunks ? { hunks: c.hunks.map((h) => ({ ...h })) } : {}) })) } : {}),
   };
 }
-
-export function cloneWorkerResult(r: WorkerResult): WorkerResult {
-  return buildWorkerResult(r, { status: r.status, summary: r.summary });
-}
-
-export function cloneTeamEvent(e: TeamEvent): TeamEvent {
-  return {
-    ...e,
-    ...(e.options ? { options: [...e.options] } : {}),
-    ...(e.result ? { result: cloneWorkerResult(e.result) } : {}),
-    ...(e.review ? { review: { ...e.review } } : {}),
-  };
-}
-
+export const cloneWorkerResult = (r: WorkerResult): WorkerResult => buildWorkerResult(r, { status: r.status, summary: r.summary });
+export const cloneTeamEvent = (e: TeamEvent): TeamEvent => ({ ...e, ...(e.options ? { options: [...e.options] } : {}), ...(e.result ? { result: cloneWorkerResult(e.result) } : {}), ...(e.review ? { review: { ...e.review } } : {}) });
 export function restoreWorkerResult(raw: unknown): WorkerResult | undefined {
   const parsed = parseWorkerResult(raw);
   return typeof parsed === 'string' ? undefined : parsed;
 }
-
 export function restoreWorkerReview(raw: unknown): WorkerReview | undefined {
   if (!isPlainObject(raw)) return undefined;
   if (typeof raw.verdict !== 'string' || !(REVIEW_VERDICTS as readonly string[]).includes(raw.verdict)) return undefined;
   const notes = str(raw.notes, TASK_MAX).trim();
   const by = str(raw.by, 200).trim();
-  if (!notes || !by || typeof raw.at !== 'number' || !Number.isFinite(raw.at)) return undefined;
-  return { verdict: raw.verdict as ReviewVerdict, notes, by, at: raw.at };
+  return !notes || !by || typeof raw.at !== 'number' || !Number.isFinite(raw.at) ? undefined : { verdict: raw.verdict as ReviewVerdict, notes, by, at: raw.at };
 }
-
-/** It has been given its task and isn't in the middle of a turn: done, waiting on input, or asleep. */
-export function settled(w: WorkerInfo): boolean {
-  return w.status !== 'starting' && w.status !== 'working' && w.status !== 'idle';
-}
+export const settled = (w: WorkerInfo): boolean => w.status !== 'starting' && w.status !== 'working' && w.status !== 'idle';

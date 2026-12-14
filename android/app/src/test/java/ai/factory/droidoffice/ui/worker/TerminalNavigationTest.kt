@@ -1,12 +1,9 @@
 package ai.factory.droidoffice.ui.worker
-
 import ai.factory.droidoffice.core.PageMsg
 import org.junit.Assert.assertEquals
 import org.junit.Test
-
 class TerminalNavigationTest {
-    @Test
-    fun snapshotCloseBeforeDrawnDoesNotReissueTheSearch() {
+    @Test fun snapshotCloseBeforeDrawnDoesNotReissueTheSearch() {
         val nav = TerminalNavigation()
         nav.open()
         nav.find("needle")
@@ -18,11 +15,9 @@ class TerminalNavigationTest {
         nav.onDrawn()
         assertEquals(false, nav.finding)
         assertEquals("", nav.query)
-        assertEquals(closed, nav.matches.request) // Reissuing Find would start a new request.
+        assertEquals(closed, nav.matches.request)
     }
-
-    @Test
-    fun editingOrClearingFindDropsThePreviousCountImmediately() {
+    @Test fun editingOrClearingFindDropsThePreviousCountImmediately() {
         val nav = TerminalNavigation()
         nav.open()
         nav.find("one")
@@ -41,7 +36,7 @@ class TerminalNavigationTest {
         nav.accept(second)
         assertEquals(0, nav.matches.count)
         nav.find("one")
-        nav.accept(first) // Same text, different request.
+        nav.accept(first)
         assertEquals(0, nav.matches.count)
         val beforeReplacement = first.copy(request = nav.matches.request)
         nav.accept(beforeReplacement)

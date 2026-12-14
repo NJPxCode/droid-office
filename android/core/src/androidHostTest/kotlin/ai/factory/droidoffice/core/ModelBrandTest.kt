@@ -1,8 +1,6 @@
 package ai.factory.droidoffice.core
-
 import org.junit.Assert.*
 import org.junit.Test
-
 class ModelBrandTest {
     @Test fun theModelWinsOverTheGatewayAndTransport() {
         assertEquals("claude", ModelBrand.of("custom:droidproxy:ag-c55o-high", "DroidProxy: Antigravity: Claude Opus 5.5 (High)", "openai"))
@@ -11,7 +9,6 @@ class ModelBrandTest {
         assertEquals("claude", ModelBrand.of("opaque", "Sonnet 5.5", "openai"))
         assertNull(ModelBrand.of("custom:droidproxy:opaque", provider = "generic-chat-completion-api"))
     }
-
     @Test fun fableIsAClaudeModelWithOrWithoutTheProvider() {
         val id = "custom:droidproxy:fable-5-2"
         val name = "DroidProxy: Fable 5.2"
@@ -20,7 +17,6 @@ class ModelBrandTest {
         assertEquals("claude", ModelBrand.of(id))
         assertEquals("claude", ModelBrand.of("claude-fable-5.1", "Fable 5.1", "anthropic"))
     }
-
     @Test fun aliasesAndProviderFallbacksUseModelBrands() {
         val names = mapOf(
             "Fable 5.2" to "claude", "OPUS 5.5" to "claude", "haiku" to "claude",
@@ -38,7 +34,6 @@ class ModelBrandTest {
         assertNull(ModelBrand.provider("DroidProxy"))
         assertNull(ModelBrand.of("megptastic"))
     }
-
     @Test fun workerBrandsFollowTheActiveModelAndOnlyThenFallBackToTheProvider() {
         val worker = WorkerInfo(id = "worker", model = "gpt-6.1-sol", activeModel = "custom:droidproxy:ag-c55o-high")
         assertEquals("claude", ModelBrand.of(Workers.modelId(worker), "DroidProxy: Antigravity: Claude Opus 5.5 (High)", "openai"))

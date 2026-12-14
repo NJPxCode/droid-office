@@ -1,239 +1,114 @@
-/* ---------- Modals ---------- */
-/* The window: .modal (560px; no .md, that is the Markdown body) or .sm 420 · .lg 760 · .xl 960 · .full; header > .titles (h2 + p.sub) + .actions + ✕,
-   .body (.flush has no padding), footer (.grow on the left, the primary button last). The body scrolls, never the window. */
 .backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, .68); display: grid; place-items: center; padding: var(--space-4); z-index: 50; animation: fade .15s; }
 @keyframes fade { from { opacity: 0; } }
 @keyframes modal-in { from { opacity: 0; transform: translateY(6px); } }
 .modal { position: relative; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); box-shadow: var(--shadow-window); width: min(560px, 100%); max-height: calc(100vh - 32px); display: flex; flex-direction: column; overflow: hidden; animation: modal-in .16s var(--ease); }
 @media (prefers-reduced-motion: reduce) { .modal { animation: fade .16s; } }
-.modal.sm { width: min(420px, 100%); }
-.modal.lg { width: min(760px, 100%); }
-.modal.xl { width: min(960px, 100%); }
-.modal.full { width: min(1280px, 100%); height: calc(100vh - 48px); }
+.modal.sm { width: min(420px, 100%); } .modal.lg { width: min(760px, 100%); } .modal.xl { width: min(960px, 100%); } .modal.full { width: min(1280px, 100%); height: calc(100vh - 48px); }
 .modal header { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); background: var(--surface-raised); }
-/* The window's own header (not one inside a card): 14px 20px, with the ✕ 12px from the corner. */
 .modal > header { flex: none; min-height: 56px; padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5); }
 .modal header h2 { margin: 0; font: 600 12px/1.4 var(--font-mono); text-transform: uppercase; letter-spacing: .1em; color: var(--text); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-:where(.modal header) .titles { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.modal header .titles h2 { flex: none; }
-.modal-title-icon { display: inline-flex; align-items: center; gap: 7px; }
-.modal-title-icon > .orc-mark { color: var(--accent); }
-:where(.modal header) .sub { margin: 0; font: 400 12.5px/1.4 var(--font-sans); color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.reserved-subtitle { block-size: 1lh; }
-:where(.modal header) .actions { display: flex; align-items: center; gap: var(--space-2); flex: none; margin-left: auto; }
-.modal .body { padding: var(--space-5); overflow: auto; }
+:where(.modal header) .titles { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; } .modal header .titles h2 { flex: none; } .modal-title-icon { display: inline-flex; align-items: center; gap: 7px; }
+.modal-title-icon > .orc-mark { color: var(--accent); } :where(.modal header) .sub { margin: 0; font: 400 12.5px/1.4 var(--font-sans); color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reserved-subtitle { block-size: 1lh; } :where(.modal header) .actions { display: flex; align-items: center; gap: var(--space-2); flex: none; margin-left: auto; } .modal .body { padding: var(--space-5); overflow: auto; }
 .modal .body.flush { padding: 0; }
 .modal footer { display: flex; gap: var(--space-2); justify-content: flex-end; padding: var(--space-3) var(--space-5); border-top: 1px solid var(--border); background: var(--surface-raised); align-items: center; flex: none; }
-.modal footer .grow { flex: 1; min-width: 0; font: 400 11px/1.5 var(--font-mono); color: var(--text-secondary); }
-.modal footer .grow .key { margin-right: 3px; }
-
-/* Text fields: .input anywhere, and every bare text input, textarea and select in a window, at the one control height. */
-.input, :where(select).select, :where(.modal) :where(textarea, input:is([type=text], [type=email], [type=password], [type=search], [type=url], [type=number], :not([type])), select) {
-  width: 100%; min-height: var(--control-h); padding: 6px 10px; font: 400 var(--text-body)/18px var(--font-sans); color: var(--text);
-  background: var(--surface-raised); border: 1px solid var(--border-strong); border-radius: var(--radius); outline: none;
-  transition: border-color var(--duration) var(--ease), box-shadow var(--duration) var(--ease);
-}
-:where(.modal) select, :where(select).select { cursor: pointer; }
-:where(.modal) select { width: auto; max-width: 100%; }
-textarea.input, :where(.modal) textarea { min-height: 72px; padding: var(--space-2) 10px; line-height: 1.5; resize: vertical; }
-.input::placeholder, :where(.modal) :where(textarea, input)::placeholder { color: var(--text-tertiary); }
+.modal footer .grow { flex: 1; min-width: 0; font: 400 11px/1.5 var(--font-mono); color: var(--text-secondary); } .modal footer .grow .key { margin-right: 3px; }
+.input, :where(select).select, :where(.modal) :where(textarea, input:is([type=text], [type=email], [type=password], [type=search], [type=url], [type=number], :not([type])), select) { width: 100%; min-height: var(--control-h); padding: 6px 10px; font: 400 var(--text-body)/18px var(--font-sans); color: var(--text); background: var(--surface-raised); border: 1px solid var(--border-strong); border-radius: var(--radius); outline: none; transition: border-color var(--duration) var(--ease), box-shadow var(--duration) var(--ease); }
+:where(.modal) select, :where(select).select { cursor: pointer; } :where(.modal) select { width: auto; max-width: 100%; }
+textarea.input, :where(.modal) textarea { min-height: 72px; padding: var(--space-2) 10px; line-height: 1.5; resize: vertical; } .input::placeholder, :where(.modal) :where(textarea, input)::placeholder { color: var(--text-tertiary); }
 .input:hover:where(:not(:focus, :disabled)), :where(select).select:hover:where(:not(:focus, :disabled)) { border-color: rgba(255, 255, 255, .28); }
 .input:focus, :where(select).select:focus, :where(.modal) :where(textarea, input:is([type=text], [type=email], [type=password], [type=search], [type=url], [type=number], :not([type])), select):focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-muted); outline: none; }
 .input:disabled, :where(select).select:disabled, :where(.modal) :where(textarea, input, select):disabled { opacity: .5; cursor: default; }
 .input[readonly], :where(.modal) :where(textarea, input)[readonly] { background: var(--surface); color: var(--text-secondary); }
-.input.sm, :where(select).select.sm { min-height: var(--control-h-sm); padding-top: 3px; padding-bottom: 3px; font-size: 12.5px; }
-.input.lg { min-height: var(--control-h-lg); font-size: 15px; }
+.input.sm, :where(select).select.sm { min-height: var(--control-h-sm); padding-top: 3px; padding-bottom: 3px; font-size: 12.5px; } .input.lg { min-height: var(--control-h-lg); font-size: 15px; }
 :where(select).select { appearance: none; padding-right: 30px; background-image: var(--icon-chevron-down); background-repeat: no-repeat; background-position: right 10px center; }
-:where(select).select option, :where(.modal) select option { background: var(--surface-raised); color: var(--text); }
-/* An input with a button attached on its right (or left): one control, shared border. */
-.input-group { display: flex; align-items: stretch; min-width: 0; }
-.input-group > :is(.input, input, select) { flex: 1; min-width: 0; }
-.input-group > :not(:first-child) { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -1px; }
-.input-group > :not(:last-child) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
-.input-group > :focus { position: relative; z-index: 1; }
+:where(select).select option, :where(.modal) select option { background: var(--surface-raised); color: var(--text); } .input-group { display: flex; align-items: stretch; min-width: 0; }
+.input-group > :is(.input, input, select) { flex: 1; min-width: 0; } .input-group > :not(:first-child) { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -1px; }
+.input-group > :not(:last-child) { border-top-right-radius: 0; border-bottom-right-radius: 0; } .input-group > :focus { position: relative; z-index: 1; }
 :where(.modal) label { font: 500 var(--text-label)/1.4 var(--font-mono); text-transform: uppercase; letter-spacing: .07em; color: var(--text-secondary); display: block; margin-bottom: 6px; }
-
-/* ================================================================================================
-   UI kit: the shared classes every window builds with (src/client/ui/AGENTS.md lists them, and
-   ui/kit.ts builds the fiddly ones). Windows use these names and keep their own CSS for what's
-   theirs alone; nothing here belongs to one window. Every selector here weighs one class at most
-   (the rest is in :where()), so a window's own class rule, which comes later, wins.
-   ================================================================================================ */
-
-/* ---- Layout ---- */
-.stack { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
-.stack:where(.tight) { gap: var(--space-2); }
-.stack:where(.loose) { gap: var(--space-6); }
-.stack > :where(p, h3, h4, ul, ol) { margin: 0; }
-.row { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
-.row:where(.between) { justify-content: space-between; }
-.row:where(.wrap) { flex-wrap: wrap; }
-:where(.row) > .grow { flex: 1; min-width: 0; }
-.row > :where(select, .select, input, .input) { width: auto; }
-/* A sidebar and its pane (settings, bookshelf, sessions): the side lists, the pane scrolls. Set --split-side on it or a parent for a wider side. */
-.split { display: grid; grid-template-columns: var(--split-side, 220px) minmax(0, 1fr); flex: 1; min-height: 0; }
-.split > :where(*) { min-width: 0; min-height: 0; overflow: auto; }
-.split > :where(:first-child) { display: flex; flex-direction: column; gap: 2px; padding: var(--space-2); background: var(--bg); border-right: 1px solid var(--border); }
-.split > :where(:last-child) { padding: var(--space-5); }
-.split > :where(.flush) { padding: 0; }
-@media (max-width: 720px) {
-  .split { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  .split > :where(:first-child) { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--border); }
-}
+.stack { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; } .stack:where(.tight) { gap: var(--space-2); } .stack:where(.loose) { gap: var(--space-6); } .stack > :where(p, h3, h4, ul, ol) { margin: 0; }
+.row { display: flex; align-items: center; gap: var(--space-2); min-width: 0; } .row:where(.between) { justify-content: space-between; } .row:where(.wrap) { flex-wrap: wrap; } :where(.row) > .grow { flex: 1; min-width: 0; }
+.row > :where(select, .select, input, .input) { width: auto; } .split { display: grid; grid-template-columns: var(--split-side, 220px) minmax(0, 1fr); flex: 1; min-height: 0; }
+.split > :where(*) { min-width: 0; min-height: 0; overflow: auto; } .split > :where(:first-child) { display: flex; flex-direction: column; gap: 2px; padding: var(--space-2); background: var(--bg); border-right: 1px solid var(--border); }
+.split > :where(:last-child) { padding: var(--space-5); } .split > :where(.flush) { padding: 0; }
+@media (max-width: 720px) { .split { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); } .split > :where(:first-child) { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--border); } }
 :where(div, section, fieldset, form).section { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; margin: 0; padding: 0; border: 0; }
-/* Section eyebrow: an optional .no index in orange, the label in gray. */
 .eyebrow { display: flex; align-items: baseline; gap: 6px; margin: 0; font: 500 var(--text-label)/1.4 var(--font-mono); text-transform: uppercase; letter-spacing: .1em; color: var(--text-secondary); }
-:where(.eyebrow) .no { color: var(--accent); font-variant-numeric: tabular-nums; }
-:where(.eyebrow) > .grow { flex: 1; }
-:where(hr).divider { width: 100%; height: 0; margin: 0; border: 0; border-top: 1px solid var(--border); }
-
-/* ---- Forms ---- */
+:where(.eyebrow) .no { color: var(--accent); font-variant-numeric: tabular-nums; } :where(.eyebrow) > .grow { flex: 1; } :where(hr).divider { width: 100%; height: 0; margin: 0; border: 0; border-top: 1px solid var(--border); }
 .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .field > :where(label) { margin: 0; font: 500 var(--text-label)/1.4 var(--font-mono); text-transform: uppercase; letter-spacing: .07em; color: var(--text-secondary); }
-.field:where(.inline) { flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: var(--space-4); }
-.field:where(.inline) > :where(label) { flex: 0 0 auto; min-width: 120px; }
-.field:where(.inline) > :where(:not(label, .field-hint, .field-error)) { flex: 1 1 200px; min-width: 0; }
-.field:where(.inline) > :where(.field-hint, .field-error) { flex-basis: 100%; }
-.field-hint { margin: 0; font: 400 var(--text-small)/var(--leading-small) var(--font-sans); color: var(--text-secondary); }
-.field-error { margin: 0; font: 500 var(--text-small)/var(--leading-small) var(--font-sans); color: var(--danger); }
+.field:where(.inline) { flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: var(--space-4); } .field:where(.inline) > :where(label) { flex: 0 0 auto; min-width: 120px; }
+.field:where(.inline) > :where(:not(label, .field-hint, .field-error)) { flex: 1 1 200px; min-width: 0; } .field:where(.inline) > :where(.field-hint, .field-error) { flex-basis: 100%; }
+.field-hint { margin: 0; font: 400 var(--text-small)/var(--leading-small) var(--font-sans); color: var(--text-secondary); } .field-error { margin: 0; font: 500 var(--text-small)/var(--leading-small) var(--font-sans); color: var(--danger); }
 .field:has(.field-error:not(:empty, .hidden)) :is(.input, input, textarea, select) { border-color: rgba(239, 68, 68, .6); }
-
-/* ---- Toggle: <label class="toggle"><input type="checkbox"><span class="track"></span><span class="toggle-text">Title<small>…</small></span></label> ---- */
 :where(label).toggle { position: relative; display: inline-flex; align-items: flex-start; gap: var(--space-3); margin: 0; font: 500 var(--text-body)/var(--leading-body) var(--font-sans); text-transform: none; letter-spacing: 0; color: var(--text); cursor: pointer; user-select: none; }
 .toggle > :where(input), .choice > :where(input) { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
-/* The switch itself works on its own too: a span.track in any element (a menu row's button, say) is on when that element is
-   [aria-checked=true] or [aria-pressed=true], as it is beside label.toggle's checked input. */
 .track { position: relative; display: inline-block; flex: none; width: 32px; height: 18px; border-radius: 999px; background: rgba(255, 255, 255, .14); border: 1px solid var(--border-strong); vertical-align: middle; transition: background var(--duration) var(--ease), border-color var(--duration) var(--ease); }
 .track::after { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #cfcfcf; transition: transform var(--duration) var(--ease), background var(--duration) var(--ease); }
-:where(.toggle) .track { margin-top: 1px; }
-:is(.toggle, [aria-checked], [aria-pressed]):hover .track { border-color: rgba(255, 255, 255, .3); }
+:where(.toggle) .track { margin-top: 1px; } :is(.toggle, [aria-checked], [aria-pressed]):hover .track { border-color: rgba(255, 255, 255, .3); }
 :is(.toggle > input:checked + .track, [aria-checked=true] .track, [aria-pressed=true] .track) { background: var(--accent); border-color: var(--accent); }
 :is(.toggle > input:checked + .track, [aria-checked=true] .track, [aria-pressed=true] .track)::after { transform: translateX(14px); background: #fff; }
-.toggle > input:focus-visible + .track { outline: 2px solid var(--accent); outline-offset: 2px; }
-:is(.toggle > input:disabled + .track, :disabled .track, [aria-disabled=true] .track) { opacity: .45; }
-.toggle:has(> input:disabled) { cursor: default; color: var(--text-secondary); }
-.toggle-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.toggle > input:focus-visible + .track { outline: 2px solid var(--accent); outline-offset: 2px; } :is(.toggle > input:disabled + .track, :disabled .track, [aria-disabled=true] .track) { opacity: .45; }
+.toggle:has(> input:disabled) { cursor: default; color: var(--text-secondary); } .toggle-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .toggle-text :where(small) { font: 400 var(--text-small)/var(--leading-small) var(--font-sans); color: var(--text-secondary); }
 @media (prefers-reduced-motion: reduce) { .track, .track::after { transition: none; } }
-
-/* ---- Option cards: .choices > label.choice > input + .choice-body (.choice-icon, b, small) ---- */
 .choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--space-2); }
 :where(label).choice { position: relative; display: flex; gap: var(--space-3); align-items: flex-start; margin: 0; padding: var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface-raised); font: 500 var(--text-body)/var(--leading-body) var(--font-sans); text-transform: none; letter-spacing: 0; color: var(--text); cursor: pointer; transition: border-color var(--duration) var(--ease), background var(--duration) var(--ease); }
-label.choice:hover { border-color: rgba(255, 255, 255, .3); }
-label.choice:has(> input:checked) { border-color: var(--accent); background: var(--accent-muted); }
-label.choice:has(> input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
-label.choice:has(> input:disabled) { opacity: .5; cursor: default; }
-.choice-body { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
-.choice-icon { font-size: 18px; line-height: 1; margin-bottom: var(--space-1); }
-.choice :where(b, strong) { font-weight: 500; }
-.choice :where(small) { display: block; font: 400 var(--text-small)/var(--leading-small) var(--font-sans); color: var(--text-secondary); }
-/* .rows: one full-width card per line, the icon in a 20px column and the title and description beside it. */
-.choices:where(.rows) { grid-template-columns: minmax(0, 1fr); }
+label.choice:hover { border-color: rgba(255, 255, 255, .3); } label.choice:has(> input:checked) { border-color: var(--accent); background: var(--accent-muted); }
+label.choice:has(> input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; } label.choice:has(> input:disabled) { opacity: .5; cursor: default; }
+.choice-body { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; } .choice-icon { font-size: 18px; line-height: 1; margin-bottom: var(--space-1); } .choice :where(b, strong) { font-weight: 500; }
+.choice :where(small) { display: block; font: 400 var(--text-small)/var(--leading-small) var(--font-sans); color: var(--text-secondary); } .choices:where(.rows) { grid-template-columns: minmax(0, 1fr); }
 .choices:where(.rows) :where(.choice-body) { display: grid; grid-template-columns: 20px minmax(0, 1fr); column-gap: var(--space-3); row-gap: 2px; align-items: start; }
-.choices:where(.rows) :where(.choice-icon) { grid-row: 1 / span 2; margin: 0; font-size: 16px; line-height: var(--leading-body); text-align: center; }
-.choices:where(.rows .choice-body > :not(.choice-icon)) { grid-column: 2; }
-
-/* ---- Chips: small property buttons (icon + text) that open a picker, in a wrapping .chips row ---- */
+.choices:where(.rows) :where(.choice-icon) { grid-row: 1 / span 2; margin: 0; font-size: 16px; line-height: var(--leading-body); text-align: center; } .choices:where(.rows .choice-body > :not(.choice-icon)) { grid-column: 2; }
 .chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .chip { display: inline-flex; align-items: center; gap: 6px; min-height: var(--control-h-sm); max-width: 100%; padding: 0 var(--space-2); border: 1px solid var(--border-strong); border-radius: var(--radius-xs); background: var(--surface-raised); color: var(--text-secondary); font: 500 12px/1.2 var(--font-sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; transition: border-color var(--duration) var(--ease), color var(--duration) var(--ease); }
-:where(button).chip { font-family: var(--font-sans); }
-.chip:hover { border-color: rgba(255, 255, 255, .3); color: var(--text); }
-.chip.on, .chip[aria-expanded=true] { border-color: var(--accent); color: var(--text); }
+:where(button).chip { font-family: var(--font-sans); } .chip:hover { border-color: rgba(255, 255, 255, .3); color: var(--text); } .chip.on, .chip[aria-expanded=true] { border-color: var(--accent); color: var(--text); }
 .chip > :where(select) { appearance: none; min-height: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; box-shadow: none; }
-
-/* ---- Lists: .list > .list-row (.list-icon, .list-main > .list-title + .list-meta, .list-end); .boxed puts them in a bordered box ---- */
-.list { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; min-width: 0; }
-/* A list that scrolls must not squash its rows below their content. */
-.list > :where(*) { flex: none; }
+.list { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; min-width: 0; } .list > :where(*) { flex: none; }
 .list-row { display: flex; align-items: center; gap: var(--space-3); min-height: 40px; width: 100%; padding: var(--space-2) var(--space-3); border: 0; border-left: 2px solid transparent; border-radius: var(--radius); background: none; color: var(--text); font: 500 var(--text-body)/var(--leading-body) var(--font-sans); text-align: left; text-decoration: none; cursor: pointer; }
-/* A button or link row looks exactly like an li row. */
 :where(button, a).list-row { appearance: none; box-sizing: border-box; margin: 0; border-top: 0; border-right: 0; border-bottom: 0; background: none; color: var(--text); font: 500 var(--text-body)/var(--leading-body) var(--font-sans); text-transform: none; letter-spacing: 0; text-align: left; text-decoration: none; width: 100%; }
-.list-row:disabled { opacity: .45; cursor: default; }
-/* .cursor (or aria-selected without .on) is where the arrow keys are: a quiet tint and line. .on is the one picked or open. */
-.list-row:hover, .list-row.cursor, .list-row[aria-selected=true] { background: var(--surface-hover); }
-.list-row:is(.cursor, [aria-selected=true]) { box-shadow: inset 0 0 0 1px rgba(238, 96, 24, .45); }
-.list-row.on { background: var(--accent-muted); border-left-color: var(--accent); }
-.list-row:focus-visible { outline-offset: -2px; }
-.list-icon { flex: none; width: 20px; display: grid; place-items: center; font-size: 15px; line-height: 1; text-align: center; }
-.list-icon > .orc-mark { color: var(--accent); }
-.list-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.list-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.list-row:disabled { opacity: .45; cursor: default; } .list-row:hover, .list-row.cursor, .list-row[aria-selected=true] { background: var(--surface-hover); }
+.list-row:is(.cursor, [aria-selected=true]) { box-shadow: inset 0 0 0 1px rgba(238, 96, 24, .45); } .list-row.on { background: var(--accent-muted); border-left-color: var(--accent); } .list-row:focus-visible { outline-offset: -2px; }
+.list-icon { flex: none; width: 20px; display: grid; place-items: center; font-size: 15px; line-height: 1; text-align: center; } .list-icon > .orc-mark { color: var(--accent); }
+.list-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; } .list-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .list-meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 var(--text-small)/var(--leading-small) var(--font-sans); color: var(--text-secondary); }
-.list-end { flex: none; display: flex; align-items: center; gap: var(--space-2); margin-left: auto; color: var(--text-secondary); font-size: var(--text-small); font-variant-numeric: tabular-nums; }
-:where(.list-end) .key { margin: 0; }
-.list:where(.boxed) { gap: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-raised); overflow: hidden; }
-.list:where(.boxed) > :where(.list-row, li > .list-row) { border-radius: 0; }
+.list-end { flex: none; display: flex; align-items: center; gap: var(--space-2); margin-left: auto; color: var(--text-secondary); font-size: var(--text-small); font-variant-numeric: tabular-nums; } :where(.list-end) .key { margin: 0; }
+.list:where(.boxed) { gap: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-raised); overflow: hidden; } .list:where(.boxed) > :where(.list-row, li > .list-row) { border-radius: 0; }
 .list:where(.boxed) > :where(* + *) { border-top: 1px solid var(--border); }
-
-/* ---- Settings rows: .group-title above a bordered .group of .group-rows, each a .group-label (b + small) and its control ---- */
 .group { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface-raised); min-width: 0; }
-/* The row wraps by itself: when the label (at least 240px) and the control don't fit side by side, the control drops under it. */
 .group-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); min-height: 56px; padding: var(--space-3) var(--space-4); min-width: 0; }
-:where(.group-row) + .group-row { border-top: 1px solid var(--border); }
-.group-row > :where(:not(.group-label)) { flex: none; max-width: 60%; }
-.group-label { flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.group-label :where(b) { font: 500 var(--text-body)/var(--leading-body) var(--font-sans); color: var(--text); }
+:where(.group-row) + .group-row { border-top: 1px solid var(--border); } .group-row > :where(:not(.group-label)) { flex: none; max-width: 60%; }
+.group-label { flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; gap: 2px; } .group-label :where(b) { font: 500 var(--text-body)/var(--leading-body) var(--font-sans); color: var(--text); }
 .group-label :where(small) { font: 400 var(--text-small)/var(--leading-small) var(--font-sans); color: var(--text-secondary); }
 .group-title { display: flex; align-items: baseline; gap: 6px; margin: 0 0 var(--space-2); font: 500 var(--text-label)/1.4 var(--font-mono); text-transform: uppercase; letter-spacing: .1em; color: var(--text-secondary); }
-:where(.group-title) .no { color: var(--accent); }
-.group-row > :where(select.select, .seg) { width: auto; }
-/* A row that does nothing right now (Sharpening at full resolution without TAA): still readable, not changeable. */
-.group-row.muted { opacity: .45; }
-/* .block: the label row on top, then every other child full width under it (a model + effort pair, a textarea, a
-   wide list). A button, toggle, select or .seg right after the label stays at the top right as the row's control. */
-.group-row:where(.block) { align-items: flex-start; row-gap: var(--space-3); }
+:where(.group-title) .no { color: var(--accent); } .group-row > :where(select.select, .seg) { width: auto; } .group-row.muted { opacity: .45; } .group-row:where(.block) { align-items: flex-start; row-gap: var(--space-3); }
 .group-row:where(.block) > :where(:not(.group-label)) { flex: 1 1 100%; width: 100%; max-width: none; }
 .group-row:where(.block) > :where(.group-label + :is(.btn, .toggle, .seg, select, .pill, .setting-control)) { flex: none; width: auto; max-width: 60%; }
-/* .group-nest: rows that only mean something with the row above them (a switch's options, the Classic renderer's
-   own settings), indented behind a guide line and hidden with that row's choice. */
 .group-nest { display: flex; flex-direction: column; min-width: 0; border-top: 1px solid var(--border); background: linear-gradient(var(--border-strong), var(--border-strong)) no-repeat var(--space-5) var(--space-3) / 1px calc(100% - var(--space-6)); }
-.group-nest > :where(.group-row) { padding-left: var(--space-8); }
-:where(.group-nest) + .group-row { border-top: 1px solid var(--border); }
-/* Narrow windows and phones: every control goes under its label. */
-@media (max-width: 720px) {
-  .group-label { flex-basis: 100%; }
-  .group-row > :where(:not(.group-label)) { max-width: 100%; }
-  .group-nest > :where(.group-row) { padding-left: var(--space-7); }
-}
-
-/* ---- Disclosure: details.disclosure > summary (.disclosure-label, .disclosure-meta) + .disclosure-body, for a long list or form folded away ---- */
+.group-nest > :where(.group-row) { padding-left: var(--space-8); } :where(.group-nest) + .group-row { border-top: 1px solid var(--border); }
+@media (max-width: 720px) { .group-label { flex-basis: 100%; } .group-row > :where(:not(.group-label)) { max-width: 100%; } .group-nest > :where(.group-row) { padding-left: var(--space-7); } }
 .disclosure { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); }
 .disclosure > :where(summary) { display: flex; align-items: center; gap: var(--space-2); min-height: var(--control-h); padding: 0 var(--space-3); border-radius: var(--radius); cursor: pointer; list-style: none; font: 500 var(--text-small)/1.4 var(--font-sans); color: var(--text); user-select: none; }
 .disclosure > :where(summary)::-webkit-details-marker { display: none; }
 .disclosure > :where(summary)::before { content: '▸'; flex: none; width: 12px; color: var(--text-secondary); text-align: center; transition: transform var(--duration) var(--ease); }
-.disclosure:where([open]) > :where(summary)::before { transform: rotate(90deg); }
-.disclosure > :where(summary:hover) { background: var(--surface-hover); }
-.disclosure > :where(summary:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
-.disclosure-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.disclosure-meta { flex: none; color: var(--text-secondary); font-weight: 400; font-variant-numeric: tabular-nums; }
-.disclosure-body { padding: var(--space-3); border-top: 1px solid var(--border); }
+.disclosure:where([open]) > :where(summary)::before { transform: rotate(90deg); } .disclosure > :where(summary:hover) { background: var(--surface-hover); }
+.disclosure > :where(summary:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; } .disclosure-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.disclosure-meta { flex: none; color: var(--text-secondary); font-weight: 400; font-variant-numeric: tabular-nums; } .disclosure-body { padding: var(--space-3); border-top: 1px solid var(--border); }
 @media (prefers-reduced-motion: reduce) { .disclosure > :where(summary)::before { transition: none; } }
-
-/* ---- Feedback: .note callouts, .empty-state, .spinner, .skeleton ---- */
-/* Not the Markdown body's GitHub alerts (blockquote.alert.note in .md). */
 .note:where(:not(.pd-l, .alert, .md *)), .setting-note { margin: 0; padding: var(--space-2) var(--space-3); border-left: 2px solid var(--border-strong); border-radius: 0 var(--radius) var(--radius) 0; background: rgba(255, 255, 255, .03); font: 400 var(--text-small)/var(--leading-small) var(--font-sans); color: var(--text-secondary); overflow-wrap: anywhere; }
-.setting-note { margin-top: var(--space-2); }
-.note:where(.info), .setting-note:where(.info) { border-left-color: var(--info); background: var(--info-muted); color: var(--text); }
+.setting-note { margin-top: var(--space-2); } .note:where(.info), .setting-note:where(.info) { border-left-color: var(--info); background: var(--info-muted); color: var(--text); }
 .note:where(.warn), .setting-note:where(.warn) { border-left-color: var(--warning); background: var(--warning-muted); color: var(--warning); }
 .note:where(.bad), .setting-note:where(.bad) { border-left-color: var(--danger); background: var(--danger-muted); color: var(--danger); }
-.note:where(.good), .setting-note:where(.good) { border-left-color: var(--success); background: var(--success-muted); color: var(--success); }
-.note:where(:not(.pd-l, .alert, .md *)):empty, .setting-note:empty { display: none; }
+.note:where(.good), .setting-note:where(.good) { border-left-color: var(--success); background: var(--success-muted); color: var(--success); } .note:where(:not(.pd-l, .alert, .md *)):empty, .setting-note:empty { display: none; }
 .empty-state { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); margin: auto; padding: var(--space-8) var(--space-6); text-align: center; color: var(--text-secondary); }
-.empty-icon { font-size: 32px; line-height: 1; margin-bottom: var(--space-1); }
-.empty-state :where(b) { font: 500 14px/1.4 var(--font-sans); color: var(--text); }
-.empty-state :where(p) { margin: 0; max-width: 380px; font: 400 12.5px/var(--leading-small) var(--font-sans); }
-.empty-state > :where(.btn, .row) { margin-top: var(--space-2); }
+.empty-icon { font-size: 32px; line-height: 1; margin-bottom: var(--space-1); } .empty-state :where(b) { font: 500 14px/1.4 var(--font-sans); color: var(--text); }
+.empty-state :where(p) { margin: 0; max-width: 380px; font: 400 12.5px/var(--leading-small) var(--font-sans); } .empty-state > :where(.btn, .row) { margin-top: var(--space-2); }
 .spinner { display: inline-block; width: 14px; height: 14px; flex: none; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .12); border-top-color: var(--text); animation: spin .8s linear infinite; vertical-align: middle; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .skeleton { display: block; height: 12px; border-radius: var(--radius-xs); background: linear-gradient(90deg, rgba(255, 255, 255, .04) 25%, rgba(255, 255, 255, .09) 50%, rgba(255, 255, 255, .04) 75%); background-size: 200% 100%; animation: shimmer 1.4s ease-in-out infinite; }
 @keyframes shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } .skeleton { animation: none; } }
-
-/* ---- Tabs: .tabs > button.tab (.on or aria-selected), an accent underline on the picked one ---- */
 .tabs { display: flex; align-items: stretch; gap: var(--space-5); min-width: 0; overflow-x: auto; overflow-y: hidden; box-shadow: inset 0 -1px 0 var(--border); }
 .tab { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 40px; margin: 0; padding: 0 2px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--text-secondary); font: 500 11px/1 var(--font-mono); text-transform: uppercase; letter-spacing: .08em; white-space: nowrap; cursor: pointer; transition: color var(--duration) var(--ease), border-color var(--duration) var(--ease); }
-.tab:hover { color: var(--text); }
-.tab:is(.on, [aria-selected=true]) { color: var(--text); border-bottom-color: var(--accent); }
-.tab:focus-visible { outline-offset: -2px; }
+.tab:hover { color: var(--text); } .tab:is(.on, [aria-selected=true]) { color: var(--text); border-bottom-color: var(--accent); } .tab:focus-visible { outline-offset: -2px; }
 :where(.tab) .n { color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
-/* ======================================= end of the UI kit ====================================== */

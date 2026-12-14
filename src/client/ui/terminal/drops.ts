@@ -4,7 +4,6 @@ import type { ExpandedKittyImage } from '../../term-kitty-overlay';
 import { withToken } from '../../token';
 import { toast, type Modal } from '../dom';
 import { viewPicture } from '../picture-viewer';
-
 export function openKittyPicture(img: ExpandedKittyImage, about: string, isAlive: () => boolean, focusTerm: () => void, state: { modal: Modal | null }) {
   if (state.modal || !isAlive()) return;
   const url = URL.createObjectURL(img.blob);
@@ -13,14 +12,11 @@ export function openKittyPicture(img: ExpandedKittyImage, about: string, isAlive
     height: img.height,
     about,
     onClose: () => {
-      state.modal = null;
-      URL.revokeObjectURL(url);
+      void ((state.modal = null), URL.revokeObjectURL(url));
       if (isAlive()) focusTerm();
     },
   });
 }
-
-/** Sends a file dropped or pasted into a worker's terminal to the office; where the office keeps it. */
 export async function uploadDrop(workerId: string, f: File): Promise<string> {
   const name = f.name || 'That file';
   if (f.size > DROP_MAX_BYTES) throw new Error(`${name} is too big to drop into a terminal (${DROP_MAX_BYTES / 1024 / 1024} MB at most)`);
@@ -30,8 +26,7 @@ export async function uploadDrop(workerId: string, f: File): Promise<string> {
   if (!res.ok || !r.path) throw new Error(r.error ?? `${name} could not be dropped into the terminal`);
   return r.path;
 }
-
-export interface TerminalDropOptions {
+export type TerminalDropOptions = {
   el: HTMLElement;
   backdrop: HTMLElement;
   host: HTMLElement;
@@ -40,12 +35,7 @@ export interface TerminalDropOptions {
   canStart: () => 'ok' | 'skip' | 'disconnected';
   canFinish: () => boolean;
   onPaste: (text: string) => void;
-}
-
-/**
- * Files dropped in, or a screenshot pasted, go up to the office's machine and the terminal types
- * where they are, as a terminal does with a file dragged into it: Droid attaches a picture.
- */
+};
 export function attachTerminalDrops(opts: TerminalDropOptions) {
   const { el, backdrop, host, workerId, readOnly = false } = opts;
   let uploading = 0;
@@ -66,43 +56,31 @@ export function attachTerminalDrops(opts: TerminalDropOptions) {
     }
   };
   const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
-  // The whole screen is the drop zone while the terminal is open, so a near miss doesn't open the file in the browser.
   let dragDepth = 0;
-  const dragEnd = () => {
-    dragDepth = 0;
-    el.classList.remove('dropping');
-  };
+  const dragEnd = () => void ((dragDepth = 0), el.classList.remove('dropping'));
   backdrop.addEventListener('dragenter', (e) => {
     if (!hasFiles(e)) return;
     e.preventDefault();
     if (readOnly) return;
-    dragDepth++;
-    el.classList.add('dropping');
+    void (dragDepth++, el.classList.add('dropping'));
   });
   backdrop.addEventListener('dragover', (e) => {
     if (!hasFiles(e)) return;
-    e.preventDefault();
-    e.dataTransfer!.dropEffect = readOnly ? 'none' : 'copy';
+    void (e.preventDefault(), (e.dataTransfer!.dropEffect = readOnly ? 'none' : 'copy'));
   });
   backdrop.addEventListener('dragleave', (e) => {
     if (hasFiles(e) && --dragDepth <= 0) dragEnd();
   });
   backdrop.addEventListener('drop', (e) => {
     if (!hasFiles(e)) return;
-    e.preventDefault();
-    dragEnd();
-    void insertFiles([...e.dataTransfer!.files]);
+    void (e.preventDefault(), dragEnd(), void insertFiles([...e.dataTransfer!.files]));
   });
-  // A picture on the clipboard with no text (a screenshot) pastes like a dropped file. Caught on the
-  // way down, before the renderer treats it as an empty text paste.
   host.addEventListener(
     'paste',
     (e) => {
       const files = [...(e.clipboardData?.files ?? [])];
       if (!files.length || e.clipboardData?.getData('text/plain')) return;
-      e.preventDefault();
-      e.stopPropagation();
-      void insertFiles(files);
+      void (e.preventDefault(), e.stopPropagation(), void insertFiles(files));
     },
     true,
   );

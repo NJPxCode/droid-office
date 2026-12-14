@@ -15,8 +15,7 @@ import { threadMessageActions } from '../thread-message-actions';
 import { renderThreadActivity } from '../thread-tool-activity';
 import { pinnedRow, turnClock, turnHead } from './turn-fold';
 import type { ThreadContext, ThreadRenderOptions } from './types';
-
-export interface RowRendererDeps {
+export type RowRendererDeps = {
   ctx: ThreadContext;
   expandedMessages: Set<string>;
   userToggles: Map<string, boolean>;
@@ -24,14 +23,10 @@ export interface RowRendererDeps {
   onLayoutChange: () => void;
   updateClamps: (within?: HTMLElement) => void;
   rewindConversation: (entryId: string) => void;
-}
-
+};
 export const chevron = () => h('span.wt-chevron', { 'aria-hidden': true }, icon('chevron', 14));
-
-/** Renders one transcript row (activity, notice, assistant reply, or user message). */
 export function createRowRenderer(deps: RowRendererDeps) {
   const { ctx } = deps;
-
   const thought = (block: Extract<ThreadBlock, { kind: 'thought' }>, entry: ThreadEntry | undefined, toggles: ReadonlyMap<string, boolean>) => {
     const { thinking } = ctx.viewPrefs();
     if (thinking === 'hidden') return null;
@@ -42,8 +37,6 @@ export function createRowRenderer(deps: RowRendererDeps) {
     details.addEventListener('toggle', () => summary.setAttribute('aria-label', `${details.open ? 'Collapse' : 'Expand'} ${label}`));
     return setDisclosureOpen(details, toggles.get(block.id) ?? (block.open || thinking === 'open'));
   };
-
-  /** An entry's pictures, each opening at full size, read from `owner`'s session. A cloud worker's session has none here. */
   const pictures = (entry: ThreadEntry | undefined, title: string, about?: string, owner: WorkerInfo = ctx.worker()) => {
     const imgs = !owner.cloud && ctx.opts.floor ? (entry?.images ?? []) : [];
     if (!imgs.length) return null;
@@ -66,30 +59,21 @@ export function createRowRenderer(deps: RowRendererDeps) {
       }),
     );
   };
-
-  /**
-   * A settled stretch of work folded in place under its turn line ("Worked for 23s", "Work details"),
-   * its steps inside in their order. Failures, handoffs and deliverables stay below it while it is shut.
-   */
   const foldActivity = (node: HTMLElement, row: Extract<ThreadRow, { kind: 'activity' }>, toggles: ReadonlyMap<string, boolean>, pinned: HTMLElement | null) => {
     const key = `turn:${row.id}`;
     const head = turnHead(row, turnClock(ctx));
     const summary = h('summary', { 'aria-label': `Expand ${head.text}` }, head.label, chevron());
     const details = h('details.wt-turn-fold', { 'data-disclosure': key, 'data-search-fold': '' }, summary, h('div.wt-turn-body', {}, ...node.childNodes));
-    details.addEventListener('toggle', () => summary.setAttribute('aria-label', `${details.open ? 'Collapse' : 'Expand'} ${head.text}`));
-    node.append(setDisclosureOpen(details, toggles.get(key) ?? false));
+    void (details.addEventListener('toggle', () => summary.setAttribute('aria-label', `${details.open ? 'Collapse' : 'Expand'} ${head.text}`)), node.append(setDisclosureOpen(details, toggles.get(key) ?? false)));
     if (pinned?.childElementCount) node.append(pinned);
     return node;
   };
-
-  // While the worker waits on the owner, its run isn't working: the question card says what it's on.
   return (row: ThreadRow, loaded: ReadonlyMap<string, ThreadEntry>, asking: boolean, renderOpts: ThreadRenderOptions = {}) => {
     const worker = ctx.worker();
     const author = renderOpts.author ?? worker;
     const expanded = renderOpts.expanded ?? deps.expandedMessages;
     const toggles = renderOpts.toggles ?? deps.userToggles;
     const diffs = renderOpts.diffs ?? deps.expandedDiffs;
-
     const node = h('article.wt-entry', { 'data-entry': row.id });
     if (row.kind === 'activity') {
       node.setAttribute('data-response-message-id', row.id);
@@ -115,13 +99,7 @@ export function createRowRenderer(deps: RowRendererDeps) {
         flatTools: ctx.sharedLevel() === 'Detailed',
       };
       renderThreadActivity(node, row, loaded, asking, activityCtx);
-      // Hidden thinking can leave a stretch of nothing but thoughts with nothing to show: no fold, and no row to take a gap in the list.
-      if (!node.childElementCount) {
-        node.hidden = true;
-        return node;
-      }
-      // Finished work folds; running work and a stretch the worker is asking in show their steps. A row with no
-      // turn line (a lone thought after the answer) is no work to fold.
+      if (!node.childElementCount) return (node.hidden = true), node;
       if (work === 'fold' && row.turn && !asking && !row.live) {
         const pinned = pinnedRow(row);
         const shown = pinned ? renderThreadActivity(h('div.wt-turn-pinned', { 'data-search-skip': '' }), pinned, loaded, asking, activityCtx) : null;
@@ -132,26 +110,19 @@ export function createRowRenderer(deps: RowRendererDeps) {
       }
       return node;
     }
-
     node.classList.add(row.role, row.kind === 'message' ? 'text' : 'notice');
     if (row.kind === 'notice') {
       const compaction = loaded.get(row.id)?.name === 'compaction' || row.id.startsWith('compaction:');
-      if (compaction) {
-        node.append(h('div.wt-compact-divider', { role: 'separator' }, h('span', {}, 'Compacted')));
-        return node;
-      }
+      if (compaction) return node.append(h('div.wt-compact-divider', { role: 'separator' }, h('span', {}, 'Compacted'))), node;
       const imgs = row.tone === 'attachment' ? pictures(loaded.get(row.id), row.role === 'user' ? 'Picture you sent' : `Picture from ${author.name}`, undefined, author) : null;
-      node.append(imgs ?? h('p.wt-turn', { class: row.tone }, row.text));
-      return node;
+      return node.append(imgs ?? h('p.wt-turn', { class: row.tone }, row.text)), node;
     }
-
     const entry = loaded.get(row.id);
     const text = entry?.text ?? '';
     if (row.role === 'assistant') {
       if (row.startsTurn) {
         const dot = h('span.wt-who-dot', { 'aria-hidden': 'true' });
-        dot.style.setProperty('--who', author.color);
-        node.append(h('div.wt-who', {}, dot, author.name));
+        void (dot.style.setProperty('--who', author.color), node.append(h('div.wt-who', {}, dot, author.name)));
       }
       const streaming = isBusy(author.status) && Boolean(renderOpts.isLastRow);
       const body = threadMarkdown(text, {
@@ -173,16 +144,12 @@ export function createRowRenderer(deps: RowRendererDeps) {
       }
       return node;
     }
-
-    // The pictures sent with the prompt, above its text, in place of where the office kept them.
     node.setAttribute('data-response-message-id', row.id);
     const sent = pictures(entry, 'Picture you sent', undefined, author);
     if (sent) node.append(sent);
     if (sent && !text.trim()) return node;
     const userMd = threadUserMarkdown(text);
-    while (userMd.lastChild?.nodeType === Node.TEXT_NODE && !userMd.lastChild.textContent?.trim()) {
-      userMd.lastChild.remove();
-    }
+    while (userMd.lastChild?.nodeType === Node.TEXT_NODE && !userMd.lastChild.textContent?.trim()) userMd.lastChild.remove();
     const content = h('div.wt-user-content', { id: `wt-message-${author.id}-${row.id}`, class: expanded.has(row.id) ? '' : 'clamped' }, userMd);
     const more = h(
       'button.btn.sm.ghost.wt-message-more',
@@ -194,23 +161,12 @@ export function createRowRenderer(deps: RowRendererDeps) {
           const on = !expanded.has(row.id);
           if (on) expanded.add(row.id);
           else expanded.delete(row.id);
-          content.classList.toggle('clamped', !on);
-          more.setAttribute('aria-expanded', String(on));
-          more.textContent = on ? 'Show less' : 'Show all';
-          deps.updateClamps();
+          void (content.classList.toggle('clamped', !on), more.setAttribute('aria-expanded', String(on)), (more.textContent = on ? 'Show less' : 'Show all'), deps.updateClamps());
         },
       },
       expanded.has(row.id) ? 'Show less' : 'Show all',
     );
     node.append(h('div.wt-user-text', {}, content));
-    node.append(
-      threadMessageActions({
-        text: () => text,
-        at: entryAt(entry),
-        more,
-        ...(author.id === worker.id && !ctx.cloud && !ctx.readOnly ? { rewind: () => deps.rewindConversation(row.id) } : {}),
-      }),
-    );
-    return node;
+    return node.append(threadMessageActions({ text: () => text, at: entryAt(entry), more, ...(author.id === worker.id && !ctx.cloud && !ctx.readOnly ? { rewind: () => deps.rewindConversation(row.id) } : {}) })), node;
   };
 }

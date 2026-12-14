@@ -15,13 +15,10 @@ import type { Capacity } from '../machine.js';
 import { pickUniqueWorkerName } from '../floor-watch.js';
 import { newWorker, type Worker } from './state.js';
 import { truncate } from './activity.js';
-
 import type { RepoSource, WorkerEvents, WorkerHolds } from './contracts.js';
 import { NAMES, COLORS, DEFAULT_COLS, DEFAULT_ROWS, MAX_REPOS } from './contracts.js';
-
 const PLAIN_FLOOR = 'This floor is a plain folder, not a git checkout';
-
-interface SeatingDependencies {
+type SeatingDependencies = {
   readonly buildingIdentity: (id: string) => WorkerInfo | undefined;
   readonly capacity: Capacity | undefined;
   readonly closing: () => boolean;
@@ -55,16 +52,8 @@ interface SeatingDependencies {
   readonly trees: Worktrees;
   readonly treesOf: (info: WorkerInfo, landed?: string | undefined, landedRepos?: Record<string, string | undefined> | undefined) => { name: string; dir: string; trees: Worktrees; ref: WorktreeRef; landed?: string | undefined }[];
   readonly workers: Map<string, Worker>;
-}
-
+};
 export function createSeating(ctx: SeatingDependencies) {
-  /**
-   * Hires a worker at a desk. `repos` are other floors' repositories a worker in its own worktree
-   * works in too (see makeWorkspace).
-   * `lead` hires a subagent for that worker (see team.ts): it's told who hired it and how to report back.
-   * A subagent's worktree starts where its lead is, or from `from` (a branch, tag or commit) when the
-   * lead names one; nobody else's freshMain applies to it, and its checkout is never moved for it.
-   */
   function spawn(
     deskId: string,
     by: string,
@@ -75,7 +64,6 @@ export function createSeating(ctx: SeatingDependencies) {
     effort?: AgentEffort,
     repos: RepoSource[] = [],
     lead?: string,
-    /** Pictures staged for its first prompt (see stageImage), listed after it. */
     images?: readonly string[],
     from?: string,
     branch?: string,
@@ -85,12 +73,8 @@ export function createSeating(ctx: SeatingDependencies) {
     if (ssh && (kind !== 'agent' || worktree || repos.length || lead !== undefined || from !== undefined || branch !== undefined)) return 'An SSH worker uses one existing remote folder, without worktrees or subagents';
     if (ssh && images?.length) return 'Pictures are not available to SSH workers yet: send text, or paste the picture on the remote computer';
     if (ctx.selectingBranch()) return 'Wait for the floor branch switch to finish before hiring';
-    // Nobody picked a model: inherit the office's default model, and its default effort unless one was picked.
     const picked = kind === 'agent' && model === undefined ? ctx.officeDefault() : undefined;
-    if (picked) {
-      model = picked.model;
-      effort ??= picked.effort;
-    }
+    if (picked) void ((model = picked.model), (effort ??= picked.effort));
     const modelError = validateWorkerModel(kind, model);
     if (modelError) return modelError;
     const effortError = validateWorkerEffort(kind, effort);
@@ -99,8 +83,6 @@ export function createSeating(ctx: SeatingDependencies) {
     if (gated) return gated;
     const seat = DESK_BY_ID.get(deskId);
     if (!seat) return 'Unknown desk';
-    // Only this floor's occupants count: a seat the office picks avoids other floors' live workers
-    // before it gets here (pickSeat), while a seat someone names is theirs whatever other floors hold.
     if (ctx.localDeskOccupied(deskId)) return `That ${seat.beanbag ? 'bean bag' : 'desk'} is taken`;
     if (ctx.plain && worktree) return `${PLAIN_FLOOR}, so workers can't have worktrees`;
     if (repos.length && (kind !== 'agent' || !worktree)) return 'Only a worker in its own worktree can work in other repositories too';
@@ -138,14 +120,12 @@ export function createSeating(ctx: SeatingDependencies) {
         for (const note of made.notes) ctx.events.toast(`🌿 ${name}'s worktree of ${note}`, 'info', undefined, [{ id, repos: others }]);
       } else {
         const { note, ownership, ...ref } = made;
-        wt = ref;
-        primaryOwnership = ownership;
+        void ((wt = ref), (primaryOwnership = ownership));
         if (note) ctx.events.toast(`🌿 ${name}'s worktree ${note}`, 'info');
       }
     }
     const team = lead !== undefined ? formTeam(lead) : undefined;
     const text = kind === 'agent' && images?.length ? withImages(prompt ?? '', ctx.drops.adopt(id, images)) : prompt?.trim();
-    // What the card shows when the prompt was pictures alone.
     const shown = prompt?.trim() || (text ? 'See the attached images' : undefined);
     const info: WorkerInfo = {
       id,
@@ -172,24 +152,17 @@ export function createSeating(ctx: SeatingDependencies) {
     };
     const w = newWorker(info);
     ctx.notePrompt(w, shown ?? '');
-    if (info.worktree) {
+    if (info.worktree)
       w.worktreeOwnership =
         primaryOwnership && !others?.length ? { [ctx.dir]: primaryOwnership } : Object.fromEntries(ctx.treesOf(info).map((t) => [t.dir, t.dir === ctx.dir && primaryOwnership ? primaryOwnership : t.trees.ownership(t.ref.branch)]));
-    }
     if (wt) w.setupPlan = ctx.planSetup(id, wt, others);
-    ctx.workers.set(id, w);
-    ctx.launch(w, briefed(w, kind === 'shell' ? undefined : text || undefined), undefined);
-    ctx.persist();
-    return info;
+    return ctx.workers.set(id, w), ctx.launch(w, briefed(w, kind === 'shell' ? undefined : text || undefined), undefined), ctx.persist(), info;
   }
-
-  /** The team `leadId` leads, which it starts wearing the markings of with its first hire. */
   function formTeam(leadId: string): TeamBadge | undefined {
     const lead = ctx.workers.get(leadId);
     if (!lead) {
       const agent = ctx.buildingIdentity(leadId);
       if (!agent) return undefined;
-      // A building agent sits on no floor: its team here wears what its subagents here already wear, else a look new to this floor.
       const worn = [...ctx.workers.values()].find((w) => w.info.lead === leadId && w.info.team?.id === leadId)?.info.team;
       return worn ? { ...worn, role: 'lead' } : leadBadge(agent, ctx.list());
     }
@@ -197,18 +170,9 @@ export function createSeating(ctx: SeatingDependencies) {
       lead.info,
       [...ctx.workers.values()].map((w) => w.info),
     );
-    if (lead.info.team !== badge) {
-      lead.info.team = badge;
-      ctx.emitUpdate(lead);
-    }
+    if (lead.info.team !== badge) void ((lead.info.team = badge), ctx.emitUpdate(lead));
     return badge;
   }
-
-  /**
-   * A first prompt with what the agent is told ahead of it, for a session starting from nothing: a
-   * subagent who hired it and how to report back. What shows on
-   * its card is the prompt alone.
-   */
   function briefed(w: Worker, prompt: string | undefined): string | undefined {
     if (!prompt) return prompt;
     const lead = w.info.lead ? (ctx.get(w.info.lead) ?? ctx.buildingIdentity(w.info.lead)) : undefined;
@@ -225,11 +189,6 @@ export function createSeating(ctx: SeatingDependencies) {
     const context = ctx.subagentContext(w.info);
     return context ? `${taskBrief}\n\n${context}` : taskBrief;
   }
-
-  /**
-   * Starts an agent that has no desk, under a fixed id (the Orchestrator, in its own manager). Its first
-   * prompt is typed in once its droid is ready.
-   */
   function spawnDeskless(id: string, name: string, color: string, by: string, prompt: string, model?: string, effort?: AgentEffort, images?: readonly string[]): WorkerInfo | string {
     if (ctx.closing()) return 'The office is closing';
     if (ctx.workers.has(id)) return 'Already started';
@@ -258,12 +217,7 @@ export function createSeating(ctx: SeatingDependencies) {
       activity: truncate(shown, 80),
     };
     const w = newWorker(info);
-    ctx.notePrompt(w, shown);
-    ctx.workers.set(id, w);
-    ctx.launch(w, text, undefined);
-    ctx.persist();
-    return info;
+    return ctx.notePrompt(w, shown), ctx.workers.set(id, w), ctx.launch(w, text, undefined), ctx.persist(), info;
   }
-
   return { spawn, briefed, spawnDeskless };
 }

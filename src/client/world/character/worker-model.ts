@@ -6,20 +6,14 @@ import { setTeamKitModel } from '../team-kit';
 import { mesh, roundedBox, toon, toonUnique } from '../toon';
 import { mergeWorkerPaint, type WorkerPart } from '../worker-parts';
 import { ledMaterial } from './crew-kit';
-
-/** Over a worker's head, its card and name tag are gone this close to your eyes (metres) and fully shown from FADE_FAR. */
 export const FADE_NEAR = 1.4;
 export const FADE_FAR = 6.4;
 export const LEVITATE_TIME = 3;
 export const LEVITATE_HEIGHT = 1.4;
-
-/** How opaque a worker's card and name tag are, `d` metres from your eyes: looking over its shoulder, they're out of the way. */
 export function labelFade(d: number): number {
   const u = Math.min(1, Math.max(0, (d - FADE_NEAR) / (FADE_FAR - FADE_NEAR)));
   return u * u * (3 - 2 * u);
 }
-
-/** Articulated joint pivots of `droid-worker.glb`, matching `DROID_WORKER` in `tools/props/generate.py`. */
 export const WORKER_PIVOTS = {
   neck: new THREE.Vector3(0, 0.98, 0.005),
   rotor: new THREE.Vector3(0.036, 0.858, 0.146),
@@ -42,7 +36,6 @@ export const WORKER_PIVOTS = {
   mouth: new THREE.Vector3(0, 1.057, 0.17),
   bulb: new THREE.Vector3(0, 1.356, -0.005),
 } as const;
-
 export const EYE_LOCAL_L = WORKER_PIVOTS.eyeL.clone().sub(WORKER_PIVOTS.neck);
 export const EYE_LOCAL_R = WORKER_PIVOTS.eyeR.clone().sub(WORKER_PIVOTS.neck);
 export const PUPIL_LOCAL_L = WORKER_PIVOTS.pupilL.clone().sub(WORKER_PIVOTS.neck);
@@ -57,8 +50,7 @@ export const SHIN_LOCAL_L = WORKER_PIVOTS.shinL.clone().sub(WORKER_PIVOTS.thighL
 export const SHIN_LOCAL_R = WORKER_PIVOTS.shinR.clone().sub(WORKER_PIVOTS.thighR);
 export const FOOT_LOCAL_L = WORKER_PIVOTS.footL.clone().sub(WORKER_PIVOTS.shinL);
 export const FOOT_LOCAL_R = WORKER_PIVOTS.footR.clone().sub(WORKER_PIVOTS.shinR);
-
-export interface WorkerModel {
+export type WorkerModel = {
   skin: THREE.BufferGeometry;
   body: WorkerPart[];
   rotor: WorkerPart[];
@@ -81,13 +73,9 @@ export interface WorkerModel {
   browR: THREE.BufferGeometry;
   mouth: THREE.BufferGeometry;
   bulb: THREE.BufferGeometry;
-}
-
-export interface ModelFillable {
-  fillModel(): void;
-}
-
-export interface WorkerRigParts {
+};
+export type ModelFillable = { fillModel(): void };
+export type WorkerRigParts = {
   skin: THREE.MeshToonMaterial;
   skinMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshToonMaterial>;
   chassis: THREE.Group;
@@ -108,30 +96,16 @@ export interface WorkerRigParts {
   browMeshes: [THREE.Mesh, THREE.Mesh];
   mouthMesh: THREE.Mesh;
   bulbMesh: THREE.Mesh;
-}
-
+};
 let workerModel: WorkerModel | null = null;
 const waitingWorkers = new Set<ModelFillable>();
 let workerMats: Record<string, THREE.MeshToonMaterial> | null = null;
-
-export function getWorkerModel(): WorkerModel | null {
-  return workerModel;
-}
-
-export function registerWaitingWorker(w: ModelFillable) {
-  waitingWorkers.add(w);
-}
-
-export function unregisterWaitingWorker(w: ModelFillable) {
-  waitingWorkers.delete(w);
-}
-
+export const getWorkerModel = (): WorkerModel | null => workerModel;
+export const registerWaitingWorker = (w: ModelFillable) => void waitingWorkers.add(w);
+export const unregisterWaitingWorker = (w: ModelFillable) => void waitingWorkers.delete(w);
 export function getWorkerMats(): Record<string, THREE.MeshToonMaterial> {
   if (workerMats) return workerMats;
-  const noOutline = (m: THREE.MeshToonMaterial) => {
-    m.userData.outlineParameters = { visible: false };
-    return m;
-  };
+  const noOutline = (m: THREE.MeshToonMaterial) => ((m.userData.outlineParameters = { visible: false }), m);
   workerMats = {
     DroidBlack: toon('#161618'),
     DroidGraphite: toon('#2a2b30'),
@@ -146,12 +120,6 @@ export function getWorkerMats(): Record<string, THREE.MeshToonMaterial> {
   };
   return workerMats;
 }
-
-/**
- * Takes `droid-worker.glb`'s scene (as GLTFLoader gives it) as the model every worker is made from,
- * centering each articulated limb/optic around its joint pivot in `WORKER_PIVOTS` and upgrading any
- * worker built before the GLB arrived.
- */
 export function setWorkerModel(scene: THREE.Object3D) {
   const mats = getWorkerMats();
   const centered = (geo: THREE.BufferGeometry, pivot?: THREE.Vector3): THREE.BufferGeometry => {
@@ -161,28 +129,9 @@ export function setWorkerModel(scene: THREE.Object3D) {
   };
   const part = (m: THREE.Mesh, pivot?: THREE.Vector3): WorkerPart => {
     const matName = (m.material as THREE.Material)?.name ?? '';
-    return {
-      geo: centered(m.geometry, pivot),
-      mat: matName === 'DroidSkin' ? 'skin' : (mats[matName] ?? mats.DroidGraphite),
-    };
+    return { geo: centered(m.geometry, pivot), mat: matName === 'DroidSkin' ? 'skin' : (mats[matName] ?? mats.DroidGraphite) };
   };
-  const next: Partial<WorkerModel> = {
-    body: [],
-    rotor: [],
-    head: [],
-    armL: [],
-    armR: [],
-    forearmL: [],
-    forearmR: [],
-    thighL: [],
-    thighR: [],
-    shinL: [],
-    shinR: [],
-    footL: [],
-    footR: [],
-    pupilL: [],
-    pupilR: [],
-  };
+  const next: Partial<WorkerModel> = { body: [], rotor: [], head: [], armL: [], armR: [], forearmL: [], forearmR: [], thighL: [], thighR: [], shinL: [], shinR: [], footL: [], footR: [], pupilL: [], pupilR: [] };
   scene.updateMatrixWorld(true);
   scene.traverse((o) => {
     if (!(o instanceof THREE.Mesh)) return;
@@ -257,96 +206,40 @@ export function setWorkerModel(scene: THREE.Object3D) {
     }
   });
   if (next.skin && next.eyeL && next.eyeR && next.pupilL?.length && next.pupilR?.length && next.browL && next.browR && next.mouth && next.bulb) {
-    for (const joint of ['body', 'rotor', 'head', 'armL', 'armR', 'forearmL', 'forearmR', 'thighL', 'thighR', 'shinL', 'shinR', 'footL', 'footR', 'pupilL', 'pupilR'] as const) {
-      next[joint] = mergeWorkerPaint(next[joint]!);
-    }
+    for (const joint of ['body', 'rotor', 'head', 'armL', 'armR', 'forearmL', 'forearmR', 'thighL', 'thighR', 'shinL', 'shinR', 'footL', 'footR', 'pupilL', 'pupilR'] as const) next[joint] = mergeWorkerPaint(next[joint]!);
     workerModel = next as WorkerModel;
     for (const w of waitingWorkers) w.fillModel();
     waitingWorkers.clear();
   }
 }
-
-/** Parses `droid-worker.glb` from its bytes (tests read it off disk; the office loads it with the props). */
-export function parseWorker(glb: ArrayBuffer): Promise<void> {
-  return new Promise((resolve, reject) => {
-    new GLTFLoader().parse(
-      glb,
-      '',
-      (gltf) => {
-        setWorkerModel(gltf.scene);
-        resolve();
-      },
-      reject,
-    );
-  });
-}
-
-/** Takes `droid-team-kit.glb`'s scene as the team markings workers wear (see team-kit.ts), framed in the droid's own materials. */
-export function setTeamKit(scene: THREE.Object3D) {
-  setTeamKitModel(scene, getWorkerMats(), WORKER_PIVOTS.neck);
-}
-
-/** True once `droid-worker.glb` has been registered via `setWorkerModel`. */
-export function workerReady(): boolean {
-  return workerModel !== null;
-}
-
-/** Procedural stand-in for the worker's colored armor plates before `droid-worker.glb` lands. */
+export const parseWorker = (glb: ArrayBuffer): Promise<void> => new Promise((resolve, reject) => void new GLTFLoader().parse(glb, '', (gltf) => void (setWorkerModel(gltf.scene), resolve()), reject));
+export const setTeamKit = (scene: THREE.Object3D) => void setTeamKitModel(scene, getWorkerMats(), WORKER_PIVOTS.neck);
+export const workerReady = (): boolean => workerModel !== null;
 export function proceduralWorkerSkin(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
-  for (const sx of [-1, 1]) {
-    parts.push(new THREE.BoxGeometry(0.08, 0.16, 0.22).translate(sx * 0.145, 0.86, 0.005));
-    parts.push(new THREE.BoxGeometry(0.08, 0.03, 0.22).translate(sx * 0.12, 0.7, 0.01));
-  }
+  for (const sx of [-1, 1]) void (parts.push(new THREE.BoxGeometry(0.08, 0.16, 0.22).translate(sx * 0.145, 0.86, 0.005)), parts.push(new THREE.BoxGeometry(0.08, 0.03, 0.22).translate(sx * 0.12, 0.7, 0.01)));
   return mergeGeometries(parts)!;
 }
-
-/** Replaces the procedural stand-in meshes of a worker rig with the `droid-worker.glb` parts once loaded. */
 export function fillWorkerModel(rig: WorkerRigParts): void {
   if (!workerModel) return;
   const replaceGroup = (group: THREE.Group, parts: WorkerPart[]) => {
-    for (const child of group.children) {
-      if ((child as THREE.Mesh).isMesh) (child as THREE.Mesh).geometry.dispose();
-    }
+    for (const child of group.children) if ((child as THREE.Mesh).isMesh) (child as THREE.Mesh).geometry.dispose();
     group.clear();
     for (const p of parts) {
       const m = new THREE.Mesh(p.geo.clone(), p.mat === 'skin' ? rig.skin : p.mat);
-      m.castShadow = true;
-      group.add(m);
+      void ((m.castShadow = true), group.add(m));
     }
   };
-  rig.skinMesh.geometry.dispose();
-  rig.skinMesh.geometry = workerModel.skin.clone();
-  replaceGroup(rig.chassis, workerModel.body);
-  replaceGroup(rig.rotor, workerModel.rotor);
-  replaceGroup(rig.headShell, workerModel.head);
-  replaceGroup(rig.upperArmL, workerModel.armL);
-  replaceGroup(rig.upperArmR, workerModel.armR);
-  replaceGroup(rig.forearmL, workerModel.forearmL);
-  replaceGroup(rig.forearmR, workerModel.forearmR);
-  replaceGroup(rig.upperLegL, workerModel.thighL);
-  replaceGroup(rig.upperLegR, workerModel.thighR);
-  replaceGroup(rig.lowerLegL, workerModel.shinL);
-  replaceGroup(rig.lowerLegR, workerModel.shinR);
-  replaceGroup(rig.footL, workerModel.footL);
-  replaceGroup(rig.footR, workerModel.footR);
-  replaceGroup(rig.pupilGroups[0], workerModel.pupilL);
-  replaceGroup(rig.pupilGroups[1], workerModel.pupilR);
-  rig.eyeMeshes[0].geometry.dispose();
-  rig.eyeMeshes[0].geometry = workerModel.eyeL.clone();
-  rig.eyeMeshes[1].geometry.dispose();
-  rig.eyeMeshes[1].geometry = workerModel.eyeR.clone();
-  rig.browMeshes[0].geometry.dispose();
-  rig.browMeshes[0].geometry = workerModel.browL.clone();
-  rig.browMeshes[1].geometry.dispose();
-  rig.browMeshes[1].geometry = workerModel.browR.clone();
-  rig.mouthMesh.geometry.dispose();
-  rig.mouthMesh.geometry = workerModel.mouth.clone();
-  rig.bulbMesh.geometry.dispose();
+  void (rig.skinMesh.geometry.dispose(), (rig.skinMesh.geometry = workerModel.skin.clone()), replaceGroup(rig.chassis, workerModel.body), replaceGroup(rig.rotor, workerModel.rotor));
+  void (replaceGroup(rig.headShell, workerModel.head), replaceGroup(rig.upperArmL, workerModel.armL), replaceGroup(rig.upperArmR, workerModel.armR), replaceGroup(rig.forearmL, workerModel.forearmL));
+  void (replaceGroup(rig.forearmR, workerModel.forearmR), replaceGroup(rig.upperLegL, workerModel.thighL), replaceGroup(rig.upperLegR, workerModel.thighR), replaceGroup(rig.lowerLegL, workerModel.shinL));
+  void (replaceGroup(rig.lowerLegR, workerModel.shinR), replaceGroup(rig.footL, workerModel.footL), replaceGroup(rig.footR, workerModel.footR), replaceGroup(rig.pupilGroups[0], workerModel.pupilL));
+  void (replaceGroup(rig.pupilGroups[1], workerModel.pupilR), rig.eyeMeshes[0].geometry.dispose(), (rig.eyeMeshes[0].geometry = workerModel.eyeL.clone()), rig.eyeMeshes[1].geometry.dispose());
+  void ((rig.eyeMeshes[1].geometry = workerModel.eyeR.clone()), rig.browMeshes[0].geometry.dispose(), (rig.browMeshes[0].geometry = workerModel.browL.clone()), rig.browMeshes[1].geometry.dispose());
+  void ((rig.browMeshes[1].geometry = workerModel.browR.clone()), rig.mouthMesh.geometry.dispose(), (rig.mouthMesh.geometry = workerModel.mouth.clone()), rig.bulbMesh.geometry.dispose());
   rig.bulbMesh.geometry = workerModel.bulb.clone();
 }
-
-export interface ProceduralWorkerRig {
+export type ProceduralWorkerRig = {
   body: THREE.Group;
   skinMesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshToonMaterial>;
   chassis: THREE.Group;
@@ -374,84 +267,42 @@ export interface ProceduralWorkerRig {
   pupilGroups: [THREE.Group, THREE.Group];
   browMeshes: [THREE.Mesh, THREE.Mesh];
   mouthMesh: THREE.Mesh;
-}
-
-/** Builds the procedural stand-in rig mounted under `body` until `droid-worker.glb` loads. */
+};
 export function buildProceduralWorkerRig(
   rig: Omit<ProceduralWorkerRig, 'skinMesh' | 'bulb' | 'eyeMeshes' | 'pupilGroups' | 'browMeshes' | 'mouthMesh'>,
   skin: THREE.MeshToonMaterial,
   startingBulbColor: string,
 ): Pick<ProceduralWorkerRig, 'skinMesh' | 'bulb' | 'eyeMeshes' | 'pupilGroups' | 'browMeshes' | 'mouthMesh'> {
   const mats = getWorkerMats();
-  // Keep the colored armor mesh at body.children[0] so casualties-ascent and tint checks find it.
   const skinMesh = new THREE.Mesh(proceduralWorkerSkin(), skin);
-  skinMesh.castShadow = true;
-  rig.body.add(skinMesh);
-  rig.body.add(rig.chassis);
-
-  // Procedural stand-in torso/pelvis (swapped for droid-worker.glb in fillModel once loaded).
-  rig.chassis.add(mesh(roundedBox(0.32, 0.22, 0.24, 0.03), mats.DroidBlack, 0, 0.85, 0.005));
-  rig.chassis.add(mesh(roundedBox(0.28, 0.1, 0.22, 0.024), mats.DroidGraphite, 0, 0.67, 0.01));
-
-  // Chest pinwheel rotor.
-  rig.rotor.position.copy(WORKER_PIVOTS.rotor);
-  rig.rotor.add(mesh(glyphFlat(0.082, 2), mats.DroidLight, 0, 0, 0));
-  rig.body.add(rig.rotor);
-
-  // Articulated pod head + visor optics, pupils, arched brows, smile arc & crown beacon.
-  rig.head.position.copy(WORKER_PIVOTS.neck);
-  rig.head.add(rig.headShell);
-  rig.headShell.add(mesh(roundedBox(0.42, 0.26, 0.29, 0.06), mats.DroidBlack, 0, 0.134, 0));
+  void ((skinMesh.castShadow = true), rig.body.add(skinMesh), rig.body.add(rig.chassis), rig.chassis.add(mesh(roundedBox(0.32, 0.22, 0.24, 0.03), mats.DroidBlack, 0, 0.85, 0.005)));
+  void (rig.chassis.add(mesh(roundedBox(0.28, 0.1, 0.22, 0.024), mats.DroidGraphite, 0, 0.67, 0.01)), rig.rotor.position.copy(WORKER_PIVOTS.rotor), rig.rotor.add(mesh(glyphFlat(0.082, 2), mats.DroidLight, 0, 0, 0)));
+  void (rig.body.add(rig.rotor), rig.head.position.copy(WORKER_PIVOTS.neck), rig.head.add(rig.headShell), rig.headShell.add(mesh(roundedBox(0.42, 0.26, 0.29, 0.06), mats.DroidBlack, 0, 0.134, 0)));
   rig.headShell.add(mesh(roundedBox(0.33, 0.18, 0.02, 0.02), mats.DroidVisor, 0, 0.128, 0.155));
-
   const eyeL = mesh(new THREE.BoxGeometry(0.086, 0.098, 0.01), mats.DroidEye, EYE_LOCAL_L.x, EYE_LOCAL_L.y, EYE_LOCAL_L.z);
   const eyeR = mesh(new THREE.BoxGeometry(0.086, 0.098, 0.01), mats.DroidEye, EYE_LOCAL_R.x, EYE_LOCAL_R.y, EYE_LOCAL_R.z);
   const pupilL = new THREE.Group();
-  pupilL.position.copy(PUPIL_LOCAL_L);
-  pupilL.add(mesh(new THREE.BoxGeometry(0.066, 0.076, 0.008), mats.DroidPupil, 0, 0, 0));
+  void (pupilL.position.copy(PUPIL_LOCAL_L), pupilL.add(mesh(new THREE.BoxGeometry(0.066, 0.076, 0.008), mats.DroidPupil, 0, 0, 0)));
   const pupilR = new THREE.Group();
-  pupilR.position.copy(PUPIL_LOCAL_R);
-  pupilR.add(mesh(new THREE.BoxGeometry(0.066, 0.076, 0.008), mats.DroidPupil, 0, 0, 0));
-
+  void (pupilR.position.copy(PUPIL_LOCAL_R), pupilR.add(mesh(new THREE.BoxGeometry(0.066, 0.076, 0.008), mats.DroidPupil, 0, 0, 0)));
   const browL = mesh(new THREE.BoxGeometry(0.064, 0.011, 0.008), skin, BROW_LOCAL_L.x, BROW_LOCAL_L.y, BROW_LOCAL_L.z);
   const browR = mesh(new THREE.BoxGeometry(0.064, 0.011, 0.008), skin, BROW_LOCAL_R.x, BROW_LOCAL_R.y, BROW_LOCAL_R.z);
   const mouthMesh = mesh(new THREE.BoxGeometry(0.044, 0.01, 0.006), mats.DroidEye, MOUTH_LOCAL.x, MOUTH_LOCAL.y, MOUTH_LOCAL.z);
-
   const bulbMat = toonUnique(startingBulbColor);
   bulbMat.emissive = new THREE.Color(startingBulbColor).multiplyScalar(0.6);
-  const bulb = {
-    mat: bulbMat,
-    mesh: mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.064, 10), bulbMat, BULB_LOCAL.x, BULB_LOCAL.y, BULB_LOCAL.z),
-  };
-  rig.head.add(eyeL, eyeR, pupilL, pupilR, browL, browR, mouthMesh, bulb.mesh);
-  rig.body.add(rig.head);
-
-  // Two-segment articulated arms (Shoulder -> Elbow -> Forearm/Hand).
+  const bulb = { mat: bulbMat, mesh: mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.064, 10), bulbMat, BULB_LOCAL.x, BULB_LOCAL.y, BULB_LOCAL.z) };
+  void (rig.head.add(eyeL, eyeR, pupilL, pupilR, browL, browR, mouthMesh, bulb.mesh), rig.body.add(rig.head));
   const setupArm = (arm: THREE.Group, upper: THREE.Group, forearm: THREE.Group, shoulderPos: THREE.Vector3, forearmOff: THREE.Vector3, side: number) => {
-    arm.position.copy(shoulderPos);
-    upper.add(mesh(new THREE.BoxGeometry(0.07, 0.18, 0.07), mats.DroidBlack, side * 0.006, -0.1, 0));
-    forearm.position.copy(forearmOff);
-    forearm.add(mesh(new THREE.BoxGeometry(0.072, 0.2, 0.072), mats.DroidGraphite, 0, -0.11, 0.008));
-    arm.add(upper, forearm);
-    rig.body.add(arm);
+    void (arm.position.copy(shoulderPos), upper.add(mesh(new THREE.BoxGeometry(0.07, 0.18, 0.07), mats.DroidBlack, side * 0.006, -0.1, 0)), forearm.position.copy(forearmOff));
+    void (forearm.add(mesh(new THREE.BoxGeometry(0.072, 0.2, 0.072), mats.DroidGraphite, 0, -0.11, 0.008)), arm.add(upper, forearm), rig.body.add(arm));
   };
-  setupArm(rig.armL, rig.upperArmL, rig.forearmL, WORKER_PIVOTS.armL, FOREARM_LOCAL_L, -1);
-  setupArm(rig.armR, rig.upperArmR, rig.forearmR, WORKER_PIVOTS.armR, FOREARM_LOCAL_R, 1);
-
-  // Three-segment articulated legs (Hip -> Knee -> Sneaker-Boot).
+  void (setupArm(rig.armL, rig.upperArmL, rig.forearmL, WORKER_PIVOTS.armL, FOREARM_LOCAL_L, -1), setupArm(rig.armR, rig.upperArmR, rig.forearmR, WORKER_PIVOTS.armR, FOREARM_LOCAL_R, 1));
   const setupLeg = (thigh: THREE.Group, upper: THREE.Group, shin: THREE.Group, lower: THREE.Group, foot: THREE.Group, hipPos: THREE.Vector3, shinOff: THREE.Vector3, footOff: THREE.Vector3) => {
-    thigh.position.copy(hipPos);
-    upper.add(mesh(new THREE.BoxGeometry(0.1, 0.26, 0.1), mats.DroidBlack, 0, -0.15, 0));
-    shin.position.copy(shinOff);
-    lower.add(mesh(new THREE.BoxGeometry(0.088, 0.19, 0.09), mats.DroidGraphite, 0, -0.1, 0));
-    foot.position.copy(footOff);
-    foot.add(mesh(new THREE.BoxGeometry(0.118, 0.075, 0.195), mats.DroidGraphite, 0, -0.042, 0.028));
-    shin.add(lower, foot);
-    thigh.add(upper, shin);
-    rig.body.add(thigh);
+    void (thigh.position.copy(hipPos), upper.add(mesh(new THREE.BoxGeometry(0.1, 0.26, 0.1), mats.DroidBlack, 0, -0.15, 0)), shin.position.copy(shinOff));
+    void (lower.add(mesh(new THREE.BoxGeometry(0.088, 0.19, 0.09), mats.DroidGraphite, 0, -0.1, 0)), foot.position.copy(footOff));
+    void (foot.add(mesh(new THREE.BoxGeometry(0.118, 0.075, 0.195), mats.DroidGraphite, 0, -0.042, 0.028)), shin.add(lower, foot), thigh.add(upper, shin), rig.body.add(thigh));
   };
   setupLeg(rig.thighL, rig.upperLegL, rig.shinL, rig.lowerLegL, rig.footL, WORKER_PIVOTS.thighL, SHIN_LOCAL_L, FOOT_LOCAL_L);
   setupLeg(rig.thighR, rig.upperLegR, rig.shinR, rig.lowerLegR, rig.footR, WORKER_PIVOTS.thighR, SHIN_LOCAL_R, FOOT_LOCAL_R);
-
   return { skinMesh, bulb, eyeMeshes: [eyeL, eyeR], pupilGroups: [pupilL, pupilR], browMeshes: [browL, browR], mouthMesh };
 }
