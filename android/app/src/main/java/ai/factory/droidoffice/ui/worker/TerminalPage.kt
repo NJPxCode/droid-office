@@ -9,7 +9,6 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.res.Resources
-import android.os.Build
 import android.os.PersistableBundle
 import android.view.View
 import android.view.ViewGroup
@@ -100,9 +99,7 @@ private class AndroidTerminalPage(context: Context, onMessage: (TerminalPage, Pa
         if (!view.isAttachedToWindow) return
         runCatching {
             val clip = ClipData.newPlainText("Terminal", text)
-            if (Build.VERSION.SDK_INT >= 33) {
-                clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
-            }
+            clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
             view.context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
         }
     }

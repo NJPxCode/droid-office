@@ -57,6 +57,19 @@ fi
 
 owner=$(curl -s -o /dev/null -m 2 -w '%{http_code}' http://127.0.0.1:4600/ || true)
 [[ "$owner" == 200 ]] && ok "the owner's office answers on :4600: leave it alone" || ok "no office on :4600"
+android_cli=$(command -v android || { [[ -x "$HOME/.local/bin/android" ]] && echo "$HOME/.local/bin/android"; } || true)
+if [[ -z "$android_cli" ]]; then
+  warn "no Android CLI: Android checks need DroidSim (see the android-testing skill)"
+else
+  # Read the pack on disk: `android apksim -- version` would download a missing one.
+  cli_version=$("$android_cli" --version 2>/dev/null | head -n 1)
+  dist="$HOME/.android/cli/packs/$cli_version/apksim/lib/apksim/DIST"
+  if [[ -f "$dist" ]]; then
+    ok "DroidSim $(sed -n 's/^version=//p' "$dist") (API $(sed -n 's/^api=//p' "$dist")) on Android CLI $cli_version"
+  else
+    warn "no DroidSim pack for Android CLI $cli_version: android-testing's prepare downloads it"
+  fi
+fi
 if command -v adb >/dev/null 2>&1; then
   n=$(adb devices 2>/dev/null | awk 'NR>1 && $2=="device"' | wc -l | tr -d ' ')
   ok "adb sees $n Android device(s)"

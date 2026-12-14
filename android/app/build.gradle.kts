@@ -11,7 +11,7 @@ android {
 
     defaultConfig {
         applicationId = "ai.factory.droidoffice"
-        minSdk = 28
+        minSdk = 37
         targetSdk = 37
         // CI passes the office's release version (-PofficeVersion=0.1.123 -PofficeVersionCode=123) so
         // the APK on a GitHub release carries the same number as the office it shipped with.

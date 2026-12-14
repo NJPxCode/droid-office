@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -57,8 +56,7 @@ fun rememberNotifyPermission(): NotifyPermission {
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { state.granted = alerts.canNotify() }
     state.onAsk = {
         val activity = context.findActivity()
-        val denied = Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        val denied = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         val prompt = denied && (!state.asked || (activity != null && ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS)))
         if (prompt) {
             prefs.edit { putBoolean(ASKED, true) }

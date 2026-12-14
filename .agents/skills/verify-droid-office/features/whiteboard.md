@@ -44,7 +44,7 @@ Preconditions:
 - **Focused grid.** Click **Back to grid** in the Board pane, focus `.wb.inline button.wb-tile` and present a different card after cooldown. Expect `notice` with the tile still focused.
 - **Desktop card link.** From another floor, follow `/open/card/<id>?floor=<floor>` → **Open web companion**. Check the floor, `.modal.wb:not(.inline) input.wb-title` and an empty `location.hash`. Close and repeat via `/dashboard#card=<id>&floor=<floor>` in the same tab.
 - **Ping a worker.** On a populated board with an idle Droid, pin a comment in **Mark up**. Click **Ping a worker**, then **Ping** in `.wb-ping [data-worker="<id>"]`. Check the notice names the card and previews the comment. The worker's `whiteboard_read` with `cards: [id], feedbackOnly: true` should return the new comment, not the page. Check that only this card's read point moved. Repeat with a second comment: the first shouldn't come back. On Android use `board.ping` and `board.ping/<id>`. In both pickers, going back to the grid should change the scope from this card to the board.
-- **Android.** On a paired device, tap `tab.board`. `board.grid` lists `board.card/<id>` nodes with `board.card.format` and `board.card.title` matching the office's cards, filtered via `board.search` and `board.filter/<id>`.
+- **Android.** In an [`android-testing`](../../android-testing/SKILL.md) session, tap `tab.board`. `board.grid` lists `board.card/<id>` nodes with `board.card.format` and `board.card.title` matching the office's cards, filtered via `board.search` and `board.filter/<id>`.
 
 ## Gotchas
 

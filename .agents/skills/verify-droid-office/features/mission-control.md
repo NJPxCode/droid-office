@@ -22,7 +22,7 @@ The Orchestrator and external Tailscale bots are building agents, visible in Mis
 - Android Home → Mission Control opens the Orchestrator or a bot. Me → Orchestrator opens its settings.
 - Settings → Phone & web → Tailscale MCP manages external bots.
 
-## Driving it with window.office, Playwright and adb
+## Driving it with window.office, Playwright and android-testing
 
 Preconditions:
 
@@ -36,7 +36,7 @@ Preconditions:
 - **Live turn.** In the companion, send “Ask me one two-choice question; hire nobody.” Observe starting/working, answer the real question from the pane, and require its reply in Thread. Send a follow-up while working and Stop a separate turn. Capture the action and result, not just the final transcript.
 - **Team.** Ask it to hire one cheap worker on a named cloned floor for a read-only count, with no pushes or forge writes. Require the worker in the floor list and the building agent's team, live room dashes, a report and the Orchestrator's follow-up. Send the helper home afterwards.
 - **Bots.** Go to the bot by id with `office.goTo(id)`, then E. Require its card to say it runs externally, and check the same identity/team in the companion. `office.state().workers` must not contain it.
-- **Android.** Use the handles in `android/core/src/commonMain/kotlin/ai/factory/droidoffice/core/Tags.kt` for Home, the Orchestrator, Asks and the settings sheet. Answer a real question, background the app for the completion notification, then tap it and require the same thread.
+- **Android.** In an [`android-testing`](../../android-testing/SKILL.md) session (DroidSim by default), use the handles in `android/core/src/commonMain/kotlin/ai/factory/droidoffice/core/Tags.kt` for Home, the Orchestrator, Asks and the settings sheet. The completion notification needs `prepare --emulator`, since DroidSim has no notification shade: answer a real question, background the app for the notification, then tap it and require the same thread.
 - **Evidence.** Keep numbered shots and `proof.json`; list entry points that were not exercised. The scripted drive writes its assertions and skipped bot path there.
 
 ## Gotchas

@@ -11,7 +11,6 @@ import ai.factory.droidoffice.core.WallpaperSource
 import ai.factory.droidoffice.ui.components.Eyebrow
 import ai.factory.droidoffice.ui.components.tagged
 import ai.factory.droidoffice.ui.theme.Palette
-import ai.factory.droidoffice.ui.theme.supportsWallpaperBlur
 import ai.factory.droidoffice.ui.theme.reducedMotionNote
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -92,11 +91,8 @@ internal fun AppearanceOptions(theme: Artwork, look: AppearanceLook, change: ((A
             if (look.wallpaper == WallpaperSource.Artwork) {
                 SubLabel("Dim", "Darkens the picture behind the glass. Clearer glass may already add some shade.")
                 Segments("Dim", WallpaperDim.entries, look.dim, { it.label }, { Tags.Artwork.dim(it.id) }) { picked -> change { it.copy(dim = picked) } }
-                // Compose's blur needs Android 12; below it the option would save but change nothing.
-                if (supportsWallpaperBlur) {
-                    SubLabel("Blur", "Softens the picture behind the glass.")
-                    Segments("Blur", WallpaperBlur.entries, look.blur, { it.label }, { Tags.Artwork.blur(it.id) }) { picked -> change { it.copy(blur = picked) } }
-                }
+                SubLabel("Blur", "Softens the picture behind the glass.")
+                Segments("Blur", WallpaperBlur.entries, look.blur, { it.label }, { Tags.Artwork.blur(it.id) }) { picked -> change { it.copy(blur = picked) } }
             }
         }
         Section("Motion", motionNote(look.motion, artworkMotionEnabled())) {

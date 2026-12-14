@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
-import android.os.Build
 import androidx.core.content.IntentCompat
 import ai.factory.droidoffice.core.InstallOutcome
 import ai.factory.droidoffice.core.MissingUpdateFileException
@@ -23,8 +22,8 @@ import kotlinx.coroutines.withContext
  * We don't pre-emptively bounce to Settings when unknown-app installs aren't permanently allowed:
  * committing the session triggers Android's own STATUS_PENDING_USER_ACTION flow, which shows the
  * inline "Only this time / Always allow / Don't allow" prompt on Android 17 QPR2+ and Android's
- * system install-permission prompt on older versions. Once permanent install permission is granted
- * on Android 12+, USER_ACTION_NOT_REQUIRED lets self-updates complete without an extra confirmation.
+ * system install-permission prompt before QPR2. Once permanent install permission is granted,
+ * USER_ACTION_NOT_REQUIRED lets self-updates complete without an extra confirmation.
  */
 class PackageSessionInstaller(private val context: Context) : UpdateInstaller {
     private val packageInstaller: PackageInstaller get() = context.packageManager.packageInstaller
@@ -39,12 +38,8 @@ class PackageSessionInstaller(private val context: Context) : UpdateInstaller {
             setAppPackageName(context.packageName)
             setSize(length)
             setInstallReason(PackageManager.INSTALL_REASON_USER)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                setPackageSource(PackageInstaller.PACKAGE_SOURCE_OTHER)
-            }
+            setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+            setPackageSource(PackageInstaller.PACKAGE_SOURCE_OTHER)
         }
 
         val sessionId = try {
@@ -63,8 +58,7 @@ class PackageSessionInstaller(private val context: Context) : UpdateInstaller {
                 }
                 val callbackIntent = Intent(context, UpdateInstallReceiver::class.java)
                     .setAction(UpdateInstallReceiver.ACTION_INSTALL_STATUS)
-                val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
                 val statusIntent = PendingIntent.getBroadcast(context, sessionId, callbackIntent, flags)
                 onSessionCreated(sessionId)
                 session.commit(statusIntent.intentSender)

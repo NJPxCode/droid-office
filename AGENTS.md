@@ -65,6 +65,7 @@ When a web companion (`/dashboard`) fix or feature applies to mobile, implement 
 Scale verification to risk: focused unit tests settle bounded logic changes; exercise the running office whenever a change surfaces in UI, rendering, IPC or live workflows.
 
 - **Clone (`office-clone` skill)**: default target for running-office checks, bug repros, and PR screenshots or video. Copies the owner's floors, Factory/Jira connections, decor, Whiteboards and browser settings without touching `:4600`.
+- **Android companion (`android-testing` skill)**: default target for Android UI checks, repros and screenshots. Runs the debug APK in DroidSim (the Android CLI's `android apksim`, Android 17) paired with a clone; pass `--emulator` only for the notification shade, other apps or system UI, which DroidSim lacks.
 - **Owner's live office (`:4600` and paired adb devices)**: use when verifying web companion or Android changes directly against the owner's active setup.
 - **PR end-to-end proof (`verify-droid-office` skill)**: launches an isolated clone (or `--fresh` when no office is installed), drives the feature, and captures screenshots and transcripts.
 - **Thread view and transcript changes**: verify in the web companion with `verify-droid-office`'s `scripts/thread.mjs` on a `launch.sh --companion` clone, never the 3D office or a hand-written steps file.

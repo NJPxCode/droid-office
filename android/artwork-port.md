@@ -18,18 +18,19 @@ The native app is the Kotlin/Compose Material 3 `android/:app` module (min SDK 2
 
 3. **Map the appearance.** Copy the ID, display name, blurb, palette, glass fraction, four terminal colors and CSS cover anchor (as fractions). Use opaque ARGB for Compose colors. The bundled opaque image covers the fallback gradient; the solid page color shows while loading. `ArtworkBackdrop` applies the cover crop, your `stage`, optional black `shade`, the shared elliptical vignette and readable glass in order. Carbon’s chrome is 64% tint and its default panes are 74%. Popup surfaces stay opaque. Use Sakura’s own veil instead of the default. Match `pictureShade(theme, 'frosted', brightGray(pixels))` using a 96px-wide thumbnail of the source when it needs dimming.
 4. **Draw your overlay.** Match the scene in `src/client/ui/theme-shaders/` and supply `speed` from the registry. `ArtworkBackdrop` calls your `DrawScope` helper once per `ArtEdge` with scaled seconds (zero for Still). Draw from 0 to 100 inward and from 0 to `edge.height` downward. The shared clip and fade keep the middle 75% clear. Use `edge.right` to vary the two sides and `edge.picture` to omit scenery when Wallpaper is None. Precompute particles once; do not allocate images, launch effects or update layout every frame. Keep system status, error and diff colors meaningful.
-5. **Test and capture.** Add `app/src/test/java/ai/factory/droidoffice/artwork/<Name>Test.kt` covering your theme’s values and crop. The shared registry test picks up all populated slots automatically. Run from `android/` with JDK 21, Android SDK 37 and the emulator on adb:
+5. **Test and capture.** Add `app/src/test/java/ai/factory/droidoffice/artwork/<Name>Test.kt` covering your theme’s values and crop. The shared registry test picks up all populated slots automatically. Run from `android/` with JDK 21, Android SDK 37 and the [Android CLI](https://developer.android.com/tools/agents/android-cli) (`android update` first), then open the debug build in a DroidSim window:
 
    ```bash
-   ./gradlew testDebugUnitTest lintDebug assembleRelease
-   ANDROID_SERIAL=emulator-5554 ./gradlew installDebug
-   adb -s emulator-5554 shell am start -n ai.factory.droidoffice.debug/ai.factory.droidoffice.MainActivity
+   ./gradlew testDebugUnitTest lintDebug assembleRelease assembleDebug
+   export ANDROID_CLI_APKSIM=1
+   android apksim -- app/build/outputs/apk/debug/app-debug.apk --instance artwork --window
    ```
 
-   Use your actual serial from `adb devices`. Open Appearance (no pairing required), choose your entry, verify its selected state, tap Done, and confirm the colors and cover crop. Force-stop and reopen without clearing data; the selection must survive. Choose Original, confirm the wallpaper disappears, then reselect your theme. Compare portrait and landscape. Capture from the repository root after dismissing system dialogs:
+   Open Appearance (no pairing required), choose your entry, verify its selected state, tap Done, and confirm the colors and cover crop. Close the window and run the same command again (it keeps the app's data); the selection must survive. Choose Original, confirm the wallpaper disappears, then reselect your theme. Compare portrait and landscape with `android apksim -- rotate artwork`. Capture from the repository root in portrait, scaled to the gallery's 720×1600:
 
    ```bash
-   adb -s emulator-5554 exec-out screencap -p > "docs/android-themes/screenshots/$id.png"
+   ANDROID_CLI_APKSIM=1 android apksim -- screenshot artwork "docs/android-themes/screenshots/$id.png"
+   sips -Z 1600 "docs/android-themes/screenshots/$id.png"
    ```
 
    Each port owns its slot, two WebPs, test and screenshot. Update the shared picker screenshot once after integrating gallery changes.

@@ -2,7 +2,6 @@ package ai.factory.droidoffice.ui.theme
 
 import ai.factory.droidoffice.R
 import android.graphics.BitmapFactory
-import android.os.Build
 import androidx.annotation.DrawableRes
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.ImageBitmap
@@ -18,7 +17,6 @@ import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 
 typealias DrawableId = Int
-internal val supportsWallpaperBlur get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 internal const val reducedMotionNote = "Held still because Android animations are off."
 
 @Composable internal fun officePainter(@DrawableRes id: DrawableId) = painterResource(id)

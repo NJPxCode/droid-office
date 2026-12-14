@@ -34,7 +34,7 @@ Run read-only health checks after launch, before the first drive, and after any 
 .agents/skills/verify-droid-office/scripts/doctor.sh "$RUN"
 ```
 
-Verifies port != `4600`, process-group listener ownership, HTTP `200` on `/` and `/dashboard`, anonymous Office MCP `401` refusal, `dist/` freshness vs `src/`, Mac chip eligibility, `:4600` status, and connected `adb` devices. Proceed to `drive.sh` only when `doctor.sh` exits `0` with zero `fail` lines.
+Verifies port != `4600`, process-group listener ownership, HTTP `200` on `/` and `/dashboard`, anonymous Office MCP `401` refusal, `dist/` freshness vs `src/`, Mac chip eligibility, `:4600` status, the Android CLI's DroidSim pack, and connected `adb` devices. Proceed to `drive.sh` only when `doctor.sh` exits `0` with zero `fail` lines.
 
 ## 3. Drive
 
@@ -48,14 +48,15 @@ Verifies port != `4600`, process-group listener ownership, HTTP `200` on `/` and
 - **Office page (default):** headless GPU WebGL; pass `--native` for isolated Electron (base M-series Macs warn in `doctor.sh`—report the hardware limit rather than setting CI-only `DROID_OFFICE_ALLOW_ANY_CHIP`; use [`native-desktop.md`](../office-clone/references/native-desktop.md) for macOS menus/sheets).
 - **Worker Thread (any Thread view or transcript change):** run `node .agents/skills/verify-droid-office/scripts/thread.mjs "$RUN" [--view '{"work":"fold"}'] [--prompt …] [--worker ID] [--open-live]` against a `--companion` launch. It hires a cheap Droid in the web companion, samples and screenshots the live Thread, captures the finished one at both sizes and sends the worker home ([`features/thread.md`](features/thread.md)). Never drive the 3D office or write a steps file for a Thread check.
 - **Web companion:** open `new URL('/dashboard', url)` via `page.context().newPage()` inside the same steps file (`hire-shell.mjs`).
-- **Office MCP, Android, website:** follow each surface's recipe in `features/*.md`.
+- **Android:** pair the debug app with this run's office through [`android-testing`](../android-testing/SKILL.md) (`session.sh prepare --port "$PORT"`, so it reuses this run instead of cloning again), on DroidSim unless the recipe needs `--emulator`.
+- **Office MCP, website:** follow each surface's recipe in `features/*.md`.
 
 | Surface | Canonical selectors |
 | --- | --- |
 | 3D scene | `window.office.goTo(desk)`, `.interact('B' \| 'P' \| 'E' \| 'X')`, `.state().workers`, `.state().terminal`, `.state().modals` |
 | Office modals & terminal | `[role=dialog][aria-label="<title>"]`, `[role=alertdialog][aria-label="Send <name> home?"]`, `textarea[aria-label=Prompt]`, `button[type=submit]`, `.office-wterm .term-grid` |
 | Web companion | `button.dash-row-open[data-worker="<worker id>"]` (`aria-label` carries name, status and task) |
-| Android (`uiautomator dump`) | `resource-id` tags from `android/core/src/commonMain/kotlin/ai/factory/droidoffice/core/Tags.kt` |
+| Android (`android-testing` `ui.mjs dump`) | Tags from `android/core/src/commonMain/kotlin/ai/factory/droidoffice/core/Tags.kt` |
 | Marketing website | `section#top`, `#play`, `#tour`, `#agents`, `#pocket`, `#why`, `#workers`, `#install` + `#<id>-title` |
 
 ## 4. Audit evidence

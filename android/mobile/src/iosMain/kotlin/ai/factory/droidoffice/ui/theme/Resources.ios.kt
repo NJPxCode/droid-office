@@ -25,7 +25,6 @@ import platform.Foundation.NSData
 import platform.Foundation.dataWithContentsOfFile
 
 typealias DrawableId = String
-internal const val supportsWallpaperBlur = true
 internal const val reducedMotionNote = "Held still because Reduce Motion is on."
 
 private fun bytes(path: String): ByteArray {

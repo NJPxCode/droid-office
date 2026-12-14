@@ -18,7 +18,7 @@ kotlin {
     android {
         namespace = "ai.factory.droidoffice.core"
         compileSdk = 37
-        minSdk = 28
+        minSdk = 37
         compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
         withHostTest {}
     }
