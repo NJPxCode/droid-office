@@ -107,7 +107,7 @@ export function workerMessageVars(text: string): { text: string; fence: string }
 export function workerBranchPolicy(branch: string | undefined, settingsPath: string): string {
   return `## Floor branch
 The floor branch is currently ${branch ? `\`${branch}\`` : 'the repository default'}: the owner's base for new work in this repository.
-- Read \`${settingsPath}\` at the start of each task and before returning the shared checkout. An existing worktree keeps its task branch and recorded base; a task naming another target takes precedence.
+- Read \`${settingsPath}\` once at the start of your first turn. On later turns, reuse that value unless you need to confirm the current floor branch, such as before returning the shared checkout. An existing worktree keeps its task branch and recorded base; a task naming another target takes precedence.
 - For new work, use "branch" when set, else \`git symbolic-ref --short refs/remotes/origin/HEAD\` without \`origin/\`, else an existing \`main\`/\`master\`, else the current branch. After \`git fetch origin\`, branch from \`origin/<floor>\` if it exists, otherwise the local floor branch. Report a nonexistent selected branch rather than substituting another.
 - Return a switched shared checkout with \`git fetch origin && git switch <floor>\` (and fast-forward \`origin/<floor>\`); in a worktree, fetch and stay on your task branch. Leave uncommitted changes and checkouts in use alone.`;
 }
