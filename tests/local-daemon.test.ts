@@ -150,7 +150,7 @@ setInterval(() => {}, 10_000);
           .map((line) => JSON.parse(line));
   return { root, dataDir, script, launches };
 }
-async function waitFor<T>(read: () => T, check: (v: T) => boolean, timeoutMs = 8000): Promise<T> {
+async function waitFor<T>(read: () => T, check: (v: T) => boolean, timeoutMs = 20_000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const v = read();

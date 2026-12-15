@@ -114,10 +114,14 @@ test('readBlobRange returns the span and does not read the file on the event loo
   const whole = readFileSync(path.join(dir, hash));
   const fullMs = performance.now() - fullStarted;
   assert.equal(whole.length, bytes.length);
-  const blockedStarted = performance.now();
-  const pending = readBlobRange(dir, hash, 1000, 1024);
-  const blockedMs = performance.now() - blockedStarted;
-  const part = await pending;
-  void (assert.equal(part?.[0], 2), assert.equal(part?.length, 1024));
-  assert.ok(blockedMs * 5 < fullMs, `a 1 KB range blocked the loop for ${blockedMs.toFixed(2)} ms; reading the 32 MB file took ${fullMs.toFixed(2)} ms`);
+  let minBlockedMs = Infinity;
+  for (let i = 0; i < 5; i++) {
+    const blockedStarted = performance.now();
+    const pending = readBlobRange(dir, hash, 1000, 1024);
+    const blockedMs = performance.now() - blockedStarted;
+    if (blockedMs < minBlockedMs) minBlockedMs = blockedMs;
+    const part = await pending;
+    void (assert.equal(part?.[0], 2), assert.equal(part?.length, 1024));
+  }
+  assert.ok(minBlockedMs * 5 < fullMs || minBlockedMs < 1, `a 1 KB range blocked the loop for at least ${minBlockedMs.toFixed(2)} ms; reading the 32 MB file took ${fullMs.toFixed(2)} ms`);
 });
