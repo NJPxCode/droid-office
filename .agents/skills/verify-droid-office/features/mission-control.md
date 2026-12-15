@@ -18,7 +18,7 @@ The Orchestrator and external Tailscale bots are building agents, visible in Mis
 
 - Walk into Mission Control, under the boss office. E at the Orchestrator opens its prompt; O opens its terminal; X stops its turn.
 - Press M anywhere, choose Orchestrator in the menu or find it in the palette.
-- Mac: choose **Office → Quick Send to Orchestrator…** and keep the orange-arrow icon in the Dock. Click it, type and press Return.
+- Mac: choose **Office → Quick Send to Orchestrator…** and keep the Rotor icon in the Dock. Click it, type and press Return.
 - In the web/Mac companion, pick the pinned Orchestrator row or press ⌘O.
 - Settings → Orchestrator controls on/off, model, effort, the brief and New conversation.
 - Android Home → Mission Control opens the Orchestrator or a bot. Me → Orchestrator opens its settings.
@@ -40,7 +40,7 @@ Preconditions:
 - **Bots.** Go to the bot by id with `office.goTo(id)`, then E. Require its card to say it runs externally, and check the same identity/team in the companion. `office.state().workers` must not contain it.
 - **Android.** In an [`android-testing`](../../android-testing/SKILL.md) session (DroidSim by default), use the handles in `android/core/src/commonMain/kotlin/ai/factory/droidoffice/core/Tags.kt` for Home, the Orchestrator, Asks and the settings sheet. The completion notification needs `prepare --emulator`, since DroidSim has no notification shade: answer a real question, background the app for the notification, then tap it and require the same thread.
 - **Evidence.** Keep numbered shots and `proof.json`; list entry points that were not exercised. The scripted drive writes its assertions and skipped bot path there.
-- **Mac Quick Send.** Launch the signed package with a fresh `--user-data-dir` whose `settings.json` names the clone port. Use the Office menu to launch its isolated helper. Check the flight, immediate focus, empty send guard and draft retention with the Orchestrator off. Enable it and send a short local-only prompt. Confirm one message in Mission Control, a green Sent check, no reply in the helper and a reverse flight. Do not launch a pinned production helper against a clone.
+- **Mac Quick Send.** Launch the signed package with a fresh `--user-data-dir` whose `settings.json` names the clone port. Use the Office menu to launch its isolated helper. Click the helper's Dock tile and check the flight frame by frame in a screen recording: the tile's Rotor fades to a faint ghost, the Rotor spins up from it and the field expands rightward. Check immediate focus, empty send guard and draft retention with the Orchestrator off. Enable it and send a short local-only prompt. Confirm one message in Mission Control, a green Sent check, no reply in the helper and a reverse flight that lands on the tile before it is restored. Do not launch a pinned production helper against a clone.
 
 ## Gotchas
 

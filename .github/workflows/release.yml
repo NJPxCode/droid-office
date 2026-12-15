@@ -350,6 +350,8 @@ jobs:
           lipo -archs "$node" | grep -qx arm64
           quick="native/quick-send/build/Droid Quick Send.app"
           lipo -archs "$quick/Contents/MacOS/Droid Quick Send" | grep -qx arm64
+          test -f "$quick/Contents/Resources/Rotor.svg"
+          test -f "$quick/Contents/Resources/Lifted.png"
           codesign --verify --strict "$quick"
           # Built for macOS 14, the app's floor (minos in LC_BUILD_VERSION).
           vtool -show-build "$node" | tee vtool.log
@@ -479,6 +481,8 @@ jobs:
           app="release/mac-arm64/Droid Office.app"
           codesign --verify --deep --strict --verbose=2 "$app"
           quick="$app/Contents/Helpers/Droid Quick Send.app"
+          test -f "$quick/Contents/Resources/Rotor.svg"
+          test -f "$quick/Contents/Resources/Lifted.png"
           codesign --verify --strict "$quick"
           codesign -dvv "$quick" 2>&1 | tee quick-send-signature.log
           grep -q 'TeamIdentifier=NW6B3R27LQ' quick-send-signature.log

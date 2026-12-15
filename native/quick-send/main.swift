@@ -6,8 +6,17 @@ private final class QuickWindow: NSWindow {
 }
 
 @Observable private final class Flight {
-    var expansion: CGFloat = 0
+    /// 0 on the Dock tile, 1 at the top of the screen.
+    var progress: CGFloat = 0
+    /// The Rotor's height on the Dock tile.
+    var docked: CGFloat = 36
 }
+
+/// The composer's height, and its width while only the Rotor shows.
+private let cap: CGFloat = 44
+/// Room around the composer for its shadow and for the Rotor at Dock size.
+private let margin: CGFloat = 24
+private let rotor = NSImage(contentsOf: Bundle.main.url(forResource: "Rotor", withExtension: "svg")!)!
 
 private struct Composer: View {
     let flight: Flight
@@ -21,12 +30,22 @@ private struct Composer: View {
     private var prompt: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        VStack(spacing: 7) {
+        let progress = flight.progress
+        let expansion = min(1, max(0, (progress - 0.6) / 0.4))
+        // The bare Rotor leaves the tile; its backing fades in so it stays visible over any window.
+        let plate = min(1, max(0, (progress - 0.08) / 0.27))
+        let settle = min(1, max(0, progress / 0.35))
+        let height = flight.docked + (32 - flight.docked) * settle * settle * (3 - 2 * settle)
+        let width = cap + (sent ? 84 : 296) * expansion
+        let pill = RoundedRectangle(cornerRadius: cap / 2)
+        // A taller composer showing an error flies as the same round cap.
+        let tall: CGFloat? = expansion < 1 ? cap : nil
+        VStack(alignment: .leading, spacing: 7) {
             if sent {
                 Label("Sent", systemImage: "checkmark.circle.fill")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(.green)
-                    .frame(width: 100, height: 44)
+                    .frame(width: 84, height: cap, alignment: .leading)
             } else {
                 HStack(spacing: 10) {
                     TextField("Message Orchestrator", text: $draft)
@@ -49,37 +68,41 @@ private struct Composer: View {
                         .disabled(prompt.isEmpty)
                     }
                 }
-                .padding(.leading, 17)
                 .padding(.trailing, 10)
-                .frame(width: 340, height: 44)
+                .frame(width: 296, height: cap)
                 if let error {
                     Text(error).foregroundStyle(.orange).font(.callout)
                         .fixedSize(horizontal: false, vertical: true)
-                        .frame(width: 300, alignment: .leading)
+                        .frame(width: 280, alignment: .leading)
                         .padding(.bottom, 14)
                 }
             }
         }
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22))
-        .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(sent ? .green : .orange, lineWidth: 1.5))
-        .overlay {
-            let reveal = min(1, max(0, (flight.expansion - 0.66) * 4))
-            Color(white: 0.16)
-                .overlay {
-                    Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 48, height: 48)
-                        .opacity(max(0, 1 - flight.expansion * 3))
-                }
-                .opacity(1 - reveal)
+        // The mask alone would leave the text caret visible beside the Rotor in flight.
+        .opacity(expansion)
+        .padding(.leading, cap)
+        .frame(width: cap + 296, alignment: .leading)
+        .mask(alignment: .topLeading) { pill.frame(width: width, height: tall) }
+        .background(alignment: .topLeading) {
+            pill.fill(.regularMaterial).shadow(color: .black.opacity(0.35), radius: 9, y: 4)
+                .frame(width: width, height: tall)
+                .opacity(plate)
+        }
+        .overlay(alignment: .topLeading) {
+            pill.strokeBorder(sent ? Color.green : .orange, lineWidth: 1.5)
+                .frame(width: width, height: tall)
+                .opacity(plate)
+                .allowsHitTesting(false)
+        }
+        .overlay(alignment: .topLeading) {
+            Image(nsImage: rotor).resizable().interpolation(.high)
+                .frame(width: height * rotor.size.width / rotor.size.height, height: height)
+                .rotationEffect(.degrees(135 * progress))
+                .frame(width: cap, height: cap)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
-        .mask {
-            RoundedRectangle(cornerRadius: 11 + 11 * flight.expansion)
-                .frame(width: 44 + (sent ? 56 : 296) * flight.expansion)
-        }
-        .blur(radius: 4 * (1 - flight.expansion))
-        .frame(width: 340)
-        .padding(2)
+        .padding(margin)
         .preferredColorScheme(.dark)
         .onAppear { focused = true }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in focused = true }
@@ -114,11 +137,13 @@ private struct Composer: View {
     }
 }
 
-private final class Launcher: NSObject, NSApplicationDelegate {
+private final class Launcher: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let window = QuickWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
     private let flight = Flight()
+    private let lifted = Bundle.main.image(forResource: "Lifted")
     private var dock = NSPoint.zero
     private var landing = NSPoint.zero
+    private var center = NSPoint.zero
     private var link: CADisplayLink?
     private var started: CFTimeInterval = 0
     private var distance: CGFloat = 0
@@ -138,14 +163,16 @@ private final class Launcher: NSObject, NSApplicationDelegate {
         NSApp.mainMenu = menu
         window.title = "Droid Quick Send"
         window.setAccessibilitySubrole(.standardWindow)
-        window.level = .floating
+        // Above the Dock, so the Rotor is seen leaving its tile.
+        window.level = .statusBar
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications]
         window.animationBehavior = .none
         window.backgroundColor = .clear
         window.isOpaque = false
-        window.hasShadow = true
+        window.hasShadow = false
         window.contentView = NSHostingView(rootView: Composer(flight: flight) { [weak self] in self?.dismiss(quit: true) })
-        window.setContentSize(NSSize(width: 344, height: 48))
+        window.setContentSize(NSSize(width: cap + 296 + margin * 2, height: cap + margin * 2))
+        window.delegate = self
         show()
     }
 
@@ -153,13 +180,23 @@ private final class Launcher: NSObject, NSApplicationDelegate {
         let pointer = NSEvent.mouseLocation
         guard !quitting, let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) }) ?? NSScreen.main else { return }
         let frame = screen.visibleFrame
+        let shelf = frame.minY - screen.frame.minY
         // A Dock click gives us the tile location without asking for Accessibility access.
         if pointer.y <= frame.minY + 12 || pointer.x <= frame.minX + 12 || pointer.x >= frame.maxX - 12 {
             dock = pointer
+            // A bottom Dock pads its tiles by 16 points and centers them a point high. icon.swift draws
+            // the Rotor at five eighths of the tile's height, an eighth above its center.
+            if shelf > 32 {
+                let tile = shelf - 32
+                flight.docked = tile * 0.625
+                dock.y = screen.frame.minY + shelf / 2 + 1 + tile / 8
+            }
         } else if !screen.frame.contains(dock) || dock == .zero {
-            dock = NSPoint(x: frame.midX, y: screen.frame.minY + max(20, (frame.minY - screen.frame.minY) / 2))
+            dock = NSPoint(x: frame.midX, y: screen.frame.minY + max(20, shelf / 2))
         }
-        landing = NSPoint(x: frame.midX, y: frame.maxY - 38)
+        // The Rotor leads the composer, which stays centered on the screen.
+        landing = NSPoint(x: frame.midX - 148, y: frame.maxY - 38)
+        NSApp.applicationIconImage = lifted
         returningFrom = nil
         started = CACurrentMediaTime()
         move(to: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 1 : 0)
@@ -171,11 +208,19 @@ private final class Launcher: NSObject, NSApplicationDelegate {
     private func move(to progress: CGFloat) {
         distance = progress
         let vertical = progress * (0.65 + 0.35 * progress)
-        let center = NSPoint(x: dock.x + (landing.x - dock.x) * progress,
-                             y: dock.y + (landing.y - dock.y) * vertical)
-        window.setFrameOrigin(NSPoint(x: center.x - window.frame.width / 2, y: center.y - window.frame.height / 2))
-        let t = min(1, max(0, (progress - 0.36) / 0.61))
-        flight.expansion = t * t * (3 - 2 * t)
+        center = NSPoint(x: dock.x + (landing.x - dock.x) * progress,
+                         y: dock.y + (landing.y - dock.y) * vertical)
+        flight.progress = progress
+        place()
+    }
+
+    private func place() {
+        window.setFrameOrigin(NSPoint(x: center.x - margin - cap / 2, y: center.y + margin + cap / 2 - window.frame.height))
+    }
+
+    // An error makes the composer taller; keep the Rotor where it is.
+    func windowDidResize(_ notification: Notification) {
+        place()
     }
 
     private func animate() {
@@ -216,6 +261,7 @@ private final class Launcher: NSObject, NSApplicationDelegate {
         link?.invalidate()
         link = nil
         window.orderOut(nil)
+        NSApp.applicationIconImage = nil
         if quitting { NSApp.terminate(nil) }
     }
 
