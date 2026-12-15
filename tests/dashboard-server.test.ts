@@ -452,7 +452,7 @@ test('the Orchestrator’s team survives it being off across an office restart, 
   const status = await lead('team_status');
   void (assert.match(status.text, /Found the tests folder/, 'news it had not read when it went off is still its own'), assert.match(status.text, /Counted 12 test files/));
 });
-test('a new Orchestrator conversation keeps its team across an office restart that comes before its next prompt', async (t) => {
+test('a restarted Orchestrator keeps its team across an office restart that comes before its next prompt', async (t) => {
   const { o, owner, id, leadOf } = await orchestratorTeam(t);
   void (owner.send({ t: 'orchestrator.reset', requestId: 'new' }), assert.equal((await owner.wait('action.result', (m) => m.requestId === 'new')).ok, true), await o.restart(), assert.equal(leadOf(), ORCHESTRATOR_ID));
   const back = await ownerWindow(t, o.base);
@@ -465,19 +465,22 @@ test('a new Orchestrator conversation keeps its team across an office restart th
     [id],
   ));
 });
-test('between a new Orchestrator conversation and its first prompt, its team still reports to it and the report is waiting', async (t) => {
+test('a restart spawns a fresh Orchestrator session at once, and its team reports to that session', async (t) => {
   const { o, owner, sub, id } = await orchestratorTeam(t);
+  const old = await o.launched(ORCHESTRATOR_ID);
   void ((owner.messages.length = 0), owner.send({ t: 'orchestrator.reset', requestId: 'new' }), assert.equal((await owner.wait('action.result', (m) => m.requestId === 'new')).ok, true));
-  const dormant = (await owner.wait('missionControl', (m) => !m.state.orchestrator.agent)).state.orchestrator;
+  const fresh = await o.launched(ORCHESTRATOR_ID, 2);
+  assert.notEqual(fresh.hookToken, old.hookToken, 'a new process');
+  const restarted = (await owner.wait('missionControl', (m) => m.state.orchestrator.agent?.worker.prompt === undefined && !!m.state.orchestrator.agent)).state.orchestrator;
   assert.deepEqual(
-    dormant.team.map((m) => m.id),
+    restarted.team.map((m) => m.id),
     [id],
     'every client still sees whose team it is',
   );
   const reported = await sub('team_report', { text: 'Counted 12 test files' });
   void (assert.equal(reported.error, false, reported.text), assert.match(reported.text, /Reported to Orchestrator/), owner.send({ t: 'orchestrator.prompt', prompt: 'Where were we?', requestId: 'next' }));
-  assert.equal((await owner.wait('action.result', (m) => m.requestId === 'next')).ok, true);
-  const lead = await o.mcp(await o.launched(ORCHESTRATOR_ID, 2));
+  void (assert.equal((await owner.wait('action.result', (m) => m.requestId === 'next')).ok, true), assert.equal((await o.launched(ORCHESTRATOR_ID, 2)).hookToken, fresh.hookToken));
+  const lead = await o.mcp(fresh);
   const status = await lead('team_status');
   assert.match(status.text, /Counted 12 test files/);
   const more = await lead('team_hire', { title: 'Count the docs', brief: 'Count the docs and report.', floor: o.server.floors()[0].id, worktree: false });

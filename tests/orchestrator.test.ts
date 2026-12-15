@@ -146,16 +146,29 @@ test('off stops only the Orchestrator’s session; on carries its conversation o
   const second = await reopened.launched(2);
   void (assert.deepEqual(second.args.slice(-2), ['--resume', 'session-1']), assert.equal(reopened.orchestrator.identity()?.id, ORCHESTRATOR_ID));
 });
-test('a new conversation ends the Orchestrator’s session, and a prompt sent straight after starts a fresh one', async (t) => {
+test('a restart kills the Orchestrator’s session and spawns a fresh one at once, which takes the next prompt', async (t) => {
   const r = rig(t);
   r.orchestrator.prompt('Plan the release');
   const first = await r.launched(1);
-  void (r.hook(first, 'SessionStart', { source: 'startup' }), r.orchestrator.reset(), assert.equal(r.orchestrator.state().agent, undefined));
-  assert.equal(r.orchestrator.authenticate(ORCHESTRATOR_ID, first.token), undefined, 'the old session’s token is dead');
-  void (assert.equal(r.orchestrator.identity()?.id, ORCHESTRATOR_ID, 'it is still who its team reports to'), assert.equal(r.orchestrator.tell('Team news'), 'The Orchestrator has no session running'));
-  assert.equal(r.orchestrator.prompt('Start over'), undefined);
+  void (r.hook(first, 'SessionStart', { source: 'startup' }), assert.equal(r.orchestrator.reset(), true));
   const second = await r.launched(2);
-  void (assert.equal(second.args.includes('--resume'), false), assert.notEqual(second.token, first.token), assert.equal(r.orchestrator.info?.sessionId, undefined));
+  void (assert.equal(second.args.includes('--resume'), false, 'a fresh session, not the old conversation'),
+  assert.notEqual(second.token, first.token),
+  assert.equal(r.orchestrator.authenticate(ORCHESTRATOR_ID, first.token), undefined, 'the old session’s token is dead'));
+  void (assert.equal(r.orchestrator.info?.sessionId, undefined), assert.equal(r.orchestrator.info?.prompt, undefined, 'it starts with no prompt'), assert.equal(r.orchestrator.state().agent?.worker.id, ORCHESTRATOR_ID));
+  void (r.hook(second, 'SessionStart', { source: 'startup' }), assert.deepEqual(r.typed(second), [], 'nothing is typed into it, /clear included'));
+  assert.equal(r.orchestrator.prompt('Start over'), undefined);
+  void (assert.equal(await until(() => r.typed(second)[0], 'the next prompt'), 'Start over'), assert.equal(r.launches().length, 2, 'the prompt went to the fresh session'));
+});
+test('a restart while the Orchestrator can’t start ends its session and leaves the fresh one to its next prompt', async (t) => {
+  const r = rig(t);
+  r.orchestrator.prompt('Plan the release');
+  const first = await r.launched(1);
+  void (r.hook(first, 'SessionStart', { source: 'startup' }), r.block('Sign in first'), assert.equal(r.orchestrator.reset(), false), assert.equal(r.orchestrator.state().agent, undefined));
+  void (assert.equal(r.orchestrator.identity()?.id, ORCHESTRATOR_ID, 'it is still who its team reports to'), assert.equal(r.orchestrator.tell('Team news'), 'The Orchestrator has no session running'));
+  void (r.block(undefined), assert.equal(r.orchestrator.prompt('Start over'), undefined));
+  const second = await r.launched(2);
+  void (assert.equal(second.args.includes('--resume'), false), assert.equal(r.launches().length, 2));
 });
 test('a prompt injects the owner’s floor once via UserPromptSubmit additionalContext, keeping typed prompts clean, with inline fallback only for queued prompts', async (t) => {
   const r = rig(t);

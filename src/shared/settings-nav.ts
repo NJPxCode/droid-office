@@ -101,7 +101,7 @@ export const SETTINGS_CARDS = [
   { pane: 'subagents', title: 'Visits between workers', keywords: 'visits visit_roster workers desks talk handoff ask' },
   { pane: 'orchestrator', title: 'Orchestrator', keywords: 'orchestrator mission control building agent on off' },
   { pane: 'orchestrator', title: 'Orchestrator model', keywords: 'orchestrator model effort reasoning mission control' },
-  { pane: 'orchestrator', title: 'New conversation', keywords: 'orchestrator new conversation reset forget start over fresh session' },
+  { pane: 'orchestrator', title: 'Restart', keywords: 'orchestrator restart new conversation reset forget start over fresh session clear context' },
   { pane: 'orchestrator', title: 'Orchestrator brief', keywords: 'orchestrator brief prompt instructions edit mission control' },
   { pane: 'connections', title: 'Droid', keywords: 'droid version update sign in install agent account factory' },
   { pane: 'connections', title: 'Factory API key', keywords: 'factory api key connect cloud computers sessions credits ci autowiki' },

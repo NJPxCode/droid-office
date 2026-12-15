@@ -98,7 +98,7 @@ export function guestAuditDetail(msg: ClientMsg, worker: Pick<WorkerInfo, 'ask'>
     case 'whiteboard.ping':
       return { detail: 'Pointed the worker at the Whiteboard' };
     case 'orchestrator.reset':
-      return { detail: 'Started a new conversation with the Orchestrator' };
+      return { detail: 'Restarted the Orchestrator in a fresh session' };
     default:
       return {};
   }

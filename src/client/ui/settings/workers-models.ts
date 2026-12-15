@@ -9,7 +9,7 @@ import { hiddenModelSettings } from '../hidden-models';
 import { disclosure, field, toggle as kitToggle } from '../kit';
 import { modelPicker } from '../model-picker';
 import { agentFields, droidCatalogue, modelBadge, officeChoice, pickerModel } from '../models';
-import { newOrchestratorConversation } from '../orchestrator';
+import { restartOrchestrator } from '../orchestrator';
 import { openPromptEditor } from '../prompts';
 import { subagentModelPicker } from '../subagent-models';
 import { workerLabelSettings } from '../worker-labels';
@@ -486,12 +486,12 @@ export function orchestratorRows(net: Net) {
     orcSet({ on: orcSettings().on, ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
   });
   orcBack.addEventListener('click', () => void ((orcTouched = false), orcSet({ on: orcSettings().on })));
-  const orcReset = h('button.btn.sm', { type: 'button', onclick: () => newOrchestratorConversation(net) }, 'New conversation…');
+  const orcReset = h('button.btn.sm', { type: 'button', onclick: () => restartOrchestrator(net) }, 'Restart…');
   const orcResetNote = desc();
   const orcBrief = h('button.btn.sm', { type: 'button', onclick: () => openPromptEditor(net, 'orchestrator.system') }, 'View brief…');
   const orcOptions = nest(
     card('Orchestrator model', { desc: orcAgentNote, below: [orcAgent.element, h('div.row', {}, orcSave, orcBack)] }),
-    card('New conversation', { desc: orcResetNote, control: orcReset }),
+    card('Restart', { desc: orcResetNote, control: orcReset }),
     card('Orchestrator brief', { desc: desc('What the office tells the Orchestrator about its job and its tools.'), control: orcBrief }),
   );
   const paintOrchestrator = () => {
@@ -511,7 +511,7 @@ export function orchestratorRows(net: Net) {
     orcAgentNote.textContent = `${picked ? `It runs on ${choiceLabel(picked)}.` : `It runs on the default worker (${choiceLabel(officeChoice())}, Models → Default worker).`} ${ORCHESTRATOR_MODEL_CHANGE}`;
     const started = orchestratorStarted(store.missionControl);
     orcReset.toggleAttribute('disabled', !started);
-    orcResetNote.textContent = started ? 'It forgets this conversation and starts fresh on your next prompt. Workers it hired keep working and stay on its team.' : 'No conversation yet. Its first prompt starts one.';
+    orcResetNote.textContent = started ? 'Ends its session and starts a fresh one with an empty context. Workers it hired keep working and stay on its team.' : 'No session yet. Its first prompt starts one.';
   };
   paintOrchestrator();
   const offs = [store.on('missionControl', paintOrchestrator), store.on('prompts', paintOrchestrator)];

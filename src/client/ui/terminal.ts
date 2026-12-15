@@ -90,11 +90,17 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
   const expanded = { modal: null as Modal | null };
   const workspace = inline?.mount.closest('.dash-workspace');
   const sizer = createTerminalSizer({ term, readOnly, ignoreSameGridGeometry: true, canSend: () => mirror.ready && opened && net.up, sendResize: (cols, rows) => net.send({ t: 'term.resize', workerId, cols, rows }) });
+  let session = info.createdAt;
   const refresh = () => {
     const w = store.worker(workerId);
     if (!w) {
       if (!readOnly) modal.close();
       return;
+    }
+    // A restarted Orchestrator keeps its id but runs a new process the office no longer streams to this window.
+    if (w.createdAt !== session) {
+      session = w.createdAt;
+      if (opened && !deskThread.isThreadView()) void (mirror.disconnect(), net.send({ t: 'worker.attach', workerId }));
     }
     void (header?.refresh(w), team.paint(w), deskThread.update(w, net.up), deskThread.refreshQuestion(w));
   };

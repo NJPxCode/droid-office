@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { SEATING_BY_ID } from '../../shared/layout';
+import { orchestratorStarted } from '../mission';
 import { orchestratorAwake } from '../mission-office';
 import type { CarriedIssue, GhIssue, GongWhy } from '../../shared/protocol';
 import { isAsleep, isBusy } from '../../shared/status';
 import { isTyping } from '../player';
 import type { Interactable } from '../world/office';
 import type { BoardSpot } from '../world/board-layout';
-import { stopOrchestrator } from '../ui/orchestrator';
+import { restartOrchestrator, stopOrchestrator } from '../ui/orchestrator';
 import { $, closeAllModals, modalOpen, onModalChange, readingNow, toast } from '../ui/dom';
 import { openOfficeShell } from '../ui/terminal';
 import { worktreePref } from '../ui/prompt';
@@ -65,6 +66,7 @@ export function createWorldInteraction(host: WorldInteractionHost) {
     if (key === 'O') return openOrchestratorTerminal();
     const w = orchestratorAwake(store.missionControl);
     if (key === 'X' && w && isBusy(w.status)) stopOrchestrator(net, w.name);
+    if (key === 'R' && orchestratorStarted(store.missionControl)) restartOrchestrator(net);
   }
   function openPane(target: Interactable, runId?: number): boolean {
     if (target.off) return false;

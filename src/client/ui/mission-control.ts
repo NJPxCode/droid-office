@@ -3,7 +3,7 @@ import type { SettingsPane } from '../../shared/settings-nav';
 import { isBusy } from '../../shared/status';
 import { botLine, ORCHESTRATOR_PITCH, orchestratorSettingsPane } from '../mission';
 import { lastUsedWords, missionTeamLine, orchestratorAwake, orchestratorPhase } from '../mission-office';
-import { newOrchestratorConversation, stopOrchestrator } from './orchestrator';
+import { restartOrchestrator, stopOrchestrator } from './orchestrator';
 import type { Net } from '../net';
 import { store } from '../state';
 import { h, openModal, STATUS_LABEL, toast } from './dom';
@@ -25,7 +25,7 @@ export function openOrchestrator(net: Net, actions: OrchestratorActions) {
   const busy = !!w && isBusy(w.status);
   const terminal = orchestratorAwake(state) ? h('button.btn.sm', { type: 'button', title: 'Its terminal and conversation (O at the Orchestrator)', onclick: () => actions.terminal() }, 'Terminal') : null;
   const stop = busy ? h('button.btn.sm', { type: 'button', title: 'Stop its turn (X at the Orchestrator)', onclick: () => stopOrchestrator(net, w.name) }, 'Stop') : null;
-  const fresh = w ? h('button.btn.sm.ghost', { type: 'button', title: 'Start its conversation over. Its team stays its team.', onclick: () => newOrchestratorConversation(net) }, 'New conversation') : null;
+  const fresh = w ? h('button.btn.sm.ghost', { type: 'button', title: 'End its session and start a fresh one (R at the Orchestrator). Its team stays its team.', onclick: () => restartOrchestrator(net) }, 'Restart') : null;
   openPrompt({
     icon: orchestratorIcon(15),
     title: w?.name ?? ORCHESTRATOR_NAME,

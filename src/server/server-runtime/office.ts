@@ -2204,8 +2204,7 @@ export async function startServer(cfg: Config) {
         break;
       case 'orchestrator.reset':
         threadWatches.unwatchWorker(ORCHESTRATOR_ID);
-        orchestrator.reset();
-        toastAll(`${who} started a new conversation with the Orchestrator`);
+        toastAll(orchestrator.reset() ? `${who} restarted the Orchestrator in a fresh session` : `${who} restarted the Orchestrator. A fresh session starts on the next prompt`);
         done();
         break;
       case 'orchestrator.set': {

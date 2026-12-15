@@ -189,15 +189,15 @@ export function createSeating(ctx: SeatingDependencies) {
     const context = ctx.subagentContext(w.info);
     return context ? `${taskBrief}\n\n${context}` : taskBrief;
   }
-  function spawnDeskless(id: string, name: string, color: string, by: string, prompt: string, model?: string, effort?: AgentEffort, images?: readonly string[]): WorkerInfo | string {
+  function spawnDeskless(id: string, name: string, color: string, by: string, prompt: string | undefined, model?: string, effort?: AgentEffort, images?: readonly string[]): WorkerInfo | string {
     if (ctx.closing()) return 'The office is closing';
     if (ctx.workers.has(id)) return 'Already started';
     const modelError = validateWorkerModel('agent', model) ?? validateWorkerEffort('agent', effort) ?? ctx.modelGate(model);
     if (modelError) return modelError;
-    const typed = prompt.replace(/\r\n?/g, '\n').trim();
+    const typed = (prompt ?? '').replace(/\r\n?/g, '\n').trim();
     const text = images?.length ? withImages(typed, ctx.drops.adopt(id, images)) : typed;
-    if (!text) return 'Empty prompt';
-    const shown = withoutReminders(typed) || 'See the attached images';
+    if (!text && prompt !== undefined) return 'Empty prompt';
+    const shown = text ? withoutReminders(typed) || 'See the attached images' : undefined;
     const info: WorkerInfo = {
       id,
       kind: 'agent',
@@ -210,14 +210,14 @@ export function createSeating(ctx: SeatingDependencies) {
       acked: true,
       createdBy: by,
       createdAt: Date.now(),
-      prompt: shown,
       cols: DEFAULT_COLS,
       rows: DEFAULT_ROWS,
       open: false,
-      activity: truncate(shown, 80),
+      ...(shown ? { prompt: shown, activity: truncate(shown, 80) } : {}),
     };
     const w = newWorker(info);
-    return ctx.notePrompt(w, shown), ctx.workers.set(id, w), ctx.launch(w, text, undefined), ctx.persist(), info;
+    if (shown) ctx.notePrompt(w, shown);
+    return ctx.workers.set(id, w), ctx.launch(w, text || undefined, undefined), ctx.persist(), info;
   }
   return { spawn, briefed, spawnDeskless };
 }

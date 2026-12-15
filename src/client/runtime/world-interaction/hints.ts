@@ -140,6 +140,7 @@ function orchestratorHint(host: WorldInteractionHost): Hint {
       key('E', busy ? 'Steer or queue' : 'Prompt'),
       started ? key('O', 'Terminal') : '',
       busy ? key('X', 'Stop') : '',
+      mc.orchestrator.agent ? key('R', 'Restart') : '',
     ],
   };
 }

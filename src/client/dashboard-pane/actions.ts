@@ -32,7 +32,7 @@ export function createPaneActions(host: PaneHost, actions: HTMLElement, findBtn:
     if (w.id === ORCHESTRATOR_ID)
       return actions.replaceChildren(
         ...find,
-        ...(works ? [btn('New conversation', 'refresh', started, () => host.resetOrchestrator(), 'dash-orc-reset', started ? 'Start a new conversation' : 'No conversation yet')] : []),
+        ...(works ? [btn('Restart', 'refresh', started, () => host.resetOrchestrator(), 'dash-orc-reset', started ? 'Restart in a fresh session' : 'No session yet')] : []),
         ...(owns ? [btn('Orchestrator settings', 'settings', true, () => host.settings('orchestrator'), 'dash-orc-settings', 'Settings → Orchestrator')] : []),
       );
     if (w.remote) return actions.replaceChildren();

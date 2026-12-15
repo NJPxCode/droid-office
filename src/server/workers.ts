@@ -482,7 +482,7 @@ export class WorkerManager {
   resume(id: string, prompt?: string, images?: readonly string[]): string | undefined {
     return this.lifecycle.resume(id, prompt, images);
   }
-  spawnDeskless(id: string, name: string, color: string, by: string, prompt: string, model?: string, effort?: AgentEffort, images?: readonly string[]): WorkerInfo | string {
+  spawnDeskless(id: string, name: string, color: string, by: string, prompt: string | undefined, model?: string, effort?: AgentEffort, images?: readonly string[]): WorkerInfo | string {
     return this.seating.spawnDeskless(id, name, color, by, prompt, model, effort, images);
   }
   halt(id: string): boolean {

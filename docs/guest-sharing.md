@@ -236,7 +236,7 @@ enforces every boundary itself; the page only avoids offering what the office wo
 | `view-floor` | selected floors' workers and Whiteboards; when 2+ floors are selected, floor tabs, All workers and the building pulse (scoped to those floors) | Mission Control, all work; floor tabs, All workers and building pulse when only 1 floor is selected |
 | `view-worker` | one worker alone in one pane | the worker sidebar, layouts, floor tabs, All workers, Whiteboard, Mission Control, all work |
 | `edit-floor` | what `view-floor` shows, plus work on those floors | Mission Control; floor tabs, All workers and building pulse when only 1 floor is selected |
-| `edit-office` | what `view-office` shows, plus work on every open floor and Mission Control's composer, Stop and New conversation | nothing beyond the owner-only list |
+| `edit-office` | what `view-office` shows, plus work on every open floor and Mission Control's composer, Stop and Restart | nothing beyond the owner-only list |
 
 - **Every guest.** The **Shell** button is hidden. Office settings, usage, Orchestrator settings, pairing, setup,
   update prompts and adding, reordering or removing floors never appear.

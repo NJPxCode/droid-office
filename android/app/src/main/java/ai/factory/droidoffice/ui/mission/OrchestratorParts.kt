@@ -264,17 +264,17 @@ fun OrchestratorSheet(state: OrchestratorState, onDismiss: () -> Unit) {
                 Text(MissionControl.MODEL_CHANGE, style = MaterialTheme.typography.bodySmall, color = Palette.TextTertiary)
             }
             if (efforts.isNotEmpty()) EffortSlider(label = "Reasoning", options = efforts.map { EffortSliderOption(wire = it.wire, label = it.label) }, selectedWire = shownEffort, onSelect = { w -> if (s.effort != w) set(s.copy(effort = w)) }, tagFor = Tags.Orchestrator::effort, pinSelected = true) else if (knownEffort != null) Text(OrchestratorPick.effortNote(knownEffort), style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary, modifier = Modifier.tagged(Tags.Orchestrator.EFFORT_KNOWN))
-            SecondaryButton("New conversation", { resetting = true }, Modifier.fillMaxWidth().tagged(Tags.Orchestrator.NEW_CONVERSATION), enabled = connected && state.agent != null, icon = OfficeIcons.Retry)
+            SecondaryButton("Restart", { resetting = true }, Modifier.fillMaxWidth().tagged(Tags.Orchestrator.NEW_CONVERSATION), enabled = connected && s.on && state.agent != null, icon = OfficeIcons.Retry)
         }
     }
     if (resetting) AlertDialog(
         onDismissRequest = { resetting = false },
         containerColor = Palette.SurfaceRaised,
         modifier = Modifier.tagged(Tags.Orchestrator.NEW_DIALOG),
-        title = { Text("Start a new conversation?") },
-        text = { Text("The Orchestrator forgets this conversation, and your next prompt starts a fresh one. Workers it hired keep working and stay on its team.") },
+        title = { Text("Restart the Orchestrator?") },
+        text = { Text("This ends its Droid session and starts a fresh one with an empty context, so it forgets this conversation. Workers it hired keep working and stay on its team.") },
         confirmButton = {
-            TextButton(onClick = { resetting = false; if (connection.send(ClientMsg.orchestratorReset())) onDismiss() else scope.launch { snackbar.showSnackbar("Couldn't reach the office. Nothing changed.") } }, modifier = Modifier.tagged(Tags.Orchestrator.NEW_CONFIRM)) { Text("Start over", color = Palette.Danger) }
+            TextButton(onClick = { resetting = false; if (connection.send(ClientMsg.orchestratorReset())) onDismiss() else scope.launch { snackbar.showSnackbar("Couldn't reach the office. Nothing changed.") } }, modifier = Modifier.tagged(Tags.Orchestrator.NEW_CONFIRM)) { Text("Restart", color = Palette.Danger) }
         },
         dismissButton = { TextButton(onClick = { resetting = false }, modifier = Modifier.tagged(Tags.Orchestrator.NEW_CANCEL)) { Text("Cancel", color = Palette.TextSecondary) } },
     )

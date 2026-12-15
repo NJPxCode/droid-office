@@ -4,15 +4,14 @@ import { confirmDialog } from './prompt';
 export function stopOrchestrator(net: Net, name: string): void {
   if (net.send({ t: 'orchestrator.interrupt' })) toast(`✋ Stopping ${name}`);
 }
-export function newOrchestratorConversation(net: Net, done?: () => void): void {
+export function restartOrchestrator(net: Net): void {
   confirmDialog(
-    'Start a new conversation?',
-    'The Orchestrator forgets this conversation and starts fresh on your next prompt. Workers it hired keep working and stay on its team.',
-    'New conversation',
+    'Restart the Orchestrator?',
+    'This ends its Droid session and starts a fresh one with an empty context, so it forgets this conversation. Workers it hired keep working and stay on its team.',
+    'Restart',
     () =>
       void net.request({ t: 'orchestrator.reset' }).then((r) => {
-        if (!r.ok) return toast(r.error ?? 'The office refused this.', 'warn');
-        void (toast('New conversation. The Orchestrator starts fresh on your next prompt.', 'info'), done?.());
+        if (!r.ok) toast(r.error ?? 'The office refused this.', 'warn');
       }),
   );
 }

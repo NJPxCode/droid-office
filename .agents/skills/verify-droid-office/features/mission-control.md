@@ -20,7 +20,7 @@ The Orchestrator and external Tailscale bots are building agents, visible in Mis
 - Press M anywhere, choose Orchestrator in the menu or find it in the palette.
 - Mac: choose **Office → Quick Send to Orchestrator…** and keep the Rotor icon in the Dock. Click it, type and press Return.
 - In the web/Mac companion, pick the pinned Orchestrator row or press ⌘O.
-- Settings → Orchestrator controls on/off, model, effort, the brief and New conversation.
+- Settings → Orchestrator controls on/off, model, effort, the brief and Restart.
 - Android Home → Mission Control opens the Orchestrator or a bot. Me → Orchestrator opens its settings.
 - Settings → Phone & web → Tailscale MCP manages external bots.
 
@@ -47,5 +47,5 @@ Preconditions:
 - The signed-out state (no Factory key in the office) is a valid blocked state, not proof of a working session. `start.sh` prints it at launch.
 - A floor worker and a building agent have different MCP permissions. `office_move` and visit tools are absent from the building surface; hires explicitly name a floor/repository.
 - The Orchestrator's PTY host lives under the office's `orchestrator/.droid-office/` directory. Stop it during cleanup as well as floor hosts.
-- New conversation preserves its team. Turning it off stops only its own session.
+- Restart kills its session, spawns a fresh one (no `--resume`) and preserves its team. Turning it off stops only its own session.
 - Wait for finite pane entrance animations before a companion screenshot; a visible DOM node can still be at zero opacity.

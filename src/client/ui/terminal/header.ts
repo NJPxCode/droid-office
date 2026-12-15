@@ -10,6 +10,7 @@ import { store } from '../../state';
 import { h, STATUS_LABEL } from '../dom';
 import { openForkWorker } from '../fork-worker';
 import { orchestratorIcon } from '../icons';
+import { restartOrchestrator } from '../orchestrator';
 import { colorDot } from '../kit';
 import { TERM_FONT_MAX, TERM_FONT_MIN } from '../term-font';
 import { openTeammate } from './state';
@@ -33,10 +34,11 @@ export function createWorkerHeader(opts: { net: Net; workerId: string; info: Wor
   const zoom = h('span.seg.term-zoom', { role: 'group', 'aria-label': 'Terminal text size' }, smaller, bigger);
   const changes = onChanges && !info.ssh ? h('button.btn', { type: 'button', title: 'What this worker changed: files, diff and commit (C at the desk)', onclick: () => void (onChanges(), onClose()) }, '🌿 Changes') : null;
   const fork = info.kind === 'agent' && info.deskId ? h('button.btn', { type: 'button', onclick: () => openForkWorker(net, workerId) }, 'Fork') : null;
+  const restart = workerId === ORCHESTRATOR_ID ? h('button.btn', { type: 'button', title: 'End its session and start a fresh one. Its team stays its team.', onclick: () => restartOrchestrator(net) }, 'Restart') : null;
   const close = h('button.btn.icon.close', { title: 'Leave terminal (Shift+Esc or Ctrl+]) · Esc goes to the terminal', 'aria-label': 'Close', onclick: () => onClose() }, '✕');
   const orchestratorMark = info.id === ORCHESTRATOR_ID ? orchestratorIcon(11) : undefined;
   const mark = orchestratorMark ? h('span.dash-mission-mark.sm', { 'aria-hidden': 'true' }, orchestratorMark) : colorDot(info.color);
-  const element = h('header', {}, mark, h('div.titles', {}, h('div.term-title', {}, title, pill), sub), h('div.actions', {}, viewSwitch, zoom, changes, fork), close);
+  const element = h('header', {}, mark, h('div.titles', {}, h('div.term-title', {}, title, pill), sub), h('div.actions', {}, viewSwitch, zoom, changes, fork, restart), close);
   return {
     element,
     refresh(w: WorkerInfo) {
@@ -57,6 +59,7 @@ export function createWorkerHeader(opts: { net: Net; workerId: string; info: Wor
         .filter(Boolean)
         .join(' · ');
       void ((sub.title = sub.textContent), (pill.className = `pill ${w.status}`), (pill.textContent = STATUS_LABEL[w.status] ?? w.status));
+      if (restart) restart.disabled = !net.up;
       if (fork) {
         const why = forkRefusal(w);
         void ((fork.disabled = !net.up || !!why), (fork.title = why ?? 'Fork this conversation and its files into an independent worker'));

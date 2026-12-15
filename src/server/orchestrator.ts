@@ -151,13 +151,13 @@ export class Orchestrator {
     return error;
   }
   private send(text: string, images: readonly string[] | undefined, queue: boolean): string | undefined {
-    const info = this.info;
-    if (!info) {
-      const { model, effort } = this.choice();
-      const started = this.workers.spawnDeskless(ORCHESTRATOR_ID, ORCHESTRATOR_NAME, ORCHESTRATOR_COLOR, 'owner', text, model, effort, images);
-      return typeof started === 'string' ? started : undefined;
-    }
+    if (!this.info) return this.spawn(text, images);
     return !this.running() ? this.workers.resume(ORCHESTRATOR_ID, text, images) : this.workers.prompt(ORCHESTRATOR_ID, text, images, queue);
+  }
+  private spawn(text: string | undefined, images?: readonly string[]): string | undefined {
+    const { model, effort } = this.choice();
+    const started = this.workers.spawnDeskless(ORCHESTRATOR_ID, ORCHESTRATOR_NAME, ORCHESTRATOR_COLOR, 'owner', text, model, effort, images);
+    return typeof started === 'string' ? started : undefined;
   }
   private running(): boolean {
     return this.workers.running(ORCHESTRATOR_ID);
@@ -168,8 +168,11 @@ export class Orchestrator {
   interrupt(): boolean {
     return this.workers.cancelTurn(ORCHESTRATOR_ID);
   }
-  reset() {
-    void ((this.restartAtRest = false), (this.hint = undefined), (this.pendingHint = undefined), this.workers.forget(ORCHESTRATOR_ID), this.opts.changed());
+  /** Kills its session and, when it can run, starts a fresh one at once. True when a fresh session started. */
+  reset(): boolean {
+    void ((this.restartAtRest = false), (this.hint = undefined), (this.pendingHint = undefined), this.workers.forget(ORCHESTRATOR_ID));
+    const fresh = this.settings.on && !this.blocked() && this.spawn(undefined) === undefined;
+    return this.opts.changed(), fresh;
   }
   set(next: OrchestratorSettings): string | undefined {
     const before = this.settings;

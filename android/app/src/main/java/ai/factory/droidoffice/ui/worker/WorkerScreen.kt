@@ -316,7 +316,7 @@ internal val themedPhoneWorker: Boolean
                             !queue && SlashCommands.nativeLimits(prompt, ai.factory.droidoffice.core.FactoryLimits.connected(factory)) -> { factoryLimits = true; true }
                             !queue && !cloud && SlashCommands.nativeCopy(prompt) -> { copying = true; true }
                             slash == null -> false
-                            slash.second?.kind == SlashCommands.Kind.Blocked -> { scope.launch { snackbar.showSnackbar(if (mission) "/${slash.first} would end the Orchestrator’s Droid. Start a new conversation from its menu instead." else "/${slash.first} would end ${worker.name}’s Droid. Send it home instead.") }; true }
+                            slash.second?.kind == SlashCommands.Kind.Blocked -> { scope.launch { snackbar.showSnackbar(if (mission) "/${slash.first} would end the Orchestrator’s Droid. Restart it from its menu instead." else "/${slash.first} would end ${worker.name}’s Droid. Send it home instead.") }; true }
                             queue -> { val refused = SlashCommands.refusal(prompt, worker.name, busy = worker.state.busy, queue = true); if (refused != null) { scope.launch { snackbar.showSnackbar(refused) }; true } else false }
                             cloud && slash.second?.kind == SlashCommands.Kind.Tty -> { scope.launch { snackbar.showSnackbar("/${slash.first} opens one of Droid's dialogs, which a cloud worker can't show here.") }; true }
                             worker.state.busy && slash.second?.midTurn != true -> { scope.launch { snackbar.showSnackbar(SlashCommands.refusal(prompt, worker.name, busy = true).orEmpty()) }; true } else -> false

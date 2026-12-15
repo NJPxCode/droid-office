@@ -178,7 +178,7 @@ const paneHost: PaneHost = {
   worker: (id) => workerOf(id),
   mission: () => store.missionControl,
   openAcross: (id, to) => openAcross(id, to),
-  resetOrchestrator: () => void import('./ui/orchestrator').then(({ newOrchestratorConversation }) => newOrchestratorConversation(net)),
+  resetOrchestrator: () => void import('./ui/orchestrator').then(({ restartOrchestrator }) => restartOrchestrator(net)),
   settings: (pane) => void showSettings(pane),
   changes: (id) => void showChanges(id),
   toWhiteboard: (id, path, intended) => void toBoard(id, path, intended),
