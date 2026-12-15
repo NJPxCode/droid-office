@@ -425,12 +425,14 @@ jobs:
       # the browser folder is the runner's, so the app never touches the owner's own Chromium.
       - name: Check the app's startup gates
         if: env.PUBLISHING == 'true'
+        timeout-minutes: 2
         env:
           DROID_OFFICE_BROWSERS_PATH: ~/Library/Caches/droid-office/ci-browsers
         run: |
           app="release/mac-arm64/Droid Office.app"
           bin="$app/Contents/MacOS/Droid Office"
-          "$bin" --startup-check --user-data-dir="$RUNNER_TEMP/startup-check" | tee startup-check.log
+          # This check opens no windows. AppKit can block on talagentd before Electron is ready.
+          "$bin" --startup-check --user-data-dir="$RUNNER_TEMP/startup-check" -ApplePersistence NO | tee startup-check.log
           grep -q '^startup-check ok' startup-check.log
           grep -q '"presenter":{' startup-check.log
           # startup-check exits 1 unless the presenter's probe made a Metal device, imported an IOSurface and made a layer.
