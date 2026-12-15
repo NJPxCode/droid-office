@@ -4,7 +4,6 @@ import { renderPace, sceneIsMoving, type RenderPace, type SceneMotion } from '..
 import { RenderLoop } from '../render-loop';
 import type { Sky } from '../world/sky';
 import { $, modalOpen } from '../ui/dom';
-import type { Upscaler } from '../world/upscaler';
 import { FrameStats, pacingText } from '../frame-stats';
 import { presenterStats } from '../native-bridge';
 import { GpuTimer } from '../gpu-timer';
@@ -18,13 +17,12 @@ export type FrameLoopHost = {
   player: PlayerController;
   settings: Settings;
   sky: Sky;
-  upscaler: Upscaler;
   readonly remasterPipeline: ReturnType<typeof createRemasterPipeline>;
   getSceneMotion(now: number, lookedUntil: number): SceneMotion;
   drawFrame(dt: number, t: number, frame: { at: number; paced: boolean }): void;
 };
 export function createFrameLoop(host: FrameLoopHost) {
-  const { renderer, player, settings, sky, upscaler, drawFrame } = host;
+  const { renderer, player, settings, sky, drawFrame } = host;
   const fpsEl = $('fps');
   let fpsFrames = 0;
   let fpsSince = performance.now();
@@ -64,7 +62,7 @@ export function createFrameLoop(host: FrameLoopHost) {
     }
   }
   function applyGraphics() {
-    void (upscaler.configure(settings.graphics), (player.rawInput = settings.graphics.rawMouse), (player.lookSensitivity = settings.graphics.lookSensitivity));
+    void ((player.rawInput = settings.graphics.rawMouse), (player.lookSensitivity = settings.graphics.lookSensitivity));
     const overhead = settings.graphics.overhead;
     sky.setOverhead(overhead);
     if (appliedOverhead >= 0 && overhead !== appliedOverhead) renderWake();
@@ -109,7 +107,7 @@ export function createFrameLoop(host: FrameLoopHost) {
       const gpuPass = timed ? { scene: gpuScene.take(), hands: gpuHands.take() } : null;
       lastGpuPass = gpuPass;
       const gpuMs = gpuPass?.scene == null || gpuPass.hands == null ? null : gpuPass.scene + gpuPass.hands;
-      const { render, output } = remaster.active ? remaster.sizes() : upscaler.sizes();
+      const { render, output } = remaster.sizes();
       if (settings.graphics.stats)
         fpsEl.textContent = statsText({
           fps,
@@ -121,9 +119,8 @@ export function createFrameLoop(host: FrameLoopHost) {
           system: systemGpu,
           render,
           output,
-          scale: remaster.active ? resolution : settings.graphics.scale,
-          taa: settings.graphics.taa,
-          mode: remaster.active ? remaster.describe() : undefined,
+          scale: resolution,
+          mode: remaster.describe(),
         });
       else fpsEl.textContent = `${Math.round(fps)} FPS`;
       void ((fpsFrames = 0), (fpsSince = fpsNow));
@@ -176,7 +173,7 @@ export function createFrameLoop(host: FrameLoopHost) {
     const size = renderer.getDrawingBufferSize(new THREE.Vector2());
     return {
       ...frameStats.report({ fpsCap: settings.graphics.fpsCap, refreshMs: renderLoop.refreshMs, gpu: lastGpuPass ?? undefined }),
-      renderer: remaster.active ? remaster.describe() : 'Classic',
+      renderer: remaster.describe(),
       backend: gpuRendererName(),
       pace: renderLoop.mode,
       output: { width: size.x, height: size.y },

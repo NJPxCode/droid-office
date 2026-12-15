@@ -84,16 +84,26 @@ export const STANCE_KEYS = [
   'mouthH',
   'frown',
 ] as const;
-export function stanceOf(act: Act, t: number, seated: boolean, s: Stance): Stance {
+export function stanceOf(act: Act, t: number, seated: boolean, s: Stance, beanbag = false): Stance {
   void ((s.armLx = s.armRx = seated ? -0.98 : -0.18), (s.armLz = seated ? -0.06 : -0.05), (s.armRz = seated ? 0.06 : 0.05), (s.forearmLx = s.forearmRx = seated ? -0.78 : -0.22), (s.forearmLz = seated ? 0.16 : 0.04));
   void ((s.forearmRz = seated ? -0.16 : -0.04), (s.reach = s.drop = s.lean = s.turn = s.roll = s.headX = s.headY = s.headZ = s.tap = s.kick = s.look = s.lookX = s.browLift = s.browTilt = s.frown = 0));
   void ((s.lift = Math.sin(t * 2.1) * 0.01), (s.lid = 1), (s.mouthW = 1), (s.mouthH = 1));
   switch (act) {
-    case 'rest':
-      s.headY = Math.sin(t * 0.7) * 0.04;
-      s.headZ = Math.sin(t * 0.5 + 0.8) * 0.025;
-      s.browLift = 0.002;
+    case 'rest': {
+      const attention = Math.max(0, Math.sin(t * 0.72) - 0.35) / 0.65;
+      const glance = Math.tanh(Math.sin(t * 0.39) * 5) * attention;
+      const breath = Math.sin(t * 2.1);
+      s.headY = glance * (seated ? 0.16 : 0.24) + Math.sin(t * 0.87) * 0.025;
+      s.headX = breath * 0.018 + (seated ? 0.055 : 0) - attention * 0.065;
+      s.headZ = Math.sin(t * 0.5 + 0.8) * 0.035 - glance * 0.05;
+      s.lookX = Math.tanh(5 * glance) * 0.009;
+      s.look = attention * 0.006;
+      s.browLift = 0.002 + breath * 0.002 + attention * 0.005;
+      s.roll = Math.sin(t * 0.78) * (seated ? 0.006 : 0.018);
+      s.forearmLx += breath * 0.04;
+      s.forearmRx += breath * 0.035;
       break;
+    }
     case 'up':
       s.armLx = s.armRx = -2.62;
       s.armLz = -0.26;
@@ -108,49 +118,39 @@ export function stanceOf(act: Act, t: number, seated: boolean, s: Stance): Stanc
       s.lift = 0;
       break;
     case 'type':
-      s.armLx = -1.18 + Math.sin(t * 11) * 0.04;
-      s.armRx = -1.18 + Math.sin(t * 11 + 1.6) * 0.04;
+    case 'edit': {
+      const edit = act === 'edit';
+      const pause = Math.max(0, Math.cos(t * 1.7)) ** 6;
+      const beat = t * (edit ? 28 : 21) + Math.sin(t * 4);
+      const left = (1 - pause) * (0.5 + 0.5 * Math.sin(beat)) ** 2;
+      const right = (1 - pause) * (0.5 - 0.5 * Math.sin(beat + Math.sin(t * 3))) ** 2;
+      // The lounge deck sits below elbow height, unlike the raised desk.
+      const low = seated && beanbag;
+      const shoulder = seated ? (low ? -1.6 : -2.31) : -1.18;
+      const wrist = seated ? (low ? 0.39 : 0.28) : -0.66;
+      s.armLx = shoulder + left * 0.03;
+      s.armRx = shoulder + right * 0.03;
       s.armLz = -0.02;
       s.armRz = 0.02;
-      s.forearmLx = -0.66 + Math.sin(t * 22) * 0.14;
-      s.forearmRx = -0.66 + Math.sin(t * 22 + 1.9) * 0.14;
-      s.forearmLz = 0.34;
-      s.forearmRz = -0.34;
-      s.reach = 0.38;
-      s.lean = 0.06;
-      s.headX = 0.05;
+      s.forearmLx = wrist + left * 0.08;
+      s.forearmRx = wrist + right * 0.08 + (seated ? 0.06 : 0);
+      s.forearmLz = 0.26 + Math.sin(t * 4.2) * 0.06;
+      s.forearmRz = -0.26 + Math.sin(t * 5.1) * 0.06;
+      s.reach = seated ? 0.82 : 0.4;
+      s.lean = seated ? (low ? 0.32 : 0.22) : edit ? 0.13 : 0.06;
+      s.headX = (seated ? -0.115 : 0.05) - pause * 0.07;
       s.headY = Math.sin(t * 1.8) * 0.05;
+      s.headZ = Math.sin(t * 1.3) * 0.03;
+      s.lid = edit ? 0.88 : 1;
+      s.look = -0.006 + pause * 0.009;
       s.lookX = Math.sin(t * 3.2) * 0.007;
-      s.look = -0.004;
-      s.browLift = -0.002;
-      s.browTilt = 0.12;
-      s.mouthW = 0.82;
-      s.mouthH = 0.72;
-      s.lift = Math.abs(Math.sin(t * 11)) * 0.012;
+      s.browLift = (edit ? -0.005 : -0.002) + pause * 0.004;
+      s.browTilt = edit ? 0.22 : 0.12;
+      s.mouthW = edit ? 0.68 : 0.82;
+      s.mouthH = edit ? 0.55 : 0.72;
+      s.lift = Math.sin(t * 2.1) * 0.003;
       break;
-    case 'edit':
-      s.armLx = -1.24 + Math.sin(t * 17) * 0.06;
-      s.armRx = -1.24 + Math.sin(t * 17 + 1.8) * 0.06;
-      s.armLz = -0.02;
-      s.armRz = 0.02;
-      s.forearmLx = -0.7 + Math.sin(t * 34) * 0.2;
-      s.forearmRx = -0.7 + Math.sin(t * 34 + 2.1) * 0.2;
-      s.forearmLz = 0.36;
-      s.forearmRz = -0.36;
-      s.reach = 0.44;
-      s.lean = 0.13;
-      s.headX = 0.08;
-      s.headY = Math.sin(t * 2.6) * 0.06;
-      s.headZ = Math.sin(t * 1.3) * 0.04;
-      s.lid = 0.88;
-      s.look = -0.008;
-      s.lookX = Math.sin(t * 5.2) * 0.009;
-      s.browLift = -0.005;
-      s.browTilt = 0.22;
-      s.mouthW = 0.68;
-      s.mouthH = 0.55;
-      s.lift = Math.abs(Math.sin(t * 17)) * 0.02;
-      break;
+    }
     case 'read': {
       const lineFrac = (t * 0.85) % 1;
       void ((s.armLx = s.armRx = -0.88), (s.armLz = 0.13), (s.armRz = -0.13), (s.forearmLx = s.forearmRx = -1.16), (s.forearmLz = 0.28), (s.forearmRz = -0.28), (s.reach = 0.15), (s.lean = -0.05), (s.headX = 0.19), (s.headZ = -0.04));

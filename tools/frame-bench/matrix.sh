@@ -72,7 +72,7 @@ fi
 # Each configuration runs on its own so its light bake is made once and every round after it loads it from the cache
 # (every launch starts from an empty profile). The order is fixed; rounds repeat it.
 step "120 FPS cap, 3 rounds"
-for cfg in remastered-sdr remastered-hdr classic; do
+for cfg in remastered-sdr remastered-hdr; do
   late "$cfg @120" || bench 1500 c120 --configs "$cfg" --caps 120 --scenarios idle,turn,walk,terminal --seconds 12 --repeat 3 --seed 21
 done
 
@@ -80,7 +80,7 @@ step "input latency at 120, 60 and 40"
 late latency || limited 900 node "$HERE/latency.mjs" --app "$APP" --clone "$CLONE" --display-trace "$TRACE" --out "$OUT/latency" --config remastered-sdr --caps 120,60,40 --trials 80 --label "$LABEL"
 
 step "60 and 40 FPS caps, 1 round"
-for cfg in remastered-sdr remastered-hdr classic; do
+for cfg in remastered-sdr remastered-hdr; do
   late "$cfg @60,40" || bench 900 c60 --configs "$cfg" --caps 60,40 --scenarios idle,walk,terminal --seconds 12 --repeat 1 --seed 31
 done
 

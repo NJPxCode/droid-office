@@ -85,11 +85,10 @@ function syncOutlineMaterial(material: THREE.ShaderMaterial, original: THREE.Mat
   if (material.userData.sourceVersion !== original.version) void ((material.userData.sourceVersion = original.version), (material.needsUpdate = true));
 }
 export class OutlineEffect {
-  enabled = true;
   autoClear: boolean;
-  private defaultThickness: number;
+  private readonly defaultThickness: number;
   private readonly defaultColor: THREE.Color;
-  private defaultAlpha: number;
+  private readonly defaultAlpha: number;
   private readonly cache = new WeakMap<THREE.Material, THREE.ShaderMaterial>();
   private readonly swappedMeshes: THREE.Mesh[] = [];
   private readonly swappedMaterials: THREE.Material[] = [];
@@ -128,10 +127,6 @@ export class OutlineEffect {
     return (outline.userData.originalMaterial = original), syncOutlineMaterial(outline, original), outline;
   }
   render(scene: THREE.Scene, camera: THREE.Camera): void {
-    if (!this.enabled) {
-      this.renderer.render(scene, camera);
-      return;
-    }
     const currentAutoClear = this.renderer.autoClear;
     this.renderer.autoClear = this.autoClear;
     try {
@@ -190,9 +185,6 @@ export class OutlineEffect {
       void ((this.swappedMeshes.length = 0), (this.swappedMaterials.length = 0), (this.swappedHooks.length = 0), (this.swappedMulti.length = 0), (scene.matrixWorldAutoUpdate = currentSceneAutoUpdate));
       void ((scene.background = currentSceneBackground), (this.renderer.autoClear = currentAutoClear), (this.renderer.shadowMap.enabled = currentShadowMapEnabled));
     }
-  }
-  setDefaults(thickness: number, alpha = 1): void {
-    void ((this.defaultThickness = thickness), (this.defaultAlpha = alpha));
   }
   setSize(width: number, height: number, updateStyle?: boolean): void {
     this.renderer.setSize(width, height, updateStyle);

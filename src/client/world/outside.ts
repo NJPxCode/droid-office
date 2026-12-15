@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { FLOOR, ROAD, SLAB, STREET_Y, WALL_T } from '../../shared/layout';
 import { MONO, SANS } from '../fonts';
 import { CAR, supercar, type CarKind } from './cars';
+import { windowLights } from './city-facades';
 import { glyphFlat } from './glyph3d';
 import type { Collider } from './office';
 import { ANISOTROPY, TILE_SCALE, fitScale } from './texture-quality';
@@ -150,13 +151,9 @@ function building(w: number, h: number, d: number, color: string, lit: THREE.Mes
       for (let i = 0; i < n; i++) c.fillRect(((i + 0.25) / n) * 256, 70, (0.12 / n) * 256, 120);
     });
   const lights = (n: number, floors: number) =>
-    canvasTexture(64, 64 * floors, (c) => {
-      void ((c.fillStyle = '#000000'), c.fillRect(0, 0, 64, 64 * floors));
-      for (let f = 0; f < floors; f++)
-        for (let i = 0; i < n; i++) {
-          if (Math.random() < 0.45) continue;
-          void ((c.fillStyle = Math.random() < 0.4 ? '#e9d3ac' : Math.random() < 0.5 ? '#f1e6d2' : '#d8c4a0'), c.fillRect(((i + 0.25) / n) * 64, f * 64 + (70 / 256) * 64, (0.5 / n) * 64, (120 / 256) * 64));
-        }
+    canvasTexture(16 * n, 16 * floors, (c) => {
+      c.scale(16, 16);
+      windowLights(c, n, floors, 0.5, 120 / 256, 70 / 256, n * 79 + h);
     });
   const floors = Math.max(1, Math.round(h / 3.2));
   const walls = (span: number) => {

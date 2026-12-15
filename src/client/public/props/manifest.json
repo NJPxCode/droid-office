@@ -52,7 +52,7 @@
     "width": 6.3
   },
   "bookshelf": {
-    "bytes": 61708,
+    "bytes": 99164,
     "depth": 0.47,
     "height": 2.37,
     "materials": 10,
@@ -104,7 +104,7 @@
     "width": 31.6
   },
   "conference-table": {
-    "bytes": 38208,
+    "bytes": 47988,
     "depth": 1.2,
     "height": 0.76,
     "materials": 5,
@@ -143,7 +143,7 @@
     "width": 0.45
   },
   "droid-rack": {
-    "bytes": 30596,
+    "bytes": 30856,
     "depth": 2.31,
     "height": 0.866,
     "materials": 5,
@@ -196,7 +196,7 @@
     "width": 0.72
   },
   "executive-desk": {
-    "bytes": 26680,
+    "bytes": 35968,
     "depth": 1.21,
     "height": 0.83,
     "materials": 5,
@@ -261,7 +261,7 @@
     "width": 0.8
   },
   "jukebox": {
-    "bytes": 74016,
+    "bytes": 74068,
     "depth": 0.838,
     "height": 1.85,
     "materials": 6,
@@ -287,7 +287,7 @@
     "width": 3.6
   },
   "loft-couch": {
-    "bytes": 28836,
+    "bytes": 51268,
     "depth": 2.5065,
     "height": 0.98,
     "materials": 6,
@@ -326,7 +326,7 @@
     "width": 1.1829
   },
   "lounge-sofa": {
-    "bytes": 32656,
+    "bytes": 61636,
     "depth": 4.3065,
     "height": 0.98,
     "materials": 6,
@@ -339,7 +339,7 @@
     "width": 1.1
   },
   "lounge-table": {
-    "bytes": 47432,
+    "bytes": 47556,
     "depth": 1.5,
     "height": 0.46,
     "materials": 5,
@@ -388,7 +388,7 @@
     "width": 0.0477
   },
   "merge-gong": {
-    "bytes": 61156,
+    "bytes": 63544,
     "depth": 0.6,
     "height": 2.4525,
     "materials": 6,
@@ -454,7 +454,7 @@
     "width": 2
   },
   "task-chair": {
-    "bytes": 31724,
+    "bytes": 56196,
     "depth": 0.7071,
     "height": 1.1723,
     "materials": 4,
@@ -462,7 +462,7 @@
       "furniture",
       "seating"
     ],
-    "triangles": 5784,
+    "triangles": 6584,
     "url": "/props/task-chair.glb",
     "width": 0.74
   },
@@ -492,7 +492,7 @@
     "width": 0.0202
   },
   "workbench": {
-    "bytes": 40980,
+    "bytes": 60728,
     "depth": 1.06,
     "height": 0.78,
     "materials": 5,

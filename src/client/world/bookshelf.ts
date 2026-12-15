@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { BOOKSHELF, FLOOR } from '../../shared/layout';
-import { mergeByMaterial, mesh, textPlane, toon } from './toon';
+import { mergeByMaterial, mesh, metalOnly, restyle, textPlane, toon } from './toon';
+import { furnitureFinish } from './workbench';
 import type { Collider, Interactable } from './office';
 export type ShelfWiki = 'none' | 'wiki' | 'writing';
 export type BookshelfModel = { group: THREE.Group; collider: Collider; interactable: Interactable; setWiki(state: ShelfWiki): void; setModel(source: THREE.Object3D): boolean };
@@ -122,17 +123,7 @@ export function buildBookshelf(): BookshelfModel {
     setModel(source) {
       const body = source.getObjectByName('BookshelfStatic');
       if (!body) return false;
-      const model = body.clone(true);
-      const materials = new Map<THREE.Material, THREE.Material>();
-      model.traverse((object) => {
-        if (!(object instanceof THREE.Mesh)) return;
-        const convert = (src: THREE.MeshStandardMaterial) => {
-          let out = materials.get(src);
-          if (!out) void ((out = toon(src.color, src.name === 'ShelfCase' ? { finish: 'paint' } : src.metalness > 0.5 ? { finish: 'metal' } : {})), materials.set(src, out));
-          return out;
-        };
-        object.material = Array.isArray(object.material) ? object.material.map(convert) : convert(object.material);
-      });
+      const model = restyle(body.clone(true), (m) => (m.name === 'ShelfCase' ? furnitureFinish(m.color, 'wood') : metalOnly(m)));
       return staticParts.clear(), staticParts.add(model), true;
     },
   };

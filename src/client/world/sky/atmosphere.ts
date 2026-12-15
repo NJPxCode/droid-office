@@ -17,9 +17,9 @@ export function describeSky(s: SkyState, now = Date.now()): string {
 }
 export const SKY_COLORS = {
   dusk: new THREE.Color('#ffb48c'),
-  night: new THREE.Color('#07080b'),
-  greyNight: new THREE.Color('#0f1013'),
-  fogNight: new THREE.Color('#1d1e22'),
+  night: new THREE.Color('#493e59'),
+  greyNight: new THREE.Color('#2a3649'),
+  fogNight: new THREE.Color('#454c5d'),
   flash: new THREE.Color('#e4e9ff'),
   moon: new THREE.Color('#9aa4c4'),
   hemiSkyNight: new THREE.Color('#33353f'),
@@ -38,14 +38,19 @@ export const INDOOR_HANDS = 0.4;
 export const FULL_DAY = 1.5 + 0.5 + 0.6 * 2.2;
 export const skyward = (el: number, az: number, out: THREE.Vector3) => out.set(Math.cos(el) * Math.sin(az), Math.sin(el), -Math.cos(el) * Math.cos(az));
 export const shelteredBounds = (x: number, z: number) => x > BUILDING_BOUNDS.minX - 0.05 && x < BUILDING_BOUNDS.maxX + 0.05 && z > BUILDING_BOUNDS.minZ - 0.05 && z < BUILDING_BOUNDS.maxZ + 0.05;
+export function setOfficeFill(overhead: number) {
+  skyUniforms.skyOverhead.value = clamp01(overhead);
+  skyUniforms.skyOffice.value.copy(SKY_COLORS.officeNight).multiplyScalar(NIGHT.office * skyUniforms.skyOverhead.value);
+}
 export function withBaselineOfficeFill(overhead: number, fn: () => void): void {
+  const savedOverhead = skyUniforms.skyOverhead.value;
   const savedOffice = skyUniforms.skyOffice.value.clone();
   const savedScreenCount = skyUniforms.skyScreenCount.value;
-  void (skyUniforms.skyOffice.value.copy(SKY_COLORS.officeNight).multiplyScalar(NIGHT.office * clamp01(overhead)), (skyUniforms.skyScreenCount.value = 0));
+  void (setOfficeFill(overhead), (skyUniforms.skyScreenCount.value = 0));
   try {
     fn();
   } finally {
-    void (skyUniforms.skyOffice.value.copy(savedOffice), (skyUniforms.skyScreenCount.value = savedScreenCount));
+    void ((skyUniforms.skyOverhead.value = savedOverhead), skyUniforms.skyOffice.value.copy(savedOffice), (skyUniforms.skyScreenCount.value = savedScreenCount));
   }
 }
 function moonTexture(): THREE.CanvasTexture {

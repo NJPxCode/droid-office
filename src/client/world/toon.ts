@@ -9,23 +9,11 @@ import { ANISOTROPY, LABEL_SCALE } from './texture-quality';
 let gradient: THREE.DataTexture | null = null;
 function gradientMap(): THREE.DataTexture {
   if (gradient) return gradient;
-  void ((gradient = new THREE.DataTexture(new Uint8Array([90, 90, 90, 255, 185, 185, 185, 255, 255, 255, 255, 255]), 3, 1, THREE.RGBAFormat)), (gradient.minFilter = gradient.magFilter = THREE.NearestFilter));
+  const levels = Array.from({ length: 64 }, (_, i) => Math.round(55 + (200 * i) / 63));
+  const data = new Uint8Array(levels.flatMap((v) => [v, v, v, 255]));
+  gradient = new THREE.DataTexture(data, levels.length, 1, THREE.RGBAFormat);
+  gradient.minFilter = gradient.magFilter = THREE.LinearFilter;
   return (gradient.needsUpdate = true), gradient;
-}
-const RAMPS: Record<string, { levels: number[]; smooth: boolean }> = {
-  classic: { levels: [90, 185, 255], smooth: false },
-  bands5: { levels: [70, 125, 175, 220, 255], smooth: false },
-  soft: { levels: [90, 185, 255], smooth: true },
-  smooth: { levels: Array.from({ length: 64 }, (_, i) => Math.round(55 + (200 * i) / 63)), smooth: true },
-};
-export function setToonRamp(style: string) {
-  const ramp = RAMPS[style] ?? RAMPS.classic;
-  const tex = gradientMap();
-  const data = new Uint8Array(ramp.levels.flatMap((v) => [v, v, v, 255]));
-  const filter = ramp.smooth ? THREE.LinearFilter : THREE.NearestFilter;
-  const img = tex.image as { data: Uint8Array; width: number; height: number };
-  if (img.width === ramp.levels.length && tex.magFilter === filter && img.data.every((v, i) => v === data[i])) return;
-  void (tex.dispose(), (tex.image = { data, width: ramp.levels.length, height: 1 }), (tex.minFilter = tex.magFilter = filter), (tex.needsUpdate = true));
 }
 const cache = new Map<string, THREE.MeshToonMaterial>();
 export function toon(color: THREE.ColorRepresentation, opts: { emissive?: THREE.ColorRepresentation; transparent?: boolean; opacity?: number; finish?: SurfaceFinish } = {}): THREE.MeshToonMaterial {
@@ -81,6 +69,24 @@ export function installPropMounts(source: THREE.Object3D, office: THREE.Object3D
   });
   if (!mounts.length) return 0;
   const model = restyle(part.clone(true), map);
+  if (mounts.every((m) => m.userData.instanceFixture && m.parent === mounts[0].parent)) {
+    // Keep each light anchor in place for the lighting field; only the casings are batched.
+    for (const m of mounts) {
+      m.clear();
+      m.updateMatrix();
+    }
+    const inverse = mounts[0].matrix.clone().invert();
+    model.updateMatrixWorld(true);
+    model.traverse((node) => {
+      if (!(node instanceof THREE.Mesh)) return;
+      const batch = new THREE.InstancedMesh(node.geometry, node.material, mounts.length);
+      const transform = new THREE.Matrix4();
+      for (const [i, m] of mounts.entries()) batch.setMatrixAt(i, transform.multiplyMatrices(inverse, m.matrix).multiply(node.matrixWorld));
+      batch.computeBoundingSphere();
+      mounts[0].add(batch);
+    });
+    return mounts.length;
+  }
   for (const m of mounts) void (m.clear(), m.add(model.clone(true)));
   return mounts.length;
 }

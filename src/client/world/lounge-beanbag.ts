@@ -22,7 +22,7 @@ export function installLoungeBeanbags(source: THREE.Object3D, office: THREE.Obje
       (s) => {
         const c = s.name === 'BeanFabric' ? fabric : shared;
         let m = c.get(s);
-        if (!m) c.set(s, (m = s.name === 'BeanFabric' ? toon(bag.userData.fabricColor ?? s.color) : metalOnly(s)));
+        if (!m) c.set(s, (m = s.name === 'BeanFabric' ? toon(bag.userData.fabricColor ?? s.color, { finish: 'fabric' }) : metalOnly(s)));
         return m;
       },
       new Map(),

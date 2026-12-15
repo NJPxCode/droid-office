@@ -4,7 +4,7 @@ import type { SkyState, Weather } from '../../shared/protocol';
 import { guessPlace } from '../../shared/sun';
 import type { NightParts } from './outside';
 import { indoorLampColorSlots, indoorLampSlots, lampColorSlots, lampSlots, MAX_INDOOR_LAMPS, MAX_LAMPS, MAX_SCREENS, SCREEN_POWER, SCREEN_REACH, screenColorSlots, screenDirSlots, screenSlots, skyUniforms } from './sky/shaders';
-import { buildCelestialDome, buildLampHalos, clamp01, CLEAR_NIGHT, DEG, describeSky, ease, FULL_DAY, INDOOR_HANDS, lerp, MOON_AT, NIGHT, shelteredBounds, SKY_COLORS, skyward, withBaselineOfficeFill } from './sky/atmosphere';
+import { buildCelestialDome, buildLampHalos, clamp01, CLEAR_NIGHT, DEG, describeSky, ease, FULL_DAY, INDOOR_HANDS, lerp, MOON_AT, NIGHT, setOfficeFill, shelteredBounds, SKY_COLORS, skyward, withBaselineOfficeFill } from './sky/atmosphere';
 import { createPrecipitation, type LightningState, type PrecipitationParts, stepLightning, stepPrecipitation } from './sky/weather';
 export { HAZE_MAX, remasterUniforms } from './sky/shaders';
 export { CLEAR_NIGHT, describeSky, withBaselineOfficeFill };
@@ -94,7 +94,7 @@ export class Sky {
     }
   }
   setOverhead(k: number) {
-    void ((this.overhead = clamp01(k)), skyUniforms.skyOffice.value.copy(SKY_COLORS.officeNight).multiplyScalar(NIGHT.office * this.overhead));
+    void ((this.overhead = clamp01(k)), setOfficeFill(this.overhead));
   }
   setRoof(on: boolean, drop = 0) {
     void ((this.roof = on), (this.roofStreet = -drop), (skyUniforms.skyInside.value = skyUniforms.skyClearRooms.value = on ? 0 : 1));

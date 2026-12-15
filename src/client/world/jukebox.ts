@@ -27,7 +27,7 @@ export function buildJukebox(): JukeboxView {
   tube.add(mesh(new THREE.TorusGeometry(tubeR, 0.045, 8, 36, Math.PI), neon, 0, H - r, front));
   for (const sx of [-1, 1]) tube.add(mesh(new THREE.CylinderGeometry(0.045, 0.045, legLen, 8), neon, sx * tubeR, 0.3 + legLen / 2, front));
   const canvas = document.createElement('canvas');
-  void ((canvas.width = 512), (canvas.height = 256));
+  void ((canvas.width = 1024), (canvas.height = 512));
   const tex = new THREE.CanvasTexture(canvas);
   void ((tex.colorSpace = THREE.SRGBColorSpace), (tex.anisotropy = ANISOTROPY));
   const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.82, 0.41), screenMaterial({ map: tex }));
@@ -47,6 +47,7 @@ export function buildJukebox(): JukeboxView {
   let shown = '';
   const paint = (title: string) => {
     const g = canvas.getContext('2d')!;
+    g.setTransform(2, 0, 0, 2, 0, 0);
     void ((g.fillStyle = SCREEN_BLACK), g.fillRect(0, 0, 512, 256), (g.strokeStyle = 'rgba(255, 255, 255, .18)'), (g.lineWidth = 3), g.strokeRect(1.5, 1.5, 509, 253), (g.textAlign = 'left'), (g.textBaseline = 'middle'));
     void ((g.fillStyle = on ? '#ee6018' : '#3a3a3a'), g.fillRect(36, 60, 18, 18), (g.fillStyle = on ? '#eeeeee' : '#8c8c8c'), (g.font = `600 32px ${MONO}`), track(g, 5), g.fillText(on ? 'NOW PLAYING' : 'JUKEBOX', 72, 70));
     void (track(g, 0), (g.fillStyle = 'rgba(255, 255, 255, .12)'), g.fillRect(36, 104, 440, 2), (g.textAlign = 'center'), (g.fillStyle = on ? '#eeeeee' : '#8c8c8c'));
@@ -54,14 +55,14 @@ export function buildJukebox(): JukeboxView {
     const text = on ? title : 'press E to play';
     do g.font = `500 ${size--}px ${MONO}`;
     while (g.measureText(text).width > 470 && size > 26);
-    void (g.fillText(text, 256, 160), (tex.needsUpdate = true));
+    void (g.fillText(text, 256, 160, 470), (tex.needsUpdate = true));
   };
   const show = (playing: boolean, title: string) => {
     const k = `${playing}|${title}`;
     if (k === shown) return;
     void ((shown = k), (on = playing), paint(title), neon.color.set(on ? '#2a1206' : '#3a3a3a'));
     if (!on) {
-      void (neon.emissive.set('#5a2208'), (neon.emissiveIntensity = 1));
+      void (neon.emissive.set('#ff7837'), (neon.emissiveIntensity = 0.32));
       for (const n of notes) n.visible = false;
     }
   };

@@ -92,6 +92,7 @@ export class Worker {
   private browMeshes: [THREE.Mesh, THREE.Mesh];
   private mouthMesh: THREE.Mesh;
   private blinkAt = Math.random() * 4;
+  private phase = Math.random() * Math.PI * 2;
   private asleep = false;
   status: WorkerStatus = 'starting';
   bouncing = false;
@@ -115,7 +116,7 @@ export class Worker {
       this.walking ||
       this.visitPose !== null ||
       this.speech !== null ||
-      this.stride > 0 ||
+      this.walkBlend > 0 ||
       this.spawnT < 1 ||
       this.split !== null ||
       !!this.dancing ||
@@ -144,13 +145,15 @@ export class Worker {
   private spot = new THREE.Vector3(-1, 1.1, 1.3);
   private skin: THREE.MeshToonMaterial;
   private stride = 0;
+  private walkBlend = 0;
   private sitPose = { y: 0, z: 0, lean: 0 };
   constructor(
     name: string,
     private color: string,
     private nameScale = 1,
   ) {
-    const skin = (this.skin = toonUnique(color));
+    const skin = (this.skin = toonUnique(color, 'ceramic'));
+    skin.emissive.copy(skin.color).multiplyScalar(0.12);
     this.root.add(this.body);
     const rig = buildProceduralWorkerRig(
       {
@@ -296,6 +299,7 @@ export class Worker {
     void ((this.lost = lost), this.drawBubble());
   }
   private resetLimbs() {
+    this.walkBlend = this.stride = 0;
     resetWorkerLimbs(this.limbRig());
   }
   leave(farewell: string) {
@@ -443,18 +447,15 @@ export class Worker {
     if (this.nextAction !== this.action && this.actionT >= (this.action === 'failing' ? DESPAIR_MIN : ACT_MIN)) void ((this.action = this.nextAction), (this.actionT = 0));
     const sleeping = isAsleep(this.status);
     const act: Act = hopping ? 'up' : (this.visitPose ?? (this.bouncing && this.status === 'done' ? 'up' : this.status === 'needs_input' ? 'waiting' : this.status === 'working' ? (this.action ?? 'type') : 'rest'));
-    const s = this.pose(act, dt, t);
+    const s = this.pose(act, dt, t + this.phase);
     void (this.armL.rotation.set(s.armLx, 0, s.armLz), this.armR.rotation.set(s.armRx, 0, s.armRz), this.forearmL.rotation.set(s.forearmLx, 0, s.forearmLz), this.forearmR.rotation.set(s.forearmRx, 0, s.forearmRz));
-    if (this.visitPose && this.walking) {
-      const swing = Math.sin(this.stride) * 0.48;
-      void ((this.armL.rotation.x += swing), (this.armR.rotation.x -= swing), (this.forearmL.rotation.x -= Math.max(0, -swing) * 0.35), (this.forearmR.rotation.x -= Math.max(0, swing) * 0.35));
-    }
     this.armL.position.set(WORKER_PIVOTS.armL.x + s.reach * 0.045, WORKER_PIVOTS.armL.y - s.drop, WORKER_PIVOTS.armL.z + s.reach * 0.08);
     this.armR.position.set(WORKER_PIVOTS.armR.x - s.reach * 0.045, WORKER_PIVOTS.armR.y - s.drop + s.reach * 0.02, WORKER_PIVOTS.armR.z + s.reach * 0.09);
     const hopH = hopping ? Math.abs(Math.sin(this.bounceT)) : 0;
     applyWorkerLegs(this, this.seat, this.sitK, s.tap, s.kick, hopH);
     const sleepNod = sleeping ? 0.22 : 0;
     void (this.head.position.copy(WORKER_PIVOTS.neck), this.head.rotation.set(s.headX + sleepNod, s.headY, sleeping ? Math.sin(t * 1.2) * 0.06 : s.headZ));
+    if (!this.walking && !hopping) this.head.position.y += 0.004 * Math.sin(t * 2.1 + this.phase);
     void (this.pupilGroups[0].position.set(PUPIL_LOCAL_L.x + s.lookX, PUPIL_LOCAL_L.y + s.look, PUPIL_LOCAL_L.z), this.pupilGroups[1].position.set(PUPIL_LOCAL_R.x + s.lookX, PUPIL_LOCAL_R.y + s.look, PUPIL_LOCAL_R.z));
     void (this.browMeshes[0].position.set(BROW_LOCAL_L.x, BROW_LOCAL_L.y + s.browLift, BROW_LOCAL_L.z), this.browMeshes[1].position.set(BROW_LOCAL_R.x, BROW_LOCAL_R.y + s.browLift, BROW_LOCAL_R.z));
     void ((this.browMeshes[0].rotation.z = -s.browTilt), (this.browMeshes[1].rotation.z = s.browTilt));
@@ -486,11 +487,24 @@ export class Worker {
       void ((said.sprite.position.y = 1.74 + hopLift + Math.sin(t * 3) * 0.03), (said.left -= dt));
       if (said.left <= 0) this.hush();
     }
-    if (this.walking || this.stride) {
-      this.stride = this.walking ? this.stride + dt * 9.5 : 0;
-      const strideS = Math.sin(this.stride);
-      void (applyWorkerStride(this, this.stride), (this.body.position.y += Math.abs(strideS) * 0.045), (this.body.rotation.z = strideS * 0.07), (this.head.rotation.z -= strideS * 0.05), this.kit.syncHead(this.head));
-    }
+    this.walkBlend = THREE.MathUtils.clamp(this.walkBlend + dt * (this.walking ? 7 : -5), 0, 1);
+    if (this.walkBlend > 0) {
+      const weight = ease(this.walkBlend);
+      this.stride += dt * 9.5 * (this.walking ? 1 : weight);
+      const swing = Math.sin(this.stride) * weight;
+      const sway = Math.cos(this.stride) * weight;
+      const rise = applyWorkerStride(this, this.stride, weight);
+      this.body.position.y = THREE.MathUtils.lerp(this.body.position.y, base.y + rise, weight);
+      this.armL.rotation.x -= swing * 0.5;
+      this.armR.rotation.x += swing * 0.5;
+      this.forearmL.rotation.x -= Math.max(0, swing) * 0.28;
+      this.forearmR.rotation.x -= Math.max(0, -swing) * 0.28;
+      this.body.rotation.y -= swing * 0.075;
+      this.body.rotation.z = this.body.rotation.z * (1 - weight) + sway * 0.045;
+      this.head.rotation.z -= sway * 0.035;
+      this.head.rotation.y += swing * 0.055;
+      this.kit.syncHead(this.head);
+    } else this.stride = 0;
   }
   private pose(act: Act, dt: number, t: number): Stance {
     const k = Math.min(1, dt * 8);
@@ -506,7 +520,7 @@ export class Worker {
         continue;
       }
       this.acts.set(a, w);
-      const s = stanceOf(a, t, seated, this.stance);
+      const s = stanceOf(a, t, seated, this.stance, this.seat === 'beanbag');
       for (const key of STANCE_KEYS) out[key] += s[key] * w;
       total += w;
     }
@@ -545,9 +559,9 @@ export class Worker {
   }
   private blink(dt: number, lid = 1) {
     this.blinkAt -= dt;
-    const blinking = this.blinkAt < 0.12 && this.blinkAt > 0;
     if (this.blinkAt < 0) this.blinkAt = 2 + Math.random() * 4;
-    this.setOpticScaleY(blinking ? 0.08 : lid);
+    const open = Math.min(1, Math.abs(this.blinkAt - 0.11) / (this.blinkAt > 0.11 ? 0.06 : 0.11));
+    this.setOpticScaleY(0.08 + (lid - 0.08) * ease(open));
   }
   dispose() {
     void (this.hush(), unregisterWaitingWorker(this), this.kit.dispose());

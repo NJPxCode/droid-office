@@ -40,7 +40,6 @@ export type WorkerSceneHost = {
   screenVisible?: (laptop: Laptop) => boolean;
   readonly lastWandShip: Map<string, number>;
   wandOut(): boolean;
-  noOutline(object: THREE.Object3D): void;
   liftOnto(appeared: Collider[]): void;
   burstOver(deskId: string, count: number): void;
   renderWorkers(): void;
@@ -51,7 +50,7 @@ export type WorkerSceneHost = {
   words: typeof words;
 };
 export function createWorkerScene(host: WorkerSceneHost) {
-  const { scene, office, store, player, sound, notifier, reduceMotion, mission, teamLines, screenGlows, noOutline, words } = host;
+  const { scene, office, store, player, sound, notifier, reduceMotion, mission, teamLines, screenGlows, words } = host;
   const workerViews = new Map<string, WorkerView>();
   const sentHome = new Set<string>();
   const shotWorkers = new Set<string>();
@@ -84,12 +83,12 @@ export function createWorkerScene(host: WorkerSceneHost) {
         const original = w.forkedFrom && workerViews.get(w.forkedFrom.workerId);
         if (original && Date.now() - w.createdAt < 5000 && !reduceMotion.matches) model.splitFrom(desk.seatAnchor.worldToLocal(original.model.root.getWorldPosition(new THREE.Vector3())));
         const laptop = new Laptop();
-        void (desk.laptopAnchor.add(laptop.root), noOutline(desk.group), (desk.chair.rotation.y = 0), (v = { model, name: w.name, laptop, deskId: w.deskId, status: '', acked: true, heard: false }), workerViews.set(w.id, v));
+        void (desk.laptopAnchor.add(laptop.root), (desk.chair.rotation.y = 0), (v = { model, name: w.name, laptop, deskId: w.deskId, status: '', acked: true, heard: false }), workerViews.set(w.id, v));
       }
       if (v.status !== w.status || v.acked !== w.acked) {
         if (waitingOnSomeone(w) && v.status !== '' && w.status !== v.status) void (sound.ding(w.status), notifier.alert(w));
         if (w.status === 'done' && (v.status === 'working' || v.status === 'needs_input')) void (v.model.celebrate(), host.burstOver(w.deskId, 40));
-        void ((v.status = w.status), (v.acked = w.acked), v.model.setStatus(w.status, waitingOnSomeone(w)), noOutline(v.model.root));
+        void ((v.status = w.status), (v.acked = w.acked), v.model.setStatus(w.status, waitingOnSomeone(w)));
       }
       void ((v.name = w.name), v.model.setAction(w.action), v.model.setTeam(missionTeamBadge(w)));
       if (v.heard && w.action === 'failing' && v.action !== 'failing') sound.ding('error');
@@ -127,7 +126,7 @@ export function createWorkerScene(host: WorkerSceneHost) {
   function syncMission() {
     const floorWorkers = [...store.workers.values()];
     const view = missionView(store.missionControl, floorWorkers, { model: engineOf, activity: workerActivity });
-    if (mission.sync(store.missionControl, floorWorkers, view, dressAgent)) noOutline(mission.group);
+    mission.sync(store.missionControl, floorWorkers, view, dressAgent);
   }
   function dressAgent(v: MissionAgentView, w: WorkerInfo) {
     const waiting = !w.remote && waitingOnSomeone(w);
@@ -172,7 +171,6 @@ export function createWorkerScene(host: WorkerSceneHost) {
   }
   function arrangeSeats() {
     const free = vacantSeats(store.workers.values(), (id) => departures.seated(id));
-    for (const [id, desk] of office.desks) desk.vacancy.visible = free.has(id);
     host.liftOnto(office.setBeanbags(beanbagsOut((id) => !free.has(id))));
   }
   function prBadge(w: WorkerInfo): PrBadge | undefined {

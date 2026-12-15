@@ -2,7 +2,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-export const CONFIGS = { 'remastered-sdr': { remaster: { enabled: true, hdr: false } }, 'remastered-hdr': { remaster: { enabled: true, hdr: true } }, classic: { remaster: { enabled: false, hdr: false } } };
+export const CONFIGS = { 'remastered-sdr': { remaster: { hdr: false } }, 'remastered-hdr': { remaster: { hdr: true } } };
 const OWNER_SETTINGS_KEY = 'droid-office.settings';
 const OWNER_REMASTER_KEY = 'droid-office.remaster';
 export function storageFor(clone, { config, cap, remaster = {}, graphics = {} }) {
@@ -16,9 +16,8 @@ export function storageFor(clone, { config, cap, remaster = {}, graphics = {} })
     if (key.startsWith('graphics.')) graphics = { ...graphics, [key.slice(9)]: value };
     else remaster = { ...remaster, [key]: value };
   }
-  const ownerRemaster = JSON.parse(saved[OWNER_REMASTER_KEY] ?? '{}');
   const ownerSettings = JSON.parse(saved[OWNER_SETTINGS_KEY] ?? '{}');
-  saved[OWNER_REMASTER_KEY] = JSON.stringify({ ...ownerRemaster, ...base.remaster, ...remaster });
+  saved[OWNER_REMASTER_KEY] = JSON.stringify({ ...base.remaster, ...remaster });
   return (saved[OWNER_SETTINGS_KEY] = JSON.stringify({ ...ownerSettings, graphics: { ...ownerSettings.graphics, fpsCap: cap, stats: true, ...graphics } })), saved;
 }
 const GUARD = "window.addEventListener('beforeunload', (e) => e.stopImmediatePropagation(), true);";

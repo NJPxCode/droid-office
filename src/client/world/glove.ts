@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { knitUV } from './character/hand-material';
 import { glyphFlat } from './glyph3d';
 import { SPIN_AT } from './gun';
 export type Bend = readonly [knuckle: number, middle: number];
@@ -208,13 +209,19 @@ const heel = (w: number) => 1 + 0.18 * Math.max(0, w);
 function palmGeometry(): THREE.BufferGeometry {
   const geo = new THREE.SphereGeometry(1, 24, 16);
   const pos = geo.getAttribute('position');
+  const colors = new Float32Array(pos.count * 3);
   const v = new THREE.Vector3();
   for (let i = 0; i < pos.count; i++) {
     v.fromBufferAttribute(pos, i);
     const f = (Math.abs(v.x) ** P + Math.abs(v.z) ** P) ** (Q / P) + Math.abs(v.y) ** Q;
+    colors.fill(0.55 + Math.max(0, v.y) * 0.6, i * 3, i * 3 + 3);
     void (v.multiplyScalar(f ** (-1 / Q)), pos.setXYZ(i, v.x * PALM.w, v.y * PALM.h * heel(v.z), v.z * PALM.l));
   }
-  return geo.computeVertexNormals(), geo;
+  geo.computeVertexNormals();
+  // Project across the palm so the weave doesn't pinch under the badge at the sphere pole.
+  const uv = geo.getAttribute('uv');
+  for (let i = 0; i < pos.count; i++) uv.setXY(i, pos.getX(i) / 0.023, -pos.getZ(i) / 0.023);
+  return geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 }
 function backY(x: number, z: number): number {
   const u = Math.abs(x / PALM.w);
@@ -230,7 +237,19 @@ function badgeGeometry(size: number, z: number): THREE.BufferGeometry {
   for (let i = 0; i < pos.count; i++) pos.setY(i, backY(pos.getX(i), pos.getZ(i)) + 0.0009);
   return geo.computeVertexNormals(), geo;
 }
-const bone = (r: number, length: number): THREE.BufferGeometry => new THREE.CapsuleGeometry(r, length, 4, 10).rotateX(Math.PI / 2).translate(0, 0, -length / 2);
+function bone(r: number, length: number): THREE.BufferGeometry {
+  const geo = new THREE.CapsuleGeometry(r, length, 4, 10).rotateX(Math.PI / 2).translate(0, 0, -length / 2);
+  const n = geo.getAttribute('normal');
+  const colors = new Float32Array(n.count * 3);
+  for (let i = 0; i < n.count; i++) {
+    const edge = Math.abs(n.getZ(i));
+    const top = Math.max(0, n.getY(i));
+    const level = (0.7 + top * 1.35) * (1 - edge * 0.85);
+    colors.fill(level, i * 3, i * 3 + 3);
+  }
+  knitUV(geo, 2 * Math.PI * r, length + Math.PI * r);
+  return geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+}
 type Finger = { joints: [THREE.Group, THREE.Group, THREE.Group]; fan: number };
 export type GloveMaterials = { glove: THREE.Material; steel: THREE.Material; pinwheel: THREE.Material };
 export class Glove {

@@ -6,7 +6,6 @@ import { BAKE_BUDGET_MAX_MS, probeCount, type RenderParams, type ToneMap, whiteB
 import { HdrPresenter } from './hdr-present';
 import { axisProbeTexture, axisProbeUniforms } from './probe-axis';
 import { CLEAR_NIGHT, remasterUniforms, withBaselineOfficeFill } from './sky';
-import { setToonRamp } from './toon';
 import { surfaceUniforms } from './surface';
 export type RemasterLights = { sun: THREE.DirectionalLight; hemi: THREE.HemisphereLight; ambient: THREE.AmbientLight };
 const VERT = /* glsl */ `
@@ -300,7 +299,6 @@ export class Remaster {
   private readonly sizesOut = { render: { width: 1, height: 1 }, output: { width: 1, height: 1 } };
   private lastTemp = Number.NaN;
   private lastTint = Number.NaN;
-  private ramp = '';
   private readonly grade = shader(GRADE, {
     tColor: { value: null },
     exposure: { value: 1 },
@@ -324,9 +322,6 @@ export class Remaster {
     void ((this.settings = settings), Object.assign(this.grade.defines, gradeDefines(settings)), (this.hdr = new HdrPresenter(renderer.getContext() as WebGL2RenderingContext, renderer.domElement, onHdr)));
     this.gi = new ProbeGI(scene, bakes);
   }
-  get active(): boolean {
-    return this.settings.enabled;
-  }
   shaderPasses(): { material: THREE.ShaderMaterial; pipeline: 'float' | 'canvas' }[] {
     return [
       { material: this.grade, pipeline: 'float' },
@@ -344,29 +339,25 @@ export class Remaster {
     return (out.output.width = outW), (out.output.height = outH), (out.render.width = Math.max(1, Math.round(outW * scale))), (out.render.height = Math.max(1, Math.round(outH * scale))), out;
   }
   get peak(): number {
-    return this.active && this.settings.hdr && this.hdr.active ? this.settings.hdrPeak : 1;
+    return this.settings.hdr && this.hdr.active ? this.settings.hdrPeak : 1;
   }
   describe(): string {
     const s = this.settings;
     const aa = s.msaa ? `${s.msaa}× MSAA` : 'no AA';
     const hdr = s.hdr ? (this.hdr.active ? `HDR ${s.hdrPeak}×` : this.hdr.state === 'starting' ? 'HDR starting' : 'SDR (HDR unavailable)') : 'SDR';
     const gi = s.gi ? (this.gi.baking ? ` · GI ${Math.round(this.gi.progress * 100)}%` : ' · GI') : '';
-    return `Remastered · ${aa} · ${hdr}${gi}`;
+    return `${aa} · ${hdr}${gi}`;
   }
   configure(s: RenderParams) {
     this.settings = s;
     const defines = gradeDefines(s);
     if (Object.entries(defines).some(([key, value]) => this.grade.defines[key] !== value)) void (Object.assign(this.grade.defines, defines), (this.grade.needsUpdate = true));
-    const on = s.enabled;
     const u = remasterUniforms;
-    void ((u.glow.value = on ? s.screenGlow : 1), (u.emissive.value = on ? s.emissive : 1), (u.screens.value = on ? s.screenLight : 1), (u.fill.value = on ? s.officeFill : 1), (u.lamps.value = on ? s.lampLight : 1));
-    void ((u.gi.value = on && s.gi ? s.giIntensity : 0), (u.giOnly.value = on && s.gi && s.debug === 'gi' ? 1 : 0), (surfaceUniforms.rmSurface.value = on && s.toonRamp !== 'classic' ? 1 : 0));
-    void ((surfaceUniforms.rmContact.value = on ? 1 : 0), this.gi.configure(on && s.gi, s.giSpacing, s.giBounces), this.hdr.set(on && s.hdr));
-    const ramp = on ? s.toonRamp : 'classic';
-    if (ramp !== this.ramp) void ((this.ramp = ramp), setToonRamp(ramp));
-    void ((this.renderer.toneMapping = on ? THREE_TONE[s.toneMap] : THREE.NoToneMapping), (this.renderer.toneMappingExposure = on ? s.exposure : 1));
-    if (!on) this.disposeTargets();
-    else if (this.sceneRT && this.sceneRT.samples !== this.msaaSamples()) this.disposeTargets();
+    void ((u.glow.value = s.screenGlow), (u.emissive.value = s.emissive), (u.screens.value = s.screenLight), (u.fill.value = s.officeFill), (u.lamps.value = s.lampLight));
+    void ((u.gi.value = s.gi ? s.giIntensity : 0), (u.giOnly.value = s.gi && s.debug === 'gi' ? 1 : 0), (surfaceUniforms.rmSurface.value = 1));
+    void ((surfaceUniforms.rmContact.value = 1), this.gi.configure(s.gi, s.giSpacing, s.giBounces), this.hdr.set(s.hdr));
+    void ((this.renderer.toneMapping = THREE_TONE[s.toneMap]), (this.renderer.toneMappingExposure = s.exposure));
+    if (this.sceneRT && this.sceneRT.samples !== this.msaaSamples()) this.disposeTargets();
   }
   private msaaSamples(): number {
     return this.settings.msaa;

@@ -11,7 +11,7 @@ import type { Stack } from '../stack';
 export type Collider = { minX: number; maxX: number; minZ: number; maxZ: number; top: number; bottom?: number; fence?: boolean };
 export type InteractKind = 'desk' | 'issues' | 'pulls' | 'actions' | 'ci' | 'whiteboard' | 'decor' | 'elevator' | 'gong' | 'jukebox' | 'seat' | 'ladder' | 'bookshelf' | 'computers' | 'orchestrator' | 'bot';
 export type Interactable = { kind: InteractKind; x: number; z: number; y?: number; radius: number; deskId?: string; decorId?: string; seatId?: string; agentId?: string; off?: boolean };
-export type DeskView = { def: DeskDef; group: THREE.Group; laptopAnchor: THREE.Object3D; propSpot: THREE.Vector3; seatAnchor: THREE.Object3D; stage: THREE.Object3D; chair: THREE.Group; vacancy: THREE.Group };
+export type DeskView = { def: DeskDef; group: THREE.Group; laptopAnchor: THREE.Object3D; propSpot: THREE.Vector3; seatAnchor: THREE.Object3D; stage: THREE.Object3D; chair: THREE.Group };
 export type MissionMounts = { board: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>; roster: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>; sign: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial> };
 export type Door = { x: number; y: number; z: number; open: number; show(open: number): void; locked?: boolean };
 export type Looks = { wall: THREE.MeshToonMaterial; trim: THREE.MeshToonMaterial; slabs: THREE.CanvasTexture[] };

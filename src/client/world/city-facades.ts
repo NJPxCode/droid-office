@@ -2,6 +2,33 @@ import * as THREE from 'three';
 import { ANISOTROPY } from './texture-quality';
 type FacadeBay = { style: number; columns: number; rows: number; lightsAcross: number; lightsDown: number; tint?: string };
 const installed = new WeakSet<THREE.Material>();
+export function windowLights(g: CanvasRenderingContext2D, columns: number, rows: number, wide: number, tall: number, sill: number, seed: number) {
+  let state = seed;
+  const random = () => ((state = (state * 16807) % 2147483647), state / 2147483647);
+  const warm = ['#ffd6a0', '#ffc67e', '#f2a871', '#ffe6c1'];
+  const cool = ['#92caff', '#82c4dc', '#b7c9ff', '#dae7ff'];
+  const x = (1 - wide) / 2;
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, columns, rows);
+  for (let row = 0; row < rows; row++) {
+    const occupied = 0.2 + 0.62 * random();
+    const colors = random() < 0.42 ? cool : warm;
+    for (let i = 0; i < columns; i++) {
+      if (random() > occupied) continue;
+      const u = i + x;
+      const v = row + sill;
+      g.globalAlpha = 0.36 + 0.64 * random();
+      g.fillStyle = colors[Math.floor(random() * colors.length)];
+      g.fillRect(u, v, wide, tall);
+      g.fillStyle = 'rgba(22,26,42,0.56)';
+      g.fillRect(u, v + tall * 0.74, wide, tall * 0.26);
+      if (random() < 0.38) g.fillRect(u, v, wide, tall * random() * 0.6);
+      g.fillRect(u + wide * 0.46, v, wide * 0.08, tall);
+    }
+  }
+  g.globalAlpha = 1;
+}
+
 export function installCityFacades(source: THREE.Object3D, ...roots: THREE.Object3D[]): number {
   const kit = new Map<string, THREE.MeshStandardMaterial>();
   source.traverse((o) => {

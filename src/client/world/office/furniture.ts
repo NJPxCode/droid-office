@@ -4,10 +4,15 @@ import { wallFacing } from '../../../shared/decor';
 import { buildLoungeBeanbag } from '../lounge-beanbag';
 import { buildJukebox, type JukeboxView } from '../jukebox';
 import { buildBookshelf } from '../bookshelf';
+import { furnitureFinish } from '../workbench';
+import { finishDisplay } from '../board-frame';
 import { screenMaterial } from '../screen';
 import { beveledBox, mergeByMaterial, mesh, roundedBox, textPlane, toon, toonUnique } from '../toon';
 import { box, chair, PALETTE, seatable, wallBoard } from './materials';
 import type { Collider, DeskView, FixtureRecorder, GitOnlyParts, Interactable, Office } from './types';
+
+const INK = '#293441';
+
 export function buildDesk(def: DeskDef, index: number): DeskView {
   const group = new THREE.Group();
   void (group.position.set(def.x, 0, def.z), (group.rotation.y = def.rotY));
@@ -36,22 +41,21 @@ export function buildDesk(def: DeskDef, index: number): DeskView {
   void (stage.position.set(0.72, height - 0.07, 0.18), group.add(stage));
   const ch = chair(PALETTE.chairs[index % PALETTE.chairs.length]);
   void (ch.position.set(0, 0, 0.9), group.add(ch));
-  const vacancy = new THREE.Group();
-  return group.add(vacancy), { def, group, laptopAnchor, propSpot: new THREE.Vector3(1.11, 1.65, -0.23), seatAnchor, stage, chair: ch, vacancy };
+  return { def, group, laptopAnchor, propSpot: new THREE.Vector3(1.11, 1.65, -0.23), seatAnchor, stage, chair: ch };
 }
-const BEANBAG_COLORS = ['#5c5c5c', '#6a6a6a', '#565656', '#757575', '#5f5f5f', '#666666', '#595959', '#727272'];
+const BEANBAG_COLORS = ['#648784', '#ca794e', '#657786', '#b39569'];
 export const BEANBAG_BOX = { minX: -0.62, maxX: 0.62, minZ: -1.1, maxZ: 0.64, top: 0.62 } as const;
 export function buildBeanbag(def: DeskDef, index: number): DeskView {
   const group = new THREE.Group();
   void (group.position.set(def.x, 0, def.z), (group.rotation.y = def.rotY));
   const bag = new THREE.Group();
-  const cloth = toon(BEANBAG_COLORS[index % BEANBAG_COLORS.length]);
-  const seat = mesh(new THREE.SphereGeometry(0.62, 16, 10), cloth, 0, 0.3, 0);
+  const cloth = furnitureFinish(BEANBAG_COLORS[index % BEANBAG_COLORS.length], 'fabric');
+  const seat = mesh(new THREE.SphereGeometry(0.62, 28, 16), cloth, 0, 0.3, 0);
   void (seat.scale.set(1, 0.52, 1), bag.add(seat));
-  const back = mesh(new THREE.SphereGeometry(0.5, 14, 10), cloth, 0, 0.6, 0.32);
+  const back = mesh(new THREE.SphereGeometry(0.5, 28, 16), cloth, 0, 0.6, 0.32);
   void (back.scale.set(1.05, 0.95, 0.7), bag.add(back), group.add(bag));
   const tray = new THREE.Group();
-  tray.add(mesh(roundedBox(0.95, 0.04, 0.6, 0.02), toon(PALETTE.desk), 0, 0.42, 0));
+  tray.add(mesh(beveledBox(0.95, 0.04, 0.6, 0.02), furnitureFinish('#eab881', 'wood'), 0, 0.42, 0));
   for (const sx of [-1, 1]) tray.add(mesh(box(0.04, 0.4, 0.5), toon('#6a6a6a'), sx * 0.4, 0.2, 0));
   void (tray.add(mesh(box(0.03, 0.012, 0.01), toon(PALETTE.accent, { emissive: PALETTE.accent }), 0.38, 0.42, -0.305)), (tray.position.z = -0.8), group.add(tray));
   const laptopAnchor = new THREE.Object3D();
@@ -60,8 +64,7 @@ export function buildBeanbag(def: DeskDef, index: number): DeskView {
   void (seatAnchor.position.set(0, 0.32, 0.04), (seatAnchor.rotation.y = Math.PI), seatAnchor.scale.setScalar(0.82), group.add(seatAnchor));
   const stage = new THREE.Object3D();
   void (stage.position.set(0, BEANBAG_BOX.top - 0.1, -0.05), (stage.rotation.y = Math.PI), group.add(stage));
-  const vacancy = new THREE.Group();
-  return group.add(vacancy), { def, group, laptopAnchor, propSpot: new THREE.Vector3(0.9, 1.15, -0.94), seatAnchor, stage, chair: bag, vacancy };
+  return { def, group, laptopAnchor, propSpot: new THREE.Vector3(0.9, 1.15, -0.94), seatAnchor, stage, chair: bag };
 }
 export function buildWallBoards(group: THREE.Group, interactables: Interactable[], fixture: FixtureRecorder, gitOnly: GitOnlyParts): Office['boardMeshes'] {
   const boardMeshes = {} as Office['boardMeshes'];
@@ -70,6 +73,7 @@ export function buildWallBoards(group: THREE.Group, interactables: Interactable[
     const nx = Math.sin(b.rotY);
     const nz = Math.cos(b.rotY);
     const { group: bg, face } = wallBoard(b.width, b.height, key === 'actions' ? PALETTE.steel : '#4f4f4f');
+    if (key === 'ci' || key === 'whiteboard') finishDisplay(bg);
     void (bg.position.set(b.x + nx * 0.08, b.y, b.z + nz * 0.08), (bg.rotation.y = b.rotY), group.add(bg), (boardMeshes[key] = face));
     const git = key !== 'whiteboard';
     if (git) gitOnly.objects.push(bg);
@@ -94,14 +98,14 @@ export function buildLoungeAndCompute(
   fixture: FixtureRecorder,
 ): { tvScreen: THREE.Mesh; machineScreen: THREE.Mesh; fleetScreen: THREE.Mesh; proxyScreen: THREE.Mesh; jukebox: JukeboxView; shelf: ReturnType<typeof buildBookshelf> } {
   const tvGroup = new THREE.Group();
-  void (tvGroup.add(mesh(roundedBox(TV.width + 0.3, 0.14, TV.height + 0.3, 0.03), toon(PALETTE.ink), 0, 0, 0)), ((tvGroup.children[0] as THREE.Mesh).rotation.x = Math.PI / 2));
+  tvGroup.add(mesh(beveledBox(TV.width + 0.3, TV.height + 0.3, 0.14, 0.03), furnitureFinish(INK, 'brushed')));
   const tvScreen = new THREE.Mesh(new THREE.PlaneGeometry(TV.width, TV.height), screenMaterial());
   void ((tvScreen.position.z = 0.08), tvGroup.add(tvScreen), tvGroup.position.set(TV.x - 0.1, TV.y, TV.z), (tvGroup.rotation.y = -Math.PI / 2), group.add(tvGroup));
   fixture('east', TV.z, TV.y, TV.width + 0.3, TV.height + 0.3);
   const CW = COMPUTE_WALL;
   const computeWall = new THREE.Group();
-  const bezel = mesh(roundedBox(CW.width + 0.16, 0.1, CW.height + 0.16, 0.06), toon(PALETTE.ink), 0, 0, 0);
-  void ((bezel.rotation.x = Math.PI / 2), computeWall.add(bezel));
+  const bezel = mesh(beveledBox(CW.width + 0.16, CW.height + 0.16, 0.1, 0.035), furnitureFinish(INK, 'brushed'));
+  computeWall.add(bezel);
   const machineScreen = new THREE.Mesh(new THREE.PlaneGeometry(CW.machineWidth, CW.height), screenMaterial());
   machineScreen.position.set(-CW.width / 2 + CW.machineWidth / 2, 0, 0.06);
   const fleetScreen = new THREE.Mesh(new THREE.PlaneGeometry(CW.fleetWidth, CW.height), screenMaterial());
@@ -129,14 +133,16 @@ export function buildLoungeAndCompute(
   const table = mergeByMaterial(low);
   void ((table.name = 'lounge-table'), table.position.set(13, 0, 0), group.add(table), colliders.push({ minX: 12.2, maxX: 13.8, minZ: -0.8, maxZ: 0.8, top: 0.46 }));
   const rug = new THREE.Group();
-  const felt = toonUnique('#757575');
-  const rugLine = toonUnique('#b2b2b2');
+  const felt = furnitureFinish('#626e76', 'fabric');
+  const rugLine = toonUnique('#b2b2b2', 'fabric');
   for (const m of [felt, rugLine]) m.userData.outlineParameters = { visible: false };
-  rug.add(mesh(box(7, 0.008, 7), felt, 13.4, 0.005, 0));
+  const weave = box(7, 0.008, 7);
+  const uv = weave.getAttribute('uv');
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 22, uv.getY(i) * 22);
+  group.add(mesh(weave, felt, 13.4, 0.005, 0));
   for (const s of [-1, 1]) void (rug.add(mesh(box(6.8, 0.002, 0.018), rugLine, 13.4, 0.0095, s * 3.4)), rug.add(mesh(box(0.018, 0.002, 6.8), rugLine, 13.4 + s * 3.4, 0.0095, 0)));
-  const lounge = mergeByMaterial(rug);
-  group.add(lounge);
-  ['#6a6a6a', '#5c5c5c'].forEach((c, i) => {
+  group.add(mergeByMaterial(rug));
+  ['#be6941', '#49787d'].forEach((c, i) => {
     const seatId = `lounge-beanbag-${i + 1}`;
     const seat = SEATING_BY_ID.get(seatId)!;
     const bean = buildLoungeBeanbag(seatId, c);

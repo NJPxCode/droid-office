@@ -75,6 +75,6 @@ export type OfficeSettings = {
   previewAlerts: () => void;
   notifier: DesktopNotifier;
   outside?: { now: string; live: boolean };
-  renderer?: { remastered: () => boolean; set: (remastered: boolean) => void; hdr: () => boolean; setHdr: (on: boolean) => void; hdrNote: () => string };
+  renderer?: { hdr: () => boolean; setHdr: (on: boolean) => void; hdrNote: () => string };
 };
 export type SettingsOptions = { first?: SettingsPane; hireForSetup?: () => void } & ({ surface: 'office'; office: OfficeSettings } | { surface: 'companion' | 'mac-companion'; office?: undefined });

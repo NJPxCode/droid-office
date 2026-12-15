@@ -63,10 +63,19 @@ export function applyWorkerLegs(legs: Pick<WorkerLimbs, 'thighL' | 'thighR' | 's
   const ankle = 0.18 * k - kick * 0.25 * k;
   void (legs.footL.rotation.set(ankle, 0, 0), legs.footR.rotation.set(ankle + tap * 0.36, 0, 0));
 }
-export function applyWorkerStride(legs: Pick<WorkerLimbs, 'thighL' | 'thighR' | 'shinL' | 'shinR' | 'footL' | 'footR'>, phase: number): void {
-  const s = Math.sin(phase);
-  void ((legs.thighL.rotation.x += s * 0.56), (legs.shinL.rotation.x += Math.max(0, -s) * 0.68 + 0.08), (legs.footL.rotation.x += s * 0.2), (legs.thighR.rotation.x -= s * 0.56));
-  void ((legs.shinR.rotation.x += Math.max(0, s) * 0.68 + 0.08), (legs.footR.rotation.x -= s * 0.2));
+export function applyWorkerStride(legs: Pick<WorkerLimbs, 'thighL' | 'thighR' | 'shinL' | 'shinR' | 'footL' | 'footR'>, phase: number, weight = 1): number {
+  const s = Math.sin(phase) * weight;
+  const recovery = Math.cos(phase) * weight;
+  const kneeL = Math.max(0, -recovery) * 0.72;
+  const kneeR = Math.max(0, recovery) * 0.72;
+  legs.thighL.rotation.x += s * 0.48 - kneeL * 0.42;
+  legs.thighR.rotation.x -= s * 0.48 + kneeR * 0.42;
+  legs.shinL.rotation.x += kneeL;
+  legs.shinR.rotation.x += kneeR;
+  legs.footL.rotation.x -= s * 0.23 + kneeL * 0.32;
+  legs.footR.rotation.x += s * 0.23 - kneeR * 0.32;
+  // Match hip height to the boot's heel-to-toe roll without a per-frame bounds traversal.
+  return 0.012 - s ** 4 * 0.048;
 }
 export function stepWorkerCarry(w: WorkerMotionRig, l: LeavingState, dt: number, t: number): void {
   l.elapsed += dt;
@@ -78,9 +87,10 @@ export function stepWorkerCarry(w: WorkerMotionRig, l: LeavingState, dt: number,
   void ((w.armL.rotation.x += (-0.98 - w.armL.rotation.x) * k), (w.armR.rotation.x += (-0.98 - w.armR.rotation.x) * k), (w.armL.rotation.z += (0.16 - w.armL.rotation.z) * k));
   void ((w.armR.rotation.z += (-0.16 - w.armR.rotation.z) * k), (w.forearmL.rotation.x += (-0.72 - w.forearmL.rotation.x) * k), (w.forearmR.rotation.x += (-0.72 - w.forearmR.rotation.x) * k));
   void ((w.forearmL.rotation.z += (0.22 - w.forearmL.rotation.z) * k), (w.forearmR.rotation.z += (-0.22 - w.forearmR.rotation.z) * k), applyWorkerLegs(w, w.seat, w.getSitK(), 0, 0));
-  if (w.walking) void ((l.stride += dt * 9.5), applyWorkerStride(w, l.stride));
+  if (w.walking) l.stride += dt * 9.5;
   const s = w.walking ? Math.sin(l.stride) : 0;
-  void (w.body.position.set(0, base.y + Math.abs(s) * 0.045, base.z), (w.body.rotation.z = s * 0.08), (w.body.rotation.x += (base.lean + 0.12 - w.body.rotation.x) * Math.min(1, dt * 4)));
+  const rise = w.walking ? applyWorkerStride(w, l.stride) : 0;
+  void (w.body.position.set(0, base.y + rise, base.z), (w.body.rotation.z = s * 0.08), (w.body.rotation.x += (base.lean + 0.12 - w.body.rotation.x) * Math.min(1, dt * 4)));
   void ((w.body.rotation.y += -w.body.rotation.y * k), w.head.rotation.set(0.16, 0, -s * 0.05), w.kit.syncHead(w.head), w.body.scale.setScalar(1), w.bulbScale(1), w.blink(dt, 0.72));
   if (w.bubble) w.bubble.position.y = 1.95 + Math.sin(t * 3) * 0.03;
   if (w.nameTag) w.nameTag.position.y = 1.55;

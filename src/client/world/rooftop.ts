@@ -39,8 +39,8 @@ function deckTexture(): THREE.CanvasTexture {
     const board = 0.14 * px;
     for (let y = 0, row = 0; y < d * px; y += board, row++) {
       const tone = 0.9 + ((row * 37) % 11) / 55;
-      const v = Math.round(50 * tone);
-      void ((g.fillStyle = `rgb(${v}, ${v}, ${v})`), g.fillRect(0, y, w * px, board - 1.5), (g.fillStyle = 'rgba(0, 0, 0, 0.45)'));
+      const v = Math.round(95 * tone);
+      void ((g.fillStyle = `rgb(${v + 15}, ${v}, ${v - 10})`), g.fillRect(0, y, w * px, board - 1.5), (g.fillStyle = 'rgba(0, 0, 0, 0.45)'));
       for (let x = ((row * 53) % 7) * px * 0.4; x < w * px; x += 2.4 * px) g.fillRect(x, y, 1.5, board);
     }
   });

@@ -40,8 +40,8 @@ export class Person {
   private skin: THREE.MeshToonMaterial;
   private hairMat: THREE.MeshToonMaterial;
   private hair = new THREE.Group();
-  private crew: THREE.Group;
-  private boots: THREE.Mesh[];
+  private eyes: THREE.Mesh[] = [];
+  private blinkAt = 2.5;
   private look: Look;
   private label: THREE.Sprite | null = null;
   private head: THREE.Group;
@@ -62,22 +62,27 @@ export class Person {
   private grip: 'ladder' | null = null;
   private gun: { mount: THREE.Group; wrist: THREE.Group; pivot: THREE.Group; prop: THREE.Group; muzzle: Muzzle; pose: Readonly<GunPose> } | null = null;
   constructor(name: string, color: string, look: Look) {
-    void ((this.look = { ...look }), (this.shirt = toonUnique(color)));
+    void ((this.look = { ...look }), (this.shirt = toonUnique(color, 'fabric')));
     const skin = (this.skin = toonUnique(SKIN_TONES[look.skin]));
     void ((this.hairMat = toonUnique(HAIR_COLORS[look.hair])), (this.hairMat.side = THREE.DoubleSide));
-    const pants = toon('#1e1e1e');
+    const pants = toon('#1e1e1e', { finish: 'fabric' });
     const ink = toon('#1d1d1d');
-    void (this.root.add(this.body), this.body.add(mesh(new THREE.CapsuleGeometry(0.26, 0.28, 6, 12), this.shirt, 0, 0.72, 0)), (this.crew = personKit()), this.body.add(this.crew));
+    void (this.root.add(this.body), this.body.add(mesh(new THREE.CapsuleGeometry(0.26, 0.28, 8, 24), this.shirt, 0, 0.72, 0)), this.body.add(personKit()));
     const head = (this.head = new THREE.Group());
-    void ((head.position.y = 1.32), head.add(mesh(new THREE.SphereGeometry(0.34, 20, 16), skin)), head.add(this.hair), this.buildHair());
-    for (const sx of [-1, 1]) void (head.add(mesh(new THREE.SphereGeometry(0.055, 10, 8), ink, sx * 0.12, 0.02, 0.3)), head.add(mesh(new THREE.SphereGeometry(0.05, 10, 8), toon('#ff9f9f'), sx * 0.2, -0.08, 0.27)));
-    const smile = mesh(new THREE.TorusGeometry(0.06, 0.015, 6, 12, Math.PI), ink, 0, -0.08, 0.32);
+    void ((head.position.y = 1.32), head.add(mesh(new THREE.SphereGeometry(0.34, 32, 24), skin)), head.add(this.hair), this.buildHair());
+    const lens = toon('#1d1d1d', { finish: 'ceramic' });
+    for (const sx of [-1, 1]) {
+      const eye = mesh(new THREE.SphereGeometry(0.055, 18, 12), lens, sx * 0.12, 0.02, 0.3);
+      this.eyes.push(eye);
+      head.add(eye, mesh(new THREE.SphereGeometry(0.05, 14, 10), toon('#ff9f9f'), sx * 0.2, -0.08, 0.27));
+    }
+    const smile = mesh(new THREE.TorusGeometry(0.06, 0.015, 8, 20, Math.PI), ink, 0, -0.08, 0.32);
     void ((smile.rotation.z = Math.PI), head.add(smile), this.body.add(head));
     const limb = (len: number, r: number, mat: THREE.Material, x: number, y: number) => {
       const pivot = new THREE.Group();
-      return pivot.position.set(x, y, 0), pivot.add(mesh(new THREE.CapsuleGeometry(r, len, 4, 8), mat, 0, -len / 2 - r / 2, 0)), this.body.add(pivot), pivot;
+      return pivot.position.set(x, y, 0), pivot.add(mesh(new THREE.CapsuleGeometry(r, len, 6, 14), mat, 0, -len / 2 - r / 2, 0)), this.body.add(pivot), pivot;
     };
-    void ((this.legL = limb(0.22, 0.1, pants, -0.12, HIPS)), (this.legR = limb(0.22, 0.1, pants, 0.12, HIPS)), (this.boots = [boot(), boot()]), this.legL.add(this.boots[0]), this.legR.add(this.boots[1]));
+    void ((this.legL = limb(0.22, 0.1, pants, -0.12, HIPS)), (this.legR = limb(0.22, 0.1, pants, 0.12, HIPS)), this.legL.add(boot()), this.legR.add(boot()));
     void ((this.armL = limb(0.24, 0.08, this.shirt, -0.33, 0.9)), (this.armR = limb(0.24, 0.08, this.shirt, 0.33, 0.9)));
     for (const arm of [this.armL, this.armR]) arm.add(mesh(new THREE.SphereGeometry(0.085, 12, 10), skin, 0, -0.38, 0));
     const holder = this.cardHolder;
@@ -296,7 +301,11 @@ export class Person {
     const look = THREE.MathUtils.clamp(p.z / 0.1, 0, 1.6);
     void ((this.head.rotation.x += 0.22 * look), (this.head.rotation.y -= 0.3 * look), g.muzzle.update(dt));
   }
-  update(dt: number, _t: number, moving: boolean, airborne: boolean, pace = 1) {
+  update(dt: number, t: number, moving: boolean, airborne: boolean, pace = 1) {
+    this.blinkAt -= dt;
+    if (this.blinkAt < 0) this.blinkAt = 2.4 + Math.random() * 3;
+    const open = 0.08 + 0.92 * THREE.MathUtils.smoothstep(Math.abs(this.blinkAt - 0.09), 0, 0.09);
+    for (const eye of this.eyes) eye.scale.y = open;
     const target = moving ? 1 : 0;
     this.walkPhase += dt * 11 * target * pace;
     const swing = Math.sin(this.walkPhase) * 0.7 * target;
@@ -328,6 +337,13 @@ export class Person {
     this.body.position.y = moving && !airborne ? Math.abs(Math.sin(this.walkPhase)) * 0.06 : 0;
     if (sit) this.body.position.y = THREE.MathUtils.lerp(this.body.position.y, this.seatHips - HIPS, sit);
     void ((this.head.rotation.x = this.book ? 0.32 : 0), (this.head.rotation.y = this.head.rotation.z = 0), (this.body.rotation.y = this.body.rotation.z = 0));
+    this.head.position.y = 1.32;
+    if (!airborne && !this.grip) {
+      this.head.position.y += Math.sin(t * 2.2) * 0.007;
+      this.body.rotation.y = -swing * 0.09 * (1 - sit);
+      this.head.rotation.y = -this.body.rotation.y * 0.7;
+      if (!moving && !this.book) this.head.rotation.z = Math.sin(t * 1.15) * 0.035;
+    }
     if (this.emoting) this.emoteStep(dt, moving || airborne ? 0 : 1 - sit);
     if (this.gun) this.gunStep(dt);
   }

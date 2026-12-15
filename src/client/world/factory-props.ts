@@ -6,6 +6,7 @@ import type { Dressing, DressingKit } from './factory-floor';
 import { prop, propReady } from './props';
 import { ANISOTROPY } from './texture-quality';
 import { mergeByMaterial, mesh, roundedBox, toon } from './toon';
+import { furnitureFinish } from './workbench';
 export type RackCube = { cpu?: number; mem?: string; dsk?: string; led: 'on' | 'busy' | 'dim' | 'error' | 'off' };
 let rackFeed: RackCube[] | null = null;
 let rackFed = 0;
@@ -52,19 +53,6 @@ export function toonifyProp(root: THREE.Object3D) {
     }
     m.material = out;
   });
-}
-let brushed: THREE.MeshToonMaterial | null = null;
-function brushedShell(): THREE.MeshToonMaterial {
-  if (brushed) return brushed;
-  const { tex, ctx } = canvas(256, 256);
-  void ((ctx.fillStyle = '#d4d4d4'), ctx.fillRect(0, 0, 256, 256));
-  let seed = 7;
-  const rand = () => ((seed = (seed * 16807) % 2147483647), seed / 2147483647);
-  for (let i = 0; i < 900; i++) {
-    const v = Math.round(180 + rand() * 75);
-    void ((ctx.fillStyle = `rgb(${v},${v},${v})`), ctx.fillRect(rand() * 256 - 40, Math.floor(rand() * 256), 30 + rand() * 160, 1));
-  }
-  return (tex.wrapS = tex.wrapT = THREE.RepeatWrapping), (brushed = new THREE.MeshToonMaterial({ color: '#5c5e63', map: tex, gradientMap: gradient() })), brushed;
 }
 const BOARD_TOP = 0.86;
 const GLOW = { width: 1, centre: 0.36, radius: 0.48 } as const;
@@ -121,6 +109,7 @@ function buildRack(kit: DressingKit, waiting: Waiting[], updates: ((t: number, d
   const frame = mergeByMaterial(stat);
   void ((frame.name = 'droid-rack-frame'), root.add(frame), kit.colliders.push({ ...DROID_RACK }), kit.fixture('west', cz, BOARD_TOP / 2, length + 0.1, BOARD_TOP + 0.05));
   const cubeX = minX + 0.38;
+  const shellFinish = furnitureFinish('#66788a', 'brushed');
   const leds: { mat: THREE.MeshBasicMaterial; blink: boolean; phase: number; shown?: string }[] = [];
   const readouts: { ctx: CanvasRenderingContext2D; tex: THREE.CanvasTexture; data: (typeof COMPUTERS)[number]; cpu: number }[] = [];
   COMPUTERS.forEach((c, i) => {
@@ -131,7 +120,7 @@ function buildRack(kit: DressingKit, waiting: Waiting[], updates: ((t: number, d
         const wash = new THREE.Mesh(new THREE.PlaneGeometry(GLOW.width, BOARD_TOP), backGlow());
         void ((wash.rotation.y = Math.PI / 2), wash.position.set(minX + 0.021, BOARD_TOP / 2, cz + c.dz), (wash.renderOrder = 1), root.add(wash));
         const shell = model.getObjectByName('Shell') as THREE.Mesh | undefined;
-        if (shell?.isMesh) shell.material = brushedShell();
+        if (shell?.isMesh) shell.material = shellFinish;
         const ledMat = flat(new THREE.MeshBasicMaterial({ color: GREEN, toneMapped: false }));
         const led = new THREE.Mesh(new THREE.CircleGeometry(LED.r, 16), ledMat);
         void (led.position.set(LED.x, LED.y, LED.z + 0.0005), model.add(led), leds.push({ mat: ledMat, blink: c.blink, phase: i * 1.7 }));

@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { GONG } from '../../shared/layout';
-import { mergeByMaterial, mesh, roundedBox, textPlane, toon, toonUnique } from './toon';
+import { mergeByMaterial, mesh, metalOrPaint, restyle, roundedBox, textPlane, toon, toonUnique } from './toon';
 import type { Collider, Interactable } from './office';
+import { furnitureFinish } from './workbench';
 const BRASS = '#e5e5e5';
 const LACQUER = '#727272';
 const INK = '#484848';
@@ -30,7 +31,7 @@ export function buildGong(): Gong {
   void ((pivot.position.y = height - 0.34), group.add(pivot));
   const R = 0.62;
   const drop = 1.02;
-  const brass = toonUnique(BRASS, 'metal');
+  let brass = toonUnique(BRASS, 'metal');
   void ((brass.emissive = new THREE.Color(ACCENT)), (brass.emissiveIntensity = 0));
   const disc = new THREE.Group();
   void ((disc.position.y = -drop), pivot.add(disc), disc.add(mesh(new THREE.CylinderGeometry(R, R, 0.05, 64).rotateX(Math.PI / 2), brass, 0, 0, 0)), disc.add(mesh(new THREE.TorusGeometry(R, 0.04, 8, 64), brass, 0, 0, 0)));
@@ -67,23 +68,14 @@ export function buildGong(): Gong {
       const parts = names.map((name) => source.getObjectByName(name));
       if (parts.some((part) => !part)) return false;
       const materials = new Map<THREE.Material, THREE.Material>();
-      const models = parts.map((part) => {
-        const copy = part!.clone(true);
-        copy.traverse((object) => {
-          if (!(object instanceof THREE.Mesh)) return;
-          const convert = (src: THREE.MeshStandardMaterial) => {
-            let out = materials.get(src);
-            if (!out) {
-              if (src.name === 'GongBronze') void (brass.color.copy(src.color), (out = brass));
-              else out = toon(src.color, src.metalness > 0.5 ? { finish: 'metal' } : {});
-              materials.set(src, out);
-            }
-            return out;
-          };
-          object.material = Array.isArray(object.material) ? object.material.map(convert) : convert(object.material);
-        });
-        return copy;
-      });
+      const finish = (src: THREE.MeshStandardMaterial) => {
+        if (src.name !== 'GongBronze') return metalOrPaint(src, 'GongRubber');
+        brass = furnitureFinish(src.color, 'bronze');
+        brass.emissive.set(ACCENT);
+        brass.emissiveIntensity = glow * 0.55;
+        return brass;
+      };
+      const models = parts.map((part) => restyle(part!.clone(true), finish, materials));
       void ((models[1].position.y -= height - 0.34 - drop), (models[2].position.y -= pivot.position.y));
       for (const [i, target] of [fixed, disc, cords].entries()) void (target.clear(), target.add(models[i]));
       return (mallet.visible = false), true;

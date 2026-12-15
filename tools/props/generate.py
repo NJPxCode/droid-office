@@ -515,11 +515,11 @@ def keycap(name, x0, x1, z0, z1):
 @prop("bookshelf", "furniture", "hero", recenter=False)
 def build_bookshelf():
     """Five-bay documentation library, leaving the fourth shelf's right .5 m for live AutoWiki."""
-    case=material("ShelfCase","#45494e",roughness=.7,metallic=.1)
-    steel=material("ShelfSteel","#969ea6",roughness=.32,metallic=.8)
+    case=material("ShelfCase","#bb8055",roughness=.7,metallic=.1)
+    steel=material("ShelfSteel","#e0bc80",roughness=.32,metallic=.8)
     pages=material("ShelfPages","#d3cdbf",roughness=.95)
-    green=material("ShelfPlant","#5c8264",roughness=.85)
-    spine_colors=["#282b30","#515760","#969ca4","#d0d0cb","#ee6018","#353b42"]
+    green=material("ShelfPlant","#8bbb79",roughness=.85)
+    spine_colors=["#394457","#568e88","#98b5c5","#f0d6a0","#ed7b42","#a44f46"]
     covers=[material(f"ShelfCover{i}",c,roughness=.85) for i,c in enumerate(spine_colors)]
     parts=[(box("BookshelfStatic",(1.70,2.30,.025),(0,1.15,-.1975),bevel_w=.004,bevel_seg=1),case)]
     for sx in (-1,1):
@@ -753,9 +753,9 @@ def build_board_frame():
 @prop("executive-desk", "furniture", "desk", recenter=False)
 def build_executive_desk():
     """Loft casework only; the client mounts the shared worker laptop and task chair."""
-    top_mat=material("BossTop","#808489",roughness=.7)
-    frame=material("BossFrame","#596169",roughness=.5,metallic=.25)
-    steel=material("BossSteel","#b1b9c0",roughness=.3,metallic=.85)
+    top_mat=material("BossTop","#bf774b",roughness=.4)
+    frame=material("BossFrame","#263747",roughness=.5,metallic=.25)
+    steel=material("BossSteel","#efbf79",roughness=.3,metallic=.85)
     rubber=material("BossRubber","#24282d",roughness=.9)
     signal=material("BossSignal","#ee6018",roughness=.55,emission="#ee6018",emission_strength=1)
     parts=[]
@@ -790,9 +790,9 @@ def build_executive_desk():
 @prop("workbench", "furniture", "desk", recenter=False)
 def build_workbench():
     """Industrial workbench inside the existing 2.2 x 1.1 footprint; top exactly .78 m."""
-    top = material("BenchWorktop", "#969696", roughness=.72)
-    frame = material("BenchFrame", "#555b62", roughness=.55, metallic=.25)
-    steel = material("BenchSteel", "#b6bdc5", roughness=.28, metallic=.85)
+    top = material("BenchWorktop", "#eab881", roughness=.72)
+    frame = material("BenchFrame", "#3e4e59", roughness=.55, metallic=.25)
+    steel = material("BenchSteel", "#bbc4c7", roughness=.28, metallic=.85)
     rubber = material("BenchRubber", "#292d31", roughness=.9)
     orange = material("BenchSignal", "#ee6018", roughness=.6)
     parts = []
@@ -846,9 +846,9 @@ def build_workbench():
 @prop("conference-table", "furniture", "table", recenter=False)
 def build_conference_table():
     """Mission Control table, 3.6 x 1.2 m, with its original .76 m surface height."""
-    top_mat=material("TableTop","#808489",roughness=.7)
-    frame=material("TableFrame","#596169",roughness=.5,metallic=.25)
-    steel=material("TableSteel","#b1b9c0",roughness=.3,metallic=.85)
+    top_mat=material("TableTop","#eab77d",roughness=.45)
+    frame=material("TableFrame","#2c404a",roughness=.5,metallic=.25)
+    steel=material("TableSteel","#da9f5f",roughness=.3,metallic=.85)
     rubber=material("TableRubber","#282c31",roughness=.9)
     signal=material("TableSignal","#ee6018",roughness=.55,emission="#ee6018",emission_strength=1)
     parts=[]
@@ -1035,10 +1035,10 @@ def paint(obj, palette, swatch):
 @prop("jukebox", "furniture", "hero", recenter=False, multipart=True)
 def build_jukebox():
     """Graphite jukebox with chrome arch, real speakers and a separately animated light tube."""
-    paint = material("JukeboxPaint", "#45494e", roughness=.45, metallic=.25)
-    steel = material("JukeboxSteel", "#b9c2ca", roughness=.24, metallic=.9)
+    paint = material("JukeboxPaint", "#246166", roughness=.45, metallic=.25)
+    steel = material("JukeboxSteel", "#f1ca86", roughness=.24, metallic=.9)
     dark = material("JukeboxRubber", "#202327", roughness=.9)
-    cone_mat = material("JukeboxSpeaker", "#41454a", roughness=.85)
+    cone_mat = material("JukeboxSpeaker", "#88563a", roughness=.85)
     orange = material("JukeboxSignal", "#ee6018", roughness=.55)
     tube_mat = material("JukeboxTube", "#ee6018", roughness=.3, emission="#ee6018", emission_strength=.45)
     parts = []
@@ -1096,12 +1096,12 @@ def build_jukebox():
 @prop("loft-couch", "furniture", "seating", recenter=False)
 def build_loft_couch():
     """The compact two-place couch faces -x, opposite the lounge's long sofa."""
-    fabric=material("LoftFabric","#87898c",roughness=.96,sheen=.25)
-    back=material("LoftBackShell","#85898c",roughness=.96,sheen=.25)
-    seam=material("LoftWelt","#555b61",roughness=.9)
-    steel=material("LoftSteel","#62686e",roughness=.4,metallic=.75)
-    light=material("LoftPillow","#deded8",roughness=.98,sheen=.3)
-    orange=material("LoftOrange","#ee6018",roughness=.85)
+    fabric=material("LoftFabric","#ce7043",roughness=.96,sheen=.25)
+    back=material("LoftBackShell","#934930",roughness=.96,sheen=.25)
+    seam=material("LoftWelt","#693527",roughness=.9)
+    steel=material("LoftSteel","#a87a50",roughness=.4,metallic=.75)
+    light=material("LoftPillow","#ffefc9",roughness=.98,sheen=.3)
+    orange=material("LoftOrange","#ffc16f",roughness=.85)
     parts=[]
     def add(obj,mat):
         parts.append((obj,mat))
@@ -1161,11 +1161,11 @@ def build_loft_couch():
 @prop("lounge-sofa", "furniture", "seating", recenter=False)
 def build_lounge_sofa():
     """Three places facing +x, matching the lounge's existing asymmetric footprint."""
-    fabric=material("SofaFabric","#87898c",roughness=.96,sheen=.25)
-    seam=material("SofaWelt","#555b61",roughness=.9)
+    fabric=material("SofaFabric","#529696",roughness=.96,sheen=.25)
+    seam=material("SofaWelt","#28474d",roughness=.9)
     steel=material("SofaSteel","#62686e",roughness=.4,metallic=.75)
-    light=material("SofaLightPillow","#d1d1cb",roughness=.98,sheen=.3)
-    dark=material("SofaDarkPillow","#596168",roughness=.98,sheen=.3)
+    light=material("SofaLightPillow","#ffe3ad",roughness=.98,sheen=.3)
+    dark=material("SofaDarkPillow","#ee864f",roughness=.98,sheen=.3)
     orange=material("SofaOrange","#ee6018",roughness=.85)
     parts=[]
     def add(obj,mat):
@@ -1228,23 +1228,23 @@ def build_lounge_sofa():
 @prop("task-chair", "furniture", "seating", recenter=False)
 def build_task_chair():
     """Ergonomic task chair; seat at .55 m, back on +z, swivel axis at the origin."""
-    fabric = material("ChairFabric", "#73777c", roughness=0.95)
-    shell = material("ChairShell", "#34383d", roughness=0.65)
-    steel = material("ChairSteel", "#969da5", roughness=0.3, metallic=0.8)
+    fabric = material("ChairFabric", "#67969c", roughness=0.95)
+    shell = material("ChairShell", "#33434c", roughness=0.65)
+    steel = material("ChairSteel", "#b1c1cd", roughness=0.3, metallic=0.8)
     orange = material("ChairStitch", "#ee6018", roughness=0.8)
     parts = []
     def add(obj, mat):
         parts.append((obj, mat))
         return raw(obj)
     add(box("SeatPan", (.57, .045, .52), (0, .465, 0), bevel_w=.02), shell)
-    cushion = add(box("SeatCushion", (.60, .09, .56), (0, .505, -.01), bevel_w=.04, bevel_seg=4), fabric)
+    cushion = add(box("SeatCushion", (.60, .09, .56), (0, .505, -.01), bevel_w=.04, bevel_seg=6), fabric)
     smooth_obj(cushion)
     seam = rrect(-.284, .284, -.272, .252, .07, .51, k=5)
     add(tube_path("SeatWelt", seam, .003, sides=5, closed=True), shell)
     profile = [(.61, .23, .24), (.66, .24, .22), (.74, .225, .205), (.82, .24, .225), (.92, .27, .26), (1.04, .28, .29), (1.13, .255, .32), (1.17, .205, .33), ]
     def back_surface(name, offset, thickness, mat):
         vertices, faces = [], []
-        columns = 12
+        columns = 20
         for side in (-1, 1):
             for y, half, z in profile:
                 for i in range(columns + 1):
@@ -1622,10 +1622,10 @@ def build_floor_ladder():
 @prop("droid-rack", "factory", "furniture", recenter=False, multipart=True)
 def build_droid_rack():
     """Local to the original plinth centre; all live cubes, labels and glow remain client-side."""
-    paint = material("RackCase", "#141414", roughness=0.7, metallic=0.25)
-    deck = material("RackDeck", "#2a2a2a", roughness=0.45, metallic=0.8)
-    board = material("RackBackboard", "#0e0e0e", roughness=0.75, metallic=0.2)
-    steel = material("RackHardware", "#6e767e", roughness=0.32, metallic=0.85)
+    paint = material("RackCase", "#324352", roughness=0.7, metallic=0.25)
+    deck = material("RackDeck", "#697988", roughness=0.45, metallic=0.8)
+    board = material("RackBackboard", "#25313b", roughness=0.75, metallic=0.2)
+    steel = material("RackHardware", "#d6a366", roughness=0.32, metallic=0.85)
     rubber = material("RackRubber", "#020202", roughness=0.9)
     body = box("DroidRack", (0.7, 0.13, 2.3), loc=(0, 0.065, 0), bevel_w=0.012, bevel_seg=3)
     cut(body, box("HollowPlinth", (0.66, 0.106, 2.26), loc=(0, 0.071, 0), bevel_w=0.006))
@@ -2697,9 +2697,9 @@ def build_balcony_table():
 @prop("lounge-table", "furniture", "table", recenter=False, multipart=True)
 def build_lounge_table():
     """The lounge's 1.5 m square coffee table, with its top at the existing 0.46 m."""
-    edge=material("TableEdge","#929ba3",roughness=.32,metallic=.8)
-    inlay=material("TableInlay","#7f8383",roughness=.78)
-    frame=material("TableFrame","#626b72",roughness=.45,metallic=.8)
+    edge=material("TableEdge","#dbb77d",roughness=.32,metallic=.8)
+    inlay=material("TableInlay","#db9b64",roughness=.78)
+    frame=material("TableFrame","#44515c",roughness=.45,metallic=.8)
     rubber=material("TableRubber","#24282a",roughness=.9)
     orange=material("TableSignal","#ee6018",roughness=.7)
     parts=[]
@@ -3224,11 +3224,11 @@ WAND = {"back_z": -64.0, "tip_z": 284.0, "grip_r": 9.3, "grip_z": (-48.6, 37.0),
 @prop("merge-gong", "furniture", "hero", recenter=False, multipart=True)
 def build_merge_gong():
     """A hammered bronze gong, welded frame and felt mallet; separate animated disc and cords."""
-    paint = material("GongFramePaint", "#535960", roughness=.6, metallic=.2)
-    steel = material("GongSteel", "#a0a8af", roughness=.3, metallic=.85)
+    paint = material("GongFramePaint", "#864038", roughness=.6, metallic=.2)
+    steel = material("GongSteel", "#dab575", roughness=.3, metallic=.85)
     dark = material("GongRubber", "#292b2e", roughness=.95)
-    bronze = material("GongBronze", "#c7a877", roughness=.32, metallic=.85)
-    patina = material("GongPatina", "#75644d", roughness=.5, metallic=.7)
+    bronze = material("GongBronze", "#ffd288", roughness=.32, metallic=.85)
+    patina = material("GongPatina", "#694027", roughness=.5, metallic=.7)
     orange = material("GongSignal", "#ee6018", roughness=.6)
     fixed, disc, cords = [], [], []
     for sx in (-1, 1):
@@ -4092,10 +4092,36 @@ def build_prop(entry: Prop, reset: bool = True) -> list:
     if entry.keep_uvs and has_body:
         objs[0].name = entry.name
     return objs
+def furniture_uvs(obj):
+    """Project the shared, metre-scaled finish tiles after joining and decimating the prop."""
+    data = obj.data
+    uv = data.uv_layers.active or data.uv_layers.new()
+    wood = ("BenchWorktop", "TableInlay", "ShelfCase", "BossTop", "TableTop")
+    cloth = ("ChairFabric", "SofaFabric", "SofaLightPillow", "SofaDarkPillow", "LoftFabric", "LoftBackShell", "LoftPillow")
+    hardware = ("BenchFrame", "BenchSteel", "ChairShell", "ChairSteel", "RackDeck", "RackCase", "RackBackboard")
+    for face in data.polygons:
+        name = data.materials[face.material_index].name
+        if name not in (*wood, *cloth, *hardware, "GongBronze"):
+            continue
+        axis = max(range(3), key=lambda i: abs(face.normal[i]))
+        a, b = ((1, 2), (0, 2), (0, 1))[axis]
+        for loop in face.loop_indices:
+            p = data.vertices[data.loops[loop].vertex_index].co
+            if name == "GongBronze":
+                # Front elevation, centred on the suspended disc, not the frame.
+                uv.data[loop].uv = (.5 + p.x / 1.3, .5 + (p.z - 1.09) / 1.3)
+            elif name in wood:
+                uv.data[loop].uv = (p[a] / 2.4, p[b] / 1.2)
+            else:
+                uv.data[loop].uv = (p[a] / .32, p[b] / .32)
 def export_prop(entry: Prop) -> dict:
     """Build one prop, export its GLB, and return its manifest row."""
     objs = build_prop(entry)
     before, after = decimate_prop(objs, TRI_BUDGET)
+    if entry.name in ("workbench", "lounge-table", "bookshelf", "task-chair", "lounge-sofa", "merge-gong",
+                      "conference-table", "executive-desk", "droid-rack", "loft-couch"):
+        for obj in objs:
+            furniture_uvs(obj)
     path = export(objs, entry.name, entry.draco)
     size = os.path.getsize(path)
     row = {"url": f"/props/{entry.name}.glb", "triangles": after, "bytes": size, "materials": material_count(objs), "tags": entry.tags, **bounds(*objs), }

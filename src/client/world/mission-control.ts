@@ -4,6 +4,7 @@ import { ORCHESTRATOR_COLOR, ORCHESTRATOR_ID, ORCHESTRATOR_NAME, type MissionCon
 import type { WorkerInfo } from '../../shared/protocol';
 import { ORCHESTRATOR_SPOT, botChairs, chairSpot, missionBadge, orchestratorPhase, type MissionSpot, type MissionView, type OrchestratorPhase } from '../mission-office';
 import { Worker } from './character';
+import { finishDisplay } from './board-frame';
 import { MissionScreens, phaseColor } from './mission-screens';
 import type { Interactable, MissionMounts } from './office';
 import { mesh, toonUnique } from './toon';
@@ -24,6 +25,7 @@ export class MissionRoom {
   ) {
     void ((this.group.name = 'mission-control'), (mounts.board.material.map = this.screens.board), (mounts.roster.material.map = this.screens.roster), (mounts.sign.material.map = this.screens.sign));
     for (const m of [mounts.board, mounts.roster, mounts.sign]) m.material.needsUpdate = true;
+    for (const face of [mounts.board, mounts.roster]) if (face.parent) finishDisplay(face.parent);
     void ((mounts.board.userData.interact = this.orchestratorSpot), interactables.push(this.orchestratorSpot));
     const ring = mesh(new THREE.TorusGeometry(MISSION_HEAD.radius - 0.015, 0.016, 6, 40).rotateX(Math.PI / 2), this.ringMat, MISSION_HEAD.x, MISSION_HEAD.height, MISSION_HEAD.z);
     void ((ring.name = 'mission-ring'), this.group.add(ring), this.paintRing());

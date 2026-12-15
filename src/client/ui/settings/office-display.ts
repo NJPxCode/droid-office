@@ -1,24 +1,11 @@
-import {
-  FPS_CAPS,
-  LOOK_SENSITIVITY_MAX,
-  LOOK_SENSITIVITY_MIN,
-  LOOK_SENSITIVITY_STEP,
-  OVERHEAD_STEP,
-  RENDER_SCALE_MIN,
-  RENDER_SCALE_STEP,
-  normalizeLookSensitivity,
-  normalizeOverhead,
-  normalizeScale,
-  type FpsCap,
-  type GraphicsSettings,
-} from '../../graphics';
+import { FPS_CAPS, LOOK_SENSITIVITY_MAX, LOOK_SENSITIVITY_MIN, LOOK_SENSITIVITY_STEP, OVERHEAD_STEP, normalizeLookSensitivity, normalizeOverhead, type FpsCap, type GraphicsSettings } from '../../graphics';
 import type { Net } from '../../net';
 import { askNotifyPermission, notifyPermission } from '../../notify';
 import { store, type Sidearm } from '../../state';
 import { h } from '../dom';
 import { openHostUpdate } from '../host-update';
 import { hotReloadSettings } from '../hot-reload';
-import { card, desc, group, nest, radios, toggle, type OfficeSettings } from './helpers';
+import { card, desc, group, radios, toggle, type OfficeSettings } from './helpers';
 const SIDEARMS: [Sidearm, string, string][] = [
   ['wand', '🪄 Droid wand', 'Flick a spell at a worker to open its terminal; five spells on 1–5. A fully charged spell sends it home.'],
   ['magnum', '🔫 .44 Magnum', 'Fire at a worker to open its terminal. Hold for a charged shot that sends it home and deletes its worktree and branch.'],
@@ -116,21 +103,10 @@ export function officeDisplayRows(office: OfficeSettings) {
   };
   paintNotify();
   const graphicsSet = (g: Partial<GraphicsSettings>) => void ((settings = { ...settings, graphics: { ...settings.graphics, ...g } }), onChange(settings), paintGraphics());
-  const percentSlider = (label: string, min: number, step: number, pick: (v: number) => void) => {
-    const slider = h('input', { type: 'range', min, max: 100, step, 'aria-label': label });
-    const pct = h('span.vol-pct');
-    return slider.addEventListener('input', () => pick(Number(slider.value) / 100)), { slider, pct, row: h('div.volume', {}, slider, pct) };
-  };
-  const scale = percentSlider('Render resolution', RENDER_SCALE_MIN * 100, RENDER_SCALE_STEP * 100, (v) => graphicsSet({ scale: normalizeScale(v) }));
-  const sharpen = percentSlider('Sharpening', 0, 5, (v) => graphicsSet({ sharpen: v }));
-  const overhead = percentSlider('Overhead lights', 0, OVERHEAD_STEP * 100, (v) => graphicsSet({ overhead: normalizeOverhead(v) }));
-  const scaleNote = desc();
-  const sharpenNote = desc();
-  const taa = toggle(
-    'Temporal anti-aliasing',
-    () => settings.graphics.taa,
-    (on) => graphicsSet({ taa: on }),
-  );
+  const overhead = h('input', { type: 'range', min: 0, max: 100, step: OVERHEAD_STEP * 100, 'aria-label': 'Overhead lights' });
+  const overheadValue = h('span.vol-pct');
+  overhead.addEventListener('input', () => graphicsSet({ overhead: normalizeOverhead(Number(overhead.value) / 100) }));
+  const overheadRow = h('div.volume', {}, overhead, overheadValue);
   const fpsCap = radios<FpsCap>(
     'Frame rate limit',
     FPS_CAPS.map((fps) => [fps, `${fps} FPS`] as const),
@@ -153,48 +129,13 @@ export function officeDisplayRows(office: OfficeSettings) {
   const lookValue = h('span.vol-pct');
   look.addEventListener('input', () => graphicsSet({ lookSensitivity: normalizeLookSensitivity(Number(look.value) / 100) }));
   const lookRow = h('div.volume', {}, look, lookValue);
-  const sharpenRow = card('Sharpening', { desc: sharpenNote, control: sharpen.row });
-  const classicRows = nest(
-    card('Render resolution', { desc: scaleNote, control: scale.row }),
-    card('Temporal anti-aliasing', { desc: desc('Blends each frame into the ones before to smooth edges and win back detail below 100%. Fast motion can smear a little; off uses 4× MSAA.'), control: taa.el }),
-    sharpenRow,
-  );
   const paintGraphics = () => {
     const g = settings.graphics;
     const lookPct = Math.round(g.lookSensitivity * 100);
     void ((look.value = String(lookPct)), look.style.setProperty('--fill', `${((lookPct - lookMin) / (lookMax - lookMin)) * 100}%`), (lookValue.textContent = `${g.lookSensitivity.toFixed(2)}×`));
-    for (const [s, v] of [
-      [scale, g.scale],
-      [sharpen, g.sharpen],
-      [overhead, g.overhead],
-    ] as const) {
-      const p = Math.round(v * 100);
-      void ((s.slider.value = String(p)), s.slider.style.setProperty('--fill', `${((p - Number(s.slider.min)) / (100 - Number(s.slider.min))) * 100}%`), (s.pct.textContent = `${p}%`));
-    }
-    void (taa.paint(), fpsCap.paint(), stats.paint(), rawMouse.paint());
-    const remastered = renderer?.remastered() ?? false;
-    void (classicRows.classList.toggle('hidden', remastered), hdrRows.classList.toggle('hidden', !remastered));
-    scaleNote.textContent =
-      g.scale >= 1
-        ? 'Every pixel of your screen. Lower it to draw fewer and upscale them, for less GPU work a frame.'
-        : `Draws ${Math.round(g.scale * g.scale * 100)}% of your screen’s pixels and upscales them${g.taa ? ' with TAA' : '; turn on TAA to win back detail'}.`;
-    const native = g.scale >= 1 && !g.taa;
-    void (sharpenRow.classList.toggle('muted', native), (sharpen.slider.disabled = native), (sharpenNote.textContent = native ? 'Only applies below 100% or with TAA on.' : 'Wins back what upscaling and TAA soften.'));
-  };
-  const rendererNote = desc();
-  const rendererPick = radios<boolean>(
-    'Renderer',
-    [
-      [false, 'Classic'],
-      [true, 'Remastered'],
-    ],
-    () => renderer?.remastered() ?? false,
-    (on) => void (renderer?.set(on), paintRenderer()),
-  );
-  const paintRenderer = () => {
-    rendererPick.paint();
-    rendererNote.textContent = renderer?.remastered() ? 'Full resolution with 2× MSAA and baked bounce light: natural color, soft light from screens and lamps.' : 'Toon shading and ink outlines, at the resolution and anti-aliasing below.';
-    paintGraphics();
+    const level = `${Math.round(g.overhead * 100)}%`;
+    void ((overhead.value = String(Math.round(g.overhead * 100))), overhead.style.setProperty('--fill', level), (overheadValue.textContent = level));
+    void (fpsCap.paint(), stats.paint(), rawMouse.paint());
   };
   const hdrNote = desc();
   const hdrToggle = toggle(
@@ -202,12 +143,11 @@ export function officeDisplayRows(office: OfficeSettings) {
     () => renderer?.hdr() ?? false,
     (on) => void (renderer?.setHdr(on), paintHdr()),
   );
-  const hdrRows = nest(card('HDR', { desc: hdrNote, control: hdrToggle.el }));
   function paintHdr() {
     void (hdrToggle.paint(), (hdrNote.textContent = renderer?.hdrNote() || 'Highlights up to 4× brighter than white on an EDR display. Stays SDR where the display or browser can’t.'));
   }
   const onHdrStatus = () => paintHdr();
-  void (window.addEventListener('office:hdr', onHdrStatus), paintRenderer(), paintHdr());
+  void (window.addEventListener('office:hdr', onHdrStatus), paintGraphics(), paintHdr());
   const sourceReload = hotReloadSettings();
   return {
     character,
@@ -229,13 +169,13 @@ export function officeDisplayRows(office: OfficeSettings) {
       group('Alerts', card('Alert sounds', { desc: desc('A short tone when a worker needs you, finishes, or its tests fail.'), control: alertRow }), card('Desktop notifications', { desc: notifyNote, control: notifyRow })),
     ],
     graphics: [
-      group('Quality', card('Renderer', { desc: rendererNote, control: rendererPick.row }), hdrRows, classicRows),
+      group('Quality', card('HDR', { desc: hdrNote, control: hdrToggle.el })),
       group(
         'Performance',
         card('Frame rate limit', { desc: desc('The most frames a second while something moves; 40, 60 and 120 fit a 120 Hz display evenly. A still office idles lower.'), control: fpsCap.row }),
         card('Performance overlay', { desc: desc('Bottom right: frame rate and pacing, GPU time and load, and the render resolution.'), control: stats.el }),
       ),
-      group('Lighting', card('Overhead lights', { desc: desc('How bright the ceiling lights are. At 0% the moon, the screens and the bounce light are all that light the room.'), control: overhead.row })),
+      group('Lighting', card('Overhead lights', { desc: desc('How bright the ceiling lights are. At 0% the moon, the screens and the bounce light are all that light the room.'), control: overheadRow })),
     ],
     outside: outside
       ? card('Outside', { desc: desc(outside.live ? 'The office’s clock, and the live weather where it is.' : 'The office’s clock, and made-up weather. Start the office with --city for a real forecast.'), control: outsideNow(outside.now) })

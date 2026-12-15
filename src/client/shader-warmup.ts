@@ -1,38 +1,16 @@
 import * as THREE from 'three';
-import { LightProbeGridWebGL } from 'three/examples/jsm/lighting/LightProbeGridWebGL.js';
+import type { LightProbeGridWebGL } from 'three/examples/jsm/lighting/LightProbeGridWebGL.js';
 import { casualtyMarkers } from './world/casualties';
 import { toonifyProp } from './world/factory-props';
 import { BloodSpray, Muzzle, Puff, magnum } from './world/gun';
 import { allocateAtlas } from './world/remaster';
+import { bakeRoomLight } from './world/sky/room-light';
 import { toonUnique } from './world/toon';
 import { surfaceFinish } from './world/surface';
 import { teamKitStandIn } from './world/team-kit';
 import { SpellBolt, SpellImpact, Sparkles, TipTrail, Wand } from './world/wand';
 export const WORLD_POINT_LIGHTS = 4;
-export type DrawPipeline = 'canvas' | 'float' | 'srgb';
-export type OfficeCombo = { lights: number; pipeline: DrawPipeline; grid: boolean };
-export type HandsCombo = { lights: 0 | 1; toneMapping: THREE.ToneMapping };
-export const HAND_TONE_MAPS: readonly THREE.ToneMapping[] = [THREE.NoToneMapping, THREE.LinearToneMapping, THREE.ReinhardToneMapping, THREE.CineonToneMapping, THREE.ACESFilmicToneMapping, THREE.AgXToneMapping, THREE.NeutralToneMapping];
-export function officeCombos(input: { pipelines: readonly DrawPipeline[]; grid: boolean; active: { pipeline: DrawPipeline; grid: boolean; lights: 0 | 1 } }): OfficeCombo[] {
-  const pipelines = input.pipelines.includes(input.active.pipeline) ? input.pipelines : [...input.pipelines, input.active.pipeline];
-  const activeGrid = input.active.pipeline === 'float' && input.grid && input.active.grid;
-  const combos: OfficeCombo[] = [];
-  for (const pipeline of pipelines) {
-    const grid = pipeline === 'float' && input.grid;
-    for (let lights = 0; lights <= WORLD_POINT_LIGHTS; lights++) combos.push({ lights, pipeline, grid });
-  }
-  const index = combos.findIndex((combo) => combo.lights === input.active.lights && combo.pipeline === input.active.pipeline && combo.grid === activeGrid);
-  if (index >= 0) combos.push(combos.splice(index, 1)[0]);
-  return combos;
-}
-export function handsCombos(active: THREE.ToneMapping): HandsCombo[] {
-  const tones = HAND_TONE_MAPS.includes(active) ? HAND_TONE_MAPS : [...HAND_TONE_MAPS, active];
-  const combos: HandsCombo[] = [];
-  for (const toneMapping of tones) combos.push({ lights: 1, toneMapping }, { lights: 0, toneMapping });
-  const index = combos.findIndex((combo) => combo.lights === 0 && combo.toneMapping === active);
-  if (index >= 0) combos.push(combos.splice(index, 1)[0]);
-  return combos;
-}
+export type DrawPipeline = 'canvas' | 'float';
 export function materialFeatures(root: THREE.Object3D): string[] {
   const found = new Set<string>();
   root.traverse((object) => {
@@ -71,6 +49,11 @@ export function spellStandIns(): { world: THREE.Group; hands: THREE.Group } {
   void (world.add(new SpellImpact(at, new THREE.Vector3(0, 1, 0), true, true).group), world.add(new TipTrail().points), world.add(new Puff(at, new THREE.Vector3(0, 1, 0)).group));
   void (world.add(new BloodSpray(at, new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, -1)).group), world.add(casualtyMarkers()));
   world.add(smokeWisp(), pageLeaf(false), pageLeaf(true), cord(), teamKitStandIn(dotTexture()));
+  const finish = toonUnique('#ffffff', 'paint');
+  finish.vertexColors = true;
+  const detail = new THREE.BoxGeometry();
+  detail.setAttribute('color', detail.getAttribute('normal').clone());
+  world.add(new THREE.Mesh(detail, finish));
   const superMuzzle = new Muzzle();
   void (superMuzzle.fire(true), hands.add(new Wand().group, magnum(), new Muzzle().group, superMuzzle.group, pageLeaf(true)));
   for (const root of [world, hands])
@@ -140,18 +123,15 @@ export type ShaderCompiler = {
   render(scene: THREE.Object3D, camera: THREE.Camera): void;
   setRenderTarget(target: THREE.WebGLRenderTarget | null): void;
   initRenderTarget(target: THREE.RenderTarget): void;
-  toneMapping: THREE.ToneMapping;
   debug: { checkShaderErrors: boolean };
   info: { programs: Array<{ isReady?: () => boolean; getUniforms?: () => unknown }> | null };
 };
 export type ShaderPass = { material: THREE.Material; pipeline: DrawPipeline };
 export type WarmOptions = {
-  renderer: ShaderCompiler;
-  outline(scene: THREE.Scene, camera: THREE.Camera): void;
+  renderer: ShaderCompiler & THREE.CubeCameraRenderer;
   world: { scene: THREE.Scene; camera: THREE.Camera; wandLight: THREE.PointLight };
   hands: { scene: THREE.Scene; camera: THREE.Camera };
-  grid: THREE.Object3D | null;
-  pipeline: DrawPipeline;
+  grid: LightProbeGridWebGL | null;
   passes?: readonly ShaderPass[];
   extras?: readonly THREE.Object3D[];
   pulse?: () => void;
@@ -171,31 +151,27 @@ async function settle(renderer: ShaderCompiler) {
   for (const program of renderer.info.programs ?? []) program.getUniforms?.();
 }
 const beat = async (pulse?: () => void) => void void (pulse?.(), await new Promise((resolve) => setTimeout(resolve, 0)));
-function queueCompile(pending: Promise<unknown>[], renderer: ShaderCompiler, scene: THREE.Object3D, camera: THREE.Camera) {
-  const job = renderer.compileAsync(scene, camera);
-  void (job.catch(() => {}), pending.push(job));
-}
-async function flushCompiles(pending: Promise<unknown>[], renderer: ShaderCompiler) {
-  if (pending.length > 0) {
-    const batch = pending.splice(0, pending.length);
-    await Promise.all(batch);
-  }
+async function warmDraw(renderer: ShaderCompiler, view: WarmOptions['hands'], pulse?: () => void) {
+  await renderer.compileAsync(view.scene, view.camera);
   await settle(renderer);
+  try {
+    renderer.render(view.scene, view.camera);
+  } catch (err) {
+    console.warn('office: a shader warmup draw failed', err);
+  }
+  await beat(pulse);
 }
 export async function warmOfficeShaders(opts: WarmOptions): Promise<void> {
   const { renderer, world, hands } = opts;
-  const toneWas = renderer.toneMapping;
-  const gridWas = opts.grid?.visible ?? false;
   const wandWas = world.wandLight.visible;
   const targets = makeTargets();
   const spares: THREE.PointLight[] = [];
   const extras: THREE.Object3D[] = [];
   let stand: { world: THREE.Group; hands: THREE.Group } | null = null;
-  let probe: THREE.Object3D | null = opts.grid;
-  let temporary = false;
   const handsLight = new THREE.PointLight('#ffffff', 0, 1, 2);
-  void ((handsLight.name = 'shader-warmup-light'), (handsLight.visible = false));
+  handsLight.name = 'shader-warmup-light';
   try {
+    bakeRoomLight(renderer, world.scene);
     void ((stand = spellStandIns()), retained.push(stand.world, stand.hands));
     for (const src of opts.extras ?? []) {
       const raw = src.clone(true);
@@ -204,79 +180,33 @@ export async function warmOfficeShaders(opts: WarmOptions): Promise<void> {
       void (toonifyProp(tooned), (tooned.name = 'shader-warmup-extra'), hideLights(tooned), extras.push(raw, tooned));
     }
     retained.push(...extras);
-    if (!probe) void ((probe = new LightProbeGridWebGL(1, 1, 1, 2, 2, 2)), (probe.name = 'shader-warmup-grid'), (probe.visible = false), (temporary = true), world.scene.add(probe));
-    if (probe instanceof LightProbeGridWebGL && !probe.texture) allocateAtlas(renderer, probe);
+    if (opts.grid && !opts.grid.texture) allocateAtlas(renderer, opts.grid);
     for (let i = 0; i < WORLD_POINT_LIGHTS - 1; i++) {
       const light = new THREE.PointLight('#fff2cc', 0, 4, 2);
       void ((light.name = 'shader-warmup-light'), (light.visible = false), world.scene.add(light), spares.push(light));
     }
     world.scene.add(stand.world, ...extras);
-    const worldCombos = officeCombos({ pipelines: ['canvas', 'float'], grid: true, active: { pipeline: opts.pipeline === 'srgb' ? 'canvas' : opts.pipeline, grid: opts.grid ? gridWas : false, lights: wandWas ? 1 : 0 } });
-    const screenTones = toneWas === THREE.NoToneMapping ? [toneWas] : [THREE.NoToneMapping, toneWas];
-    const pending: Promise<unknown>[] = [];
-    const outlinedWorld = new Set<string>();
     const restoreWorld = reveal(world.scene);
     try {
-      void (world.scene.updateMatrixWorld(true), world.camera.updateMatrixWorld(true));
-      for (let pass = 0; pass < screenTones.length; pass++) {
-        const tone = screenTones[pass];
-        const lastPass = pass === screenTones.length - 1;
-        for (let i = 0; i < worldCombos.length; i++) {
-          const combo = worldCombos[i];
-          if (!lastPass && combo.pipeline === 'float') continue;
-          const effectiveTone = combo.pipeline === 'float' ? toneWas : tone;
-          const draw = combo.grid || (lastPass && i === worldCombos.length - 1);
-          const outlineKey = `${combo.pipeline}:${effectiveTone}`;
-          const needOutline = !outlinedWorld.has(outlineKey);
-          if (draw || needOutline) await flushCompiles(pending, renderer);
-          world.wandLight.visible = combo.lights > 0;
-          for (let n = 0; n < spares.length; n++) spares[n].visible = n < combo.lights - 1;
-          void ((probe.visible = combo.grid), (renderer.toneMapping = effectiveTone), renderer.setRenderTarget(targetFor(targets, combo.pipeline)), queueCompile(pending, renderer, world.scene, world.camera));
-          if (draw || needOutline) {
-            await flushCompiles(pending, renderer);
-            if (draw)
-              try {
-                renderer.render(world.scene, world.camera);
-              } catch (err) {
-                console.warn('office: a shader warmup draw failed', err);
-              }
-            if (needOutline) void (outlinedWorld.add(outlineKey), opts.outline(world.scene, world.camera));
-            await beat(opts.pulse);
-          }
-        }
-        await flushCompiles(pending, renderer);
+      void (world.scene.updateMatrixWorld(true), world.camera.updateMatrixWorld(true), renderer.setRenderTarget(targets.float));
+      const activeLights = wandWas ? 1 : 0;
+      const counts = Array.from({ length: WORLD_POINT_LIGHTS + 1 }, (_, i) => i).filter((count) => count !== activeLights);
+      for (const count of [...counts, activeLights]) {
+        world.wandLight.visible = count > 0;
+        for (let n = 0; n < spares.length; n++) spares[n].visible = n < count - 1;
+        await warmDraw(renderer, world, opts.pulse);
       }
     } finally {
       restoreWorld();
     }
     hands.scene.add(stand.hands);
-    const handCombos = handsCombos(toneWas);
-    const outlinedHands = new Set<THREE.ToneMapping>();
     const restoreHands = reveal(hands.scene);
     try {
-      void (hands.scene.updateMatrixWorld(true), hands.camera.updateMatrixWorld(true));
-      for (let i = 0; i < handCombos.length; i++) {
-        const combo = handCombos[i];
-        const draw = i === handCombos.length - 1;
-        const needOutline = !outlinedHands.has(combo.toneMapping);
-        if (draw || needOutline) await flushCompiles(pending, renderer);
-        void ((renderer.toneMapping = combo.toneMapping), (handsLight.visible = combo.lights === 1));
-        if (combo.lights === 1) void (hands.scene.add(handsLight), handsLight.updateMatrixWorld(true));
-        else handsLight.removeFromParent();
-        void (renderer.setRenderTarget(targets.screen), queueCompile(pending, renderer, hands.scene, hands.camera));
-        if (draw || needOutline) {
-          await flushCompiles(pending, renderer);
-          if (draw)
-            try {
-              renderer.render(hands.scene, hands.camera);
-            } catch (err) {
-              console.warn('office: a shader warmup draw failed', err);
-            }
-          if (needOutline) void (outlinedHands.add(combo.toneMapping), opts.outline(hands.scene, hands.camera));
-          await beat(opts.pulse);
-        }
-      }
-      await flushCompiles(pending, renderer);
+      void (hands.scene.updateMatrixWorld(true), hands.camera.updateMatrixWorld(true), renderer.setRenderTarget(targets.screen));
+      void (hands.scene.add(handsLight), handsLight.updateMatrixWorld(true));
+      await renderer.compileAsync(hands.scene, hands.camera);
+      handsLight.removeFromParent();
+      await warmDraw(renderer, hands, opts.pulse);
     } finally {
       restoreHands();
     }
@@ -287,36 +217,21 @@ export async function warmOfficeShaders(opts: WarmOptions): Promise<void> {
       const passMesh = new THREE.Mesh(new THREE.PlaneGeometry(2, 2));
       void ((passMesh.frustumCulled = false), passScene.add(passMesh));
       try {
-        for (const pass of passList) void ((passMesh.material = pass.material), renderer.setRenderTarget(targetFor(targets, pass.pipeline)), queueCompile(pending, renderer, passScene, passCamera));
-        void (await flushCompiles(pending, renderer), await beat(opts.pulse));
+        const pending = passList.map((pass) => {
+          passMesh.material = pass.material;
+          renderer.setRenderTarget(targetFor(targets, pass.pipeline));
+          return renderer.compileAsync(passScene, passCamera);
+        });
+        void (await Promise.all(pending), await settle(renderer), await beat(opts.pulse));
       } finally {
         passMesh.geometry.dispose();
       }
     }
   } finally {
-    void ((renderer.toneMapping = toneWas), (world.wandLight.visible = wandWas));
+    world.wandLight.visible = wandWas;
     for (const light of spares) light.removeFromParent();
     void (handsLight.removeFromParent(), stand?.world.removeFromParent(), stand?.hands.removeFromParent());
     for (const extra of extras) extra.removeFromParent();
-    if (temporary) void (probe?.removeFromParent(), (probe as LightProbeGridWebGL | null)?.dispose());
-    else if (opts.grid) opts.grid.visible = gridWas;
-    void (renderer.setRenderTarget(null), targets.float.dispose(), targets.screen.dispose());
-  }
-}
-export type OutlineView = { scene: THREE.Scene; camera: THREE.Camera; pipeline: DrawPipeline };
-export function warmOutlines(renderer: ShaderCompiler, outline: WarmOptions['outline'], views: readonly OutlineView[]) {
-  const targets = makeTargets();
-  try {
-    for (const view of views) {
-      renderer.setRenderTarget(targetFor(targets, view.pipeline));
-      const restore = reveal(view.scene);
-      try {
-        void (view.scene.updateMatrixWorld(true), view.camera.updateMatrixWorld(true), outline(view.scene, view.camera));
-      } finally {
-        restore();
-      }
-    }
-  } finally {
     void (renderer.setRenderTarget(null), targets.float.dispose(), targets.screen.dispose());
   }
 }

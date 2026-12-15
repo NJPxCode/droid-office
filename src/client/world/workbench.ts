@@ -1,7 +1,114 @@
-import type * as THREE from 'three';
-import { metalOrPaint, restyle } from './toon';
+import * as THREE from 'three';
+import { ANISOTROPY } from './texture-quality';
+import { restyle, toon, toonUnique } from './toon';
+
+type Grain = 'wood' | 'fabric' | 'bronze' | 'brushed' | 'powder';
+const tiles = new Map<Grain, { map: THREE.DataTexture; normalMap: THREE.DataTexture; aoMap: THREE.DataTexture }>();
+const TAU = 2 * Math.PI;
+
+function relief(kind: Grain, u: number, v: number, noise: number) {
+  if (kind === 'brushed') {
+    const streak = Math.sin(TAU * 117 * v + 0.6 * Math.cos(TAU * 3 * u));
+    return 0.68 + 0.11 * streak + 0.09 * Math.sin(TAU * (73 * v + u)) + 0.18 * noise;
+  }
+  if (kind === 'powder') return 0.78 + 0.42 * noise;
+  if (kind === 'fabric') {
+    const warp = Math.cos(TAU * 48 * u);
+    const weft = Math.cos(TAU * 48 * v);
+    const twill = Math.sin(TAU * 16 * (u + v));
+    return 0.63 + 0.19 * (warp + weft) + 0.14 * twill * (warp - weft) + 0.08 * twill + 0.24 * noise;
+  }
+  if (kind === 'bronze') {
+    const r = Math.hypot(u - 0.5, v - 0.5);
+    const theta = Math.atan2(v - 0.5, u - 0.5);
+    const strikes = Math.sin(theta * 65 + r * 40) * Math.sin(r * 176 + Math.cos(theta * 25));
+    const rim = r > 0.422 && r < 0.444;
+    return (rim ? 0.24 : 0.7) + (r > 0.14 ? 0.16 * strikes : 0) + 0.09 * Math.sin(r * 800) + 0.08 * noise;
+  }
+  const knot = Math.exp(-180 * (u - 0.72) ** 2 - 350 * (v - 0.34) ** 2);
+  const sweep = Math.sin(TAU * (u + 2 * v)) + 0.34 * Math.cos(TAU * (3 * u - 2 * v));
+  const grain = v + 0.019 * sweep + 0.043 * knot;
+  const ring = TAU * grain * 17 + 0.8 * Math.sin(TAU * (5 * grain + u));
+  const latewood = Math.max(0, Math.sin(ring)) ** 6;
+  const pores = Math.sin(9 * ring + 2 * Math.cos(TAU * 4 * u)) * Math.cos(TAU * 7 * u);
+  return 0.8 - 0.44 * latewood - 0.31 * knot + 0.14 * Math.cos(TAU * grain * 4) + 0.14 * pores + 0.19 * noise;
+}
+
+function tile(kind: Grain) {
+  const cached = tiles.get(kind);
+  if (cached) return cached;
+  const size = kind === 'wood' ? 1024 : kind === 'powder' ? 256 : 512;
+  const heights = new Float32Array(size * size);
+  let seed = 273;
+  for (let i = 0; i < heights.length; i++) {
+    seed = (seed * 16807) % 2147483647;
+    heights[i] = relief(kind, (i % size) / size, Math.floor(i / size) / size, seed / 2147483647 - 0.5);
+  }
+  const color = new Uint8ClampedArray(heights.length * 4);
+  const normal = new Uint8ClampedArray(color.length);
+  const finish = new Uint8ClampedArray(heights.length * 2);
+  const sample = (x: number, y: number) => heights[((y + size) % size) * size + ((x + size) % size)];
+  for (let y = 0, i = 0; y < size; y++) {
+    for (let x = 0; x < size; x++, i += 4) {
+      const h = sample(x, y);
+      const dx = sample(x - 1, y) - sample(x + 1, y);
+      const dy = sample(x, y - 1) - sample(x, y + 1);
+      const k = 127 / Math.sqrt(1 + dx * dx + dy * dy);
+      const tone = kind === 'bronze' ? 96 + 179 * h : 150 + 114 * h;
+      const warmth = kind === 'wood' ? 26 * (1 - h) : 0;
+      color[i] = tone + warmth;
+      color[i + 1] = tone;
+      color[i + 2] = tone - warmth;
+      // The surface shader reads cavity occlusion and perceptual roughness from RG.
+      finish[i / 2] = 255 - 54 * Math.max(0, 0.7 - h);
+      finish[i / 2 + 1] = 128 + 142 * (0.68 - h);
+      normal[i] = 128 + k * dx;
+      normal[i + 1] = 128 + k * dy;
+      normal[i + 2] = 128 + k;
+      color[i + 3] = normal[i + 3] = 255;
+    }
+  }
+  const texture = (data: Uint8ClampedArray, format: THREE.PixelFormat = THREE.RGBAFormat) => {
+    const t = new THREE.DataTexture(new Uint8Array(data.buffer), size, size, format);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.magFilter = THREE.LinearFilter;
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.generateMipmaps = true;
+    t.anisotropy = ANISOTROPY;
+    t.needsUpdate = true;
+    return t;
+  };
+  const result = { map: texture(color), normalMap: texture(normal), aoMap: texture(finish, THREE.RGFormat) };
+  result.map.colorSpace = THREE.SRGBColorSpace;
+  tiles.set(kind, result);
+  return result;
+}
+
+export function furnitureFinish(color: THREE.ColorRepresentation, kind: Grain) {
+  const mat = toonUnique(color, kind === 'powder' ? 'paint' : kind === 'wood' || kind === 'fabric' ? kind : 'metal');
+  const maps = tile(kind);
+  mat.map = maps.map;
+  mat.normalMap = maps.normalMap;
+  mat.aoMap = maps.aoMap;
+  mat.defines = { ...mat.defines, OFFICE_ORM: 1 };
+  mat.normalScale.setScalar(kind === 'wood' || kind === 'brushed' || kind === 'powder' ? 0.22 : 0.52);
+  return mat;
+}
+
+export function casework(m: THREE.MeshStandardMaterial) {
+  if (m.name.endsWith('Top') || m.name === 'TableInlay') return furnitureFinish(m.color, 'wood');
+  if (m.name.endsWith('Rubber')) return toon(m.color, { finish: 'rubber' });
+  if (m.name.endsWith('Signal')) return toon(m.color, { emissive: m.emissive });
+  return toon(m.color, { finish: m.metalness > 0.5 ? 'metal' : 'paint' });
+}
+
 export function installWorkbenches(source: THREE.Object3D, desks: Iterable<THREE.Group>): void {
-  const model = restyle(source.clone(true), (m) => metalOrPaint(m, 'BenchRubber'));
+  const model = restyle(source.clone(true), (m) => {
+    if (m.name === 'BenchWorktop') return furnitureFinish(m.color, 'wood');
+    if (m.name === 'BenchRubber') return toon(m.color, { finish: 'rubber' });
+    if (m.name === 'BenchSignal') return toon(m.color, { emissive: '#89350e' });
+    return furnitureFinish(m.color, m.name === 'BenchSteel' ? 'brushed' : 'powder');
+  });
   model.name = 'workbench-model';
   for (const desk of desks) {
     const w = desk.getObjectByName('workbench');

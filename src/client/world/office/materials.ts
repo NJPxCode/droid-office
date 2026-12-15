@@ -5,6 +5,9 @@ import { bulb, type NightParts } from '../outside';
 import { ANISOTROPY, TILE_SCALE } from '../texture-quality';
 import { beveledBox, mergeByMaterial, mesh, toon, toonUnique } from '../toon';
 import { screenMaterial } from '../screen';
+import { GLASS_LIGHT, withFinish } from '../surface';
+import { aggregate, satin } from './finishes';
+import { STRIP } from './cells';
 import type { Interactable } from './types';
 export const PALETTE = {
   floor: FLOOR_PALETTES[0].floor,
@@ -25,9 +28,21 @@ export const PALETTE = {
 };
 export const GLASS = new THREE.MeshBasicMaterial({ color: '#dde6ea', transparent: true, opacity: 0.12, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
 const SHINE = new THREE.MeshBasicMaterial({ color: '#eeeeee', transparent: true, opacity: 0.12, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
+function laminatedGlass(opacity: number) {
+  const pane = withFinish(GLASS.clone(), 'glass');
+  pane.color.set('#67abba');
+  pane.opacity = opacity;
+  pane.onBeforeCompile = function (shader, renderer) {
+    THREE.Material.prototype.onBeforeCompile.call(this, shader, renderer);
+    shader.fragmentShader = shader.fragmentShader.replace('#include <envmap_fragment>', `#include <envmap_fragment>\n${GLASS_LIGHT}`);
+  };
+  return pane;
+}
+const PARTITION = laminatedGlass(0.064);
 export function glassPane(w: number, h: number): THREE.Group {
   const g = new THREE.Group();
-  g.add(mesh(new THREE.PlaneGeometry(w, h), GLASS, 0, 0, 0));
+  g.add(mesh(new THREE.PlaneGeometry(w, h), h > 2 ? PARTITION : GLASS, 0, 0, 0));
+  if (h > 2) return g;
   for (const [gx, gw] of [
     [-w * 0.2, 0.18],
     [-w * 0.2 + 0.32, 0.08],
@@ -57,29 +72,25 @@ const SLAB_TILE = 4;
 function paintSlab(c: HTMLCanvasElement, p: FloorPalette) {
   const g = c.getContext('2d')!;
   g.setTransform(c.width / 512, 0, 0, c.height / 512, 0, 0);
-  const m = 512 / SLAB_TILE;
-  for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) void ((g.fillStyle = (i + j) % 2 ? p.floorAlt : p.floor), g.fillRect(i * 256, j * 256, 256, 256));
-  let seed = 7;
-  const rand = () => ((seed = (seed * 16807) % 2147483647), seed / 2147483647);
-  for (let i = 0; i < 70; i++) {
-    g.fillStyle = rand() < 0.5 ? 'rgba(255,255,255,0.012)' : 'rgba(0,0,0,0.05)';
-    const x = rand() * 512;
-    const y = rand() * 512;
-    const r = 18 + rand() * 46;
-    const turn = rand() * Math.PI;
-    for (const dx of [0, -512]) for (const dy of [0, -512]) void (g.beginPath(), g.ellipse(x + dx, y + dy, r, r * 0.7, turn, 0, Math.PI * 2), g.fill());
-  }
-  g.fillStyle = p.seam;
-  for (let k = 0; k < SLAB_TILE; k++) {
-    const w = k % 2 ? 1.5 : 3;
-    void (g.fillRect(k * m, 0, w, 512), g.fillRect(0, k * m, 512, w));
-  }
-  for (let i = 0; i < SLAB_TILE; i++)
-    for (let j = 0; j < SLAB_TILE; j++) {
-      const x = i * m + 0.75;
-      const y = j * m + 0.75;
-      void (g.fillRect(x - 9, y - 1.5, 18, 3), g.fillRect(x - 1.5, y - 9, 3, 18));
+  for (const x of [0, 256])
+    for (const y of [0, 256]) {
+      const tone = new THREE.Color(x === y ? p.floorAlt : p.floor);
+      g.fillStyle = tone.multiply(new THREE.Color(1.62, 1.57, 1.45)).getStyle();
+      g.fillRect(x, y, 256, 256);
     }
+  aggregate(g);
+  for (const x of [0, 128, 256, 384]) {
+    for (const y of [0, 128, 256, 384]) {
+      g.fillStyle = '#293034';
+      g.fillRect(x, y, 128, 1.25);
+      g.fillRect(x, y, 1.25, 128);
+      g.fillStyle = p.seam;
+      g.fillRect(x + 1.25, y + 1.25, 126.75, 0.65);
+      g.fillRect(x + 1.25, y + 1.25, 0.65, 126.75);
+      g.fillRect(x - 8, y, 18, 2);
+      g.fillRect(x, y - 8, 2, 18);
+    }
+  }
 }
 const slabCanvasCache = new Map<string, HTMLCanvasElement>();
 export function getSlabCanvas(p: FloorPalette): HTMLCanvasElement {
@@ -96,7 +107,7 @@ export const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w,
 export function ledBar(length: number, drop: number, lit: THREE.Material): THREE.Group {
   const g = new THREE.Group();
   const housing = new THREE.Group();
-  if (length === 3.6) housing.name = 'led-bar-housing';
+  if (length === STRIP.length) housing.name = 'led-bar-housing';
   void (housing.add(mesh(box(length, 0.07, 0.16), toon(PALETTE.ink), 0, 0.035, 0)), g.add(housing), g.add(mesh(box(length - 0.04, 0.02, 0.11), lit, 0, -0.005, 0)));
   for (const sx of [-1, 1]) g.add(mesh(new THREE.CylinderGeometry(0.006, 0.006, drop, 3), toon(PALETTE.steel), sx * (length / 2 - 0.3), 0.07 + drop / 2, 0));
   return g.add(mesh(box(0.03, 0.02, 0.02), toon(PALETTE.accent, { emissive: PALETTE.accent }), length / 2 - 0.08, 0.045, 0.085)), g;
@@ -136,8 +147,7 @@ export function chair(color: string): THREE.Group {
 }
 export function wallBoard(width: number, height: number, frameColor: string): { group: THREE.Group; face: THREE.Mesh } {
   const group = new THREE.Group();
-  const frame = mesh(beveledBox(width + 0.3, 0.12, height + 0.3, 0.025), toon(frameColor, { finish: 'paint' }), 0, 0, 0);
-  frame.rotation.x = Math.PI / 2;
+  const frame = mesh(beveledBox(width + 0.3, height + 0.3, 0.12, 0.025), satin(frameColor));
   const mountGroup = new THREE.Group();
   if (width === BOARDS.issues.width && height === BOARDS.issues.height) mountGroup.name = 'board-frame-mount';
   void (mountGroup.add(frame), group.add(mountGroup));

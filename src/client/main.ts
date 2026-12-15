@@ -42,7 +42,6 @@ import { elevatorPanelOpen } from './ui/elevator';
 import { modelBadge } from './ui/models';
 import { openJukebox } from './ui/jukebox';
 import { trackTitle } from '../shared/jukebox';
-import { Upscaler } from './world/upscaler';
 import { preparePicking } from './world/picking';
 import { warmOfficeShaders } from './shader-warmup';
 import { mountWallBoards } from './runtime/wall-boards';
@@ -67,7 +66,7 @@ const loading = loadingScreen(() => () => {});
 loadPropManifest().catch(() => {});
 void loadFonts();
 const canvas = $('scene') as HTMLCanvasElement;
-const { renderer, effect, noOutline, skipHiddenMatrixWorld, mountViewport } = createScenePresentation(canvas);
+const { renderer, skipHiddenMatrixWorld, mountViewport } = createScenePresentation(canvas);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#0a0720');
 scene.fog = new THREE.Fog('#0a0720', 40, 90);
@@ -96,7 +95,6 @@ const screenGlows: ScreenGlow[] = [];
 const peopleScratch: { x: number; y: number; z: number }[] = [];
 const climbersScratch: [{ x: number; y: number; z: number; grip: Grip | null }] = [{ x: 0, y: 0, z: 0, grip: null }];
 store.on('sky', () => store.sky && sky.set(store.sky));
-noOutline(office.group);
 let readCarrying = (): CarriedIssue | null => null;
 const wallBoards = mountWallBoards({
   store,
@@ -120,14 +118,12 @@ const renderTv = mountFactoryTv(store, office, () => void (renderWorkers(openWor
 void loadFonts().then(() => void (wallBoards.repaint(), renderTv(true), redrawText()));
 const bossLaptop = new Laptop();
 office.bossLaptopAnchor.add(bossLaptop.root);
-noOutline(bossLaptop.root);
 const net = new Net(() => store.profile, whereNow);
 bindFactory(net);
 const me = new Person(store.profile.name, store.profile.color, store.profile.look);
 me.showLabel(false);
 me.root.visible = false;
 scene.add(me.root);
-noOutline(me.root);
 const settings = loadSettings();
 const player = new PlayerController(camera, canvas, office.colliders);
 const hands = new Hands(store.profile.color, me.skinColor);
@@ -167,7 +163,6 @@ const navigation = createNavigation({
   travel: (floor, how, at) => void floorTravel.travel(floor, how, at),
   standUp: () => world.standUp(),
   invalidateHint,
-  noOutline,
   skipHiddenMatrixWorld,
   renderWake,
 });
@@ -234,7 +229,6 @@ const workerScene = createWorkerScene({
   mission,
   teamLines,
   screenGlows,
-  noOutline,
   words,
   liftOnto: navigation.liftOnto,
   burstOver: (deskId, count) => world.burstOver(deskId, count),
@@ -485,13 +479,11 @@ function showSettings(pane?: SettingsPane) {
   officeSettings(pane);
 }
 const connection = mountOfficeConnection({ store, net, sound, player, floorTravel, navigation, workers, workerScene, world, hud, automation: (): OfficeAutomation => automation, renderWake });
-const upscaler = new Upscaler(renderer);
 const frames = createFrameLoop({
   renderer,
   player,
   settings,
   sky,
-  upscaler,
   get remasterPipeline(): ReturnType<typeof createRemasterPipeline> {
     return remasterPipeline;
   },
@@ -507,8 +499,6 @@ const remasterPipeline = createRemasterPipeline({
   sun,
   hemi,
   ambient,
-  effect,
-  upscaler,
   settings,
   get upTop() {
     return navigation.upTop;
@@ -614,17 +604,16 @@ function drawFrame(dt: number, t: number, frame: { at: number; paced: boolean })
   const sceneEnd = performance.now();
   if (timing) void (gpuScene.end(), gpuHands.begin());
   void (frames.updateWarmup(drawStart, sceneEnd), hud.pointToWaiting(now));
-  if (!remaster.active) renderer.clearDepth();
   void (hands.setLight(sky.lightAt(camera.position)), sky.shading(false));
   const autoClear = renderer.autoClear;
   renderer.autoClear = false;
   try {
-    effect.render(hands.scene, hands.camera);
+    renderer.render(hands.scene, hands.camera);
   } finally {
     void ((renderer.autoClear = autoClear), sky.shading(true));
   }
   const handsEnd = performance.now();
-  if (remaster.active) remaster.finishFrame();
+  remaster.finishFrame();
   if (timing) gpuHands.end();
   void (loading.drew(), frameStats.record({ at: frame.at, paced: frame.paced, cpu: { update: drawStart - frameStart, scene: sceneEnd - drawStart, hands: handsEnd - sceneEnd, finish: performance.now() - handsEnd } }));
 }
@@ -640,12 +629,10 @@ const shadersReady = propsReady
     void (preparePicking(scene), office.freezeStatics([teamLines.group, mission.group, gallery.group]));
     await warmOfficeShaders({
       renderer,
-      outline: (scene, camera) => effect.renderOutline(scene, camera),
       world: { scene, camera, wandLight },
       hands: { scene: hands.scene, camera: hands.camera },
       grid: remaster.gi.grid,
-      pipeline: remaster.active ? 'float' : upscaler.active ? 'srgb' : 'canvas',
-      passes: [...remaster.shaderPasses(), ...upscaler.shaderPasses()],
+      passes: remaster.shaderPasses(),
       extras,
       pulse: () => loading.stillGoing(),
     });
@@ -687,7 +674,6 @@ const automation = mountOfficeAutomation({ store, office, player, camera, hanger
   net,
   renderer,
   renderLoop,
-  upscaler,
   gpuScene,
   gpuHands,
   frameStats,

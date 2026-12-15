@@ -34,12 +34,11 @@ export type NavigationHost = {
   travel(floor: string, how: Grip, at: Arrival): void;
   standUp(): void;
   invalidateHint(): void;
-  noOutline(root: THREE.Object3D): void;
   skipHiddenMatrixWorld(root: THREE.Object3D): void;
   renderWake(): void;
 };
 export function createNavigation(host: NavigationHost) {
-  const { store, player, camera, scene, office, gallery, sky, sound, hanger, standUp, noOutline, skipHiddenMatrixWorld, renderWake } = host;
+  const { store, player, camera, scene, office, gallery, sky, sound, hanger, standUp, skipHiddenMatrixWorld, renderWake } = host;
   let roof: Rooftop | null = null;
   function theRoof(): Rooftop {
     if (!roof) {
@@ -50,7 +49,7 @@ export function createNavigation(host: NavigationHost) {
       if (cityFacades) installCityFacades(cityFacades, roof.group);
       const elevatorPanels = propScene('elevator-panels');
       if (elevatorPanels) installElevatorPanels(elevatorPanels, roof.elevator.group);
-      void ((roof.group.visible = false), scene.add(roof.group), noOutline(roof.group), skipHiddenMatrixWorld(roof.group));
+      void ((roof.group.visible = false), scene.add(roof.group), skipHiddenMatrixWorld(roof.group));
     }
     return roof;
   }

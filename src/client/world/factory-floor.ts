@@ -6,16 +6,11 @@ import { eyebrow, GREEN, HAIR, INK, LED_ROWS, LIGHT, MUTED, mergeFaces, mono, OR
 import { glyphFlat, glyphGeometry } from './glyph3d';
 import type { NightParts } from './outside';
 import type { Collider, Interactable } from './office';
+import { CELLS } from './office/cells';
 import { mergeByMaterial, toon, toonUnique } from './toon';
 export type DressingKit = { group: THREE.Group; colliders: Collider[]; interactables: Interactable[]; fixture: (wall: WallId, u: number, y: number, w: number, h: number) => void; night: NightParts };
 export type Dressing = { update(t: number, dt: number): void };
 const FAN = CEILING_GLYPH;
-const LINES = [
-  { name: 'A', x: -10.5, z: -4 },
-  { name: 'B', x: -1.5, z: -4 },
-  { name: 'C', x: -10.5, z: 4 },
-  { name: 'D', x: -1.5, z: 4 },
-] as const;
 const PAD = { width: 6.2, top: 0.021 } as const;
 const LANES = [
   { x0: -15.2, x1: -7, z0: -1.1, z1: 1.1 },
@@ -186,8 +181,8 @@ export function dressFactoryFloor(kit: DressingKit): Dressing {
   };
   const at = (x: number, y: number, z: number, rotY = 0) => new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rotY), new THREE.Vector3(1, 1, 1));
   const atlas = new SignAtlas(200, 2);
-  const blades = LINES.map((l) => ({ line: l, region: atlas.add(1.8, 0.5, paintBlade(l.name)) }));
-  const stencils = LINES.map((l) => ({ line: l, region: atlas.add(2.2, 0.7, paintStencil(l.name)) }));
+  const blades = CELLS.map((l) => ({ line: l, region: atlas.add(1.8, 0.5, paintBlade(l.name)) }));
+  const stencils = CELLS.map((l) => ({ line: l, region: atlas.add(2.2, 0.7, paintStencil(l.name)) }));
   const walls: { wall: WallId; u: number; y: number; region: AtlasRegion }[] = [{ wall: 'south', u: -6.5, y: 3.2, region: atlas.add(1.6, 0.34, paintZone('06', 'DOCUMENTATION')) }];
   const tex = atlas.finish();
   const faces: { geo: THREE.BufferGeometry; at: THREE.Matrix4 }[] = [];

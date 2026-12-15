@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { FLOOR, SLAB, STREET_Y, WALL_T, roofDrop } from '../../shared/layout';
 import { billboard, type BillboardCopy, type NightParts } from './outside';
+import { windowLights } from './city-facades';
 import { mergeByMaterial, mesh, toon } from './toon';
 import { ANISOTROPY, TILE_SCALE, fitScale } from './texture-quality';
 import { buildTower } from './tower';
@@ -60,18 +61,9 @@ function bayTexture(p: Paint): THREE.CanvasTexture {
 function litTexture(p: Paint, seed: number): THREE.CanvasTexture {
   const N = 16;
   const C = 16;
-  const r = rng(seed);
   return canvasTexture(N * C, N * C, (g) => {
-    void ((g.fillStyle = '#000000'), g.fillRect(0, 0, N * C, N * C));
-    for (let j = 0; j < N; j++)
-      for (let i = 0; i < N; i++) {
-        if (r() < 0.5) continue;
-        const k = r();
-        g.fillStyle = k < 0.35 ? '#e6cfa6' : k < 0.7 ? '#f0e4cf' : '#d9c39c';
-        const w = C * p.wide;
-        const h = C * p.tall;
-        g.fillRect(i * C + (C - w) / 2, j * C + C * 0.18, w, h);
-      }
+    g.scale(C, C);
+    windowLights(g, N, N, p.wide, p.tall, 0.18, seed);
   });
 }
 class Walls {

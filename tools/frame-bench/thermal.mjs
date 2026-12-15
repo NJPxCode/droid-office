@@ -16,7 +16,7 @@ const help = `Usage:
 
 Runs A1-before, B1-after, B2-after, A2-before. Builds must already be built.
 Native Electron is the default backend. --backend headless supports up to 60 FPS.
-Options: --fps 120|60|40, --config remastered-sdr|remastered-hdr|classic,
+Options: --fps 120|60|40, --config remastered-sdr|remastered-hdr,
   --target desk-1, --warmup 180, --seconds 120, --cpu-max 34, --gpu-max 33,
   --stability 0.3, --min-cool 90, --max-cool 900, --size 3456x2168 (headless only).
 Output is fresh per trial. Failed runs retain logs but never get result.json.

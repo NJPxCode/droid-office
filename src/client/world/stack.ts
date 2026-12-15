@@ -3,7 +3,8 @@ import { FLOOR, LADDER, SLAB, WALL_HEIGHT, WALL_T, WINDOWS } from '../../shared/
 import type { Collider, Interactable } from './office';
 import { installCeilingDeck } from './ceiling-deck';
 import { ANISOTROPY, TILE_SCALE } from './texture-quality';
-import { mesh, textPlane, toon } from './toon';
+import { beveledBox, mergeByMaterial, mesh, textPlane, toon } from './toon';
+import { furnitureFinish } from './workbench';
 const ACCENT = '#ee6018';
 const LADDER_WINDOW_HEAD = Math.max(...WINDOWS.filter((w) => w.wall === 'west').map((w) => w.y1));
 type Rect = { minX: number; maxX: number; minZ: number; maxZ: number };
@@ -71,12 +72,13 @@ function trapdoor(down: boolean): Trapdoor {
   pivot.position.set(hatch.maxX, down ? WALL_HEIGHT : 0, (hatch.minZ + hatch.maxZ) / 2);
   const lid = new THREE.Group();
   const t = 0.06;
-  lid.add(mesh(new THREE.BoxGeometry(w - 0.02, t, d - 0.02), toon(down ? '#6a6a6a' : '#808080'), -w / 2, down ? t / 2 : -t / 2 + 0.012, 0));
-  const rim = toon(down ? '#535353' : '#a6a6a6');
+  pivot.add(mesh(beveledBox(w - 0.02, t, d - 0.02), furnitureFinish('#485865', 'brushed'), -w / 2, down ? t / 2 : -t / 2 + 0.012, 0));
+  const rim = toon('#9faeb3', { finish: 'metal' });
   const y = down ? -0.012 : 0.022;
   for (const s of [-1, 1]) void (lid.add(mesh(new THREE.BoxGeometry(w - 0.02, 0.025, 0.05), rim, -w / 2, y, (s * (d - 0.07)) / 2)), lid.add(mesh(new THREE.BoxGeometry(0.05, 0.025, d - 0.02), rim, -w / 2 + (s * (w - 0.07)) / 2, y, 0)));
-  const ring = mesh(new THREE.TorusGeometry(0.06, 0.012, 6, 16), toon('#eaeaea'), -w + 0.16, down ? -0.02 : 0.03, 0);
-  return (ring.rotation.x = Math.PI / 2), lid.add(ring), pivot.add(lid), { pivot, open: 0, down };
+  const handle = toon('#e6a34d', { finish: 'metal' });
+  const ring = mesh(new THREE.TorusGeometry(0.06, 0.012, 6, 24), handle, -w + 0.16, down ? -0.02 : 0.03, 0);
+  return (ring.rotation.x = Math.PI / 2), lid.add(ring), pivot.add(mergeByMaterial(lid)), { pivot, open: 0, down };
 }
 export type StackState = { index: number; count: number; up?: string; down?: string };
 export type Stack = {
@@ -97,8 +99,8 @@ export function buildStack(colliders: Collider[], planks: THREE.Material): Stack
   const tiles = toon('#ffffff').clone();
   void ((tiles.userData.outlineParameters = { visible: false }), (tiles.map = tileTexture()), (tiles.emissive = new THREE.Color('#3a3a3a')), (tiles.emissiveMap = tiles.map));
   const ceilingMat = tiles;
-  const steel = toon('#c0c0c0');
-  const rungMat = toon('#eaeaea');
+  const steel = toon('#778795', { finish: 'metal' });
+  const rungMat = toon('#c1c8cf', { finish: 'metal' });
   let built: THREE.Object3D[] = [];
   let mine: Collider[] = [];
   const state: StackState = { index: 0, count: 1 };
@@ -123,7 +125,7 @@ export function buildStack(colliders: Collider[], planks: THREE.Material): Stack
     const s = mesh(new THREE.PlaneGeometry(0.1, 0.34), toon(i % 2 ? '#484848' : ACCENT), LADDER.hatch.maxX + 0.08, 0.006, LADDER.z - 0.4 + i * 0.2);
     void ((s.rotation.x = -Math.PI / 2), (s.rotation.z = 0.6), stripe.add(s));
   }
-  void (ladder.add(stripe), group.add(ladder));
+  void (ladder.add(mergeByMaterial(stripe)), group.add(ladder));
   const hitMat = new THREE.MeshBasicMaterial({ visible: false });
   ladder.add(new THREE.Mesh(new THREE.BoxGeometry(0.4, WALL_HEIGHT, LADDER.width + 0.1).translate(FLOOR.minX + 0.2, WALL_HEIGHT / 2, LADDER.z), hitMat));
   const ladderIt: Interactable = { kind: 'ladder', x: LADDER.hatch.maxX + 0.2, z: LADDER.z, radius: 1.3, off: true };

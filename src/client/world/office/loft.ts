@@ -3,6 +3,7 @@ import { DESK_LAPTOP, LOFT, SEATING_BY_ID, STAIRS, WALL_T } from '../../../share
 import type { NightParts } from '../outside';
 import { mergeByMaterial, mesh, roundedBox, textPlane, toon, toonUnique } from '../toon';
 import { box, chair, floorTexture, glassPane, ledBar, overheadLit, PALETTE, seatable } from './materials';
+import { terrazzo } from './finishes';
 import type { Collider, Interactable, Looks, Office } from './types';
 export function buildLoftStairs(colliders: Collider[]): THREE.Group {
   const stairBody = new THREE.Group();
@@ -42,15 +43,15 @@ export function buildLoft(group: THREE.Group, colliders: Collider[], interactabl
   const SLAB = 0.25;
   const T = 0.12;
   const wallMat = looks.wall;
-  const frameMat = toon('#727272');
-  const steelMat = toon(PALETTE.steel);
+  const frameMat = toon('#25333e', { finish: 'metal' });
+  const steelMat = toon('#2d5862', { finish: 'enamel' });
   const edge = toon(PALETTE.accent, { emissive: PALETTE.accent });
   const frame = new THREE.Group();
-  void (frame.add(mesh(box(w, SLAB, d), toon('#7b7b7b'), cx, floorY - SLAB / 2, cz)), frame.add(mesh(box(w, 0.016, 0.01), edge, cx, floorY - SLAB + 0.03, minZ - 0.006)));
+  void (frame.add(mesh(box(w, SLAB, d), toon('#69757a', { finish: 'satin' }), cx, floorY - SLAB / 2, cz)), frame.add(mesh(box(w, 0.016, 0.01), edge, cx, floorY - SLAB + 0.03, minZ - 0.006)));
   frame.add(mesh(box(0.01, 0.016, STAIRS.minZ - minZ - 0.1), edge, minX - 0.006, floorY - SLAB + 0.03, (minZ + STAIRS.minZ - 0.1) / 2));
   const slabTex = floorTexture(w, d);
   looks.slabs.push(slabTex);
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshToonMaterial({ map: slabTex, gradientMap: (toon('#fff') as THREE.MeshToonMaterial).gradientMap }));
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(w, d), terrazzo(slabTex));
   void ((floor.rotation.x = -Math.PI / 2), floor.position.set(cx, floorY + 0.005, cz), group.add(floor), colliders.push({ minX, maxX, minZ, maxZ, bottom: floorY - SLAB, top: floorY }));
   for (const x of [minX + 0.15, cx]) {
     void (frame.add(mesh(box(0.22, floorY - SLAB, 0.22), steelMat, x, (floorY - SLAB) / 2, minZ + 0.15)), frame.add(mesh(box(0.34, 0.03, 0.34), frameMat, x, floorY - SLAB - 0.015, minZ + 0.15)));

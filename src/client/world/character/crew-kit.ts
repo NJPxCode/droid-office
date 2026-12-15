@@ -97,6 +97,6 @@ export function ledMaterial(): THREE.MeshToonMaterial {
 let bootGeo: THREE.BufferGeometry | null = null;
 export function boot(): THREE.Mesh {
   bootGeo ??= roundedBox(0.17, 0.1, 0.25, 0.05);
-  const m = mesh(bootGeo, toon(CREW.black), 0, -0.335, 0.035);
+  const m = mesh(bootGeo, toon(CREW.black, { finish: 'rubber' }), 0, -0.335, 0.035);
   return (m.name = 'crew-boot'), m;
 }
