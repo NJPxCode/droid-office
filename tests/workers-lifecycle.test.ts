@@ -357,6 +357,11 @@ test('a subagent sits down told who hired it and where it works; its lead goes o
   void (assert.match(brief, new RegExp(`^Droid Office role: ${sub.name}, subagent of ${lead.name} \\(a worker, not the owner\\)`)), assert.match(brief, /Your session starts in the project's main checkout/));
   void (assert.doesNotMatch(brief, /You work in/), assert.match(brief, /`team_report`/), assert.ok(brief.endsWith(`## Task from ${lead.name}\n\`\`\`text\nFix the redirect\n\`\`\`\n\n${context}`)));
   assert.equal(workers.get(sub.id)?.prompt, 'Fix the redirect');
+  const submit = (prompt: string) => workers.hookReply(sub.id, subLaunch.env.hookToken!, 'UserPromptSubmit', { session_id: 'sub-session', hook_event_name: 'UserPromptSubmit', prompt });
+  submit(brief);
+  assert.equal(workers.get(sub.id)?.activity, 'Fix the redirect', 'the roster shows the assignment, not Office instructions');
+  submit('Fix the redirect and run the tests');
+  assert.equal(workers.get(sub.id)?.activity, 'Fix the redirect and run the tests');
   for (const r of [leadLaunch, subLaunch]) assert.equal((r.env.path ?? '').split(path.delimiter).includes(bin), false, 'no office command folder is on the agent PATH');
   assert.equal((leadLaunch.env.path ?? '').split(path.delimiter).includes(path.join(f.data, 'bin')), false, 'nothing else is put in the data directory’s bin');
   void (await waitFor(

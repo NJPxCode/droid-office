@@ -1,8 +1,9 @@
-import { createWebSocketDaemonClient, MachineType, SDK_VERSION } from '@factory/droid-sdk';
+import { createWebSocketDaemonClient, DroidIdleActivity, MachineType, SDK_VERSION } from '@factory/droid-sdk';
 import type { AnswerSessionElicitationResponse } from '@factory/droid-sdk/api';
 import { FactoryError, type FactoryApi } from './api.js';
 import { cloudAsk, type CloudAsk } from './cloud-ask.js';
 import { record } from './cloud-stream-messages.js';
+import { CloudThreadLive } from './cloud-thread-live.js';
 export type CloudStreamSource = { computerId: string; sessionId: string };
 type Identity = { publicKey: string; keyId: string };
 export type CloudStreamComputer = { id: string; providerType: string; relayClientUrl: string; computerIdentity?: Identity };
@@ -11,6 +12,8 @@ export type CloudStreamClient = {
   connect(url: string): Promise<void>;
   authenticate(params: { apiKey: string; caller: 'sdk'; metadata: { sdk: { language: 'typescript'; version: string } } }): Promise<unknown>;
   loadSession(params: { sessionId: string; token: string; messageLimit: number }): Promise<unknown>;
+  getContextStats?(params: { sessionId: string }): Promise<unknown>;
+  listOpenedSessions?(): Promise<{ sessions: { sessionId: string; workingState: string; activity?: string }[] }>;
   onTransportMessage(handler: (message: unknown) => void): void;
   onConnectionClose(handler: (code: number, reason: string) => void): unknown;
   onConnectionError(handler: (error: Error) => void): void;
@@ -23,6 +26,7 @@ export type CloudStreamOptions = {
   sources(): Iterable<CloudStreamSource>;
   snapshot(sessionId: string, snapshot: Record<string, unknown>, superseded: Superseded): void;
   notification(sessionId: string, notification: Record<string, unknown>): void;
+  liveChanged?(sessionId: string): void;
   ask?(sessionId: string, ask: CloudAsk | undefined): void;
   waiting?(sessionId: string): boolean;
   otherWait?(sessionId: string, waiting: boolean): void;
@@ -37,6 +41,7 @@ type Connection = {
   id: string;
   sessions: Set<string>;
   loaded: Set<string>;
+  live: Map<string, CloudThreadLive>;
   client?: CloudStreamClient;
   connecting?: Promise<void>;
   loading?: Loading;
@@ -47,7 +52,6 @@ type Connection = {
   retryAt: number;
   warned: boolean;
 };
-const supersedes = (type: unknown): keyof Superseded => (type === 'settings_updated' ? 'settings' : type === 'session_title_updated' ? 'title' : 'state');
 const toolKey = (sessionId: string, toolId: string) => JSON.stringify([sessionId, toolId]);
 function blockerTools(sessionId: string, p: Record<string, unknown>): string[] {
   const worker = typeof p.workerSessionId === 'string' ? p.workerSessionId : sessionId;
@@ -85,6 +89,21 @@ export class CloudStream {
     if (!this.timer && !this.stopped) void (void this.sync(), (this.timer = setInterval(() => void this.sync(), 1000)).unref?.());
   };
   healthy = (sessionId: string): boolean => !!this.ready(sessionId);
+  threadLive(sessionId: string, busy: boolean) {
+    const key = this.credential;
+    if (!key) return undefined;
+    for (const c of this.connections.values()) {
+      const client = c.client;
+      if (!client || !c.loaded.has(sessionId) || !this.current(c, key, client)) continue;
+      return c.live.get(sessionId)?.read(busy && client.getContextStats ? () => client.getContextStats!({ sessionId }) : undefined);
+    }
+    return undefined;
+  }
+  async workingState(sessionId: string) {
+    const client = this.ready(sessionId);
+    const opened = await client?.listOpenedSessions?.().catch(() => undefined);
+    return client === this.ready(sessionId) ? opened?.sessions.find((s) => s.sessionId === sessionId) : undefined;
+  }
   private ready(sessionId: string, requestId?: string): CloudStreamClient | undefined {
     for (const c of this.connections.values()) {
       if (!c.ready || !c.client || !c.sessions.has(sessionId)) continue;
@@ -126,8 +145,10 @@ export class CloudStream {
     const jobs: Promise<void>[] = [];
     for (const [id, sessions] of desired) {
       let c = this.connections.get(id);
-      if (!c) this.connections.set(id, (c = { id, sessions, loaded: new Set(), inactive: new Set(), blockers: new Map(), ready: false, failures: 0, retryAt: 0, warned: false }));
+      if (!c) this.connections.set(id, (c = { id, sessions, live: new Map(), loaded: new Set(), inactive: new Set(), blockers: new Map(), ready: false, failures: 0, retryAt: 0, warned: false }));
       c.sessions = sessions;
+      if (c.loading && !sessions.has(c.loading.sessionId)) c.loading = undefined;
+      for (const sid of c.live.keys()) if (!sessions.has(sid)) this.dropLive(c, sid);
       for (const sid of c.loaded) if (!sessions.has(sid)) c.loaded.delete(sid);
       for (const sid of c.blockers.keys()) if (!sessions.has(sid)) c.blockers.delete(sid);
       for (const sid of c.inactive) if (!sessions.has(sid)) c.inactive.delete(sid);
@@ -153,6 +174,11 @@ export class CloudStream {
   private close(c: Connection) {
     const client = c.client;
     void ((c.client = c.loading = undefined), (c.ready = false), c.loaded.clear(), client?.disconnect());
+    for (const sid of c.live.keys()) this.dropLive(c, sid);
+  }
+  private dropLive(c: Connection, id: string) {
+    c.live.get(id)?.close();
+    if (c.live.delete(id)) this.opts.liveChanged?.(id);
   }
   private async computer(id: string): Promise<CloudStreamComputer> {
     const c = record(await this.opts.api()!.get<unknown>(`/computers/${encodeURIComponent(id)}`));
@@ -189,11 +215,15 @@ export class CloudStream {
     }
     if (msg.type !== 'notification' || msg.method !== 'daemon.session_notification') return;
     const n = record(params.notification);
+    if (n.type === 'agent_turn_completed' && n.unstarted === true) return;
     if (n.type === 'droid_working_state_changed') {
       if (n.newState === 'idle' && c.inactive.has(id) && (loading || this.opts.waiting?.(id))) return;
       if (n.newState !== 'idle') c.inactive.delete(id);
     }
-    const ended = n.type === 'session_closed' || n.type === 'agent_turn_completed' || (n.type === 'droid_working_state_changed' && typeof n.newState === 'string' && n.newState !== 'waiting_for_tool_confirmation');
+    const state = n.type === 'droid_working_state_changed' && typeof n.newState === 'string';
+    const background = n.newState === 'idle' && n.activity === DroidIdleActivity.AwaitingBackgroundWork;
+    const stopped = n.type === 'agent_turn_completed' && n.reason !== 'completed';
+    const ended = n.type === 'session_closed' || stopped || (state && !background && n.newState !== 'waiting_for_tool_confirmation');
     const blockers = c.blockers.get(id);
     const endedTool = n.type === 'tool_result' && typeof n.toolUseId === 'string' ? toolKey(id, n.toolUseId) : undefined;
     if (blockers?.size) {
@@ -203,15 +233,19 @@ export class CloudStream {
     }
     if (['session_process_exited', 'session_inactivity', 'session_closed', 'session_unsubscribed'].includes(String(n.type))) {
       c.loaded.delete(id);
+      this.dropLive(c, id);
       if (n.type === 'session_process_exited' || n.type === 'session_inactivity') void (c.inactive.add(id), loading && (loading.interrupted = true));
       else if (loading) c.loading = undefined;
     } else if (loading) {
       if (n.type === 'ask_user_resolved' && Array.isArray(n.requestIds)) n.requestIds.forEach((r) => typeof r === 'string' && loading.resolved.add(r));
       else if (n.type === 'permission_resolved' && typeof n.requestId === 'string') loading.resolved.add(n.requestId);
-      else loading[supersedes(n.type)] = true;
+      else if (n.type === 'settings_updated') loading.settings = true;
+      else if (n.type === 'session_title_updated') loading.title = true;
+      else if (state || stopped || n.type === 'assistant_text_delta' || n.type === 'thinking_text_delta' || n.type === 'tool_call' || n.type === 'create_message') loading.state = true;
       if (endedTool) loading.endedTools.add(endedTool);
       if (ended) void ((loading.ended = true), (loading.liveAsk = undefined), loading.blockers.clear());
     }
+    c.live.get(id)?.notify(n);
     this.opts.notification(id, n);
   }
   private async connect(c: Connection, key: string): Promise<void> {
@@ -234,6 +268,8 @@ export class CloudStream {
         if (c.loaded.has(sessionId)) continue;
         const loading: Loading = { sessionId, settings: false, title: false, state: false, ended: false, issued: new Map(), resolved: new Set(), endedTools: new Set(), blockers: new Map() };
         c.loading = loading;
+        const live = new CloudThreadLive(this.now, () => this.opts.liveChanged?.(sessionId));
+        c.live.set(sessionId, live);
         const snapshot = await client.loadSession({ sessionId, token: key, messageLimit: 100 });
         if (!this.current(c, key, client)) return;
         if (c.loading !== loading) continue;
@@ -269,7 +305,8 @@ export class CloudStream {
         c.blockers.set(sessionId, blockers);
         if (!ask && !otherWait) c.inactive.delete(sessionId);
         const staleWait = settled && !ask && !otherWait && loaded.workingState === 'waiting_for_tool_confirmation';
-        this.opts.snapshot(sessionId, loaded, { settings: loading.settings, title: loading.title, state: loading.state || staleWait || (!!ask && loaded.workingState === 'idle') });
+        if (!loading.state) live.state(loaded.workingState);
+        this.opts.snapshot(sessionId, loaded, { settings: loading.settings, title: loading.title, state: loading.state || staleWait || ((!!ask || otherWait) && loaded.workingState === 'idle') });
         void (this.opts.otherWait?.(sessionId, otherWait), c.loaded.add(sessionId), this.opts.ask?.(sessionId, ask));
       }
       void ((c.failures = 0), (c.warned = false));

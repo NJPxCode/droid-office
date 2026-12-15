@@ -1,4 +1,7 @@
-import type { ClientMsg, ServerMsg, WorkerInfo } from '../shared/protocol';
+import { ORCHESTRATOR_ID } from '../shared/mission-control';
+import type { ClientMsg, FloorRoster, ServerMsg, WorkerInfo } from '../shared/protocol';
+import { isBusy } from '../shared/status';
+import { BACKGROUND_LABEL, type ThreadLivePhase } from '../shared/thread-live';
 import type { ThreadEntry } from '../shared/worker-thread';
 import { rowsWithin, ThreadHistory } from './thread-history';
 export const TEAM_THREAD_WORKERS = 6;
@@ -21,6 +24,29 @@ export class TeamThreadPaint {
 }
 export const teamThreadChildren = (lead: string, workers: readonly WorkerInfo[]): WorkerInfo[] =>
   workers.filter((worker) => worker.id !== lead && worker.lead === lead && worker.kind === 'agent' && !worker.cloud).sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+export type ActiveTeammate = { id: string; name: string; activity: string };
+type OfficeRoster = { floor: string | null; workers: ReadonlyMap<string, WorkerInfo>; building: ReadonlyMap<string, FloorRoster> };
+export function activeTeammates(lead: string, roster: OfficeRoster, owner: boolean): ActiveTeammate[] {
+  if (!owner) return [];
+  const workers = new Map(roster.workers);
+  if (lead === ORCHESTRATOR_ID) {
+    // The current floor's worker updates can precede their building-wide copies.
+    for (const [floor, other] of roster.building) {
+      if (floor === roster.floor) continue;
+      for (const child of other.workers) if (child.lead === lead && !workers.has(child.id)) workers.set(child.id, child);
+    }
+  }
+  return teamThreadChildren(lead, [...workers.values()])
+    .filter((w) => !w.remote && !w.lost && isBusy(w.status))
+    .map((w) => {
+      const detail = w.activity?.trim() || w.task?.name.trim() || 'Working';
+      const activity = w.status === 'needs_input' ? 'Needs you' : w.status === 'starting' ? 'Starting' : detail.replace(/\s+/g, ' ').slice(0, 96);
+      return { id: w.id, name: w.name, activity };
+    });
+}
+export function showOfficeTeam(current: boolean, blocked: boolean, phase?: ThreadLivePhase): boolean {
+  return current && !blocked && phase?.kind !== 'blocked' && (phase?.kind !== 'operation' || phase.label === BACKGROUND_LABEL);
+}
 function boundedEntries(entries: readonly ThreadEntry[]): ThreadEntry[] {
   let remaining = TEAM_THREAD_CHARACTERS - 2;
   const kept: ThreadEntry[] = [];

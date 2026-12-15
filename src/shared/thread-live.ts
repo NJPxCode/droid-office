@@ -1,6 +1,6 @@
 import { threadToolName } from './thread-presentation/format.js';
 export type ThreadLiveStatus = 'idle' | 'pondering' | 'responding' | 'waiting' | 'compacting';
-export type ThreadLiveWorking = 'idle' | 'working' | 'thinking' | 'streaming_assistant_message' | 'waiting_for_tool_confirmation' | 'executing_tool' | 'compacting_conversation';
+export type ThreadLiveWorking = 'idle' | 'working' | 'thinking' | 'streaming_assistant_message' | 'waiting_for_tool_confirmation' | 'executing_tool' | 'compacting_conversation' | 'awaiting_background_work';
 export type ThreadLiveTool = { id?: string; name: string; startedAt: number; phase: 'running' | 'waiting_permission'; session?: string; output?: string; more?: number };
 export type ThreadSessionSettings = { model?: string; modelName?: string; reasoningEffort?: string; interactionMode?: string; autonomyLevel?: string; autonomyMode?: string };
 export type ThreadLiveStream = { kind: 'thinking' | 'text'; text: string; since: number };
@@ -11,6 +11,8 @@ export type ThreadLive = {
   status: ThreadLiveStatus;
   working: ThreadLiveWorking;
   label?: string;
+  context?: ThreadContextUsage;
+  contextPercent?: number;
   turnStartedAt?: number;
   phaseSince?: number;
   after?: string;
@@ -21,11 +23,21 @@ export type ThreadLive = {
   rewind?: { entryId: string; since: number };
   side?: ThreadLiveSide;
 };
+export type ThreadContextUsage = { used: number; limit: number };
+export function threadContextUsage(used: unknown, limit: unknown): ThreadContextUsage | undefined {
+  if (typeof used !== 'number' || !Number.isSafeInteger(used) || used < 0 || typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit <= 0) return undefined;
+  return { used, limit };
+}
+export function contextLabel(context?: ThreadContextUsage, percent?: number): string | undefined {
+  if (context) return `Context: ~${context.used} / ${context.limit} tokens`;
+  return percent !== undefined && Number.isInteger(percent) && percent >= 0 && percent <= 100 ? `Context: ${percent}%` : undefined;
+}
 export function liveStatus(working: ThreadLiveWorking, waiting = false): ThreadLiveStatus {
   if (waiting || working === 'waiting_for_tool_confirmation') return 'waiting';
   if (working === 'streaming_assistant_message') return 'responding';
-  return working === 'compacting_conversation' ? 'compacting' : working === 'working' || working === 'thinking' || working === 'executing_tool' ? 'pondering' : 'idle';
+  return working === 'compacting_conversation' ? 'compacting' : working === 'idle' ? 'idle' : 'pondering';
 }
+export const BACKGROUND_LABEL = 'Waiting for background work';
 export function workingLabel(working: ThreadLiveWorking, toolName?: string): string | undefined {
   switch (working) {
     case 'working':
@@ -40,6 +52,8 @@ export function workingLabel(working: ThreadLiveWorking, toolName?: string): str
       return 'Waiting for input';
     case 'compacting_conversation':
       return 'Compacting conversation…';
+    case 'awaiting_background_work':
+      return BACKGROUND_LABEL;
     case 'idle':
       return undefined;
   }
@@ -63,7 +77,7 @@ const RAIL_RESULT = /^ {0,3}│ {2}↳ ?/;
 const RAIL_MORE = /^ {0,3}│ {2}\.\.\. (\d+) more, Ctrl\+O to view/;
 const RAIL_CONTINUED_ARGS = /^ {0,3}│ {4,}/;
 const CHROME_REACH = 60;
-export type LiveScreen = { label?: string; working?: ThreadLiveWorking; model?: string; spec?: boolean; side?: ThreadLiveSide; transcript: string[] };
+export type LiveScreen = { label?: string; working?: ThreadLiveWorking; contextPercent?: number; model?: string; spec?: boolean; side?: ThreadLiveSide; transcript: string[] };
 export function spinnerWorking(label: string): ThreadLiveWorking {
   if (/compact/i.test(label)) return 'compacting_conversation';
   return /^Streaming/i.test(label) ? 'streaming_assistant_message' : /^(Executing|Invoking tools|Running)/i.test(label) ? 'executing_tool' : /^Thinking/i.test(label) ? 'thinking' : 'working';
@@ -79,6 +93,7 @@ export function threadLivePhase(live: ThreadLivePhaseInput, running?: { label: s
   const operation = (label: string, line = true): ThreadLivePhase => ({ kind: 'operation', label, more: 0, line });
   if (live.working === 'compacting_conversation') return operation('Compacting conversation');
   if (live.label && /retry|error|fail/i.test(live.label)) return operation(live.label);
+  if (live.working === 'awaiting_background_work') return operation(BACKGROUND_LABEL);
   if (live.stream?.kind === 'text' && live.stream.text.trim()) return { kind: 'reply', label: 'Writing reply', more: 0, line: false };
   const unfiled = live.tools.filter((tool) => !tool.id && !tool.session);
   if (running) return { kind: 'tool', label: running.label, more: running.more + unfiled.length, line: true };
@@ -118,6 +133,8 @@ export function readLiveScreen(lines: readonly string[]): LiveScreen {
   let label: string | undefined;
   let chrome = box;
   const input = INPUT_ROW.test(lines[box + 1] ?? '');
+  const bottom = input ? lines.findIndex((line, i) => i > box && /^\s*╰─+╯\s*$/.test(line)) : -1;
+  const footer = bottom < 0 ? undefined : /^\s*\[[^\]]*\bcontext: (\d{1,3})%\]\s+\? for help\b/.exec(lines[bottom + 1] ?? '');
   let model: string | undefined;
   for (let i = box - 1; i >= Math.max(0, box - 2); i--) {
     const line = lines[i];
@@ -138,6 +155,7 @@ export function readLiveScreen(lines: readonly string[]): LiveScreen {
   while (chrome > 0 && !lines[chrome - 1].trim()) chrome--;
   return {
     transcript: lines.slice(0, chrome),
+    ...(footer && Number(footer[1]) <= 100 ? { contextPercent: Number(footer[1]) } : {}),
     ...(label !== undefined ? { label, working: spinnerWorking(label) } : {}),
     ...(input && model ? { model } : {}),
     ...(input ? { spec: SPEC_BOX.test(lines[box]) } : {}),

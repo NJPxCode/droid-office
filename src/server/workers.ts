@@ -404,6 +404,7 @@ export class WorkerManager {
       ...(info.activity ? { activity: info.activity } : {}),
       ...(info.ask ? { ask: info.ask } : {}),
       ...(w.asking ? { asking: w.asking } : {}),
+      ...(w.backgroundAt !== undefined ? { background: true } : {}),
       activeTool: w.activeTool,
       ...(w.term ? { screen: screenRows(w.term) } : {}),
       ...(w.rewind ? { rewind: w.rewind } : {}),

@@ -58,7 +58,7 @@ export function mountTranscript(deps: TranscriptDeps): TranscriptController {
   const empty = h('div.wt-empty', { role: 'status' }, 'Reading the conversation…');
   const liveStream = mountLiveStream(ctx, userToggles);
   const streamNode = liveStream.element;
-  const scroll = h('div.wt-scroll', { tabindex: 0, 'aria-label': 'Conversation history' }, earlier, list, streamNode, empty, ctx.opts.question);
+  const scroll = h('div.wt-scroll', { tabindex: 0, 'aria-label': 'Conversation history' }, earlier, list, streamNode, liveStream.team, empty, ctx.opts.question);
   const motion = new ThreadScrollMotion(scroll, () => void updateLatest());
   const search = mountThreadSearch(
     () => [list],
@@ -119,7 +119,7 @@ export function mountTranscript(deps: TranscriptDeps): TranscriptController {
     },
     true,
   );
-  const showingIntro = () => !empty.hidden && empty.classList.contains('wt-intro') && streamNode.hidden && ctx.opts.question.hidden;
+  const showingIntro = () => !empty.hidden && empty.classList.contains('wt-intro') && streamNode.hidden && liveStream.team.hidden && ctx.opts.question.hidden;
   let followingLayout = true;
   let viewportWidth = scroll.clientWidth;
   let viewportHeight = scroll.clientHeight;
@@ -128,7 +128,7 @@ export function mountTranscript(deps: TranscriptDeps): TranscriptController {
     if (followingLayout && !inspecting && !ctx.history.historical && !showingIntro()) follow();
     void ((viewportWidth = scroll.clientWidth), (viewportHeight = scroll.clientHeight), updateLatest());
   });
-  void (resize.observe(scroll), resize.observe(list));
+  void (resize.observe(scroll), resize.observe(list), resize.observe(liveStream.team));
   let inspecting = false;
   let parked: { following: boolean; entry?: string; offset: number } | undefined;
   const atBottom = () => (parked ? parked.following : scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80);

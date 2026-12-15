@@ -485,19 +485,22 @@ export async function startServer(cfg: Config) {
     resolveWorker: (workerId) => {
       if (workerId === ORCHESTRATOR_ID) return orchestrator.info ? { kind: 'local', floorId: null, busy: orchestrator.workers.threadBusy(ORCHESTRATOR_ID), local: orchestrator.workers.threadSession(ORCHESTRATOR_ID) } : undefined;
       const co = cloud.find(workerId);
-      if (co) return { kind: 'cloud', floorId: co.floor.id, busy: co.info.status === 'working' || co.info.status === 'starting' };
+      if (co) return { kind: 'cloud', floorId: co.floor.id, busy: co.info.status === 'working' || co.info.status === 'starting', cloudSessionId: co.info.sessionId };
       const f = workerFloor(workerId);
       const info = f?.workers.get(workerId);
       return f && info?.kind === 'agent' ? { kind: 'local', floorId: f.id, busy: f.workers.threadBusy(workerId), local: f.workers.threadSession(workerId) } : undefined;
     },
     readCloud: (workerId) => cloud.thread(workerId),
     live: async (workerId, entries, session) => {
+      if (!session) {
+        const inputs = cloud.feature.threadLive(workerId);
+        return inputs ? (await threadLive.compute(workerId, inputs, entries)).live : undefined;
+      }
       const manager = workerId === ORCHESTRATOR_ID ? orchestrator.workers : workerFloor(workerId)?.workers;
       const inputs = manager?.threadLive(workerId);
       if (!inputs) return undefined;
       void ((inputs.modelName = (id) => droidModels.peek()?.models.find((m) => m.id === id)?.displayName), (inputs.modelId = (name) => droidModels.peek()?.models.find((m) => m.displayName === name)?.id));
-      const source = session ?? manager?.threadSession(workerId);
-      const file = source?.transcript ?? (source ? (await workerThreads.sessionPaths(source))?.file : undefined);
+      const file = session.transcript ?? (await workerThreads.sessionPaths(session))?.file;
       return (await threadLive.compute(workerId, inputs, entries, file)).live;
     },
     send: (clientId, msg) => {
@@ -622,6 +625,7 @@ export async function startServer(cfg: Config) {
       answers.changed(wid, typeof w === 'string' ? undefined : w.status);
       if (typeof w === 'string') {
         threadWatches.unwatchWorker(w);
+        threadLive.forget(w);
         for (const c of clients.values()) if (c.guest?.workerId === w) floor.chat.leave(c);
       } else threadWatches.notifyWorker(w.id);
       if (typeof w === 'string' || w.status !== 'needs_input') clearOffFloorThrottle(wid);

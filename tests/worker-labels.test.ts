@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { watch } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { test, type TestContext } from 'node:test';
+import { writeFakeNode } from './helpers/fake-node.js';
 import { WorkerLabels, type LabelWorker } from '../src/server/worker-labels.js';
-import { labelEnvironment, LabelModelError, parseLabel, WorkerLabelModel, type LabelInput } from '../src/server/worker-label-model.js';
+import { labelEnvironment, LabelModelError, labelValue, parseLabel, WorkerLabelModel, type LabelInput } from '../src/server/worker-label-model.js';
 import { WORKER_LABEL_DEFAULTS, type WorkerLabelSettings } from '../src/shared/worker-labels.js';
 import type { WorkerTask } from '../src/shared/protocol.js';
 const task: WorkerTask = { name: 'Worker Conversation Labels', summary: 'Checking final updates', generated: true };
@@ -130,6 +135,73 @@ test('validates generated JSON and never converts object values into labels', ()
   assert.deepEqual(parseLabel('```json\n{"name":"Worker Labels","summary":"Checking tests"}\n```'), { name: 'Worker Labels', summary: 'Checking tests', generated: true });
   assert.equal(parseLabel(JSON.stringify({ name: 'x'.repeat(100), summary: 'y'.repeat(300) })).name.length, 60);
   for (const value of ['not JSON', '{}', 'null', '{"name":{},"summary":"x"}', '{"name":"x","summary":[]}']) assert.throws(() => parseLabel(value), LabelModelError);
+});
+test('structured SDK labels require both strings and normalize visible text without parsing an embedded reply', () => {
+  assert.deepEqual(labelValue({ name: ' Worker Conversation\nLabels ', summary: 'Checking\u200b final updates' }), task);
+  for (const value of [undefined, null, JSON.stringify(task), { name: 'subject' }, { name: 'subject', summary: {} }]) assert.throws(() => labelValue(value), LabelModelError);
+});
+test('an isolated SDK daemon gets only the selected model, and startup failures clean up without exposing stderr', { skip: process.platform === 'win32' }, async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'office-label-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const droid = path.join(dir, 'droid');
+  const settingsPath = path.join(dir, 'settings.json');
+  const selected = { id: 'custom:b' };
+  writeFileSync(settingsPath, JSON.stringify({ customModels: [{ id: 'custom:a' }, selected], hooksDisabled: false, cloudSessionSync: true }));
+  writeFakeNode(
+    droid,
+    `
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const home = process.env.HOME;
+    const settings = JSON.parse(fs.readFileSync(path.join(home, '.factory', 'settings.json'), 'utf8'));
+    fs.writeFileSync(path.join(__dirname, 'seen'), JSON.stringify({
+      home, settings, args: process.argv.slice(2), ipc: process.connected,
+      isolated: fs.realpathSync(home) === process.cwd(), selectedKey: process.env.FACTORY_API_KEY === 'selected-key'
+    }));
+    console.error('Startup failed: private diagnostic');
+    process.exitCode = 1;
+  `,
+  );
+  const model = new WorkerLabelModel({ droid: () => droid, key: () => 'selected-key', system: () => '', settingsPath });
+  const generate = (signal: AbortSignal) => model.generate({ text: 'user: Check the SDK' }, { ...WORKER_LABEL_DEFAULTS, model: selected.id }, signal);
+  await assert.rejects(generate(AbortSignal.abort()), /cancelled/);
+  const seen = path.join(dir, 'seen');
+  assert.equal(existsSync(seen), false);
+  await assert.rejects(generate(new AbortController().signal), (error) => {
+    assert.ok(error instanceof LabelModelError);
+    assert.match(error.message, /local Droid installation/);
+    assert.doesNotMatch(error.message, /private diagnostic/);
+    return true;
+  });
+  const { home, ...observed } = JSON.parse(readFileSync(seen, 'utf8'));
+  assert.deepEqual(observed, { settings: { hooksDisabled: true, cloudSessionSync: false, customModels: [selected] }, args: ['daemon', '--listen', 'ipc'], ipc: true, isolated: true, selectedKey: true });
+  assert.equal(existsSync(home), false);
+});
+test('cancelling during daemon startup drains the helper and removes its HOME before returning', { skip: process.platform === 'win32' }, async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'office-label-abort-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const droid = path.join(dir, 'droid');
+  writeFakeNode(
+    droid,
+    `
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const watcher = fs.watch(__dirname, () => {
+      if (fs.existsSync(path.join(__dirname, 'stop'))) watcher.close();
+    });
+    fs.writeFileSync(path.join(__dirname, 'home'), process.env.HOME);
+    fs.writeFileSync(path.join(__dirname, 'started'), '');
+  `,
+  );
+  const controller = new AbortController();
+  const model = new WorkerLabelModel({ droid: () => droid, key: () => 'selected-key', system: () => '' });
+  const events = watch(dir, { signal: AbortSignal.timeout(10_000) });
+  const result = assert.rejects(model.generate({ text: 'user: test' }, WORKER_LABEL_DEFAULTS, controller.signal), /cancelled/);
+  for await (const event of events) if (event.filename === 'started') break;
+  controller.abort();
+  writeFileSync(path.join(dir, 'stop'), '');
+  await result;
+  assert.equal(existsSync(readFileSync(path.join(dir, 'home'), 'utf8')), false);
 });
 test('isolated SDK environment overrides inherited Office markers without breaking Factory endpoints', () => {
   const env = labelEnvironment(

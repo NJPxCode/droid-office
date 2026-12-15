@@ -209,7 +209,7 @@ export function createThreadSync(deps: SyncDeps): SyncController {
       void ((startupReadUntil = threadStarting(prev) || threadStarting(next) ? Infinity : 0), ctx.history.clear(next.sessionId), deps.setReceived(false), (hasPushed = false), deps.setPending(undefined), (lastReadAt = 0));
       void (ctx.setError(''), deps.setLiveView(undefined), ctx.liveTools.clear());
     },
-    onDisconnected: () => void ((watchedWorkerId = ''), (attachedWorkerId = ''), (hasPushed = false), deps.setPending(undefined), ctx.setError('')),
+    onDisconnected: () => void ((watchedWorkerId = ''), (attachedWorkerId = ''), (hasPushed = false), deps.setPending(undefined), deps.setLiveView(undefined), ctx.liveTools.clear(), ctx.setError('')),
     onBackToLatest: () => void (ctx.history.clear(ctx.worker().sessionId), (lastReadAt = 0), read(undefined, 0)),
     hasPushed: () => hasPushed,
   };

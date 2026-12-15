@@ -82,6 +82,7 @@ export function createWorkerTurns(ctx: WorkerTurnsDependencies) {
       }
       if (w.stopAt !== undefined && now - w.stopAt >= STOP_GRACE_MS) ctx.hooks.settleStop(w, w.stopAt, now);
       const state = droidScreen(w);
+      if (state === 'busy' && w.backgroundAt !== undefined) void ((w.backgroundAt = undefined), (w.stopAt = undefined));
       if (!state) {
         w.screenSeen = undefined;
         continue;
@@ -89,7 +90,7 @@ export function createWorkerTurns(ctx: WorkerTurnsDependencies) {
       if (w.screenSeen?.state !== state) w.screenSeen = { state, since: now };
       if (now - w.screenSeen.since < SCREEN_SETTLE_MS || now - w.hookAt < SCREEN_SETTLE_MS) continue;
       const next = screenStatus(info.status, state, now - w.outputAt >= SCREEN_SETTLE_MS);
-      if (!next) continue;
+      if (!next || (next === 'done' && ctx.hooks.awaitingBackground(w, now))) continue;
       console.log(`  🖥️  ${info.name}'s screen corrected its status from ${info.status} to ${next}: no hook said so`);
       if (next === 'needs_input') info.activity = 'Waiting for input';
       setStatus(w, next);
@@ -112,7 +113,7 @@ export function createWorkerTurns(ctx: WorkerTurnsDependencies) {
     if (w.info.status === status) return;
     if (w.info.status === 'needs_input') w.leftNeedsInputAt = Date.now();
     w.info.status = status;
-    if (status !== 'working') void ((w.stopAt = undefined), (w.currentTool = undefined));
+    if (status !== 'working') void ((w.stopAt = undefined), (w.backgroundAt = undefined), (w.currentTool = undefined));
     if (status !== 'needs_input') void ((w.asking = undefined), delete w.info.ask);
     if (status !== 'working' && status !== 'needs_input') void ((w.info.action = undefined), w.activeTool.clear(), (w.queued = 0), (w.sentQueue = []));
     if ((status === 'done' || status === 'idle') && w.info.todos && todosFinished(w.info.todos)) void (delete w.info.todos, delete w.todoSteps);

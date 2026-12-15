@@ -15,6 +15,14 @@ class ThreadTurnLineTest {
         assertNull(live(working = "idle").phase())
     }
     @Test
+    fun backgroundWorkIsActiveButDefersToRetryAndBlockingQuestions() {
+        val background = live(working = "awaiting_background_work")
+        assertEquals(ThreadLive.Status.Pondering, ThreadLive.liveStatus(background.working))
+        assertEquals(ThreadLive.Phase(ThreadLive.PhaseKind.Operation, "Waiting for background work", line = true), background.phase(ThreadLive.Running("Running sleep")))
+        assertEquals("Retry 2", background.copy(label = "Retry 2").phase()?.label)
+        assertEquals(ThreadLive.PhaseKind.Blocked, background.copy(waiting = ThreadLive.Waiting("question")).phase()?.kind)
+    }
+    @Test
     fun eachRealPhaseIsNamedOnce() {
         assertEquals(ThreadLive.Phase(ThreadLive.PhaseKind.Thinking, "Thinking", 0, line = false), live("thinking", stream = text("thinking", "Which file?")).phase())
         assertEquals(ThreadLive.Phase(ThreadLive.PhaseKind.Thinking, "Thinking", 0, line = true), live("thinking").phase())

@@ -36,6 +36,8 @@ const COMPLETE = {
   durationMs: 2333,
   tokenUsage: { inputTokens: 657, outputTokens: 63, cacheCreationTokens: 0, cacheReadTokens: 26176, thinkingTokens: 0, factoryCredits: 549 },
 };
+const IDLE = { type: 'droid_working_state_changed', newState: 'idle' };
+const BACKGROUND = { ...IDLE, activity: 'awaiting_background_work', backgroundWork: 1 };
 const COMPUTER = {
   id: 'computer',
   providerType: 'byom',
@@ -276,7 +278,7 @@ test('cloud feature: stream events drive busy/tool/completion, stale REST cannot
   void (client.notify({ type: 'droid_working_state_changed', newState: 'executing_tool' }), client.notify({ type: 'tool_call', toolUse: TOOL }), assert.match(cloud.get(worker.id)!.activity!, /ls|List files/));
   const poll = feature.poll(api);
   void (await pollStarted.promise, client.notify({ type: 'create_message', message: CALL }), client.notify(RESULT), client.notify(DELTA), client.notify({ type: 'create_message', message: ASSISTANT }));
-  void (client.notify(COMPLETE), assert.equal(cloud.get(worker.id)!.status, 'done'), assert.deepEqual(cloud.turn(worker.id), {}), assert.equal(cloud.get(worker.id)!.activity, 'ok'), pollAnswer.resolve(), await poll);
+  void (client.notify(COMPLETE), client.notify(IDLE), assert.equal(cloud.get(worker.id)!.status, 'done'), assert.deepEqual(cloud.turn(worker.id), {}), assert.equal(cloud.get(worker.id)!.activity, 'ok'), pollAnswer.resolve(), await poll);
   assert.equal(cloud.get(worker.id)!.status, 'done');
   const page = await feature.thread(worker.id);
   void (assert.ok(page!.entries.some((e) => e.kind === 'tool' && e.output === RESULT.content)), client.notify({ ...COMPLETE, reason: 'error' }), assert.equal(cloud.get(worker.id)!.status, 'done'));
@@ -308,6 +310,40 @@ function featureRig(t: test.TestContext, answer: (url: string, init: RequestInit
   );
   return t.after(() => feature.stop()), { cloud, dir, toasts, worker, feature, client, api, clock: (ms = 1) => void (now += ms), connect: () => void (connected = true) };
 }
+test('only a watched cloud turn reads context through the loaded client and retry changes wake its thread', async (t) => {
+  const changes: string[] = [];
+  const r = featureRig(t, async () => json({}), true, { onThreadChange: (id) => changes.push(id) });
+  const reads: string[] = [];
+  const gate = deferred();
+  Object.assign(r.client, {
+    getContextStats: async ({ sessionId }: { sessionId: string }) => {
+      reads.push(sessionId);
+      await gate.promise;
+      return { used: 20125, limit: 872000 };
+    },
+  });
+  await r.feature.stream!.sync();
+  assert.equal(r.feature.threadLive(r.worker.id)?.status, 'idle');
+  r.client.notify({ type: 'droid_working_state_changed', newState: 'thinking' });
+  await r.feature.stream!.sync();
+  assert.deepEqual(reads, []);
+  changes.length = 0;
+  r.client.notify({ type: 'llm_retry', reason: 'rate_limited', attempt: 2 });
+  assert.deepEqual(changes, [r.worker.id]);
+  assert.equal(r.feature.threadLive(r.worker.id)?.retry, 'Retry 2 · Rate limited');
+  assert.equal(r.feature.threadLive(r.worker.id)?.context, undefined);
+  assert.deepEqual(reads, ['session']);
+  gate.resolve();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.deepEqual(changes, [r.worker.id, r.worker.id]);
+  assert.deepEqual(r.feature.threadLive(r.worker.id)?.context, { used: 20125, limit: 872000 });
+  r.client.notify(DELTA);
+  assert.equal(r.feature.threadLive(r.worker.id)?.retry, undefined);
+  assert.deepEqual(r.client.loads, ['session']);
+  r.client.closed();
+  assert.equal(r.feature.threadLive(r.worker.id)?.status, 'idle');
+  assert.equal(r.feature.threadLive(r.worker.id)?.context, undefined);
+});
 test('cloud feature: a stream starting during a delayed REST tail cannot rewind live state', async (t) => {
   const started = deferred();
   const answer = deferred();
@@ -322,7 +358,7 @@ test('cloud feature: prior completion cannot finish a newer prompt awaiting acce
   void (await r.feature.stream!.sync(), r.client.notify({ type: 'create_message', message: USER }), r.clock(), await r.feature.send(r.worker.id, 'Another harmless prompt', []), r.client.notify(COMPLETE));
   void (r.client.notify({ type: 'droid_working_state_changed', newState: 'idle' }), assert.equal(r.cloud.get(r.worker.id)!.status, 'working'), r.clock());
   void (r.client.notify({ type: 'create_message', message: { ...USER, id: 'next-user' } }), r.client.notify({ type: 'droid_working_state_changed', newState: 'thinking' }));
-  void (r.client.notify({ ...COMPLETE, turnId: 'next-user' }), assert.equal(r.cloud.get(r.worker.id)!.status, 'done'));
+  void (r.client.notify({ ...COMPLETE, turnId: 'next-user' }), r.client.notify(IDLE), assert.equal(r.cloud.get(r.worker.id)!.status, 'done'));
 });
 test('cloud feature: after a reconnect, a prompt queued behind the running turn outlasts that turn’s completion', async (t) => {
   const r = featureRig(t, async () => json({ status: 'running' }));
@@ -330,10 +366,10 @@ test('cloud feature: after a reconnect, a prompt queued behind the running turn 
   void (assert.equal(r.cloud.get(r.worker.id)!.status, 'working'), r.clock(), await r.feature.send(r.worker.id, 'Another harmless prompt', []), r.client.notify(COMPLETE));
   void (r.client.notify({ type: 'droid_working_state_changed', newState: 'idle' }), assert.equal(r.cloud.get(r.worker.id)!.status, 'working'), r.clock());
   void (r.client.notify({ type: 'create_message', message: { ...USER, id: 'next-user' } }), r.client.notify({ type: 'droid_working_state_changed', newState: 'thinking' }));
-  void (r.client.notify({ ...COMPLETE, turnId: 'next-user' }), assert.equal(r.cloud.get(r.worker.id)!.status, 'done'));
+  void (r.client.notify({ ...COMPLETE, turnId: 'next-user' }), r.client.notify(IDLE), assert.equal(r.cloud.get(r.worker.id)!.status, 'done'));
   const late = featureRig(t, async () => json({ status: 'running' }), false);
   void (await late.feature.send(late.worker.id, 'A harmless prompt', []), (late.client.snapshot = { session: { messages: [USER] }, workingState: 'thinking', hasOlderMessages: false }), late.connect());
-  void (await late.feature.stream!.sync(), late.client.notify(COMPLETE), assert.equal(late.cloud.get(late.worker.id)!.status, 'done'));
+  void (await late.feature.stream!.sync(), late.client.notify(COMPLETE), late.client.notify(IDLE), assert.equal(late.cloud.get(late.worker.id)!.status, 'done'));
   const lost = featureRig(t, async (url) => (url.includes('/messages') ? json({ messages: [ASSISTANT, USER] }) : json({ status: 'idle', messageCount: 2, updatedAt: 2 })));
   void ((lost.client.snapshot = { session: { messages: [{ ...USER, createdAt: 1 }] }, workingState: 'thinking', hasOlderMessages: false }), await lost.feature.stream!.sync(), lost.clock());
   void (await lost.feature.send(lost.worker.id, 'A harmless prompt', []), lost.client.notify({ type: 'droid_working_state_changed', newState: 'executing_tool' }), lost.client.notify(COMPLETE));
@@ -451,6 +487,109 @@ const ASK_REQUEST = {
   },
 };
 const PENDING = { requestId: ASK_REQUEST.id, toolCallId: ASK_REQUEST.params.toolCallId, questions: ASK_REQUEST.params.questions.map(({ optionDescriptions: _, ...q }) => q) };
+test('cloud: a completed foreground turn owes an automatic wake, not an attention alert', async (t) => {
+  const r = featureRig(t, async () => json({ status: 'idle', messageCount: 0 }));
+  await r.feature.stream!.sync();
+  r.client.notify({ ...IDLE, newState: 'thinking' });
+  r.client.notify(COMPLETE);
+  assert.equal(r.worker.status, 'working');
+  r.client.notify(BACKGROUND);
+  r.client.notify(COMPLETE);
+  assert.equal(r.feature.threadLive(r.worker.id)?.background, true);
+  assert.equal(r.worker.waitingSince, undefined);
+  assert.equal(r.worker.acked, true);
+  assert.equal(r.feature.busy(), true);
+  r.clock(120_000);
+  await r.feature.poll(r.api);
+  assert.equal(r.worker.status, 'working');
+  r.client.notify({ ...IDLE, newState: 'streaming_assistant_message' });
+  assert.equal(r.feature.threadLive(r.worker.id)?.background, false);
+  r.client.notify({ type: 'create_message', message: ASSISTANT });
+  r.client.notify(COMPLETE);
+  assert.equal(r.worker.waitingSince, undefined);
+  r.client.notify(IDLE);
+  assert.equal(r.worker.status, 'done');
+  assert.equal(r.worker.acked, false);
+  assert.equal(r.worker.activity, 'ok');
+  assert.deepEqual(r.cloud.turn(r.worker.id), {});
+});
+test('cloud: a background snapshot survives a relay outage and a stale REST tail, but not a newer idle report', async (t) => {
+  const r = featureRig(t, async (url) => (url.includes('/messages') ? json({ messages: [{ ...ASSISTANT, createdAt: 999_999 }] }) : json({ status: 'idle', messageCount: 2, updatedAt: 1 })));
+  r.client.snapshot = { ...r.client.snapshot, activity: BACKGROUND.activity, backgroundWork: 1 };
+  r.client.duringLoad = () => r.client.notify(COMPLETE);
+  await r.feature.stream!.sync();
+  assert.equal(r.feature.threadLive(r.worker.id)?.background, true);
+  r.client.closed();
+  await r.feature.poll(r.api);
+  assert.equal(r.feature.threadLive(r.worker.id)?.background, true);
+  assert.equal(r.worker.status, 'working');
+  assert.equal(r.worker.waitingSince, undefined);
+  r.clock(30_000);
+  r.client.duringLoad = () => r.client.notify(IDLE);
+  await r.feature.stream!.sync();
+  assert.equal(r.feature.threadLive(r.worker.id)?.background, false);
+  assert.equal(r.worker.status, 'done');
+});
+test('cloud: a reconnect that no longer has the question changes to background, not done or stuck on input', async (t) => {
+  const r = featureRig(t, async () => json({}));
+  await r.feature.stream!.sync();
+  r.client.message(ASK_REQUEST);
+  assert.equal(r.worker.status, 'needs_input');
+  r.client.closed();
+  r.clock(30_000);
+  r.client.snapshot = { ...r.client.snapshot, activity: BACKGROUND.activity };
+  await r.feature.stream!.sync();
+  assert.equal(r.feature.threadLive(r.worker.id)?.background, true);
+  assert.equal(r.worker.cloud?.menu, undefined);
+  r.client.notify(IDLE);
+  assert.equal(r.worker.status, 'done');
+});
+test('cloud: newer background activity wins a plain idle snapshot; input, stop, and exit take precedence', async (t) => {
+  const r = featureRig(t, async () => json({}));
+  r.client.duringLoad = () => r.client.notify(BACKGROUND);
+  await r.feature.stream!.sync();
+  assert.equal(r.feature.threadLive(r.worker.id)?.background, true);
+  r.client.message(ASK_REQUEST);
+  r.client.notify(BACKGROUND);
+  assert.equal(r.worker.status, 'needs_input');
+  assert.ok(r.worker.cloud?.menu);
+  r.client.notify({ type: 'ask_user_resolved', requestIds: [ASK_REQUEST.id] });
+  assert.equal(r.feature.threadLive(r.worker.id)?.background, true);
+  r.client.notify({ ...COMPLETE, reason: 'cancelled', unstarted: true });
+  assert.equal(r.worker.status, 'working');
+  r.client.notify({ ...COMPLETE, reason: 'cancelled' });
+  assert.equal(r.worker.status, 'done');
+  assert.equal(r.feature.threadLive(r.worker.id)?.background, false);
+  r.client.notify(BACKGROUND);
+  r.client.notify({ type: 'session_process_exited' });
+  assert.equal(r.worker.status, 'done');
+  assert.equal(r.feature.threadLive(r.worker.id)?.background, false);
+});
+test('cloud: reconcile a lost idle report after interrupt without letting a delayed sample overwrite a wake', async (t) => {
+  const r = featureRig(t, async () => json({ status: 'idle', messageCount: 0 }));
+  await r.feature.stream!.sync();
+  const sample = deferred();
+  const started = deferred();
+  Object.assign(r.client, {
+    listOpenedSessions: async () => {
+      started.resolve();
+      await sample.promise;
+      return { sessions: [{ sessionId: 'session', workingState: 'idle' }] };
+    },
+  });
+  r.client.notify(BACKGROUND);
+  await r.feature.interrupt(r.api, r.worker.id);
+  const poll = r.feature.poll(r.api);
+  await started.promise;
+  r.client.notify({ ...IDLE, newState: 'thinking' });
+  sample.resolve();
+  await poll;
+  assert.equal(r.worker.status, 'working');
+  r.client.notify(COMPLETE);
+  r.clock(4001);
+  await r.feature.poll(r.api);
+  assert.equal(r.worker.status, 'done');
+});
 test('cloud feature: an AskUser held from the relay is answered one question at a time and sent together', async (t) => {
   const r = featureRig(t, async () => json({}));
   void ((r.client.snapshot = { session: { messages: [USER] }, workingState: 'waiting_for_tool_confirmation', pendingAskUserRequests: [PENDING] }), (r.client.duringLoad = () => r.client.message(ASK_REQUEST)));

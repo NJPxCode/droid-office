@@ -5,7 +5,10 @@ data class ThreadLive(
     val turnStartedAt: Long? = null, val phaseSince: Long? = null, val after: String? = null,
     val stream: Stream? = null, val tools: List<Tool> = emptyList(), val waiting: Waiting? = null,
     val settings: ThreadSessionSettings? = null, val rewind: Rewind? = null, val side: String? = null,
+    val context: ContextUsage? = null, val contextPercent: Int? = null,
 ) {
+    data class ContextUsage(val used: Long, val limit: Long)
+    fun contextLabel(): String? = context?.let { "Context: ~${it.used} / ${it.limit} tokens" } ?: contextPercent?.let { "Context: $it%" }
     enum class Status(val wire: String) {
         Idle("idle"), Pondering("pondering"), Responding("responding"), Waiting("waiting"), Compacting("compacting");
         companion object { fun of(wire: String?) = entries.firstOrNull { it.wire == wire } }
@@ -23,6 +26,7 @@ data class ThreadLive(
         if (working == "idle") return null
         if (working == "compacting_conversation") return Phase(PhaseKind.Operation, "Compacting conversation", line = true)
         label?.takeIf { RETRY.containsMatchIn(it) }?.let { return Phase(PhaseKind.Operation, it, line = true) }
+        if (working == "awaiting_background_work") return Phase(PhaseKind.Operation, BACKGROUND_LABEL, line = true)
         if (stream?.kind == "text" && stream.text.isNotBlank()) return Phase(PhaseKind.Reply, "Writing reply", line = false)
         val unfiled = tools.filter { it.id == null && it.session == null }
         if (running != null) return Phase(PhaseKind.Tool, running.label, running.more + unfiled.size, line = true)
@@ -32,6 +36,7 @@ data class ThreadLive(
         return Phase(PhaseKind.Working, "Working", line = true)
     }
     companion object {
+        internal const val BACKGROUND_LABEL = "Waiting for background work"
         private const val STREAM_CHARS = 40_000
         private val BLOCKED = mapOf("permission" to "Needs approval", "question" to "Waiting for your answer", "spec" to "Awaiting review")
         private val RETRY = Regex("retry|error|fail", RegexOption.IGNORE_CASE)
@@ -41,7 +46,7 @@ data class ThreadLive(
             waiting || working == "waiting_for_tool_confirmation" -> Status.Waiting
             working == "streaming_assistant_message" -> Status.Responding
             working == "compacting_conversation" -> Status.Compacting
-            working == "working" || working == "thinking" || working == "executing_tool" -> Status.Pondering
+            working == "working" || working == "thinking" || working == "executing_tool" || working == "awaiting_background_work" -> Status.Pondering
             else -> Status.Idle
         }
         fun toolName(name: String): String = name.replace(CAMEL, "$1 $2").split(NON_WORD).filter { it.isNotEmpty() }
@@ -62,6 +67,12 @@ data class ThreadLive(
                 settings = ThreadSessionSettings.of(o["settings"]),
                 rewind = (o["rewind"] as? JsonObject)?.let { r -> r.str("entryId")?.let { Rewind(it, r.long("since") ?: at) } },
                 side = (o["side"] as? JsonObject)?.str("text")?.take(STREAM_CHARS),
+                context = (o["context"] as? JsonObject)?.let { c ->
+                    val used = c.count("used") ?: return@let null
+                    val limit = c.count("limit")?.takeIf { it > 0 } ?: return@let null
+                    ContextUsage(used, limit)
+                },
+                contextPercent = o.count("contextPercent")?.takeIf { it <= 100 }?.toInt(),
             )
         }
     }
@@ -87,3 +98,4 @@ class ThreadLiveState {
 }
 private fun JsonObject.long(k: String) = (this[k] as? JsonPrimitive)?.takeUnless { it is JsonNull }?.contentOrNull?.toDoubleOrNull()?.takeIf(Double::isFinite)?.toLong()
 private fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.takeIf { it !is JsonNull && it.isString }?.content
+private fun JsonObject.count(k: String) = (this[k] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull?.takeIf { it in 0..9_007_199_254_740_991L }

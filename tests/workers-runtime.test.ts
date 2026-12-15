@@ -8,6 +8,8 @@ import { CTRL_ENTER } from '../src/shared/csi-enter.js';
 import { Worktrees } from '../src/server/worktrees.js';
 import { WorkerDelivery } from '../src/server/worker-runtime/delivery.js';
 import { WorkerHooks, STOP_GRACE_MS } from '../src/server/worker-runtime/hooks.js';
+import { ServerTerminal } from '../src/server/screen.js';
+import { SCREEN_SETTLE_MS } from '../src/server/droid-screen.js';
 import { WorkerHookSpool, HOOK_VERSION, SSH_REMOTE_DIR } from '../src/server/worker-runtime/hook-transport.js';
 import { WorkerLaunchSettings, buildSshDroidSettings, enforcedAgentArgs, syncDroidProfile, trustedRoots } from '../src/server/worker-runtime/launch-settings.js';
 import { WorkerStateStore } from '../src/server/worker-runtime/persistence.js';
@@ -78,26 +80,29 @@ test('outbox delivery waits for typing and rejects callbacks from a replaced or 
   void (t.mock.timers.tick(4999), assert.deepEqual(rig.writes, []), rig.replace(), t.mock.timers.tick(1), assert.deepEqual(rig.writes, []), assert.deepEqual(rig.worker.outbox, ['held while typing']), rig.close());
   void (rig.delivery.flushOutbox(rig.worker), assert.deepEqual(rig.writes, []));
 });
-function hookRig(t: TestContext, opts: { beforePrompt?: () => string | undefined } = {}) {
+function hookRig(t: TestContext, opts: { beforePrompt?: () => string | undefined; pending?: (session: string, now: number) => boolean } = {}) {
   const rig = deliveryRig(t);
   const { worker, calls } = rig;
   let current = worker;
-  const hooks = new WorkerHooks({
-    get: () => current,
-    closing: () => false,
-    persist: () => calls.push('persist'),
-    update: () => calls.push('update'),
-    setStatus: (w, status) => void ((w.info.status = status), calls.push(`status:${status}`)),
-    setup: () => false,
-    refreshModel: () => calls.push('model'),
-    syncBranch: async () => void calls.push('branch'),
-    tool: () => calls.push('tool'),
-    notePrompt: (_w, text) => calls.push(`prompt:${text}`),
-    beforePrompt: opts.beforePrompt,
-    beforeStop: () => (calls.push('beforeStop'), 'team news'),
-    nextTurn: () => calls.push('nextTurn'),
-    delivery: rig.delivery,
-  });
+  const hooks = new WorkerHooks(
+    {
+      get: () => current,
+      closing: () => false,
+      persist: () => calls.push('persist'),
+      update: () => calls.push('update'),
+      setStatus: (w, status) => void ((w.info.status = status), calls.push(`status:${status}`)),
+      setup: () => false,
+      refreshModel: () => calls.push('model'),
+      syncBranch: async () => void calls.push('branch'),
+      tool: () => calls.push('tool'),
+      notePrompt: (_w, text) => calls.push(`prompt:${text}`),
+      beforePrompt: opts.beforePrompt,
+      beforeStop: () => (calls.push('beforeStop'), 'team news'),
+      nextTurn: () => calls.push('nextTurn'),
+      delivery: rig.delivery,
+    },
+    opts.pending,
+  );
   const send = (event: string, payload: Record<string, unknown> = {}, from: { version: number } | { at: number } = { version: HOOK_VERSION }) =>
     hooks.accept(worker, event, { hook_event_name: event, session_id: 'session', ...payload }, from);
   return {
@@ -161,6 +166,29 @@ test('a cancel does not block Stop for notices and stale Stop callbacks cannot s
   const stoppedAt = worker.stopAt!;
   void (assert.equal(midTurn(worker), false), replaceHookWorker(), hooks.settleStop(worker, stoppedAt, stoppedAt + STOP_GRACE_MS), t.mock.timers.tick(STOP_GRACE_MS), assert.equal(worker.info.status, 'working'));
   assert.deepEqual(worker.outbox, ['notice']);
+});
+test('an owed Execute wake survives Stop, quiet screen checks and idle notifications, but not the last wake turn', (t) => {
+  let pending = true;
+  const { worker, send, hooks } = hookRig(t, { pending: (session) => pending && session === 'session' });
+  const term = new ServerTerminal({ cols: 80, rows: 8 });
+  t.after(() => term.dispose());
+  term.write('? for help');
+  worker.term = term;
+  send('Stop', { stop_hook_active: true });
+  t.mock.timers.tick(STOP_GRACE_MS);
+  assert.equal(worker.info.status, 'working');
+  assert.equal(worker.info.waitingSince, undefined);
+  assert.equal(hooks.awaitingBackground(worker, Date.now()), true);
+  send('Notification', { notification_type: 'idle_prompt' });
+  assert.equal(worker.info.status, 'working');
+  pending = false;
+  t.mock.timers.tick(1000);
+  assert.equal(hooks.awaitingBackground(worker, Date.now()), true);
+  t.mock.timers.tick(SCREEN_SETTLE_MS);
+  assert.equal(hooks.awaitingBackground(worker, Date.now()), false);
+  send('Stop', { stop_hook_active: true });
+  t.mock.timers.tick(STOP_GRACE_MS);
+  assert.equal(worker.info.status, 'done');
 });
 test('subagent starts and stops do not replace the parent session or consume its launch prompt', (t) => {
   const { worker, send, calls } = hookRig(t);

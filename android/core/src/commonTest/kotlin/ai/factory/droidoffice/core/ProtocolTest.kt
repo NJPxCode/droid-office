@@ -12,6 +12,19 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 class ProtocolTest {
     @Test
+    fun liveContextAndRetryAreTransientAndValidated() {
+        fun decode(fields: String) = (Protocol.decode("""{"t":"thread.live","workerId":"w","sessionId":"session","live":{"rev":2,"at":1000,"working":"thinking","status":"pondering",$fields}}""") as ServerMsg.ThreadLiveUpdate).live
+        val retry = decode(""""label":"Retry 2 · Rate limited","context":{"used":12345,"limit":200000}""")
+        assertEquals("Retry 2 · Rate limited", retry.phase()?.label)
+        assertEquals("Context: ~12345 / 200000 tokens", retry.contextLabel())
+        assertEquals("Context: 0%", decode(""""contextPercent":0""").contextLabel())
+        assertNull(decode(""""contextPercent":101,"context":{"used":12,"limit":0}""").contextLabel())
+        assertNull(decode(""""context":{"used":"12","limit":100}""").contextLabel())
+        assertNull(decode(""""context":{"used":-1,"limit":100}""").contextLabel())
+        assertEquals("Compacting conversation", retry.copy(working = "compacting_conversation").phase()?.label)
+        assertEquals("Waiting for your answer", retry.copy(waiting = ThreadLive.Waiting("question")).phase()?.label)
+    }
+    @Test
     fun externalWorkersAreNotLocalTerminals() {
         val local = Protocol.decode("""{"t":"worker.update","worker":{"id":"local"}}""") as ServerMsg.WorkerUpdate
         val remote = Protocol.decode("""{"t":"worker.update","worker":{"id":"remote","remote":true}}""") as ServerMsg.WorkerUpdate

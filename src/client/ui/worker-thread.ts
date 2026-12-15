@@ -2,6 +2,8 @@ import { ORCHESTRATOR_ID } from '../../shared/mission-control';
 import type { WorkerInfo } from '../../shared/protocol';
 import type { Net } from '../net';
 import { store } from '../state';
+import { activeTeammates } from '../team-thread';
+import { guestTokenOn } from '../token';
 import { ThreadHistory } from '../thread-history';
 import { h } from './dom';
 import { openFilePreviewModal } from './file-preview';
@@ -50,6 +52,7 @@ export function mountWorkerThread(net: Net, opts: ThreadOptions): WorkerThread {
     orFallback,
     history,
     liveTools,
+    activeTeam: [],
     worker: () => worker,
     connected: () => connected,
     active: () => active,
@@ -139,6 +142,27 @@ export function mountWorkerThread(net: Net, opts: ThreadOptions): WorkerThread {
     composer.paintSettings();
   };
   const off = net.onMessage(sync.receive);
+  const refreshTeam = () => {
+    const inScope = worker.id === ORCHESTRATOR_ID || opts.floor === store.floor;
+    const owner = !opts.sharedView && !guestTokenOn();
+    const rows = active && connected && !disposed && inScope && !cloud && opts.team ? activeTeammates(worker.id, store, owner) : [];
+    if (
+      rows.length === ctx.activeTeam.length &&
+      rows.every(({ id, name, activity }, i) => {
+        const current = ctx.activeTeam[i];
+        return id === current.id && name === current.name && activity === current.activity;
+      })
+    )
+      return;
+    const stick = transcript.isSticking();
+    ctx.activeTeam = rows;
+    transcript.paintLive();
+    if (stick) transcript.followSmooth();
+  };
+  const offWorkers = store.on('workers', refreshTeam);
+  const offBuilding = store.on('building', () => {
+    if (worker.id === ORCHESTRATOR_ID) refreshTeam();
+  });
   const offFactory = store.on('factory', () => void (composer.paintSlash(), updateControls()));
   document.addEventListener('visibilitychange', sync.onVisibility);
   const offViewPrefs = (opts.sharedView ? sharedThreadView.on : onThreadViewPrefs)(() => {
@@ -160,6 +184,7 @@ export function mountWorkerThread(net: Net, opts: ThreadOptions): WorkerThread {
       if (workerChanged) composer.syncScope();
       connected = online;
       if (!online) sync.onDisconnected();
+      if (reconnected || sessionChanged || !online) refreshTeam();
       void (sync.syncAttach(), sync.syncWatch());
       if (received) transcript.paintEntries(false);
       updateControls();
@@ -171,13 +196,14 @@ export function mountWorkerThread(net: Net, opts: ThreadOptions): WorkerThread {
       if (active === on) return;
       if (!on) transcript.onDeactivate();
       void ((active = on), (pending = undefined), sync.syncTimer(), sync.syncAttach(), sync.syncWatch());
+      refreshTeam();
       if (on) void (transcript.onActivate(), sync.read(undefined, 0), composer.loadSlash());
       updateControls();
     },
     dispose() {
       if (disposed) return;
       void ((disposed = true), (active = false), sync.syncTimer(), sync.syncAttach(), sync.syncWatch(), composer.dispose(), transcript.dispose(), overlays.dispose());
-      void (document.removeEventListener('visibilitychange', sync.onVisibility), off(), offFactory(), offViewPrefs());
+      void (document.removeEventListener('visibilitychange', sync.onVisibility), off(), offFactory(), offViewPrefs(), offWorkers(), offBuilding());
     },
   };
 }

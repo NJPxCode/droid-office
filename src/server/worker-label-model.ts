@@ -1,25 +1,13 @@
-import {
-  AutonomyLevel,
-  createSession,
-  DroidInteractionMode,
-  DroidMessageType,
-  DroidServerMethod,
-  FACTORY_PROTOCOL_VERSION,
-  isDroidConnectionEnded,
-  JSONRPC_VERSION,
-  LEGACY_FACTORY_API_VERSION,
-  ProcessTransport,
-  type DroidSession,
-  type JsonRpcMessage,
-  type ReasoningEffort,
-} from '@factory/droid-sdk/node';
+import { fork } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import type { ChildProcess } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { WorkerTask } from '../shared/protocol.js';
 import { LABEL_TEXT_CHARS, parseLabelEndpointUrl, type WorkerLabelSettings } from '../shared/worker-labels.js';
 import { DROID_SETTINGS_PATH } from './droid-models.js';
+import type { LabelRequest, LabelReply } from './worker-label-droid.js';
+import { runAsNode } from './worker-runtime/process.js';
 export type LabelInput = { text: string; previousSubject?: string };
 export class LabelModelError extends Error {}
 export function parseLabel(text: string): WorkerTask {
@@ -29,6 +17,9 @@ export function parseLabel(text: string): WorkerTask {
   } catch {
     throw new LabelModelError('The label model returned invalid JSON.');
   }
+  return labelValue(value);
+}
+export function labelValue(value: unknown): WorkerTask {
   const v = value as Partial<WorkerTask> | null;
   const line = (s: unknown, max: number) =>
     typeof s === 'string'
@@ -65,30 +56,6 @@ function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
     const abort = () => reject(new LabelModelError('Worker label generation was cancelled or timed out.'));
     void (signal.addEventListener('abort', abort, { once: true }), work.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort)));
   });
-}
-async function catalogue(transport: ProcessTransport, model: string, signal: AbortSignal): Promise<{ tools: { id: string; llmId: string }[]; models: { id: string; disabled?: boolean; supportedReasoningEfforts?: string[] }[] }> {
-  const replies = new Map<string, Record<string, unknown>>();
-  const work = new Promise<void>((resolve, reject) => {
-    transport.onError(reject);
-    transport.onMessage((message) => {
-      const m = message as { type?: string; id?: string; result?: Record<string, unknown>; error?: unknown };
-      if (m.type !== 'response' || !m.id || !['label-tools', 'label-models'].includes(m.id)) return;
-      if (m.error || !m.result) return reject(new LabelModelError('Droid could not list the label model and tools.'));
-      replies.set(m.id, m.result);
-      if (replies.size === 2) resolve();
-    });
-    void Promise.all(
-      [
-        { id: 'label-tools', method: DroidServerMethod.LIST_TOOLS, params: { modelId: model } },
-        { id: 'label-models', method: DroidServerMethod.LIST_MODELS, params: {} },
-      ].map((request) => transport.send({ factoryApiVersion: LEGACY_FACTORY_API_VERSION, factoryProtocolVersion: FACTORY_PROTOCOL_VERSION, type: 'request', jsonrpc: JSONRPC_VERSION, ...request } as JsonRpcMessage)),
-    ).catch(reject);
-  });
-  await abortable(work, signal);
-  const tools = replies.get('label-tools')?.tools;
-  const models = replies.get('label-models')?.models;
-  if (!Array.isArray(tools) || !Array.isArray(models)) throw new LabelModelError('Droid returned an invalid label catalogue.');
-  return { tools, models };
 }
 export type LabelModelOptions = {
   droid: () => string | null;
@@ -222,12 +189,8 @@ export class WorkerLabelModel {
     if (!droid || !path.isAbsolute(droid)) throw new LabelModelError('Install Droid to generate worker labels.');
     if (!key) throw new LabelModelError('Connect a Factory API key in Settings to generate worker labels.');
     const signal = AbortSignal.any([cancelled, AbortSignal.timeout(45_000)]);
+    if (signal.aborted) throw new LabelModelError('Worker label generation was cancelled or timed out.');
     const home = await mkdtemp(path.join(os.tmpdir(), 'office-worker-label-'));
-    let transport: ProcessTransport | undefined;
-    let session: DroidSession | undefined;
-    let child: ChildProcess | undefined;
-    const abort = () => child?.kill('SIGKILL');
-    signal.addEventListener('abort', abort, { once: true });
     try {
       signal.throwIfAborted();
       const isolated: Record<string, unknown> = { hooksDisabled: true, cloudSessionSync: false };
@@ -237,70 +200,63 @@ export class WorkerLabelModel {
         if (!selected) throw new LabelModelError('The selected custom label model is no longer configured.');
         isolated.customModels = [selected];
       }
-      void (await mkdir(path.join(home, '.factory'), { mode: 0o700 }), await writeFile(path.join(home, '.factory', 'settings.json'), JSON.stringify(isolated), { mode: 0o600 }));
-      let bytes = 0;
-      transport = new ProcessTransport({
-        droidExecPath: droid,
+      await mkdir(path.join(home, '.factory'), { mode: 0o700 });
+      await writeFile(path.join(home, '.factory', 'settings.json'), JSON.stringify(isolated), { mode: 0o600 });
+      const request: LabelRequest = {
+        droid,
+        model: settings.model,
+        effort: settings.effort,
+        system: this.options.system(),
+        prompt: JSON.stringify({ previousSubject: input.previousSubject?.slice(0, 60), conversation: input.text.slice(-LABEL_TEXT_CHARS) }),
+      };
+      signal.throwIfAborted();
+      // startDaemon inherits process.cwd(), and disconnect() returns before its last HOME writes.
+      // Let a dedicated Node process own that cwd and drain the daemon before removing the directory.
+      const ext = path.extname(fileURLToPath(import.meta.url));
+      const child = fork(new URL(`./worker-label-droid${ext}`, import.meta.url), {
         cwd: home,
-        env: labelEnvironment(process.env, home, key),
-        onSpawned: (spawned) => {
-          child = spawned;
-          if (signal.aborted) abort();
-          spawned.stdout?.on('data', (data: Buffer | string) => {
-            bytes += Buffer.byteLength(data);
-            if (bytes > 4 * 1024 * 1024) void transport?.close();
-          });
-        },
+        detached: process.platform !== 'win32',
+        env: { ...labelEnvironment(process.env, home, key), ...(runAsNode().sh ? { ELECTRON_RUN_AS_NODE: '1' } : {}) },
+        execArgv: ext === '.ts' ? ['--import', import.meta.resolve('tsx')] : [],
+        stdio: 'ignore',
       });
-      await abortable(transport.connect(), signal);
-      const catalog = await catalogue(transport, settings.model, signal);
-      const model = catalog.models.find((m) => m.id === settings.model && !m.disabled);
-      if (!model?.supportedReasoningEfforts?.includes(settings.effort)) throw new LabelModelError('The selected label model or reasoning effort is unavailable. Choose another in Settings.');
-      session = await abortable(
-        createSession({
-          transport,
-          cwd: home,
-          modelId: settings.model,
-          reasoningEffort: settings.effort as ReasoningEffort,
-          systemPrompt: `${this.options.system()}\nUse only the supplied visible conversation text and previous subject. Never use tools. Return exactly JSON with string fields "name" and "summary".`,
-          disabledToolIds: [...new Set(catalog.tools.flatMap((tool) => [tool.id, tool.llmId]).filter(Boolean))],
-          disableBuiltinSkills: true,
-          mcpServers: [],
-          autonomyLevel: AutonomyLevel.Off,
-          interactionMode: DroidInteractionMode.Auto,
-          autoRejectPermissionRequests: true,
-          abortSignal: signal,
-          tags: [{ name: 'droid-office-worker-label' }],
-        }),
-        signal,
-      );
-      if (session.settings.modelId !== settings.model || session.settings.reasoningEffort !== settings.effort) throw new LabelModelError('Droid did not select the requested label model and effort.');
-      const [mcps, skills] = await abortable(Promise.all([session.listMcpServers(), session.listSkills()]), signal);
-      if (mcps.summary.total || skills.skills.length) throw new LabelModelError('The isolated label session unexpectedly loaded MCP servers or skills.');
-      let result: WorkerTask | undefined;
-      const stream = session.stream(JSON.stringify({ previousSubject: input.previousSubject?.slice(0, 60), conversation: input.text.slice(-LABEL_TEXT_CHARS) }));
-      while (true) {
-        const next = await abortable(stream.next(), signal);
-        if (next.done) break;
-        const message = next.value;
-        if (message.type === DroidMessageType.ToolCall) throw new LabelModelError('The label model attempted a tool call. No label was published.');
-        if (message.type === DroidMessageType.Result) {
-          if (!message.success) throw new LabelModelError('The label model did not finish successfully.');
-          if (message.messages.some((m) => m.type === 'hook' || m.type === DroidMessageType.ToolCall)) throw new LabelModelError('The label session unexpectedly ran a hook or tool.');
-          result = parseLabel(message.text);
-        }
-      }
-      if (!result) throw new LabelModelError('The label model returned no result.');
-      return result;
+      return await new Promise<WorkerTask>((resolve, reject) => {
+        let reply: LabelReply | undefined;
+        let force: NodeJS.Timeout | undefined;
+        const abort = () => {
+          if (child.connected) child.disconnect();
+          // startDaemon has no abort signal. A stalled startup must not hold a scheduler slot until its own timeout.
+          force = setTimeout(() => {
+            if (process.platform === 'win32' || !child.pid) child.kill('SIGKILL');
+            else {
+              try {
+                process.kill(-child.pid, 'SIGKILL');
+              } catch {
+                // The process group already exited.
+              }
+            }
+          }, 3000);
+        };
+        signal.addEventListener('abort', abort, { once: true });
+        child.once('message', (message: LabelReply) => {
+          reply = message;
+        });
+        child.once('error', reject);
+        // Parent-initiated IPC disconnect can suppress 'close'; the helper has no stdio pipes to drain.
+        child.once('exit', (code) => {
+          clearTimeout(force);
+          signal.removeEventListener('abort', abort);
+          if (signal.aborted || code !== 0 || !reply) reject(new LabelModelError('The isolated label process stopped unexpectedly.'));
+          else if ('error' in reply) reject(new LabelModelError(reply.error));
+          else resolve(reply.task);
+        });
+        child.send(request);
+      });
     } catch (error) {
-      if (error instanceof LabelModelError) throw error;
       if (signal.aborted) throw new LabelModelError('Worker label generation was cancelled or timed out.');
-      if (isDroidConnectionEnded(error)) throw new LabelModelError('The isolated Droid process could not start or stopped unexpectedly. Check the local Droid installation.');
+      if (error instanceof LabelModelError) throw error;
       throw new LabelModelError('Worker label generation failed. Check the Factory connection and selected model.');
     } finally {
-      signal.removeEventListener('abort', abort);
-      if (session) await session.close().catch(() => {});
-      if (transport) await transport.close().catch(() => {});
       await rm(home, { recursive: true, force: true });
     }
   }

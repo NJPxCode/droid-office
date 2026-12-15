@@ -19,11 +19,17 @@ import {
 } from '../shared/thread-live.js';
 import type { ThreadEntry } from '../shared/worker-thread.js';
 import type { ActiveToolCall } from './worker-queue.js';
+import { inspectTerminalRetry } from './worker-status/terminal-retry.js';
 export type ThreadLiveInputs = {
   sessionId?: string;
   status: WorkerStatus;
   workingSince?: number;
+  background?: boolean;
   activity?: string;
+  working?: ThreadLiveWorking;
+  retry?: string;
+  context?: ThreadLive['context'];
+  cloud?: boolean;
   ask?: WorkerAsk;
   asking?: { session: string; tool?: string };
   activeTool: ReadonlyMap<string, ActiveToolCall>;
@@ -67,11 +73,14 @@ export class ThreadLiveTracker {
     if (inputs.rewind) working = 'idle';
     else if (waitingFor) working = 'waiting_for_tool_confirmation';
     else if (busy && inputs.activity && COMPACTING.test(inputs.activity)) working = 'compacting_conversation';
+    else if (busy && inputs.working) working = inputs.working;
+    else if (busy && inputs.background && !screen?.working) working = 'awaiting_background_work';
     else if (busy && screen?.working) working = screen.working;
     else if (busy && inputs.activeTool.size) working = 'executing_tool';
     else if (busy) working = 'working';
+    const retry = inputs.retry ?? (screen && !screen.side && !inputs.rewind ? terminalRetry(inputs, screen.label) : undefined);
     let stream: ThreadLive['stream'];
-    if (screen && !screen.side && (working === 'working' || working === 'thinking')) {
+    if (!retry && screen && !screen.side && (working === 'working' || working === 'thinking')) {
       const shown = readScreenStream(screen.transcript);
       if (shown?.kind === 'thinking' && !landed(shown.text, entries)) {
         const key = `${shown.kind}:${textSignature(shown.text).slice(0, 40)}`;
@@ -81,7 +90,7 @@ export class ThreadLiveTracker {
     }
     if (!stream) state.stream = undefined;
     if (working !== state.working) void ((state.working = working), (state.phaseSince = now));
-    const tools = busy ? this.tools(inputs, entries, screen?.transcript) : [];
+    const tools = busy && !inputs.cloud ? this.tools(inputs, entries, screen?.transcript) : [];
     let waiting: ThreadLive['waiting'];
     if (waitingFor) {
       const tool = [...entries].reverse().find((e) => e.kind === 'tool' && e.resultSeq === undefined && (!waitingFor.tool || e.name === waitingFor.tool));
@@ -105,11 +114,14 @@ export class ThreadLiveTracker {
       if (name ?? shown?.name) merged.modelName = name ?? shown?.name;
     }
     const fallbackLabel = busy ? workingLabel(working, tools[0]?.name) : undefined;
-    const label = inputs.rewind ? 'Rewinding conversation...' : busy ? (screen?.label ?? fallbackLabel) : undefined;
+    const display = waitingFor || working === 'compacting_conversation' ? fallbackLabel : (retry ?? screen?.label);
+    const label = inputs.rewind ? 'Rewinding conversation...' : busy ? (display ?? fallbackLabel) : undefined;
     const body: Omit<ThreadLive, 'rev' | 'at'> = {
       status: inputs.rewind ? 'idle' : liveStatus(working, !!waitingFor),
       working,
       ...(label ? { label } : {}),
+      ...(busy && inputs.context ? { context: inputs.context } : {}),
+      ...(busy && screen?.contextPercent !== undefined ? { contextPercent: screen.contextPercent } : {}),
       ...(inputs.rewind ? { rewind: inputs.rewind } : {}),
       ...(busy && inputs.workingSince ? { turnStartedAt: inputs.workingSince } : {}),
       ...(working !== 'idle' ? { phaseSince: state.phaseSince } : {}),
@@ -177,6 +189,32 @@ export class ThreadLiveTracker {
     }
     return cache.value;
   }
+}
+const RETRY_REASONS = new Map([
+  ['rate_limited', 'Rate limited'],
+  ['overloaded', 'Model overloaded'],
+  ['timeout', 'Request timed out'],
+  ['network', 'Network error'],
+  ['empty_response', 'Empty response'],
+]);
+function terminalRetry(inputs: ThreadLiveInputs, spinner?: string): string | undefined {
+  const retrying = spinner && /retry/i.test(spinner);
+  const rows = inputs.screen;
+  if (!rows || inputs.status !== 'working' || inputs.activeTool.size) return retrying ? 'Retrying model request' : undefined;
+  let start = 0;
+  if (spinner) {
+    start = rows.length - 1;
+    while (start > 0 && !(rows[start].includes(spinner) && rows[start].includes('Press ESC to stop'))) start--;
+  }
+  const retry = inspectTerminalRetry(rows.slice(start), inputs.status);
+  if (!retry?.retrying) return retrying ? 'Retrying model request' : undefined;
+  return retryLabel(retry.attempt, undefined, retry.maxAttempts);
+}
+export function retryLabel(attempt: unknown, reason?: unknown, max?: number): string {
+  const why = typeof reason === 'string' ? RETRY_REASONS.get(reason) : undefined;
+  const n = typeof attempt === 'number' && Number.isSafeInteger(attempt) && attempt >= 0 ? attempt : undefined;
+  const count = n === undefined ? 'Retrying' : `Retry ${n}${max !== undefined && max >= n ? `/${max}` : ''}`;
+  return why ? `${count} · ${why}` : `${count} · Model request`;
 }
 function safeJson(text: string | undefined): unknown {
   if (!text) return undefined;

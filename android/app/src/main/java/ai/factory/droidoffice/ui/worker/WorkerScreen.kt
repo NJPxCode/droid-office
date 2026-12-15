@@ -142,9 +142,9 @@ internal val themedPhoneWorker: Boolean
         var rewindError by remember(workerId) { mutableStateOf<String?>(null) }
         var threadEntries by remember(workerId) { mutableStateOf<List<ThreadEntry>>(emptyList()) }
         var copying by remember(workerId) { mutableStateOf(false) }
-        val liveState = remember(workerId) { ThreadLiveState() }
-        var threadLive by remember(workerId) { mutableStateOf<ThreadLive?>(null) }
-        LaunchedEffect(workerId) { liveState.clear(); connection.threadLives.collect { msg -> val session = connection.data.value.worker(workerId)?.sessionId; if (msg.workerId == workerId && liveState.receive(msg.sessionId, msg.live, session)) threadLive = liveState.live } }
+        val liveState = remember(workerId, link.phase) { ThreadLiveState() }
+        var threadLive by remember(liveState) { mutableStateOf<ThreadLive?>(null) }
+        LaunchedEffect(liveState) { connection.threadLives.collect { msg -> val session = connection.data.value.worker(workerId)?.sessionId; if (msg.workerId == workerId && liveState.receive(msg.sessionId, msg.live, session)) threadLive = liveState.live } }
         val currentThreadLive = threadLive?.takeIf { liveState.session == worker.sessionId }
         LaunchedEffect(workerId) {
             connection.workerRewounds.collect { msg -> if (msg.workerId != workerId) return@collect

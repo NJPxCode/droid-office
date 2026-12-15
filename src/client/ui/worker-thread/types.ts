@@ -3,6 +3,7 @@ import type { ThreadRow } from '../../../shared/thread-presentation';
 import type { ThreadQueue } from '../../../shared/thread-queue';
 import type { ThreadEntry } from '../../../shared/worker-thread';
 import type { ThreadHistory } from '../../thread-history';
+import type { ActiveTeammate } from '../../team-thread';
 import type { LiveTool, LiveView } from '../thread-live-view';
 import type { WorkspacePathRef } from '../thread-markdown';
 import type { SHARED_THREAD_LEVELS, ThreadViewPrefs } from '../thread-view-prefs';
@@ -47,6 +48,7 @@ export type ThreadContext = {
   orFallback: string;
   history: ThreadHistory;
   liveTools: Map<string, LiveTool>;
+  activeTeam: ActiveTeammate[];
   worker: () => WorkerInfo;
   connected: () => boolean;
   active: () => boolean;

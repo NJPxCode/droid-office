@@ -6,7 +6,8 @@ import { FAILS_TO_DESPAIR, outputFailed, toolAction } from '../../shared/actions
 import { officeSays, withoutReminders } from '../../shared/prompts.js';
 import { readDroidQueue } from '../../shared/droid-queue.js';
 import { todoItems, todoProgress } from '../../shared/todos.js';
-import { readDroidScreen } from '../droid-screen.js';
+import { readDroidScreen, SCREEN_SETTLE_MS } from '../droid-screen.js';
+import { awaitingExecute } from './background.js';
 import { screenRows, type Worker } from './state.js';
 import { HOOK_EVENTS, HOOK_VERSION } from './hook-transport.js';
 import { describeTool, permissionAsk, truncate } from './activity.js';
@@ -32,7 +33,10 @@ const CANCEL_MS = 3000;
 const COMPACTING = 'Compacting its conversation';
 const ASK_TOOLS = new Set<unknown>(['AskUser', 'AskUserQuestion', 'request_user_input']);
 export class WorkerHooks {
-  constructor(private context: HookContext) {}
+  constructor(
+    private context: HookContext,
+    private pending = awaitingExecute,
+  ) {}
   accept(w: Worker, event: string, payload: unknown, from: { version: number } | { at: number }): string | undefined {
     if (!payload || typeof payload !== 'object') return undefined;
     const report = payload as Record<string, unknown>;
@@ -57,6 +61,7 @@ export class WorkerHooks {
   }
   private sessionHook(w: Worker, event: string, report: Record<string, unknown>, replies: boolean): string | undefined {
     const session = report.session_id as string;
+    if (event !== 'Notification' && event !== 'Stop') w.backgroundAt = undefined;
     const transcript = report.transcript_path;
     if (typeof transcript === 'string' && path.isAbsolute(transcript) && path.basename(transcript) === `${session}.jsonl`) w.transcript = transcript;
     let reply: string | undefined;
@@ -72,7 +77,9 @@ export class WorkerHooks {
     } else if (event === 'UserPromptSubmit') {
       void ((w.bootBlocked = false), (w.currentTool = undefined), (w.info.action = undefined));
       if (typeof report.prompt === 'string') {
-        const said = withoutReminders(report.prompt) || report.prompt;
+        // A team hire's first submission wraps the assignment in Office instructions.
+        const prompt = w.info.lead && !w.info.activity && w.info.prompt && report.prompt.includes(w.info.prompt) ? w.info.prompt : report.prompt;
+        const said = withoutReminders(prompt) || prompt;
         void ((w.info.activity = truncate(said, 80)), this.context.notePrompt(w, said));
       }
       if (replies) {
@@ -92,8 +99,9 @@ export class WorkerHooks {
       else this.toolFinished(w, session, report);
       if (replies && w.outbox.length) reply = this.hookContext('PostToolUse', this.context.delivery.takeOutbox(w));
     } else if (event === 'Notification')
-      if (report.notification_type === 'idle_prompt' && (w.info.status === 'working' || (w.info.status === 'needs_input' && !w.bootBlocked))) this.context.setStatus(w, 'done');
-      else this.notified(w, session, report);
+      if (report.notification_type === 'idle_prompt' && (w.info.status === 'working' || (w.info.status === 'needs_input' && !w.bootBlocked))) {
+        if (!this.awaitingBackground(w, Date.now())) this.context.setStatus(w, 'done');
+      } else this.notified(w, session, report);
     else if (event === 'Stop') void (w.activeTool.delete(session), (reply = this.stopped(w, report, replies)));
     else if (event === 'SubagentStop') {
       w.activeTool.delete(session);
@@ -129,8 +137,23 @@ export class WorkerHooks {
     if (w.stopAt !== at || this.context.closing() || this.context.get(w.info.id) !== w || !w.term) return;
     if (w.info.status !== 'working' && w.info.status !== 'needs_input') return;
     const screen = readDroidScreen(screenRows(w.term));
-    if (screen === 'asking' || (screen === 'busy' && now - w.outputAt < STOP_GRACE_MS)) return;
+    if (screen === 'asking' || (screen === 'busy' && now - w.outputAt < STOP_GRACE_MS) || this.awaitingBackground(w, now)) return;
     this.context.setStatus(w, 'done');
+  }
+  awaitingBackground(w: Worker, now: number): boolean {
+    const { sessionId, ssh, remote } = w.info;
+    if (!sessionId || ssh || remote || w.info.status !== 'working') return false;
+    if (w.backgroundAt === now) return true;
+    if (this.pending(sessionId, now)) {
+      const first = w.backgroundAt === undefined;
+      w.backgroundAt = now;
+      if (first) this.context.update(w);
+      return true;
+    }
+    // The command disappears before its result opens the wake turn.
+    if (w.backgroundAt !== undefined && now - w.backgroundAt < SCREEN_SETTLE_MS) return true;
+    w.backgroundAt = undefined;
+    return false;
   }
   private refreshAfter(w: Worker, report: Record<string, unknown>) {
     const refresh = toolRefresh(report.tool_name, report.tool_input);

@@ -1,3 +1,4 @@
+import { threadContextUsage, type ThreadContextUsage } from '../../shared/thread-live';
 import type { ThreadEntry } from '../../shared/worker-thread';
 export type LiveTool = { id?: string; session?: string; name: string; startedAt: number; phase: 'running' | 'waiting_permission'; output?: string; more?: number };
 export type LiveSettings = { model?: string; modelName?: string; reasoningEffort?: string; interactionMode?: string };
@@ -8,6 +9,8 @@ export type LiveView = {
   status: string;
   working: string;
   label?: string;
+  context?: ThreadContextUsage;
+  contextPercent?: number;
   turnStartedAt?: number;
   phaseSince?: number;
   after?: string;
@@ -37,6 +40,7 @@ export function liveFrom(msg: unknown, workerId: string, sessionId: string | und
   const stream = obj(live.stream);
   const thought = stream?.kind === 'thinking' ? str(stream.text) : undefined;
   const waiting = obj(live.waiting);
+  const context = obj(live.context);
   const sideText = str(obj(live.side)?.text);
   const tools = Array.isArray(live.tools)
     ? live.tools.flatMap((raw): LiveTool[] => {
@@ -55,6 +59,8 @@ export function liveFrom(msg: unknown, workerId: string, sessionId: string | und
     status,
     working: str(live.working) ?? 'idle',
     label: str(live.label),
+    context: threadContextUsage(context?.used, context?.limit),
+    contextPercent: num(live.contextPercent),
     turnStartedAt: num(live.turnStartedAt),
     phaseSince: num(live.phaseSince),
     after: str(live.after),

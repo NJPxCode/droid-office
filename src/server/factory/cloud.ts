@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { DroidIdleActivity } from '@factory/droid-sdk';
 import type { Menu } from '../../shared/asks.js';
 import { cloudScreen } from '../../shared/cloud-screen.js';
 import * as fc from '../../shared/factory-cloud.js';
@@ -11,6 +12,7 @@ import { PROMPTS, fillPrompt, forgeVars, type PromptId, type PromptVars } from '
 import { isAgentEffort, type ClientMsg, type WorkerInfo, type WorkerStatus } from '../../shared/protocol.js';
 import type { CloudWorkers } from '../cloud-workers.js';
 import { fallbackTask } from '../tasks.js';
+import type { ThreadLiveInputs } from '../thread-live.js';
 import type { ThreadPage } from '../worker-thread.js';
 import { FactoryError, type FactoryApi } from './api.js';
 import { askAnswer, askedQuestions, askMenu, type AskReply, type CloudAsk } from './cloud-ask.js';
@@ -123,12 +125,20 @@ export class CloudFeature extends SliceFeature<'cloud'> {
         const s = record(snap.session);
         const msgs = Array.isArray(s.messages) ? s.messages : [];
         void (this.threads.streamSnapshot(id, msgs, snap.hasOlderMessages === true), this.acceptFrom(id, msgs), this.streamMeta(id, sup.settings ? {} : record(snap.settings), sup.title ? undefined : s.title));
-        if (!sup.state) this.streamState(id, snap.workingState);
+        this.st.revs.set(id, (this.st.revs.get(id) ?? 0) + 1);
+        if (!sup.state) {
+          if (snap.workingState === 'idle') this.clearAsk(id);
+          this.streamState(id, snap.workingState, snap.activity);
+        }
         this.streamPaint(id);
         const f = this.session(id);
         if (f) this.opts.onThreadChange?.(f.info.id);
       },
       notification: (id, n) => this.streamEvent(id, n),
+      liveChanged: (id) => {
+        const found = this.session(id);
+        if (found) this.opts.onThreadChange?.(found.info.id);
+      },
       ask: (id, ask) => this.streamAsk(id, ask),
       waiting: (id) => this.st.asks.has(id) || this.st.wait.has(id),
       otherWait: (id, w) => (w ? void (this.st.wait.add(id), this.streamState(id, 'waiting_for_tool_confirmation')) : this.st.wait.delete(id) && !this.st.asks.has(id) ? this.finishAsk(id) : undefined),
@@ -156,7 +166,12 @@ export class CloudFeature extends SliceFeature<'cloud'> {
     const a = this.st.acc.get(id);
     return turn?.sentAt !== undefined && (a === undefined || turn.sentAt > a);
   };
-  private live = (sid: string, turn: fc.CloudTurn | undefined) => !!this.stream?.healthy(sid) && (turn?.sentAt === undefined || (!!turn.seenBusy && !(this.waitAcc(sid, turn) && this.now() - turn.sentAt >= 30_000)));
+  private live(sid: string, turn: fc.CloudTurn | undefined) {
+    if (!this.stream?.healthy(sid)) return false;
+    if (turn?.backgroundSince !== undefined) return true;
+    if (turn?.completedAt !== undefined) return this.now() - turn.completedAt < this.fastInterval;
+    return turn?.sentAt === undefined || (!!turn.seenBusy && !(this.waitAcc(sid, turn) && this.now() - turn.sentAt >= 30_000));
+  }
   private fill = (id: PromptId, vars: PromptVars) => (this.opts.prompt ? this.opts.prompt(id, vars) : fillPrompt(PROMPTS[id].text, vars)).trim();
   find(id: string): { floor: CloudFloor; info: WorkerInfo } | undefined {
     for (const floor of this.opts.floors()) {
@@ -190,20 +205,35 @@ export class CloudFeature extends SliceFeature<'cloud'> {
     if (!info.sessionId) return Promise.resolve({ entries: [], hasMore: false, error: `${info.name} has no Factory session` });
     return this.threads.read({ sessionId: info.sessionId, createdAt: info.createdAt, busy: info.status === 'working' || info.status === 'starting' }, before);
   }
-  private streamState(id: string, state: unknown): void {
+  threadLive(workerId: string): ThreadLiveInputs | undefined {
+    const found = this.find(workerId);
+    if (!found?.info.sessionId) return undefined;
+    const { info, floor } = found;
+    const sessionId = found.info.sessionId;
+    const background = info.status === 'working' && floor.cloud.turn(workerId)?.backgroundSince !== undefined;
+    const live = this.stream?.threadLive(sessionId, info.status === 'working');
+    return { sessionId, cloud: true, status: live || background ? info.status : 'idle', workingSince: info.workingSince, ask: info.ask, activeTool: new Map(), background, ...live };
+  }
+  private streamState(id: string, state: unknown, activity?: unknown): void {
     const found = this.session(id);
-    if (!found) return;
+    if (!found || typeof state !== 'string') return;
     const { floor, info } = found;
-    if (typeof state === 'string' && state !== 'waiting_for_tool_confirmation') this.clearAsk(id);
-    if (state === 'idle') {
-      const turn = floor.cloud.turn(info.id);
-      if ((info.status === 'needs_input' || (turn?.seenBusy && info.status === 'working')) && !this.waitAcc(id, turn)) void (floor.cloud.update(info.id, (_, w) => (w.turn = {})), floor.cloud.setStatus(info.id, 'done'));
-    } else if (typeof state === 'string') {
+    const background = state === 'idle' && activity === DroidIdleActivity.AwaitingBackgroundWork;
+    if (!background && state !== 'waiting_for_tool_confirmation') this.clearAsk(id);
+    const turn = floor.cloud.turn(info.id);
+    if (state === 'idle' && !background) {
+      if ((info.status === 'needs_input' || (turn?.seenBusy && info.status === 'working')) && !this.waitAcc(id, turn)) {
+        void (floor.cloud.update(info.id, (_, w) => (w.turn = {})), floor.cloud.setStatus(info.id, 'done'));
+      } else if (turn?.backgroundSince !== undefined) floor.cloud.update(info.id, (_, w) => delete w.turn.backgroundSince);
+    } else {
       floor.cloud.update(info.id, (i, w) => {
         w.turn = { ...w.turn, seenBusy: true };
+        delete w.turn.completedAt;
+        if (background) w.turn.backgroundSince ??= this.now();
+        else delete w.turn.backgroundSince;
         if (i.cloud?.error) i.cloud = { ...i.cloud, error: undefined };
       });
-      floor.cloud.setStatus(info.id, state === 'waiting_for_tool_confirmation' ? 'needs_input' : 'working');
+      floor.cloud.setStatus(info.id, state === 'waiting_for_tool_confirmation' || this.st.asks.has(id) || this.st.wait.has(id) ? 'needs_input' : 'working');
     }
   }
   private streamEvent(id: string, n: Record<string, unknown>): void {
@@ -217,25 +247,31 @@ export class CloudFeature extends SliceFeature<'cloud'> {
     }
     if (n.type === 'settings_updated') this.streamMeta(id, record(n.settings));
     if (n.type === 'session_title_updated') this.streamMeta(id, {}, n.title);
-    if (n.type === 'droid_working_state_changed') this.streamState(id, n.newState);
+    if (n.type === 'droid_working_state_changed') this.streamState(id, n.newState, n.activity);
     const held = this.st.asks.get(id);
     if ((n.type === 'ask_user_resolved' && held && Array.isArray(n.requestIds) && n.requestIds.includes(held.ask.requestId)) || (n.type === 'tool_result' && n.toolUseId && n.toolUseId === held?.ask.toolCallId)) this.finishAsk(id);
-    if (n.type === 'session_closed') this.clearAsk(id);
+    if (n.type === 'session_closed' || ((n.type === 'session_process_exited' || n.type === 'session_inactivity') && info.status === 'working' && floor.cloud.turn(info.id)?.backgroundSince !== undefined)) {
+      this.streamState(id, 'idle');
+      this.opts.onThreadChange?.(info.id);
+    }
     if (n.type === 'tool_call') {
       const tool = fc.latestTool([{ role: 'assistant', content: [n.toolUse] }]);
       if (tool) floor.cloud.update(info.id, (i) => ((i.activity = tool.activity), (i.action = tool.action)));
     }
     if (n.type === 'agent_turn_completed') {
-      if (held) this.clearAsk(id);
+      const completed = n.reason === 'completed';
+      if (held && !completed) this.clearAsk(id);
       if (!this.waitAcc(id, floor.cloud.turn(info.id))) {
         const reply = [...this.threads.messages(id)].reverse().find((m) => m.role === 'assistant' && m.blocks.some((b) => b.type === 'text'));
         const text = reply?.blocks.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join(' ');
         floor.cloud.update(info.id, (i, w) => {
-          w.turn = {};
+          // The CLI sends turn completion before the idle report that says whether it will wake again.
+          if (!completed) w.turn = {};
+          else if (i.status === 'working' && w.turn.backgroundSince === undefined) w.turn = { ...w.turn, seenBusy: true, completedAt: this.now() };
           if (text) void ((i.activity = clip(text, 80)), i.task && (i.task = { ...i.task, summary: clip(text, 140) }));
           if (n.reason !== 'completed' && n.reason !== 'cancelled') i.activity = `Factory session ended: ${String(n.reason).slice(0, 80)}`;
         });
-        floor.cloud.setStatus(info.id, 'done');
+        if (!completed) floor.cloud.setStatus(info.id, 'done');
       }
     }
     if (typeof n.type === 'string' && THREAD_EVENTS.has(n.type)) this.opts.onThreadChange?.(info.id);
@@ -552,9 +588,17 @@ export class CloudFeature extends SliceFeature<'cloud'> {
       if (err instanceof FactoryError && err.status === 404 && (floor.cloud.seen(id) || now - info.createdAt > NEW_SESSION_GRACE_MS)) return this.broken(floor, id, 'its session is gone from Factory', now);
       throw err;
     }
-    const turn: fc.CloudTurn = floor.cloud.turn(id) ?? {};
+    let turn: fc.CloudTurn = floor.cloud.turn(id) ?? {};
     const count = Number(s?.messageCount) || 0;
     const updatedAt = Number(s?.updatedAt) || 0;
+    if (this.stream && (turn.backgroundSince !== undefined || turn.completedAt !== undefined) && this.st.revs.get(info.sessionId!) === rev) {
+      const sample = await this.stream.workingState(info.sessionId!);
+      if (sample && this.st.revs.get(info.sessionId!) === rev && turn === floor.cloud.turn(id) && !this.st.asks.has(info.sessionId!) && !this.st.wait.has(info.sessionId!)) {
+        this.streamState(info.sessionId!, sample.workingState, sample.activity);
+        this.opts.onThreadChange?.(id);
+      }
+      turn = floor.cloud.turn(id) ?? {};
+    }
     if (this.live(info.sessionId!, turn) || this.st.revs.get(info.sessionId!) !== rev) return floor.cloud.polled(id, { count, updatedAt }, turn, now);
     let mapped = fc.cloudStatus({ status: String(s?.status ?? ''), messageCount: count }, turn, now);
     const seen = floor.cloud.seen(id);
@@ -567,9 +611,14 @@ export class CloudFeature extends SliceFeature<'cloud'> {
         const r = await api.get<{ messages?: unknown[] }>(`/sessions/${sid}/messages`, { limit: 20 });
         messages = Array.isArray(r?.messages) ? r.messages : undefined;
       } catch {}
-    if (this.live(info.sessionId!, floor.cloud.turn(id)) || this.st.revs.get(info.sessionId!) !== rev) {
+    if (this.live(info.sessionId!, floor.cloud.turn(id)) || this.st.revs.get(info.sessionId!) !== rev || floor.cloud.turn(id) !== turn) {
       if (messages) void (this.threads.absorb(info.sessionId!, messages), this.opts.onThreadChange?.(id));
       return floor.cloud.polled(id, { count, updatedAt }, floor.cloud.turn(id) ?? {}, now);
+    }
+    // REST has no idle activity. The reply that launched background work is not its result.
+    if (turn.backgroundSince !== undefined && s.status === 'idle') {
+      const newest = record(messages?.[0]);
+      if (newest.role !== 'assistant' || !(Number(newest.createdAt) > turn.backgroundSince + fc.CLOCK_SKEW_MS)) mapped = { status: 'working', turn };
     }
     const after = turn.sentAt !== undefined ? turn.sentAt - fc.CLOCK_SKEW_MS : turn.replyAfter;
     const replied = !!messages && fc.answeredByAssistant(messages, after);

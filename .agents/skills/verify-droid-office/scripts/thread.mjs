@@ -168,7 +168,10 @@ const snapshot = () =>
       });
     const stream = root.querySelector('.wt-stream:not([hidden])');
     const ask = document.querySelector(pane)?.querySelector('.dash-question-card');
-    return { rows, stream: stream ? { text: flat(stream), open: [...stream.querySelectorAll('details')].map((d) => d.open) } : null, ...(ask && shown(ask) ? { ask: flat(ask) } : {}) };
+    const phase = flat(stream?.querySelector('.wt-live-phase'));
+    const context = flat(stream?.querySelector('.wt-live-context'));
+    const team = [...root.querySelectorAll('.wt-live-teammate[data-worker]')].filter(shown).map(flat);
+    return { rows, stream: stream ? { text: flat(stream), phase, context, open: [...stream.querySelectorAll('details')].map((d) => d.open) } : null, ...(team.length ? { team } : {}), ...(ask && shown(ask) ? { ask: flat(ask) } : {}) };
   }, paneSelector);
 
 let hired;
@@ -270,14 +273,14 @@ try {
     const busy = /working|starting|needs/i.test(s.status);
     // done is a finished turn even when it ended before the first sample saw it working; ready is not (a new hire is ready before its prompt runs).
     worked ||= /working|needs|done/i.test(s.status);
-    const key = JSON.stringify([s.rows, s.stream?.open]);
+    const key = JSON.stringify([s.rows, s.stream?.open, s.stream?.phase, s.stream?.context, s.team]);
     if (key !== last) {
       last = key;
       const folds = (s.rows ?? []).filter((r) => r.fold).map((r) => r.fold);
       log(`t=${s.t}s ${s.status} rows=${s.rows?.length ?? 0} folds=${JSON.stringify(folds)} stream=${JSON.stringify(s.stream?.open ?? null)}`);
-      if (busy && shots < 24) {
+      if ((busy || s.team) && shots < 24) {
         await shot(`live-${String(++shots).padStart(2, '0')}`);
-        proof.live.push({ t: s.t, folds, stream: s.stream, shot: `live-${String(shots).padStart(2, '0')}.png` });
+        proof.live.push({ t: s.t, folds, stream: s.stream, team: s.team, shot: `live-${String(shots).padStart(2, '0')}.png` });
       }
       // --open-live: open a settled stretch's fold mid-turn the way the owner would, once, to check it stays open as the turn finishes.
       if (o['open-live'] && proof.openedLive === undefined && busy && folds.some((f) => !f.live)) {
@@ -336,7 +339,7 @@ try {
       await shot(`ask-${n}-sent`);
     }
     if (/exited|asleep/.test(s.status) && !o.worker) throw new Error(`the worker went ${s.status} at t=${s.t}s (open its Raw TTY in the office; see samples.jsonl)`);
-    if ((worked || (o.worker && s.t === 0)) && !busy && !s.stream) {
+    if ((worked || (o.worker && s.t === 0)) && !busy && !s.stream && !s.team) {
       finished = true;
       break;
     }

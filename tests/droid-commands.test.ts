@@ -59,11 +59,13 @@ test('forget discards an in-flight result without replacing its newer request', 
   void (pending[0]([{ name: 'old', description: '', source: 'command' }]), await old, assert.equal(catalogue.get('/repo'), current), pending[1]([{ name: 'new', description: '', source: 'command' }]), await current);
   assert.equal((await catalogue.get('/repo'))[0].name, 'new');
 });
-test('SDK transport rejects excessive output and an early normal exit', { skip: process.platform === 'win32' }, async (t) => {
+test('CLI discovery rejects excessive output, timeouts and an early normal exit', { skip: process.platform === 'win32' }, async (t) => {
   const dir = scratch(t);
   const droid = path.join(dir, 'droid');
   void (writeFakeNode(droid, 'process.exit(0);\n', 0o700), await assert.rejects(askDroid(droid, dir, [DROID_LIST.commands], 5000), /exited without answering/));
   void (writeFakeNode(droid, 'process.stdout.write("x".repeat(5 * 1024 * 1024));\nsetInterval(() => {}, 1000);\n', 0o700), await assert.rejects(askDroid(droid, dir, [DROID_LIST.commands], 5000), /output exceeded/));
+  writeFakeNode(droid, 'setInterval(() => {}, 1000);\n');
+  await assert.rejects(askDroid(droid, dir, [DROID_LIST.commands], 100), /did not answer in time/);
 });
 test('listDroidCommands asks droid in the worker’s folder over stream-jsonrpc, without a session', { skip: process.platform === 'win32' }, async (t) => {
   const dir = scratch(t);
@@ -83,11 +85,13 @@ process.stdin.on('data', (chunk) => {
   input += chunk;
   const lines = input.split('\\n');
   input = lines.pop();
-  for (const line of lines) {
+  for (const line of lines.reverse()) {
     const req = JSON.parse(line);
     if (req.method === 'droid.initialize_session') process.exit(4);
     const out = process.cwd().endsWith('refused') ? { error: { code: -32601, message: 'nope' } } : { result: answers[req.method] };
-    process.stdout.write(JSON.stringify({ ...envelope, type: 'response', id: req.id, ...out }) + '\\n');
+    const reply = JSON.stringify({ ...envelope, type: 'response', id: req.id, ...out });
+    process.stdout.write(reply.slice(0, 40));
+    process.stdout.write(reply.slice(40) + '\\n');
   }
 });
 setInterval(() => {}, 1000);

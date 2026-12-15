@@ -290,9 +290,11 @@ private const val USER_LINES = 8
     val blocked = asking || liveNow?.waiting != null || liveNow?.working == "waiting_for_tool_confirmation"
     val turnSince = liveNow?.turnStartedAt?.takeIf { !blocked }?.let { it + liveSkew }
     val phase = remember(liveNow, rows) { liveNow?.phase(ThreadTurnLine.running(rows)) }
-    val showPhase = phase != null && ThreadTurnLine.showsLive(phase, rows)
     val phaseSince = turnSince?.takeIf { !ThreadTurnLine.headed(rows) }
     val allWorkers = remember(data) { data.allDeskWorkers }
+    val team = remember(w.id, allWorkers) { ThreadTeam.active(w.id, allWorkers) }
+    val showTeam = team.isNotEmpty() && ThreadTeam.visible(visible && connected && data.synced && !state.newerTrimmed, showAsk || blocked, phase)
+    val showPhase = !showTeam && phase != null && ThreadTurnLine.showsLive(phase, rows)
     val activePlan = remember(state.entries, w.state.busy, w.todos) { val fromEntries = ThreadView.latestPlan(state.entries, w.state.busy); if (fromEntries != null) fromEntries.takeUnless { it.stale } else ThreadView.fallbackPlan(w.todos) }
     val pictures = remember(effectiveFloor, w.id) { effectiveFloor?.let { PictureSource(it, w.id) } }
     val floorDir = remember(data.floors, effectiveFloor) { data.floors.firstOrNull { it.id == effectiveFloor }?.dir }
@@ -351,6 +353,22 @@ private const val USER_LINES = 8
                     Column(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) { Text("Newer messages were let go to make room for older ones.", style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center); QuietButton("Back to the latest", OfficeIcons.ArrowDown, Tags.Worker.THREAD_NEWER, connected, ::newer, Modifier.padding(top = 8.dp)) }
                 }
                 if (phase != null && showPhase) item(key = "live:status") { LiveStatusRow(phase.label, more = phase.more, operation = phase.kind == ThreadLive.PhaseKind.Operation, working = phase.kind == ThreadLive.PhaseKind.Working, since = phaseSince) }
+                if (!blocked) liveNow?.contextLabel()?.let { label ->
+                    item(key = "live:context") {
+                        Text(label, modifier = Modifier.padding(top = 4.dp).tagged(Tags.Worker.THREAD_CONTEXT), color = ThreadPalette.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                if (showTeam) {
+                    item(key = "live:team") {
+                        Text("Team activity", style = MaterialTheme.typography.bodySmall, color = ThreadPalette.TextTertiary, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
+                    }
+                    items(team, key = { "live:team:${it.id}" }) { member ->
+                        Row(Modifier.fillMaxWidth().tagged(Tags.Worker.threadTeammate(member.id)).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(member.name, style = MaterialTheme.typography.bodySmall, color = ThreadPalette.Text, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 120.dp))
+                            Text(member.activity, style = MaterialTheme.typography.bodySmall, color = ThreadPalette.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
                 if (showAsk) item(key = ASK) {
                     Box(Modifier.padding(top = 12.dp)) {
                         if (menu == null) { NeedsTty(w.name, Asks.question(PendingAsk(w, null), state.entries), if (rawTty) onTty else null) } else {

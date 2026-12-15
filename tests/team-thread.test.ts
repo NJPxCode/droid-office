@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { TEAM_RECONCILE_INTERVAL, TEAM_THREAD_CHARACTERS, TEAM_THREAD_ENTRIES, TEAM_THREAD_WORKERS, TeamThread, TeamThreadPaint, teamThreadChildren, teamThreadVisible } from '../src/client/team-thread.js';
+import { activeTeammates, showOfficeTeam, TEAM_RECONCILE_INTERVAL, TEAM_THREAD_CHARACTERS, TEAM_THREAD_ENTRIES, TEAM_THREAD_WORKERS, TeamThread, TeamThreadPaint, teamThreadChildren, teamThreadVisible } from '../src/client/team-thread.js';
+import { ORCHESTRATOR_ID } from '../src/shared/mission-control.js';
+import { threadLivePhase } from '../src/shared/thread-live.js';
 import type { ClientMsg, ServerMsg, WorkerInfo } from '../src/shared/protocol.js';
 import { presentThread, THREAD_MODEL_VERSION, type ThreadRow } from '../src/shared/thread-presentation.js';
 import type { ThreadEntry } from '../src/shared/worker-thread.js';
@@ -20,6 +22,66 @@ const worker = (id: string, extra: Partial<WorkerInfo> = {}): WorkerInfo => ({
   lead: 'lead',
   sessionId: `session-${id}`,
   ...extra,
+});
+test('only owners see direct active Office workers while the lead rests', () => {
+  const members = [
+    worker('lead', { status: 'done' }),
+    worker('one', { name: 'Basil', activity: '  Checking\n tests ', createdAt: 2 }),
+    worker('two', { status: 'starting', activity: 'old activity' }),
+    worker('three', { status: 'needs_input', activity: 'old activity' }),
+    worker('peer', { lead: undefined, team: { id: 'lead', role: 'member', accent: 'red', emblem: 'ring', leadName: 'lead' } }),
+    worker('nested', { lead: 'one' }),
+    worker('lost', { lost: { branch: 'gone' } }),
+    worker('remote', { remote: true }),
+    worker('shell', { kind: 'shell' }),
+    worker('cloud', { kind: 'cloud' }),
+  ];
+  const workers = new Map(members.map((w) => [w.id, w]));
+  const roster = { floor: 'home', workers, building: new Map() };
+  assert.deepEqual(activeTeammates('lead', roster, false), []);
+  assert.deepEqual(activeTeammates('lead', roster, true), [
+    { id: 'three', name: 'three', activity: 'Needs you' },
+    { id: 'two', name: 'two', activity: 'Starting' },
+    { id: 'one', name: 'Basil', activity: 'Checking tests' },
+  ]);
+  workers.delete('two');
+  workers.set('three', worker('three', { lead: undefined }));
+  for (const status of ['done', 'idle', 'exited', 'offline'] as const) {
+    workers.set('one', worker('one', { status, activity: 'stale' }));
+    assert.deepEqual(activeTeammates('lead', roster, true), []);
+  }
+});
+test('Orchestrator uses other floors but never replays stale current-floor rows', () => {
+  const lead = ORCHESTRATOR_ID;
+  const child = worker('one', { lead, prompt: 'private prompt', task: { name: 'Review', summary: 'full brief' } });
+  const other = { floor: 'away', workers: [child, worker('done', { lead })], pulls: [] };
+  const home = { floor: 'home', workers: [worker('removed', { lead })], pulls: [] };
+  const roster = {
+    floor: 'home',
+    workers: new Map([['done', worker('done', { lead, status: 'idle' })]]),
+    building: new Map([
+      [home.floor, home],
+      [other.floor, other],
+    ]),
+  };
+  assert.deepEqual(activeTeammates(lead, roster, false), []);
+  assert.deepEqual(activeTeammates(lead, roster, true), [{ id: 'one', name: 'one', activity: 'Review' }]);
+  other.workers[0] = worker('one', { lead, activity: 'a'.repeat(200) });
+  assert.equal(activeTeammates(lead, roster, true)[0].activity.length, 96);
+  other.workers.shift();
+  assert.deepEqual(activeTeammates(lead, roster, true), []);
+});
+test('team status survives a resting lead and yields to blockers, compaction and retry', () => {
+  const phase = (working: string, label?: string) => threadLivePhase({ working, label, tools: [] });
+  assert.equal(showOfficeTeam(true, false), true);
+  assert.equal(showOfficeTeam(true, false, phase('idle')), true);
+  assert.equal(showOfficeTeam(true, false, phase('working')), true);
+  assert.equal(showOfficeTeam(true, false, phase('awaiting_background_work')), true);
+  assert.equal(showOfficeTeam(false, false), false);
+  assert.equal(showOfficeTeam(true, true), false);
+  assert.equal(showOfficeTeam(true, false, phase('waiting_for_tool_confirmation')), false);
+  assert.equal(showOfficeTeam(true, false, phase('compacting_conversation')), false);
+  assert.equal(showOfficeTeam(true, false, phase('working', 'Retrying')), false);
 });
 const entry = (seq: number, extra: Partial<ThreadEntry> = {}): ThreadEntry => ({ id: `entry-${seq}`, seq, kind: 'text', role: 'assistant', text: `Message ${seq}`, ...extra });
 type Read = Extract<ClientMsg, { t: 'thread.read' }>;

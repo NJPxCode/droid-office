@@ -61,7 +61,7 @@ export function sshSendHomeCopy(name: string, ssh: Pick<SshWorker, 'computerName
   if (ssh.instance) return `${name} leaves the desk, and the computer the office started for it from ${ssh.environmentName || 'its Environment'} (${where}) is deleted.`;
   return `This stops ${name}'s remote Droid CLI on ${where} and frees the desk. Its checkout and Droid session stay there.`;
 }
-export type CloudTurn = { sentAt?: number; countAtSend?: number; seenBusy?: boolean; replyBy?: number; replyAfter?: number };
+export type CloudTurn = { sentAt?: number; countAtSend?: number; seenBusy?: boolean; replyBy?: number; replyAfter?: number; backgroundSince?: number; completedAt?: number };
 export const CLOCK_SKEW_MS = 2000;
 export const SEND_SETTLE_MS = 90_000;
 export const CLOUD_INSTANCE_MAX_MS = 4 * 60_000;

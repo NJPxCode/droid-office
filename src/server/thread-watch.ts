@@ -9,11 +9,12 @@ export type ThreadDeltaMsg = Extract<ServerMsg, { t: 'thread.delta' }>;
 export type ThreadLivePushMsg = Extract<ServerMsg, { t: 'thread.live' }>;
 export type ThreadWatchMsg = ThreadPushMsg | ThreadDeltaMsg | ThreadLivePushMsg;
 const watchKey = (workerId: string, child?: string) => (child ? `${workerId}\0${child}` : workerId);
-export type WatchedThreadTarget = { kind: 'local' | 'cloud'; floorId: string | null; busy: boolean; local?: ThreadSession };
+export type WatchedThreadTarget = { kind: 'local' | 'cloud'; floorId: string | null; busy: boolean; local?: ThreadSession; cloudSessionId?: string };
 export type ThreadWatchOptions = {
   workerThreads: Pick<WorkerThreadReader, 'read' | 'sessionPaths' | 'sessionPathsSync' | 'childSession'>;
   resolveWorker(workerId: string): WatchedThreadTarget | undefined;
   readCloud?(workerId: string): Promise<ThreadPage> | undefined;
+  unwatch?(workerId: string): void;
   send(clientId: string, msg: ThreadWatchMsg): void;
   live?(workerId: string, entries: ThreadPushMsg['entries'], session?: ThreadSession): Promise<ThreadLivePushMsg['live'] | undefined>;
   localCoalesceMs?: number;
@@ -63,7 +64,7 @@ function setBounded<K, V>(map: Map<K, V>, key: K, value: V, max: number): void {
 const MISSING_POLL_MIN_MS = 250;
 const MISSING_POLL_MAX_MS = 5000;
 function sessionKeyOf(target: WatchedThreadTarget): string {
-  if (target.kind === 'cloud') return 'cloud';
+  if (target.kind === 'cloud') return `cloud:${target.cloudSessionId ?? ''}`;
   const s = target.local;
   return !s ? 'local:none' : `local:${s.sessionId}\0${s.cwd}\0${s.since ?? 0}\0${s.transcript ?? ''}`;
 }
@@ -350,10 +351,13 @@ export class ThreadWatchHub {
       if (!page || this.stopped || entry.closed || !entry.clients.size) return;
       const after = this.opts.resolveWorker(entry.workerId);
       if (after?.kind !== 'cloud') return;
-      if (after.busy !== busy) {
+      if (sessionKeyOf(after) !== key || after.busy !== busy) {
         entry.again = true;
         return;
       }
+      if (target.cloudSessionId && !page.error && page.sessionId !== target.cloudSessionId) return;
+      await this.pushLive(entry, page.error ? { ...page, sessionId: target.cloudSessionId } : page);
+      if (entry.closed || entry.sessionKey !== key) return;
       if (page.error && entry.lastDigest === undefined) return;
       this.push(entry, page, busy);
     } finally {
@@ -380,8 +384,9 @@ export class ThreadWatchHub {
   }
   private async pushLive(entry: WorkerWatch, page: ThreadPage, session?: ThreadSession): Promise<void> {
     if (entry.child || !this.opts.live) return;
+    const key = entry.sessionKey;
     const live = await this.opts.live(entry.workerId, page.entries, session);
-    if (!live || this.stopped || entry.closed || !entry.clients.size) return;
+    if (!live || this.stopped || entry.closed || !entry.clients.size || entry.sessionKey !== key) return;
     const msg: ThreadLivePushMsg = { t: 'thread.live', workerId: entry.workerId, ...(page.sessionId ? { sessionId: page.sessionId } : {}), live };
     for (const clientId of entry.clients) {
       const sub = entry.subs.get(clientId);
@@ -453,6 +458,7 @@ export class ThreadWatchHub {
   }
   private teardown(entry: WorkerWatch): void {
     entry.closed = true;
+    if (!entry.child) this.opts.unwatch?.(entry.workerId);
     if (entry.timer) void (clearTimeout(entry.timer), (entry.timer = undefined));
     void (this.closeWatchers(entry), entry.clients.clear(), entry.subs.clear());
   }

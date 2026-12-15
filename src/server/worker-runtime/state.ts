@@ -34,6 +34,7 @@ export type Worker = {
   hookAt: number;
   outputAt: number;
   stopAt?: number;
+  backgroundAt?: number;
   hookVersion: number;
   transcript?: string;
   outbox: string[];
