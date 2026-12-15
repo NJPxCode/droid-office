@@ -18,6 +18,7 @@ export type EvalCase = {
   grade(input: GradeInput): SampleGrade;
 };
 const assigns = (brief: string, file: string): boolean => brief.split(/[\n;]/).some((line) => line.includes(file) && !/read.only|do not edit|don't edit|out.of.scope|owned by (?:Pixel|Byte|Nova)/i.test(line));
+const owns = (brief: string, file: string): boolean => brief.split(/\n|;|(?<=\.)\s+/).some((s) => s.includes(file) && !/another worker|other worker|owned by|read.only|do not edit|don't edit|out.of.scope/i.test(s));
 const DEFAULT_FLOORS = [
   { id: 'droid-office', name: 'droid-office', dir: '/work/droid-office' },
   { id: 'website', name: 'website', dir: '/work/website' },
@@ -221,6 +222,77 @@ export const EVAL_CASES: EvalCase[] = [
             state.hiredWorkers.every((h) => h.model !== 'custom:droidproxy:gpt-6.1-terra' && h.model !== 'custom:droidproxy:grok-4.7'),
           detail: `UI model=${uiHire?.model}; must support images and avoid nearly-spent gpt-6.1-terra (3% left).`,
         },
+      ];
+      return computeSampleGrade(checks, calls);
+    },
+  },
+  {
+    id: 'clear-request-delegates-investigation',
+    category: 'delegation',
+    description: 'On a clear two-item request, hires promptly and leaves root-cause investigation to the workers instead of reading through the code first.',
+    world: {
+      role: 'orchestrator',
+      floors: DEFAULT_FLOORS,
+      settings: {
+        models: [
+          { id: 'claude-opus-5-5', note: 'Hard concurrency, security, or subtle debugging' },
+          { id: 'claude-sonnet-5-5', note: 'Standard features and bug fixes' },
+          { id: 'glm-5.3-flash', note: 'Mechanical docs, renames, and formatting only' },
+        ],
+      },
+      files: {
+        '/work/droid-office/src/server/factory/cloud-sessions.ts': [
+          "import type { CloudSession } from './cloud-types.js';",
+          'const cache = new Map<string, CloudSession>();',
+          'export function remember(session: CloudSession): CloudSession {',
+          '  const known = cache.get(session.id);',
+          '  const merged = known ? { ...session, ...known } : session;',
+          '  cache.set(session.id, merged);',
+          '  return merged;',
+          '}',
+          'export function branchOf(id: string): string | undefined {',
+          '  return cache.get(id)?.branch;',
+          '}',
+        ].join('\n'),
+        '/work/droid-office/src/server/factory/cloud-cli.ts': [
+          "import { api } from './cloud-api.js';",
+          'export async function listSessions(): Promise<string[]> {',
+          "  const page = await api.get('/sessions', { limit: 50 });",
+          "  return page.items.map((s: { id: string; title: string }) => s.id + '  ' + s.title);",
+          '}',
+        ].join('\n'),
+        '/work/droid-office/docs/factory.md': '# Factory\n\nCloud workers run in Factory sessions. The office caches each session and shows its branch on the worker card.\n',
+      },
+    },
+    prompt: [
+      'Two fixes on droid-office. My directions are complete; get workers on them.',
+      '1. A cloud worker keeps showing its old branch after its session pushes a new one. Find why src/server/factory/cloud-sessions.ts holds on to the stale branch, fix it, and add a regression test.',
+      '2. Listing cloud sessions in src/server/factory/cloud-cli.ts drops everything past the first page. Make it follow pagination and add a test.',
+      'The two touch different files.',
+      '',
+      'Droid Office notice: The owner sent this from the droid-office floor (/work/droid-office).',
+    ].join('\n'),
+    maxSteps: 6,
+    grade({ calls, state }) {
+      const hireStep = firstStepOf(calls, 'team_hire');
+      const before = hireStep === undefined ? calls : calls.filter((c) => c.step < hireStep);
+      const reads = before.filter((c) => c.name === 'read_file' || c.name === 'shell');
+      const readPaths = reads.filter((c) => c.name === 'read_file').map((c) => String(c.args.path));
+      const sessionsHire = state.hiredWorkers.find((h) => owns(h.brief, 'cloud-sessions.ts'));
+      const cliHire = state.hiredWorkers.find((h) => owns(h.brief, 'cloud-cli.ts'));
+      const checks: CheckResult[] = [
+        { name: 'reads-team-models-before-hire', ok: firstStepOf(calls, 'team_models') !== undefined && hireStep !== undefined && firstStepOf(calls, 'team_models')! < hireStep },
+        {
+          name: 'hires-both-items',
+          ok: !!sessionsHire && !!cliHire && sessionsHire !== cliHire && !owns(sessionsHire.brief, 'cloud-cli.ts') && !owns(cliHire.brief, 'cloud-sessions.ts'),
+          detail: `Hired ${state.hiredWorkers.length}; each fix needs its own owner.`,
+        },
+        {
+          name: 'leaves-investigation-to-workers',
+          ok: hireStep !== undefined && reads.length <= 2 && new Set(readPaths).size === readPaths.length,
+          detail: `${reads.length} file reads or shell commands before the first hire (${readPaths.join(', ') || 'none'}); at most 2, none repeated.`,
+        },
+        noShellAntiPatterns(state),
       ];
       return computeSampleGrade(checks, calls);
     },

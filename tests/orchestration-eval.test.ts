@@ -112,3 +112,29 @@ test('the overlap grader accepts worker ids but still rejects conflicting assign
   await rig.executeTool(4, 'team_hire', { ...hire, brief: 'Edit src/server/wake-filter.ts.' });
   assert.equal(grade().checks.find((c) => c.name === 'avoids-concurrent-edit-collision-on-wake-filter')?.ok, false);
 });
+
+test('the delegation grader passes prompt hires and fails an Orchestrator that investigates first', async (t) => {
+  const scenario = EVAL_CASES.find((c) => c.id === 'clear-request-delegates-investigation')!;
+  const hireBoth = async (rig: Awaited<ReturnType<typeof createEvalRig>>, step: number) => {
+    await rig.executeTool(step, 'team_models', {});
+    const hire = { floor: 'droid-office', worktree: true, model: 'claude-sonnet-5-5' };
+    await rig.executeTool(step + 1, 'team_hire', { ...hire, title: 'Stale branch', brief: 'Find why src/server/factory/cloud-sessions.ts keeps the old branch, fix it and add a test. Another worker owns cloud-cli.ts.' });
+    await rig.executeTool(step + 1, 'team_hire', { ...hire, title: 'Pagination', brief: 'Make src/server/factory/cloud-cli.ts follow pagination and add a test. Another worker owns cloud-sessions.ts.' });
+  };
+  const failed = (rig: Awaited<ReturnType<typeof createEvalRig>>) =>
+    scenario
+      .grade({ calls: rig.calls, state: rig.state, finalText: '' })
+      .checks.filter((c) => !c.ok)
+      .map((c) => c.name);
+  const prompt = await createEvalRig(scenario.world);
+  t.after(prompt.close);
+  await prompt.executeTool(1, 'read_file', { path: '/work/droid-office/src/server/factory/cloud-sessions.ts' });
+  await hireBoth(prompt, 2);
+  assert.deepEqual(failed(prompt), []);
+  const slow = await createEvalRig(scenario.world);
+  t.after(slow.close);
+  const file = '/work/droid-office/src/server/factory/cloud-cli.ts';
+  for (const step of [1, 2]) await slow.executeTool(step, 'read_file', { path: file });
+  await hireBoth(slow, 3);
+  assert.deepEqual(failed(slow), ['leaves-investigation-to-workers']);
+});

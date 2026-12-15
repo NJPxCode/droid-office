@@ -4,11 +4,11 @@ Measures model-facing context footprint and scores real orchestration and active
 
 Each sample spins up an isolated `OfficeMcpServer` (`createOfficeMcp` / `remoteMcpListener`) over loopback HTTP. Models see this checkout's actual `instructions` and `tools/list` schemas. Zod validation, access checks, team messages/reviews/questions and inbox handling use real MCP code. Worker terminals/hiring and Git diff/merge backends are simulated; no worker processes or real Git merges run. The bounded shell simulator supports explicit `git status`, `git add <files>` and staged `git commit`; unsupported commands fail unless a case supplies an explicit mock.
 
-The suite has 45 scenarios, nine in each group. `solo-worker` and `floor-lead` are two states of the same regular worker, not separate identities. Both support `checkout: 'shared'` (default) and `checkout: 'isolated'`. The context table compares both on the same shared checkout. First-turn token counts also include the particular assignment, prior turns and tool schemas.
+The suite has 46 scenarios: ten for the Orchestrator and nine in each other group. `solo-worker` and `floor-lead` are two states of the same regular worker, not separate identities. Both support `checkout: 'shared'` (default) and `checkout: 'isolated'`. The context table compares both on the same shared checkout. First-turn token counts also include the particular assignment, prior turns and tool schemas.
 
 | Group | Coverage |
 | --- | --- |
-| Orchestrator | Building status, worker and model selection, overlapping edits, cross-worker changes, review and integration |
+| Orchestrator | Building status, worker and model selection, delegating investigation, overlapping edits, cross-worker changes, review and integration |
 | Regular worker alone | Checkout choice, focused work, scoped commits, Visits, watching a peer, Whiteboard and owner authority |
 | Regular worker managing a team | Handoff, ownership, progress, blockers, review, dismissal, conflicts and the transition from solo work |
 | Subagent | Final, question and progress reporting, verification, scope, sibling coordination and owner authority |
