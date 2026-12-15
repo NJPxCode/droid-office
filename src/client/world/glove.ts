@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { knitUV } from './character/hand-material';
 import { glyphFlat } from './glyph3d';
 import { SPIN_AT } from './gun';
@@ -10,14 +11,14 @@ const all = (b: Bend): HandShape['fingers'] => [b, b, b, b];
 export const SHAPES = {
   relaxed: shape(
     [
-      [0.22, 0.32],
-      [0.3, 0.4],
-      [0.36, 0.48],
-      [0.44, 0.56],
+      [0.16, 0.38],
+      [0.28, 0.48],
+      [0.4, 0.56],
+      [0.5, 0.64],
     ],
-    0.15,
-    0.05,
-    0.25,
+    0.28,
+    0.28,
+    0.4,
   ),
   open: shape(all([0.04, 0.05]), 0.75, -0.1, 0.15),
   flat: shape(all([0.02, 0.04]), 0.1, 0.55, 0.05),
@@ -187,7 +188,7 @@ export function gunHand(onFinger: number): HandShape {
   const [i, k] = letGo(onFinger);
   return blend(LET_GO[i].hand, LET_GO[i + 1].hand, k, held);
 }
-const PALM = { w: 0.044, h: 0.02, l: 0.05 };
+const PALM = { w: 0.044, h: 0.02, knuckles: 0.058, wrist: 0.085 };
 const KNUCKLE_Y = -0.003;
 const FINGERS = [
   { x: 0.031, z: -0.046, r: 0.0098, bones: [0.04, 0.024, 0.019], fan: 0.06 },
@@ -205,9 +206,10 @@ const onGun = new THREE.Vector3();
 const between = new THREE.Vector3();
 const P = 3.2;
 const Q = 2.6;
-const heel = (w: number) => 1 + 0.18 * Math.max(0, w);
+const palmWidth = (w: number) => PALM.w * (1 - 0.4 * Math.max(0, w) ** 2);
+const palmHeight = (w: number) => PALM.h * (1 + 0.12 * Math.max(0, w) - 0.38 * Math.min(0, w) ** 2);
 function palmGeometry(): THREE.BufferGeometry {
-  const geo = new THREE.SphereGeometry(1, 24, 16);
+  const geo = new THREE.SphereGeometry(1, 48, 24);
   const pos = geo.getAttribute('position');
   const colors = new Float32Array(pos.count * 3);
   const v = new THREE.Vector3();
@@ -215,7 +217,8 @@ function palmGeometry(): THREE.BufferGeometry {
     v.fromBufferAttribute(pos, i);
     const f = (Math.abs(v.x) ** P + Math.abs(v.z) ** P) ** (Q / P) + Math.abs(v.y) ** Q;
     colors.fill(0.55 + Math.max(0, v.y) * 0.6, i * 3, i * 3 + 3);
-    void (v.multiplyScalar(f ** (-1 / Q)), pos.setXYZ(i, v.x * PALM.w, v.y * PALM.h * heel(v.z), v.z * PALM.l));
+    v.multiplyScalar(f ** (-1 / Q));
+    pos.setXYZ(i, v.x * palmWidth(v.z), v.y * palmHeight(v.z), v.z * (v.z < 0 ? PALM.knuckles : PALM.wrist));
   }
   geo.computeVertexNormals();
   // Project across the palm so the weave doesn't pinch under the badge at the sphere pole.
@@ -224,10 +227,10 @@ function palmGeometry(): THREE.BufferGeometry {
   return geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 }
 function backY(x: number, z: number): number {
-  const u = Math.abs(x / PALM.w);
-  const w = z / PALM.l;
+  const w = z / (z < 0 ? PALM.knuckles : PALM.wrist);
+  const u = Math.abs(x / palmWidth(w));
   const f = Math.min(1, (u ** P + Math.abs(w) ** P) ** (Q / P));
-  return (1 - f) ** (1 / Q) * PALM.h * heel(w);
+  return (1 - f) ** (1 / Q) * palmHeight(w);
 }
 function badgeGeometry(size: number, z: number): THREE.BufferGeometry {
   const geo = glyphFlat(size, 4)
@@ -237,26 +240,61 @@ function badgeGeometry(size: number, z: number): THREE.BufferGeometry {
   for (let i = 0; i < pos.count; i++) pos.setY(i, backY(pos.getX(i), pos.getZ(i)) + 0.0009);
   return geo.computeVertexNormals(), geo;
 }
-function bone(r: number, length: number): THREE.BufferGeometry {
-  const geo = new THREE.CapsuleGeometry(r, length, 4, 10).rotateX(Math.PI / 2).translate(0, 0, -length / 2);
+type DigitLengths = readonly [number, number, number];
+function digitGeometry([first, middle, last]: DigitLengths, r: number, base: number, thumb: boolean): THREE.BufferGeometry {
+  const second = first + middle;
+  const end = second + last;
+  // Fractional bone indices blend across a knuckle. The deeper first bend needs a
+  // wider blend to keep the fabric on the inside of a closed fist from folding over.
+  const rings: [distance: number, radius: number, bone: number][] = [
+    [-1.3 * r, 0, 0],
+    [-0.8 * r, 0.95, 0],
+    [0, thumb ? 1.32 : 1.12, 0],
+    [first - 1.3 * r, thumb ? 1.15 : 0.96, 0],
+    [first - 0.65 * r, thumb ? 1.07 : 1, 0.25],
+    [first, 1.02, 0.5],
+    [first + 0.65 * r, 0.98, 0.75],
+    [first + 1.3 * r, 0.92, 1],
+    [second - 0.7 * r, 0.9, 1],
+    [second - 0.35 * r, 0.92, 1.25],
+    [second, 0.93, 1.5],
+    [second + 0.35 * r, 0.92, 1.75],
+    [second + 0.7 * r, 0.88, 2],
+    [end, 0.82, 2],
+  ];
+  for (let i = 1; i <= 5; i++) {
+    const angle = (i * Math.PI) / 10;
+    rings.push([end + 0.82 * r * Math.sin(angle), 0.82 * Math.cos(angle), 2]);
+  }
+  const profile = rings.map(([d, radius]) => new THREE.Vector2(radius * r, d));
+  const geo = new THREE.LatheGeometry(profile, 16).rotateX(-Math.PI / 2);
   const n = geo.getAttribute('normal');
+  const uv = geo.getAttribute('uv');
   const colors = new Float32Array(n.count * 3);
+  const indices = new THREE.BufferAttribute(new Uint16Array(n.count * 4), 4);
+  const weights = new THREE.BufferAttribute(new Float32Array(n.count * 4), 4);
   for (let i = 0; i < n.count; i++) {
-    const edge = Math.abs(n.getZ(i));
-    const top = Math.max(0, n.getY(i));
-    const level = (0.7 + top * 1.35) * (1 - edge * 0.85);
+    const [d, , bone] = rings[i % rings.length];
+    const mix = bone - Math.floor(bone);
+    indices.setXY(i, base + Math.floor(bone), base + Math.ceil(bone));
+    weights.setXY(i, 1 - mix, mix);
+    uv.setY(i, d / end);
+    const level = 0.65 + Math.max(0, n.getY(i)) * 0.6;
     colors.fill(level, i * 3, i * 3 + 3);
   }
-  knitUV(geo, 2 * Math.PI * r, length + Math.PI * r);
+  knitUV(geo, 2 * Math.PI * r, end);
+  geo.setAttribute('skinIndex', indices);
+  geo.setAttribute('skinWeight', weights);
   return geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 }
-type Finger = { joints: [THREE.Group, THREE.Group, THREE.Group]; fan: number };
+type Joints = [THREE.Bone, THREE.Bone, THREE.Bone];
+type Finger = { joints: Joints; fan: number };
 export type GloveMaterials = { glove: THREE.Material; steel: THREE.Material; pinwheel: THREE.Material };
 export class Glove {
   readonly group = new THREE.Group();
   readonly trigger = new THREE.Object3D();
-  private fingers: Finger[] = [];
-  private thumb: [THREE.Group, THREE.Group, THREE.Group];
+  private fingers: Finger[];
+  private thumb: Joints;
   private target: HandShape = SHAPES.relaxed;
   private now: { fingers: [number, number][]; spread: number; thumb: [number, number, number]; thumbBend: number; roll: number };
   constructor(
@@ -268,20 +306,31 @@ export class Glove {
     this.group.add(palm);
     const badge = new THREE.Mesh(badgeGeometry(0.042, 0.008), m.pinwheel);
     void ((badge.name = 'glove-pinwheel'), this.group.add(badge));
-    const digit = (name: string, root: THREE.Vector3, bones: readonly number[], r: number, taper: number) => {
-      const joints = [new THREE.Group(), new THREE.Group(), new THREE.Group()] as [THREE.Group, THREE.Group, THREE.Group];
-      void (joints[0].position.copy(root), (joints[0].rotation.order = 'YXZ'));
-      let parent: THREE.Object3D = this.group;
-      bones.forEach((len, i) => {
-        const j = joints[i];
-        if (i > 0) j.position.z = -bones[i - 1];
-        const b = new THREE.Mesh(bone(r * (1 - taper * i), len), m.glove);
-        void ((b.name = `${name}-${i}`), j.add(b), parent.add(j), (parent = j));
+    const skeleton: THREE.Bone[] = [];
+    const digits: THREE.BufferGeometry[] = [];
+    const digit = (name: string, root: THREE.Vector3, lengths: DigitLengths, r: number, thumb = false) => {
+      const joints: Joints = [new THREE.Bone(), new THREE.Bone(), new THREE.Bone()];
+      joints[0].position.copy(root);
+      joints[0].rotation.order = 'YXZ';
+      digits.push(digitGeometry(lengths, r, skeleton.length, thumb).translate(root.x, root.y, root.z));
+      joints.forEach((joint, i) => {
+        joint.name = `${name}-${i}`;
+        if (i > 0) joint.position.z = -lengths[i - 1];
+        (i ? joints[i - 1] : this.group).add(joint);
+        skeleton.push(joint);
       });
       return joints;
     };
-    FINGERS.forEach((f, i) => void this.fingers.push({ joints: digit(`glove-finger-${i}`, new THREE.Vector3(-s * f.x, KNUCKLE_Y, f.z), f.bones, f.r, 0.06), fan: f.fan }));
-    void (this.fingers[0].joints[1].add(this.trigger), (this.trigger.position.z = -FINGERS[0].bones[1] / 2), (this.thumb = digit('glove-thumb', new THREE.Vector3(-s * THUMB.x, THUMB.y, THUMB.z), THUMB.bones, THUMB.r, 0.07)));
+    this.fingers = FINGERS.map((f, i) => ({ joints: digit(`glove-finger-${i}`, new THREE.Vector3(-s * f.x, KNUCKLE_Y, f.z), f.bones, f.r), fan: f.fan }));
+    this.fingers[0].joints[1].add(this.trigger);
+    this.trigger.position.z = -FINGERS[0].bones[1] / 2;
+    this.thumb = digit('glove-thumb', new THREE.Vector3(-s * THUMB.x, THUMB.y, THUMB.z), THUMB.bones, THUMB.r, true);
+    const mesh = new THREE.SkinnedMesh(mergeGeometries(digits), m.glove);
+    this.group.add(mesh);
+    this.group.updateMatrixWorld(true);
+    mesh.bind(new THREE.Skeleton(skeleton));
+    // The bounds of the first rendered pose don't cover the full reach of the fingers.
+    mesh.frustumCulled = false;
     const t = this.target;
     void ((this.now = { fingers: t.fingers.map((b) => [b[0], b[1]]), spread: t.spread, thumb: thumbRoot(t), thumbBend: t.thumbBend, roll: t.roll }), this.apply());
   }
@@ -322,6 +371,7 @@ export class Glove {
   }
   dispose() {
     this.group.traverse((o) => {
+      if (o instanceof THREE.SkinnedMesh) o.skeleton.dispose();
       if (o instanceof THREE.Mesh) o.geometry.dispose();
     });
   }
