@@ -3,8 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writ
 import path from 'node:path';
 import type { WorkerInfo } from '../../shared/protocol.js';
 import { officePrompt, type PromptSource } from '../prompts.js';
-import { PROMPTS, WORKER_TEAM_LEAD, WORKER_TEAM_SOLO, WORKER_TEAM_SUBAGENT, WORKER_VISITS, workerBranchPolicy } from '../../shared/prompts.js';
-import type { Worktrees } from '../worktrees.js';
+import { checkoutReturnInstruction, WORKER_TEAM_SUBAGENT, WORKER_VISITS } from '../../shared/prompts.js';
 import { hookScript, HOOK_EVENTS, HOOK_VERSION, SSH_REMOTE_DIR } from './hook-transport.js';
 import { runAsNode, shq } from './process.js';
 const ENFORCED_SESSION_DEFAULTS = { interactionMode: 'auto', autonomyLevel: 'high' } as const;
@@ -218,15 +217,12 @@ export function syncDroidProfile(file: string | undefined, opts: { platform?: No
   }
 }
 type LaunchSettingsContext = {
-  canHire?: (info: WorkerInfo) => boolean;
-  isLeading?: (id: string) => boolean;
+  floorBranch?: () => string | undefined;
   allowTools(): { matcher: string; reason: string } | undefined;
   denyTask(): boolean;
   systemPrompt(): ((info: WorkerInfo) => string | undefined) | undefined;
   visitsOn(): boolean;
   userSettingsFile?: () => string | undefined;
-  plain: boolean;
-  trees: Worktrees;
   prompts?: PromptSource;
 };
 export class WorkerLaunchSettings {
@@ -294,25 +290,20 @@ export class WorkerLaunchSettings {
   systemPromptText(info: WorkerInfo): string | undefined {
     const systemPrompt = this.context.systemPrompt();
     if (systemPrompt) return systemPrompt(info) || undefined;
-    const branchPolicy = this.context.plain || info.ssh ? '' : workerBranchPolicy(this.context.trees.baseBranch() ?? this.context.trees.currentBranch(), this.context.trees.branchFile);
-    const template = this.context.prompts?.text('worker.system') ?? PROMPTS['worker.system'].text;
-    let team = '';
-    if (info.lead) team = WORKER_TEAM_SUBAGENT;
-    else if (this.context.isLeading?.(info.id)) team = WORKER_TEAM_LEAD;
-    else if (info.kind === 'agent' && (this.context.canHire?.(info) ?? true)) team = WORKER_TEAM_SOLO;
+    const team = info.lead ? WORKER_TEAM_SUBAGENT : '';
     const visits = info.kind === 'agent' && !info.lead && this.context.visitsOn() ? WORKER_VISITS : '';
+    const branchPolicy = this.context.floorBranch && !info.ssh ? checkoutReturnInstruction(!!info.worktree, this.context.floorBranch()) : '';
     let text = officePrompt(this.context.prompts, 'worker.system', { name: info.name, team, visits, branchPolicy });
-    if (text)
-      if (!visits && text.includes(WORKER_VISITS))
-        text = text
-          .replaceAll(WORKER_VISITS, '')
-          .replace(/\n{3,}/g, '\n\n')
-          .trim();
-    if (text && visits && !template.includes('{{visits}}')) text += `\n\n${visits}`;
-    if (text && branchPolicy && this.context.trees.selectedBranch() && !template.includes('{{branchPolicy}}')) text += `\n\n${branchPolicy}`;
-    if (text && info.forkedFrom) {
+    // A saved custom prompt may hold the visits paragraph verbatim.
+    if (!visits && text.includes(WORKER_VISITS))
+      text = text
+        .replaceAll(WORKER_VISITS, '')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+    if (info.forkedFrom) {
       const files = info.worktree ? 'Your files are a private snapshot in your own worktree.' : 'You share this floor’s folder with the original worker. Files are not copied or isolated; coordinate before editing the same files.';
-      text += `\n\nYou are ${info.name}, an independent fork of ${info.forkedFrom.name}'s conversation. ${files} The original may keep working. You are not the original worker or its subagent: use your own worker id and do not act on its terminal, worktree or team.`;
+      const notice = `You are ${info.name}, an independent fork of ${info.forkedFrom.name}'s conversation. ${files} The original may keep working. You are not the original worker or its subagent: use your own worker id and do not act on its terminal, worktree or team.`;
+      text = [text, notice].filter(Boolean).join('\n\n');
     }
     return text || undefined;
   }

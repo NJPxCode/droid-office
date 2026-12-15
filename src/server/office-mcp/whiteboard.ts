@@ -13,22 +13,17 @@ import { cardFolder, ensureCardFolder } from '../whiteboard/card-files.js';
 import { checkFileSource, inlineRefusal, sourceFields, type CheckedSource } from '../whiteboard/file-source.js';
 import { cardDeepLink, enrichWhiteboardRead, floorDeepLink, mcpDeepLinkBase } from './deep-links.js';
 import { initCard } from './whiteboard-init.js';
-import { floorArg } from './team-events.js';
 import { formatRead, printable } from './whiteboard-format.js';
 import type { PresentResult } from '../server-runtime/whiteboard-present.js';
 import { officeAccess, officeError, officeResult, ownFloor, record, type OfficeMcpCaller, type OfficeMcpDeps, type OfficeMcpServer } from './index.js';
-export const instructions = `The Whiteboard holds reviewable screenshots, recordings, mockups, diagrams, plans, decisions, and forms (keep short answers in your terminal). Write Markdown, HTML, an image, a video, or a folder with entry in your card folder (office_whoami prints it; git ignores it). Use whiteboard_card source: {path}, then edit the file for live updates, or checkout for a card without an editable file. Prefer Markdown (theme: light frontmatter, buttons in wb-actions fences). Load whiteboard-guide for apps, custom HTML or Factory marks. Use stable data-wb-id anchors. Never put secrets in cards (the sandbox has network access).
-For interactive tools use whiteboard_card action: "init", template: "app". Every save rebuilds. Test the successful build with action: "preview", card: id in a browser at 1280, 640 and 360 px; the 1280 px PNG isn't an interaction test. Read feedback with whiteboard_read (onlyChanged: true for unread only, peek: true without advancing reads).
-After creating a card, name its title and id in your terminal. Use show: true on create/update for the 3D wall. Pass present: true on create or init (or action: "present" later) to request a pane without taking focus. Sent means dispatched, not opened. Don't present routine updates.
-window.whiteboard API: state.get(path?), state.set([path,]val), state.merge([path,]obj), state.del(path), on('state'|'ready'|'mode'|'seek',fn), action(name,data?), card {id,title,author}, rendering (skip side effects when true). Plain inputs save to state.fields; data-wb-action buttons record state.actions[name]. Decision buttons that notify you need data-wb-ping="message" (e.g. <button data-wb-action="accept" data-wb-ping="Approved">Approve</button>): pressing types into the terminal of the worker whose file the card follows, sets state.pinged[name], and disables the button (data-wb-ping-state="ready"|"sent"|"unavailable") until re-armed via whiteboard_state del pinged.<name>.
-Disk paths resolve against your working folder. You may also link another file you can read, such as a tracked docs/design.md. Board state lives in .droid-office/whiteboard/ (board.json, read-only blobs); change it only via whiteboard_* tools. SSH workers send inline html or markdown instead, since the office can't read their files.`;
+const floorArg = z.string().trim().min(1).max(4096).optional().describe('Floor id, name or path; required for building agents with multiple open floors. Floor workers can access only their own floor.');
 const point = z.object({ x: z.number(), y: z.number() });
 const anchor = z
   .object({
     on: z.string().optional().describe('A data-wb-id.'),
     selector: z.string().optional().describe('A CSS selector, instead of on.'),
     quote: z.string().optional().describe('Text inside the selected element.'),
-    at: point.optional().describe('Page position, the fallback when the element is missing.'),
+    at: point.optional().describe('Page position at 1280px width. Alone it anchors to that point; with on or selector, the fallback when the element is missing.'),
     offset: point.optional().describe('From the element top-left, with on or selector.'),
   })
   .strict();
@@ -36,19 +31,19 @@ const actionButton = z
   .object({
     action: z.string().describe('Action name recorded in state.actions.<action>.'),
     label: z.string().describe('Button words shown on the card.'),
-    ping: z.string().optional().describe('Message typed into your terminal when the owner presses this button.'),
+    ping: z.string().optional().describe('One-shot message to the linked file’s worker, or the last content editor for an unlinked card. The Orchestrator cannot receive it. Clear pinged.<action> to re-arm.'),
     primary: z.boolean().optional().describe('Style as the primary inverted Factory CTA.'),
   })
   .strict();
 const source = z
   .object({
-    path: z.string().optional().describe('The file or folder the card follows live, normally in your card folder: .md/.markdown, .html/.htm, an image, a video, or a folder.'),
+    path: z.string().optional().describe('The file or folder the card follows live, normally in the card folder listed by office_whoami: Markdown, HTML, image, video or a folder. A broken link keeps its last good content.'),
     entry: z.string().optional().describe('With a folder: the page inside it, default index.html.'),
     caption: z.string().optional().describe('With an image or video: caption shown on the card.'),
     poster: z.string().optional().describe('With a video: poster image file.'),
     theme: z.enum(['dark', 'light']).optional().describe('With an image or video: dark (default) or light. Markdown sets theme: in its frontmatter.'),
     canvas: z.literal(true).optional().describe('Create only: a blank canvas.'),
-    html: z.string().optional().describe('SSH workers only: inline HTML.'),
+    html: z.string().optional().describe('SSH workers only: inline HTML. See whiteboard-guide for the page API and action buttons.'),
     markdown: z.string().optional().describe('SSH workers only: inline Markdown.'),
     actions: z.array(actionButton).optional().describe('SSH workers only, with markdown: buttons at the bottom of the document.'),
   })
@@ -221,8 +216,7 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
   server.tool(
     {
       name: 'whiteboard_read',
-      description:
-        'Read cards, feedback, build logs and your preview errors. Includes Markdown/HTML, state, marks, CHANGED pieces and downloadable image ids/URLs. Returned cards advance read points unless peek: true; failed reads do not. Use onlyChanged: true for unread updates. With png: true, cards without images stay unread.',
+      description: 'Read cards, state, marks, feedback, app build logs and preview errors. Successful reads advance the caller’s read points unless peek is true. With PNG output, cards without a snapshot remain unread.',
       inputSchema: z.object({
         floor: floorArg,
         cards: z.array(z.string()).optional().describe('Card ids; omit for whole board.'),
@@ -230,7 +224,7 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
         feedbackOnly: z.boolean().optional().describe('Only unread messages, changed marks and state fields, plus change summaries. Omit page source, assets and old discussion.'),
         peek: z.boolean().optional().describe('Inspect without advancing your read points.'),
         json: z.boolean().optional().describe('Format text output as JSON.'),
-        png: z.boolean().optional().describe('Include PNG tiles with marks. App snapshots are static at 1280 px; use whiteboard_card action "preview" to test interactions.'),
+        png: z.boolean().optional().describe('Include rendered tiles with marks. png.current, rev and ageMs identify stale snapshots. App snapshots are static at 1280 px; use whiteboard_card preview to test interactions.'),
       }),
       annotations: { destructiveHint: false, openWorldHint: false },
     },
@@ -287,13 +281,13 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
     {
       name: 'whiteboard_card',
       description:
-        'Create or edit a live file card. Init scaffolds an app or Markdown. Preview gives a private browser URL for testing a built app. Show selects the 3D wall; present requests a companion pane without focus (sent does not confirm opening). Update changes the title only. Checkout gives you an editable copy.',
+        'Create or edit a live file card. Init scaffolds an app or Markdown; preview opens a private test URL for a built app. Show selects the 3D wall; present requests a companion pane without focus (sent does not confirm opening). Update changes the title only for local workers; checkout gives you an editable copy. Card pages have network access: keep secrets out. Load whiteboard-guide for apps, custom HTML or Factory marks.',
       inputSchema: z.object({
         floor: floorArg,
         action: z.enum(['create', 'update', 'remove', 'show', 'checkout', 'init', 'preview', 'present']).describe('Preview: pass card after a successful app build. Present: request the existing card beside the owner.'),
         card: z.string().optional().describe('Card id (optional on create).'),
-        title: z.string().optional(),
-        source: source.optional().describe('Create only: {path, entry?, caption?, poster?, theme?} for a file or folder, or {canvas: true}.'),
+        title: z.string().optional().describe('Required on create unless inferred from the source file or Markdown heading.'),
+        source: source.optional().describe('Local create: {path, entry?, caption?, poster?, theme?} relative to your working directory, or {canvas: true}. SSH create and update use inline content; canvas is create-only.'),
         show: z.boolean().optional().describe('With create/update: select this card on the 3D wall in the same batch.'),
         grid: z.boolean().optional().describe('Show only: true selects the card grid (omit card).'),
         takeover: z.boolean().optional().describe('Checkout only: take over a card another active worker’s file still drives.'),
@@ -417,8 +411,7 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
   server.tool(
     {
       name: 'whiteboard_state',
-      description:
-        'Set, merge, or delete a dotted state path (e.g. fields.email, pinged.accept; omit for root). Merge recursively writes leaves and replaces arrays; same-leaf writes are last-writer-wins. Use whiteboard_read (with peek: true to leave read points unchanged) to read state.',
+      description: 'Change a card’s state at a dotted path or the root. Merge writes leaves recursively and replaces arrays; same-leaf writes are last-writer-wins.',
       inputSchema: z.object({ floor: floorArg, card: z.string(), op: z.enum(['set', 'merge', 'del']), path: z.string().optional(), value: z.json().optional().describe('JSON value for set/merge (root set and merge require an object).') }),
       annotations: { openWorldHint: false },
     },
@@ -435,7 +428,7 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
   server.tool(
     {
       name: 'whiteboard_marks',
-      description: 'Add or modify a comment thread (add/reply/edit/resolve/reopen/reattach/remove), sticky (add/edit/move/reattach/remove), or picture (add/file/move/reattach/remove) on a card.',
+      description: 'Change a comment thread, sticky or picture. Operations depend on mark kind; all except add require an existing mark id.',
       inputSchema: z.object({
         floor: floorArg,
         card: z.string(),
@@ -483,8 +476,8 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
   server.tool(
     {
       name: 'whiteboard_apply',
-      description: 'Apply an atomic batch of Whiteboard ops, all or nothing. See whiteboard_card / whiteboard_state / whiteboard_marks (or the whiteboard-guide skill) for op shapes.',
-      inputSchema: z.object({ floor: floorArg, ops: z.array(z.record(z.string(), z.unknown())).describe('Ordered operations; any invalid op rejects the whole batch.') }),
+      description: 'Apply an atomic batch of Whiteboard ops. Published pages have network access; keep secrets out. Any invalid op rejects the whole batch. The op names and shapes are in the whiteboard-guide skill.',
+      inputSchema: z.object({ floor: floorArg, ops: z.array(z.record(z.string(), z.unknown())).describe('Ordered operations.') }),
       annotations: { openWorldHint: false },
     },
     officeAccess.worker,

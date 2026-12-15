@@ -116,7 +116,7 @@ test('status defaults to compact canonical structuredContent and supports detail
   void (r.set('sub1', 'working', { activity: 'Running tests' }), await r.call(sub, 'team_report', { text: LONG_REPORT }));
   const fullStatus = await r.status({ detail: 'full' });
   assert.match(fullStatus.text, /Last report:\nDone: fixed the redirect\.\n\| bench 0/, 'detail: full keeps rich prose');
-  assert.match(fullStatus.text, /News since your last status call:\n(\[[^\]]+\] )?Worker report from Pixel/);
+  assert.match(fullStatus.text, /Team news:\n(\[[^\]]+\] )?Worker report from Pixel/);
   assert.equal(fullStatus.body.team, undefined, 'duplicate team collection is removed even in full mode');
   void (assert.equal(fullStatus.body.events, undefined, 'duplicate events collection is removed even in full mode'), assert.equal(fullStatus.body.latest, undefined, 'duplicate latest field is removed'));
   const [pixel] = fullStatus.body.workers;

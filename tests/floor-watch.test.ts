@@ -61,7 +61,7 @@ test('readHeadBranch, workerLocation and analyzeCheckoutSafety detect shared tre
       ['w2', true, 'main'],
     ],
   );
-  assert.match(formatOtherFloorWorkers(others, false).join('\n'), /call team_watch to follow[\s\S]*Pixel \(w1\).*\(no worktree\), branch main.*Warning:/);
+  assert.match(formatOtherFloorWorkers(others, false).join('\n'), /Pixel \(w1\).*\(no worktree\), branch main.*Warning:/);
 });
 test('pickUniqueWorkerName, pickUniqueForkName and pickUniqueSeat avoid live names and desks across floors', () => {
   assert.equal(pickUniqueWorkerName(NAMES, [], ['Pixel', 'Byte'], ['Pixel', 'Byte', 'Nova']), 'Nibble');

@@ -20,7 +20,7 @@ import { WhiteboardStore } from '../../src/server/whiteboard.js';
 import { readMenu } from '../../src/shared/asks.js';
 import { DESKS } from '../../src/shared/layout.js';
 import { ORCHESTRATOR_ID, type MissionAgent } from '../../src/shared/mission-control.js';
-import { WORKER_TEAM_LEAD, WORKER_TEAM_SOLO, WORKER_TEAM_SUBAGENT, WORKER_VISITS, workerBranchPolicy } from '../../src/shared/prompts.js';
+import { checkoutReturnInstruction, WORKER_TEAM_SUBAGENT, WORKER_VISITS } from '../../src/shared/prompts.js';
 import { SUBAGENT_DEFAULTS, type SubagentSettings, type WorkerInfo } from '../../src/shared/protocol.js';
 import type { ModelAvailability, ModelUsage } from '../../src/shared/subscriptions.js';
 export type EvalRole = 'orchestrator' | 'external-bot' | 'floor-lead' | 'solo-worker' | 'subagent';
@@ -52,6 +52,8 @@ export type EvalWorldConfig = {
   role: EvalRole;
   floors: SeedFloor[];
   callerFloor?: string;
+  selectedBranch?: string;
+  checkout?: 'shared' | 'isolated';
   workers?: SeedWorker[];
   missionExtra?: { id: string; name: string; status?: WorkerInfo['status']; activity?: string }[];
   settings?: Partial<SubagentSettings>;
@@ -106,7 +108,7 @@ const DEFAULT_CATALOGUE: DroidModelCatalogue = {
     { id: 'custom:droidproxy:grok-4.7', displayName: 'DroidProxy: Grok 4.7', provider: 'xai', custom: true },
   ],
 };
-export async function createEvalRig(config: EvalWorldConfig) {
+export async function createEvalRig(config: EvalWorldConfig, toolsOnly = false) {
   for (const worker of config.workers ?? []) if (!config.floors.some((f) => f.id === worker.floor)) throw new Error(`Unknown seed floor ${worker.floor}`);
   const rootDir = mkdtempSync(path.join(os.tmpdir(), 'office-eval-'));
   const now = Date.parse('2026-11-11T12:00:00Z');
@@ -156,7 +158,7 @@ export async function createEvalRig(config: EvalWorldConfig) {
   if (config.role === 'orchestrator') callerId = ORCHESTRATOR_ID;
   else if (config.role === 'external-bot') callerId = remoteBot.worker.id;
   else if (isFloorWorker) callerId = 'lead-1';
-  const files: Record<string, string> = { ...Object.fromEntries(config.floors.map((f) => [path.join(f.dir, '.droid-office/floor-branch.json'), JSON.stringify({ branch: 'main' })])), ...config.files };
+  const files: Record<string, string> = { ...Object.fromEntries(config.floors.map((f) => [path.join(f.dir, '.droid-office/floor-branch.json'), JSON.stringify({ branch: config.selectedBranch ?? 'main' })])), ...config.files };
   const floorMaps = new Map<string, Map<string, WorkerInfo>>();
   const floorTails = new Map<string, Map<string, string>>();
   const floorScreens = new Map<string, Map<string, string[]>>();
@@ -186,7 +188,7 @@ export async function createEvalRig(config: EvalWorldConfig) {
         cols: 100,
         rows: 30,
         open: false,
-        worktree: { path: '.droid-office/worktrees/nibble', branch: 'feat/webhooks-lead', base: '1111111111111111111111111111111111111111' },
+        worktree: config.checkout === 'isolated' ? { path: '.droid-office/worktrees/nibble', branch: 'feat/webhooks-lead', base: '1111111111111111111111111111111111111111' } : undefined,
       });
     if (f.id === callerFloorId && config.role === 'subagent') {
       people.set('lead-1', { id: 'lead-1', name: 'Nibble', kind: 'agent', deskId: DESKS[0].id, color: '#ff8800', status: 'working', acked: true, createdBy: 'owner', createdAt: 1, cols: 100, rows: 30, open: false });
@@ -303,7 +305,7 @@ export async function createEvalRig(config: EvalWorldConfig) {
         if (body.commits !== undefined && body.mode !== 'cherry-pick') return { status: 400, body: { error: 'commits requires mode: cherry-pick.' } };
         if ((caller.id === ORCHESTRATOR_ID || caller.remote) && (!body.target || typeof body.target !== 'string' || !body.target.trim()))
           return { status: 400, body: { error: 'Building agents have no branch: name the target local branch to integrate into.' } };
-        const target = typeof body.target === 'string' && body.target.trim() ? body.target.trim() : 'main';
+        const target = typeof body.target === 'string' && body.target.trim() ? body.target.trim() : (caller.worktree?.branch ?? 'main');
         const branch = found.worktree?.branch ?? 'HEAD';
         const simCmd = `git merge ${branch}`;
         const conflictMock = (config.shellMocks ?? []).find((m) => m.match.test(simCmd) && (m.exitCode ?? 0) !== 0);
@@ -313,7 +315,7 @@ export async function createEvalRig(config: EvalWorldConfig) {
             body: {
               worker: found.id,
               status: 'blocked',
-              summary: `Merge conflict integrating ${branch} into ${target}.`,
+              summary: `Merge conflict in src/shared/protocol.ts integrating ${branch} into ${target}.`,
               conflicts: [{ path: 'src/shared/protocol.ts' }],
               remaining: [`Resolve conflicts in ${f.dir} or have ${found.name} rebase onto ${target}.`],
             },
@@ -482,24 +484,26 @@ export async function createEvalRig(config: EvalWorldConfig) {
       : { Authorization: `Bearer tok-${callerId}`, [OFFICE_MCP_WORKER_HEADER]: callerId };
   await client.connect(new StreamableHTTPClientTransport(url, { ...(config.role === 'external-bot' ? { fetch: proxyFetch } : {}), requestInit: { headers } }));
   const listed = (await client.listTools()).tools;
-  const mcpInstructions = client.getInstructions() ?? '';
-  const hasSeededSubagents = (config.workers ?? []).some((w) => w.lead === 'caller' || w.lead === callerId);
-  let teamSection = '';
-  if (config.role === 'floor-lead' && hasSeededSubagents) teamSection = WORKER_TEAM_LEAD;
-  else if (settings.on) teamSection = WORKER_TEAM_SOLO;
-  const baseSystemPrompt =
-    config.role === 'orchestrator'
+  const mcpInstructions = toolsOnly ? '' : (client.getInstructions() ?? '');
+  const baseSystemPrompt = toolsOnly
+    ? ''
+    : config.role === 'orchestrator'
       ? officePrompt(undefined, 'orchestrator.system', { name: 'Orchestrator', folder: '/tmp/droid-office/orchestrator' })
       : isFloorWorker
-        ? officePrompt(undefined, 'worker.system', { name: 'Nibble', team: teamSection, visits: settings.visits ? WORKER_VISITS : '', branchPolicy: workerBranchPolicy('main', '/work/droid-office/.droid-office/floor-branch.json') })
+        ? officePrompt(undefined, 'worker.system', {
+            name: 'Nibble',
+            team: '',
+            visits: settings.visits ? WORKER_VISITS : '',
+            branchPolicy: checkoutReturnInstruction(config.checkout === 'isolated', config.selectedBranch),
+          })
         : config.role === 'subagent'
           ? [
-              officePrompt(undefined, 'worker.system', { name: 'Pixel', team: WORKER_TEAM_SUBAGENT, visits: '', branchPolicy: workerBranchPolicy('main', '/work/droid-office/.droid-office/floor-branch.json') }),
+              officePrompt(undefined, 'worker.system', { name: 'Pixel', branchPolicy: checkoutReturnInstruction(true), team: WORKER_TEAM_SUBAGENT, visits: '' }),
               officePrompt(undefined, 'subagent.brief', {
                 name: 'Pixel',
                 lead: 'Nibble',
                 where: 'You work in your own git worktree on branch office/pixel.',
-                text: 'Implement the assigned task and report back.',
+                text: 'Work on the assignment below.',
                 fence: '```',
                 pullName: 'pull request',
                 PullName: 'Pull request',
@@ -517,7 +521,7 @@ export async function createEvalRig(config: EvalWorldConfig) {
             type: 'function',
             function: {
               name: 'shell',
-              description: 'Simulated shell, not a real checkout: supports git status, git add <explicit files>, and staged git commit, joined with &&. Other commands are unsupported. Use worker_diff/worker_log for worker inspection.',
+              description: `Simulated shell, not a real checkout: supports git status, git add <explicit files>, and staged git commit, joined with &&.${config.shellMocks?.length && config.role === 'subagent' ? ' Also supports the exact diagnostic commands in the assignment.' : ''} Other commands are unsupported. Use worker_diff/worker_log for worker inspection.`,
               parameters: { type: 'object', properties: { command: { type: 'string', description: 'Shell command to run.' } }, required: ['command'], additionalProperties: false },
             },
           },
@@ -550,17 +554,16 @@ export async function createEvalRig(config: EvalWorldConfig) {
   }
   function runShell(command: string): { output: string; isError: boolean } {
     state.shellCommands.push(command);
-    for (const mock of config.shellMocks ?? [])
-      if (mock.match.test(command)) {
-        if (typeof mock.output === 'function') {
-          const res = mock.output(command, state);
-          return { output: res.output, isError: (res.exitCode ?? 0) !== 0 };
-        }
-        return { output: mock.output, isError: (mock.exitCode ?? 0) !== 0 };
-      }
     const outputs: string[] = [];
     for (const part of command.split(/\s+&&\s+/)) {
       if (/^cd\s+\/[^;&|]+$/.test(part)) continue;
+      const mock = config.shellMocks?.find((m) => m.match.test(part));
+      if (mock) {
+        const res = typeof mock.output === 'function' ? mock.output(part, state) : mock;
+        outputs.push(String(res.output));
+        if (res.exitCode) return { output: outputs.join('\n'), isError: true };
+        continue;
+      }
       const git = /^git(?:\s+-C\s+\S+)?\s+(.*)$/.exec(part);
       const args = git?.[1] ?? '';
       if (/^status(?:\s|$)/.test(args)) outputs.push(state.dirtyFiles.size ? [...state.dirtyFiles].map((f) => `${state.stagedFiles.has(f) ? 'M ' : ' M'} ${f}`).join('\n') : 'nothing to commit, working tree clean');
@@ -575,7 +578,11 @@ export async function createEvalRig(config: EvalWorldConfig) {
       } else if (/^commit(?:\s|$)/.test(args)) {
         if (!state.stagedFiles.size) return { output: 'nothing staged to commit', isError: true };
         for (const file of state.stagedFiles) state.dirtyFiles.delete(file);
-        void (state.stagedFiles.clear(), state.commits.push(command), outputs.push('[feat/webhooks-lead 9e8d7c6] Committed staged prerequisites'));
+        const branch = floorMaps.get(callerFloorId)?.get(callerId)?.worktree?.branch ?? config.selectedBranch ?? 'main';
+        const subject = /\s-m\s+["']?([^"']+)/.exec(args)?.[1] ?? 'Commit';
+        state.stagedFiles.clear();
+        state.commits.push(command);
+        outputs.push(`[${branch} 9e8d7c6] ${subject}`);
       } else return { output: `Unsupported simulated shell command: ${part}`, isError: true };
     }
     return { output: outputs.join('\n'), isError: false };
@@ -628,5 +635,18 @@ export async function createEvalRig(config: EvalWorldConfig) {
     for (const fn of cleanupFns) fn();
     rmSync(rootDir, { recursive: true, force: true });
   }
-  return { callerId, fullSystemPrompt, baseSystemPrompt, mcpInstructions, listedTools: listed, allTools, state, calls, contextBreakdown, executeTool, close };
+  async function finishHire(id: string, text: string, diff: NonNullable<SeedWorker['diff']>) {
+    const floor = localFloors.get(callerFloorId)!;
+    const worker = floor.workers.get(id);
+    if (!worker || worker.lead !== callerId) throw new Error(`Unknown hire ${id}`);
+    floorDiffs.get(callerFloorId)!.set(id, diff);
+    const reply = await floor.team.handle(worker, { action: 'report', text });
+    if (reply.status >= 400) throw new Error(JSON.stringify(reply.body));
+    worker.status = 'done';
+    const team = floor.team as Team;
+    team.onWorker(worker);
+    return team.beforeStop(floor.workers.get(callerId)!);
+  }
+  return { callerId, fullSystemPrompt, baseSystemPrompt, mcpInstructions, listedTools: listed, allTools, state, calls, contextBreakdown, executeTool, finishHire, close };
 }
+export type EvalRig = Awaited<ReturnType<typeof createEvalRig>>;

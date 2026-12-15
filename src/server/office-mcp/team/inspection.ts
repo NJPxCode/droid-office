@@ -67,7 +67,7 @@ async function status(
     const blocks: string[] = [];
     if (sections.has('workers')) blocks.push(...(team.length ? team.map((m) => memberText(m, imageOrigin)) : ['You have no subagents.']));
     if (visibleOtherWorkers?.length) blocks.push(formatOtherFloorWorkers(visibleOtherWorkers, true).join('\n'));
-    if (sections.has('news')) blocks.push(events.length ? `News since your last status call:\n${events.map((e) => eventText(e, imageOrigin)).join('\n\n')}` : 'No unread team news.');
+    if (sections.has('news')) blocks.push(events.length ? `Team news:\n${events.map((e) => eventText(e, imageOrigin)).join('\n\n')}` : 'No matching team news.');
     return blocks.push(`Cursor: ${position}`), officeResult(blocks.join('\n\n'), structured);
   }
   return officeResult(
@@ -83,7 +83,7 @@ async function status(
 export function registerStatus(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
   const statusOptions = {
     detail: z.enum(DETAIL_LEVELS).optional().describe('compact (default) or full (includes all field groups and full report/event text).'),
-    include: z.array(z.enum(STATUS_INCLUDE_GROUPS)).min(1).max(STATUS_INCLUDE_GROUPS.length).optional().describe('Extra field groups in compact mode: tools, forge, notes, paths, reports, links.'),
+    include: z.array(z.enum(STATUS_INCLUDE_GROUPS)).min(1).max(STATUS_INCLUDE_GROUPS.length).optional().describe('Additional fields in compact mode.'),
     sections: z.array(z.enum(STATUS_SECTIONS)).min(1).max(STATUS_SECTIONS.length).optional().describe('Sections to return (default: workers, news; add floor for other floor workers; checkout warnings always surface).'),
     verbose: z.boolean().optional().describe('Deprecated alias for detail (true -> full, false -> compact).'),
     since: z.string().trim().min(1).max(4000).optional().describe('Cursor or team:<floor>:<seq> id.'),
@@ -93,14 +93,14 @@ export function registerStatus(server: OfficeMcpServer, deps: OfficeMcpDeps): vo
     {
       name: 'team_status',
       description:
-        'Compact snapshot of subagents and unread news by default (pass detail: "full", include: ["tools","forge","notes","paths","reports","links"], or sections: ["workers","news","floor"] as needed; team_report_get for full reports). Pair with worker_diff/worker_log on check-ins to verify claims, steer drift early, and spot contract changes for siblings.',
+        'Read team members, watched workers and news. Local status reads mark matching news seen even if the news section is omitted; cursorless external status advances its own news cursor without acknowledging the inbox. Keep cursors scoped to the same floors.',
       inputSchema: z.strictObject({
-        worker: worker.optional(),
+        worker: worker.optional().describe('Limit the roster to this worker; news still covers the team.'),
         floor: floorArg,
-        lines: z.number().int().min(0).max(400).optional().describe('Recent terminal lines (0–400, default 0; capped at 40 per worker when worker is omitted).'),
+        lines: z.number().int().min(0).max(400).optional().describe('Recent terminal lines; defaults to zero, capped at 40 per worker when no worker is specified.'),
         ...statusOptions,
       }),
-      annotations: readOnly,
+      annotations: changesState,
     },
     officeAccess.team,
     async (args, caller) => (args.floor && !caller.building ? officeError('Floor workers manage only their own floor') : status(deps, caller, args)),
@@ -111,9 +111,13 @@ export function registerInspection(server: OfficeMcpServer, deps: OfficeMcpDeps)
   server.tool(
     {
       name: 'worker_diff',
-      description:
-        'Read your subagent’s bounded Git stat and diff (recorded base vs tracked working tree, or pass base or commits; also works after dismissal while its worktree or branch exists). Inspect during check-ins and before accepting "done", relaying contract changes, or merging.',
-      inputSchema: z.strictObject({ worker, floor: floorArg, base: z.string().trim().min(1).max(200).optional(), commits: z.number().int().min(1).max(1000).optional() }),
+      description: 'Inspect a subagent’s Git stat and diff, including tracked working-tree changes unless commits is set. Available after dismissal if its branch or worktree remains. Specify at most one of base and commits.',
+      inputSchema: z.strictObject({
+        worker,
+        floor: floorArg,
+        base: z.string().trim().min(1).max(200).optional().describe('Comparison ref; defaults to the recorded base for worktrees.'),
+        commits: z.number().int().min(1).max(1000).optional().describe('Compare HEAD~N to HEAD, committed changes only.'),
+      }),
       annotations: readOnly,
     },
     officeAccess.team,
@@ -126,12 +130,11 @@ export function registerInspection(server: OfficeMcpServer, deps: OfficeMcpDeps)
   server.tool(
     {
       name: 'worker_log',
-      description:
-        'Read your subagent’s structured state (plan, tool, model cooldown, PR/CI) and optional terminal tail (default tail: 0 = structured state only; pass tail: 1–400 for raw terminal output in text, capped at 48,000 characters), read-only.',
+      description: 'Read worker activity and structured state with an optional terminal excerpt (capped at 48,000 characters).',
       inputSchema: z.strictObject({
         worker,
         floor: floorArg,
-        tail: z.number().int().min(0).max(400).default(0).describe('Recent terminal lines (default 0 = structured state only, max 400).'),
+        tail: z.number().int().min(0).max(400).default(0).describe('Number of recent terminal lines; zero returns structured state only.'),
         detail: z.enum(['compact', 'full']).default('compact').describe('compact (default) or full inspection fields.'),
         include: z
           .array(z.enum(['steps', 'links']))

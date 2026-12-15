@@ -259,7 +259,7 @@ test('a building agent hires through MCP by naming a floor, and a structured tas
   const unnamed = await call({ title: 'Count the tests', brief: 'Count tests/*.test.ts and report the number.', worktree: false });
   void (assert.equal(unnamed.isError, true), assert.match(unnamed.text, /names the floor/), assert.match(unnamed.text, /office_floors/));
   const hired = await call({ title: 'Count the tests', brief: 'Count tests/*.test.ts and report the number.', floor: 'beta', worktree: false });
-  void (assert.equal(hired.isError, undefined, hired.text), assert.match(hired.text, /call team_dismiss/i));
+  assert.equal(hired.isError, undefined, hired.text);
   void (assert.equal(r.maps[1].has(hired.body.worker.id), true, 'the worker landed on the floor the building agent named'), assert.equal(r.maps[0].has(hired.body.worker.id), false));
   const structured = await call({ task: { title: 'Inspect alpha', brief: 'Read the checkout and report what it is.', repo: 'alpha' }, worktree: false });
   void (assert.equal(structured.isError, undefined, structured.text), assert.equal(r.maps[0].has(structured.body.worker.id), true));
@@ -347,7 +347,7 @@ test('real MCP transport enforces host, tailnet identity, remote bearer auth, re
   void (t.after(() => client.close()), await client.connect(new StreamableHTTPClientTransport(url, { fetch: proxyFetch, requestInit: { headers } })));
   const names = (await client.listTools()).tools.map((t) => t.name);
   assert.ok(names.includes('office_inbox') && names.includes('team_hire') && names.includes('office_status'));
-  void (assert.ok(!names.includes('team_report') && !names.includes('office_move') && !names.includes('visit_message')), assert.match(client.getInstructions()!, /the office's machine/));
+  void (assert.ok(!names.includes('team_report') && !names.includes('office_move') && !names.includes('visit_message')), assert.match(client.getInstructions()!, /office machine/));
   const who = await client.callTool({ name: 'office_whoami', arguments: {} });
   void (assert.equal(who.structuredContent?.floor, null, 'Mission Control is no floor'), assert.equal(who.structuredContent?.room, 'Mission Control'), (r.settings.officeMcp = false));
   void (await assert.rejects(client.listTools(), /Active remote worker/), (r.settings.officeMcp = true), r.store.rotate(r.remote.worker.id), await assert.rejects(client.listTools(), /Active remote worker/));
@@ -520,7 +520,6 @@ test('remote status starts at the current news, advances per caller, and timesta
   const question = await status();
   void (assert.match(JSON.stringify(question.content), /\[1970-01-02T00:00:01\.000Z\] Worker question from Byte/), assert.equal((question.structuredContent?.news as unknown[] | undefined)?.length, 1));
   void ((sub.status = 'working'), r.teams[0].onWorker(sub), (sub.status = 'needs_input'), r.teams[0].onWorker(sub));
-  assert.match(JSON.stringify((await status()).content), /\[1970-01-02T00:00:01\.000Z\] Office status: Byte needs someone/);
   assert.equal(r.office.inbox(worker.id).messages.length, 4, 'status retains the separate explicit-ack inbox');
 });
 test('remote status cursors survive restart independently for each caller', async (t) => {

@@ -153,7 +153,8 @@ const textOf = (result: { content: unknown }) =>
     .map((item) => item.text)
     .join('\n');
 const readOf = (value: unknown) => value as ReadOut;
-test('both lead and subagent discover all six Whiteboard tools and their complete artifact guide', async (t) => {
+
+test('both lead and subagent discover all six Whiteboard tools', async (t) => {
   const r = await rig(t);
   const lead = await r.connect('lead');
   for (const client of [lead, r.client])
@@ -164,27 +165,6 @@ test('both lead and subagent discover all six Whiteboard tools and their complet
         .sort(),
       TOOL_NAMES,
     );
-  const instructions = r.client.getInstructions() ?? '';
-  for (const detail of [
-    'reviewable screenshots',
-    'card folder',
-    'source: {path}',
-    'edit the file',
-    'wb-actions',
-    'template: "app"',
-    'checkout',
-    'name its title and id',
-    'Read feedback',
-    'window.whiteboard',
-    'data-wb-id',
-    '1280',
-    'Never put secrets',
-    'state.fields',
-    '.droid-office/whiteboard/',
-    'whiteboard-guide',
-  ])
-    assert.ok(instructions.includes(detail), detail);
-  for (const detail of ['data-wb-ping="', 'pinged.<name>', 'data-wb-ping-state']) assert.ok(instructions.includes(detail), detail);
 });
 test('the Orchestrator writes to the selected floor through every Whiteboard tool', async (t) => {
   const r = await rig(t, true);
@@ -201,7 +181,6 @@ test('the Orchestrator writes to the selected floor through every Whiteboard too
       .sort(),
     TOOL_NAMES,
   );
-  assert.match(client.getInstructions() ?? '', /Name the floor on Whiteboard calls/);
   for (const floor of [undefined, 'Main', 'missing']) {
     const result = await call('whiteboard_card', { floor, action: 'create', card: 'bad', title: 'Bad', source: { canvas: true } });
     assert.equal(result.isError, true, String(floor));

@@ -174,7 +174,7 @@ export async function handleSend(ctx: TeamRuntimeContext, lead: WorkerInfo, b: R
   const w = ctx.resolve(lead, b.worker);
   if (typeof w === 'string') return no(404, w);
   if (w.lead !== lead.id && !ctx.canControlWatched(lead))
-    return no(403, `${w.name} is an independent floor worker: floor peers can watch and inspect it, while only a building agent can message it directly. Use visit_request to talk to ${w.name}.`);
+    return no(403, `${w.name} is an independent floor worker: floor peers can watch and inspect it, while only a building agent can message it directly. To reach ${w.name}, use visit_message if Visits are on for you, or ask the owner.`);
   if (w.status === 'starting') return no(409, `${w.name} is still starting up: try again in a few seconds`);
   if (w.status === 'needs_input') return no(409, `${w.name} is waiting on an answer in its own terminal (${w.activity ?? 'a prompt'}): someone has to answer it there, so tell the person`);
   const message = officePrompt(ctx.opts.prompts, 'subagent.message', { from: lead.name, ...workerMessageVars(text) });

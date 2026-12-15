@@ -3,7 +3,7 @@ import type { TeamEvent, TeamMember } from '../../team.js';
 import { formatBlockingSummary, formatQueueBrief } from '../../worker-queue.js';
 import { briefAge, formatForgeLines, formatTaskTag } from '../../worker-status.js';
 import { resultDetailLines, withImageOrigin } from '../team-events.js';
-const PROGRESS_REST = 'Not finished: its turn ended after a progress report, and it waits on its own background work (such as a long job) to wake it. If that has run far longer than the report expects, check it with worker_log.';
+const PROGRESS_REST = 'Not finished: the worker reported progress and is awaiting background work.';
 export function memberText(member: TeamMember & { terminal?: string; terminalUnavailable?: string }, imageOrigin?: string): string {
   const forgeLines = formatForgeLines({ pr: member.prStatus, ci: member.ci, releaseRun: member.releaseRun });
   const queueBrief = member.queuedMessages ? formatQueueBrief(member.queuedMessages) : undefined;
@@ -28,7 +28,7 @@ export function memberText(member: TeamMember & { terminal?: string; terminalUna
     ...(member.note ? [`Note: ${member.note.text}`] : []),
     member.worktree
       ? `Worktree: ${member.worktree.path} on ${member.worktree.branch}${member.worktree.from ? ` from ${member.worktree.from}` : ''}.`
-      : `Working in the main checkout${member.cwd ? ` (${member.cwd})` : ''}${member.branch ? ` on ${member.branch}` : ''}.`,
+      : `Working directory${member.cwd ? ` (${member.cwd})` : ''}${member.branch ? ` on ${member.branch}` : ''}.`,
     ...(member.warnings?.length ? [`Warning: ${member.warnings.join('; ')}`] : []),
     ...(forgeLines.length ? forgeLines : member.pr ? [`Pull request: ${member.pr.url}`] : []),
     ...(member.report
@@ -45,15 +45,15 @@ export function memberText(member: TeamMember & { terminal?: string; terminalUna
 export function eventText(event: TeamEvent, imageOrigin?: string): string {
   const at = `[${new Date(event.at).toISOString()}]`;
   const imgSuffix = event.images?.length ? `\n${formatImageLines(withImageOrigin(event.images, imageOrigin)).join('\n')}` : '';
-  if (event.progress) return `${at} Worker progress report from ${event.name} (not finished; its turn ended waiting on its own background work, which wakes it):\n${event.text ?? ''}${imgSuffix}`;
+  if (event.progress) return `${at} Worker progress report from ${event.name} (not a final report):\n${event.text ?? ''}${imgSuffix}`;
   if (event.kind === 'report' || event.kind === 'question') return `${at} Worker ${event.kind} from ${event.name}:\n${event.text ?? ''}${imgSuffix}`;
   if (event.kind === 'pr') return `${at} Pull request update from ${event.name}:\n${event.text ?? ''}`;
   const status = {
     done: event.watched ? 'finished its turn' : 'finished its turn without reporting',
-    needs_input: 'needs someone to answer in its own terminal',
+    needs_input: 'is waiting for input',
     stopped: 'stopped',
     left: 'left the floor',
     sent_home: 'was sent home by the owner',
   };
-  return `${at} Office status: ${event.name} ${status[event.kind]}${event.text ? `: ${event.text}` : ''}.${event.kind === 'needs_input' ? ' Tell whoever asked you; someone must answer at its desk.' : ''}`;
+  return `${at} Office status: ${event.name} ${status[event.kind]}${event.text ? `: ${event.text}` : ''}.`;
 }

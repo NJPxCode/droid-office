@@ -5,7 +5,6 @@ import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import type { WorkerInfo } from '../src/shared/protocol.js';
 import { CTRL_ENTER } from '../src/shared/csi-enter.js';
-import { Worktrees } from '../src/server/worktrees.js';
 import { WorkerDelivery } from '../src/server/worker-runtime/delivery.js';
 import { WorkerHooks, STOP_GRACE_MS } from '../src/server/worker-runtime/hooks.js';
 import { ServerTerminal } from '../src/server/screen.js';
@@ -220,7 +219,7 @@ test('launch settings read current policies each launch, enforce high autonomy, 
   let allowed: { matcher: string; reason: string } | undefined;
   let deny = true;
   let system: string | undefined = 'system brief';
-  const settings = new WorkerLaunchSettings(root, { allowTools: () => allowed, denyTask: () => deny, systemPrompt: () => () => system, visitsOn: () => false, plain: true, trees: new Worktrees(root, true) });
+  const settings = new WorkerLaunchSettings(root, { allowTools: () => allowed, denyTask: () => deny, systemPrompt: () => () => system, visitsOn: () => false });
   const worker = info();
   type Entry = { matcher?: string; hooks: { command: string }[] };
   const taskHook = (s: { hooks: { PreToolUse: Entry[] } }) => s.hooks.PreToolUse.find((entry) => entry.matcher === 'Task');
@@ -287,8 +286,6 @@ test('SSH launch settings carry portable user preferences underneath enforced of
     systemPrompt: () => undefined,
     visitsOn: () => false,
     userSettingsFile: () => userSettingsPath,
-    plain: true,
-    trees: new Worktrees(root, true),
   });
   const worker = info();
   worker.ssh = { computerId: 'computer-1', computerName: 'orb' };

@@ -205,26 +205,15 @@ test('a real HTTP MCP client reads office identity and server instructions', asy
   const r = await rig(t);
   const lead = await r.connect('lead');
   void (assert.equal(lead.getServerVersion()?.name, 'droid-office'), assert.match(lead.getInstructions() ?? '', /owner's instructions outrank/));
-  assert.match(lead.getInstructions() ?? '', /end your turn when nothing else is left to do/);
   const result = await lead.callTool({ name: 'office_whoami', arguments: {} });
   void (assert.equal(result.isError, undefined), assert.equal(result.structuredContent?.canHire, true), assert.equal(result.structuredContent?.canVisit, true), assert.equal(result.structuredContent?.subagents, 1));
   void (assert.equal(result.structuredContent?.cwd, r.dir), assert.deepEqual(result.structuredContent?.floor, { id: 'floor', name: 'Test floor' }), assert.match(JSON.stringify(result.content), /lead/));
   const sub = await r.connect('sub');
-  const subInstructions = sub.getInstructions() ?? '';
-  for (const allowed of [/owner's instructions outrank/, /team_board/, /team_note/, /team_report/, /lead_notify/, /whiteboard_card/]) assert.match(subInstructions, allowed);
-  for (const omitted of [/team_hire/, /team_models/, /worker_model/, /Factory Standard/, /DroidProxy/, /Benchmarks lines/, /Pace lines/, /visit_roster/, /Otherwise keep to your own task/]) assert.doesNotMatch(subInstructions, omitted);
-  void (r.people.set('solo', worker('solo', { deskId: 'desk-9' })), r.tokens.set('solo', 'test-token-solo'));
-  const solo = await r.connect('solo');
-  const soloInstructions = solo.getInstructions() ?? '';
-  void (assert.match(soloInstructions, /owner's instructions outrank/), assert.match(soloInstructions, /team_models/));
-  for (const omitted of [/Benchmarks lines/, /Pace lines/, /no-images/, /connective tissue/, /team_review/, /droidproxy sol/]) assert.doesNotMatch(soloInstructions, omitted, `solo worker MCP instructions should omit ${omitted}`);
-  assert.match(soloInstructions, /Droid Core fallback does not make an exhausted Standard model runnable/);
   const identity = await sub.callTool({ name: 'office_whoami', arguments: {} });
-  void (assert.equal(identity.structuredContent?.canHire, false), assert.equal(identity.structuredContent?.canVisit, false));
-  void (assert.equal(identity.structuredContent?.cwd, path.join(r.dir, '.droid-office/worktrees/sub')), assert.deepEqual(identity.structuredContent?.lead, { id: 'lead', name: 'lead' }), (r.settings.on = false));
-  r.settings.visits = false;
-  const soloDisabled = await r.connect('solo');
-  assert.doesNotMatch(soloDisabled.getInstructions() ?? '', /team_models|team_hire|visit_reply/);
+  assert.equal(identity.structuredContent?.canHire, false);
+  assert.equal(identity.structuredContent?.canVisit, false);
+  assert.equal(identity.structuredContent?.cwd, path.join(r.dir, '.droid-office/worktrees/sub'));
+  assert.deepEqual(identity.structuredContent?.lead, { id: 'lead', name: 'lead' });
 });
 test('discovery and direct calls apply the same permissions per caller, including live changes', async (t) => {
   const r = await rig(t);
@@ -291,9 +280,6 @@ test('worker_model is Change Model for leads: it passes the /model words to the 
   const lead = await r.connect('lead');
   const tool = (await lead.listTools()).tools.find((x) => x.name === 'worker_model');
   void (assert.ok(tool, 'a lead with a subagent lists worker_model'), assert.equal(tool.annotations?.title, 'Change Model'), assert.equal(tool.inputSchema.additionalProperties, false));
-  assert.match(tool.description ?? '', /"Sol" = Factory, "droidproxy sol" = DroidProxy/);
-  assert.doesNotMatch(tool.description ?? '', /slash commands/, 'slash-command rule lives only in canonical MCP instructions');
-  assert.doesNotMatch(JSON.stringify(tool.inputSchema), /droidproxy sol/, 'Sol examples live only in the tool description, not repeated on the model arg');
   assert.equal(
     (await (await r.connect('sub')).listTools()).tools.some((x) => x.name === 'worker_model'),
     false,

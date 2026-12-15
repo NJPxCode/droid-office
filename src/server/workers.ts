@@ -67,11 +67,9 @@ export class WorkerManager {
   modelGate?: (model: string | undefined) => string | undefined;
   denyTask?: () => boolean;
   sessionProvisioner?: SessionProvisioner;
-  canHire?: (info: WorkerInfo) => boolean;
   officeMcpOn?: () => boolean;
   sshApiKey?: () => string | undefined;
   droidSettingsFile?: string;
-  isLeading?: (id: string) => boolean;
   beforePrompt?: (info: WorkerInfo) => string | undefined;
   beforeStop?: (info: WorkerInfo) => string | undefined;
   subagentContext?: (info: WorkerInfo) => string | undefined;
@@ -127,15 +125,12 @@ export class WorkerManager {
     const configuredBase = this.trees.currentBranch();
     this.state = new WorkerStateStore(dataDir, { deskless, cols: DEFAULT_COLS, rows: DEFAULT_ROWS, color: COLORS[0], buildingKnown: (id) => !!this.building?.agents.known(id), heldDesk: (id) => !!this.holds?.desk(id) });
     const settings = new WorkerLaunchSettings(dataDir, {
-      canHire: (info) => this.canHire?.(info) ?? true,
-      isLeading: (id) => this.isLeading?.(id) ?? this.list().some((w) => w.lead === id),
+      floorBranch: plain ? undefined : () => this.trees.selectedBranch(),
       allowTools: () => this.allowTools,
       denyTask: () => this.denyTask?.() ?? true,
       systemPrompt: () => this.systemPrompt,
       visitsOn: () => this.visitsOn?.() ?? false,
       userSettingsFile: () => this.droidSettingsFile,
-      plain,
-      trees: this.trees,
       prompts,
     });
     void (rmSync(path.join(dataDir, 'bin', 'office-queue'), { force: true }), rmSync(path.join(dataDir, 'bin', 'office-queue.cmd'), { force: true }));

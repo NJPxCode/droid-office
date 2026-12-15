@@ -66,7 +66,7 @@ export type RosterWorker = {
   blockingTool?: BlockingToolState;
   deepLink?: string;
 };
-export const ownerInstructions = `You have owner-level access across floors via office_* tools. Act only within the owner's request. Use team_hire and team_* for delegated work; use office_worker_spawn only when explicitly asked for a standalone, shell, or cloud worker. Inspect workers with office_roster, office_look and office_worker_thread before steering with office_worker_prompt (steers the running turn at its next step; urgent: true interrupts a running turn or blocking command); interrupt or answer AskUser menus with office_worker_interrupt and office_worker_answer (leave terminal permission prompts untouched and tell the owner). Keep worktrees, branches and cloud sessions unless asked to delete them, and check state before retrying pending/unconfirmed actions.`;
+export const ownerInstructions = `You have owner-level access across floors, limited to the owner’s request. Standalone, shell or cloud hires and deletion of retained worktrees, branches or cloud sessions require owner authorization. Terminal permission prompts stay with the owner. A pending or unconfirmed action may already have happened; check its state before retrying.`;
 const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 export const hasOwnerAccess = (caller: Pick<OfficeMcpCaller, 'building'>, owner: OwnerOffice | undefined): boolean => caller.building && !!owner;
 export const buildingOnly: OfficeMcpAccess = (c) => (c.building ? undefined : 'Only building agents have owner access through the Office MCP');
@@ -302,8 +302,7 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
   server.tool(
     {
       name: 'office_roster',
-      description:
-        'List workers across the building (or one floor) with id, status, task, branch/PR, checkout warnings, blocking commands, queued count, and lead, plus Mission Control agents (read-only; compact by default, detail: full or include: paths/links for extra metadata).',
+      description: 'List workers across the building or one floor, with status, task, branch and PR, checkout warnings, blocking commands, queued count and lead, plus Mission Control agents. Read-only.',
       inputSchema: z.strictObject({
         floor: floorRef.optional(),
         detail: z.enum(['compact', 'full']).default('compact').describe('compact (default) or full worker/floor/mission metadata.'),
@@ -370,7 +369,7 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
   server.tool(
     {
       name: 'office_look',
-      description: `Read structured worker state (plan, tool, model cooldown, PR/CI) and optional terminal snapshot (default lines: 0 for agent workers = structured state only, 40 for "${OFFICE_SHELL_ID}"; pass lines: 1–400 for raw terminal output in text, capped at 48,000 chars) of a local worker, "${OFFICE_SHELL_ID}" shell, or Orchestrator, read-only. Accepts worker (or name/workerId); use office_worker_thread for cloud/history.`,
+      description: `Read a local agent’s or the Orchestrator’s structured state with optional terminal output. The floor shell returns terminal lines only (default 40). Read-only. Use office_worker_thread for cloud workers and history.`,
       inputSchema: z
         .strictObject({
           ...workerTarget,
@@ -481,7 +480,7 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
   server.tool(
     {
       name: 'office_send_home',
-      description: 'Send a floor worker home (prefer team_dismiss for subagents; accepts worker, name, or workerId). cleanup defaults to keep; pass worktree/all or deleteSession: true only when the owner asked.',
+      description: 'Send a floor worker home (prefer team_dismiss for subagents; accepts worker, name, or workerId). Default cleanup keeps the worktree and branch; remove them only when the owner asks.',
       inputSchema: z
         .strictObject({
           ...workerTarget,

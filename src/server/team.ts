@@ -7,7 +7,7 @@ import { modelList } from './model-policy.js';
 import { officePrompt } from './prompts.js';
 import { flushHolds, gateEvent, gateOn, handleNote, handleReport, handleSend, localTeammates, recheckHolds, releaseHolds, scheduleNudge, unnudged, wakeContext, wakeLead, wakePacket } from './team-runtime/delivery.js';
 import { clip, formatBoardMember, formatSiblingSnapshot, formatStatusEvent, newsWords, no, ok, teamBoardText, teamDeliveryReply } from './team-runtime/formatting.js';
-import { buildFormerMember, buildLiveMember, formerMatches, formerRecords, handleStatus, inspectWorker, recheckIfRetrying, rememberSubagent, resolveWithFormer, resolveWorker } from './team-runtime/members.js';
+import { buildFormerMember, buildLiveMember, formerMatches, handleStatus, inspectWorker, recheckIfRetrying, rememberSubagent, resolveWithFormer, resolveWorker } from './team-runtime/members.js';
 import { handleModels, handleSwitchModel, refuseSpawnModel } from './team-runtime/models.js';
 import { persistTeamState, restoreTeamState, type TeamPersistedState } from './team-runtime/persistence.js';
 import { cloneTeamEvent, cloneWorkerResult, settled } from './team-runtime/results.js';
@@ -349,9 +349,6 @@ export class Team {
   }
   hasNews(lead: string): boolean {
     return this.log.some((event) => event.lead === lead && !event.seen);
-  }
-  isManaging(lead: string): boolean {
-    return this.followedOf(lead).length > 0 || this.hasNews(lead) || formerRecords(this.runtimeCtx, lead).length > 0;
   }
   inbox(lead: string, ack: readonly number[] = []): TeamEvent[] {
     const ids = new Set(ack);

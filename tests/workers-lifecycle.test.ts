@@ -337,7 +337,8 @@ test('a subagent sits down told who hired it and where it works; its lead goes o
   void (assert.equal(lead.lead, undefined), assert.match(workers.spawn('desk-3', lead.name, 'x', false, 'agent', undefined, undefined, [], 'nobody') as string, /lead has left/));
   assert.match(workers.spawn('desk-3', lead.name, 'x', false, 'shell', undefined, undefined, [], lead.id) as string, /an agent at a desk/);
   assert.match(workers.spawn('station-lead', lead.name, 'x', false, 'agent', undefined, undefined, [], lead.id) as string, /Unknown desk/);
-  const context = '## Siblings at hire time\nByte: working, branch office/api.\nCurrent context: team_board.';
+
+  const context = '## Siblings at hire time\nByte: working, branch office/api.';
   workers.subagentContext = () => context;
   const sub = workers.spawn('desk-3', lead.name, 'Fix the redirect', false, 'agent', undefined, undefined, [], lead.id);
   assert.ok(typeof sub === 'object');
@@ -355,7 +356,7 @@ test('a subagent sits down told who hired it and where it works; its lead goes o
   assert.equal(await startedWith(f, workers, leadLaunch, 'lead-session'), 'Ship the login fix', 'a worker nobody hired is told nothing extra');
   const brief = (await startedWith(f, workers, subLaunch, 'sub-session')) ?? '';
   void (assert.match(brief, new RegExp(`^Droid Office role: ${sub.name}, subagent of ${lead.name} \\(a worker, not the owner\\)`)), assert.match(brief, /Your session starts in the project's main checkout/));
-  void (assert.doesNotMatch(brief, /You work in/), assert.match(brief, /`team_report`/), assert.ok(brief.endsWith(`## Task from ${lead.name}\n\`\`\`text\nFix the redirect\n\`\`\`\n\n${context}`)));
+  assert.ok(brief.endsWith(`## Task from ${lead.name}\n\`\`\`text\nFix the redirect\n\`\`\`\n\n${context}`));
   assert.equal(workers.get(sub.id)?.prompt, 'Fix the redirect');
   const submit = (prompt: string) => workers.hookReply(sub.id, subLaunch.env.hookToken!, 'UserPromptSubmit', { session_id: 'sub-session', hook_event_name: 'UserPromptSubmit', prompt });
   submit(brief);

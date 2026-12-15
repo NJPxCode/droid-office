@@ -155,12 +155,7 @@ The office injects a small script into every artifact's sandbox:
 
 ### Guidance for agents
 
-The Office MCP instructions cover:
-
-- When to use the board: anything visual, a plan to review, a choice to make, or a form for the owner to fill in.
-- Read before you change anything, and `changed` marks the owner's new input.
-- The JavaScript API, and `data-wb-ping` on any button that asks the worker to act, with re-arming through `pinged.<name>`.
-- Good artifact habits: a `data-wb-id` on elements people will comment on, a layout that works at 1280 pixels and reflows in narrower app and Markdown panes, and no secrets in artifacts, since they have network access.
+Use the board for visual artifacts, plans to review, choices to make, and forms. `whiteboard_read` returns feedback and marks changed cards; `peek: true` preserves your read points. The tool descriptions cover card operations. Use the `whiteboard-guide` skill for custom HTML, the page API, app previews, action buttons and Factory marks. Keep secrets out of cards: their pages have network access.
 
 The **Office MCP** switch in Settings controls access to all Office tools.
 

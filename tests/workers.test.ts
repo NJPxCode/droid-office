@@ -100,9 +100,8 @@ test('Droid workers launch with their own hook overlay and resume the correct se
   ).find((r) => r.kind === 'droid' && r.args.includes('--settings'))!;
   const systemFile = path.join(f.data, `system-${worker.id}.md`);
   assert.deepEqual(first.args.slice(0, 7), ['--settings', path.join(f.data, 'droid-hooks.json'), '--append-system-prompt-file', systemFile, '--auto', 'high', '--from-test']);
-  const system = readFileSync(systemFile, 'utf8');
-  void (assert.match(system, new RegExp(`^You're ${worker.name}, a worker in Droid Office`)), assert.match(system, /team_hire/), assert.match(system, /whiteboard_card/));
-  void (assert.doesNotMatch(system, /\{\{/, 'every placeholder is filled in'), assert.equal(first.args.at(-1), '--from-test'), assert.equal(first.env.workerId, worker.id), assert.ok(first.env.hookToken));
+  assert.match(readFileSync(systemFile, 'utf8'), /repository default branch/);
+  void (assert.equal(first.args.at(-1), '--from-test'), assert.equal(first.env.workerId, worker.id), assert.ok(first.env.hookToken));
   const settings = JSON.parse(readFileSync(path.join(f.data, 'droid-hooks.json'), 'utf8'));
   void (assert.match(settings.hooks.SessionStart[0].hooks[0].command, /\/hooks\/droid/), assert.ok(!settings.hooks.PermissionRequest, 'Droid only receives supported hook events'));
   const hook = (event: string, data: Record<string, unknown> = {}, token = first.env.hookToken!) => workers.hookReply(worker.id, token, event, { session_id: 'droid-1', hook_event_name: event, ...data }) !== undefined;
@@ -315,14 +314,14 @@ test('the worker system prompt is the office’s as rewritten, filled in for eac
   if (typeof custom === 'string') return assert.fail(custom);
   await launchOf(custom.id);
   const customSystem = readFileSync(path.join(f.data, `system-${custom.id}.md`), 'utf8');
-  void (assert.match(customSystem, new RegExp(`^You are ${custom.name}, at a desk\\.`)), assert.match(customSystem, /floor branch is currently `release\/next`/), assert.match(customSystem, /floor-branch\.json/));
+  assert.equal(customSystem, `You are ${custom.name}, at a desk.\n`);
   void (await workers.kill(custom.id), (system = ''));
   const b = workers.spawn('desk-3', 'test', 'look around');
   if (typeof b === 'string') return assert.fail(b);
   const second = await launchOf(b.id);
   void (assert.ok(!second.args.includes('--append-system-prompt-file'), 'an empty prompt adds nothing'), assert.equal(existsSync(path.join(f.data, `system-${b.id}.md`)), false));
 });
-test('only a worker with no lead is told about the visit tools, and only while visits are on', async (t) => {
+test('explicit visit placeholders respect permissions', async (t) => {
   const f = fixture();
   isolateAgentEnvironment(f, t);
   const previousLog = process.env.FAKE_AGENT_LOG;
@@ -343,20 +342,26 @@ test('only a worker with no lead is told about the visit tools, and only while v
       (records) => records.some((r) => r.kind === 'droid' && r.env.workerId === id && r.args.includes('--settings')),
     );
   const systemOf = (id: string) => readFileSync(path.join(f.data, `system-${id}.md`), 'utf8');
+
+  new Worktrees(f.root).saveBranch('release/next');
   const lead = workers.spawn('desk-2', 'test', 'look around');
   if (typeof lead === 'string') return assert.fail(lead);
-  void (await launched(lead.id), assert.match(systemOf(lead.id), /`visit_roster`, `visit_look` and `visit_message`/), assert.match(systemOf(lead.id), /when your task needs something from an independent worker/));
-  void (assert.match(systemOf(lead.id), /Use the Droid Office MCP tools/), assert.match(systemOf(lead.id), /`team_hire`/), assert.match(systemOf(lead.id), /`team_models`/));
-  assert.doesNotMatch(systemOf(lead.id), /worker_model|team_merge|team_review|worker_diff|connective tissue/, 'a solo worker is not sent active-lead manuals');
+  await launched(lead.id);
+  assert.ok(systemOf(lead.id).includes('release/next'));
+
   const sub = workers.spawn('desk-3', 'test', 'help out', false, 'agent', undefined, undefined, [], lead.id);
   if (typeof sub === 'string') return assert.fail(sub);
   await launched(sub.id);
-  for (const allowed of [/`team_board`/, /`team_note`/, /`team_report`/, /`lead_notify`/, /`whiteboard_card`/]) assert.match(systemOf(sub.id), allowed);
-  for (const omitted of [/visit_roster/, /team_hire/, /team_models/, /worker_model/, /team_merge/, /team_review/]) assert.doesNotMatch(systemOf(sub.id), omitted, 'a subagent is never told lead or visit instructions');
-  void (assert.doesNotMatch(systemOf(sub.id), /\n{3,}/, 'no gap where it would have been'), (system = 'You are {{name}}, at a desk.'));
+  assert.match(systemOf(sub.id), /`team_report`/);
+  // A custom template can still request visit guidance.
+  system = 'You are {{name}}, at a desk.\n\n{{visits}}';
   const custom = workers.spawn('desk-4', 'test', 'read');
   if (typeof custom === 'string') return assert.fail(custom);
-  void (await launched(custom.id), assert.match(systemOf(custom.id), /^You are .*, at a desk\.\n\n- Use `visit_roster`/), (on = false), (workers.canHire = () => false), (system = PROMPTS['worker.system'].text));
+  await launched(custom.id);
+  assert.match(systemOf(custom.id), /^You are .*, at a desk\.\n\n- Use `visit_roster`/);
+
+  on = false;
+
   const off = workers.spawn('desk-5', 'test', 'read');
   if (typeof off === 'string') return assert.fail(off);
   void (await launched(off.id), assert.doesNotMatch(systemOf(off.id), /visit_roster|team_hire|team_models/), assert.doesNotMatch(systemOf(off.id), /\n{3,}/));
@@ -389,9 +394,7 @@ test("a plain folder's workers get no branch policy, no worktrees, and git that 
   ).find((r) => r.kind === 'droid' && r.env.workerId === w.id && r.args.includes('--settings'))!;
   assert.equal(launch.env.ceiling?.split(path.delimiter)[0], realpathSync(f.root), "git run in the folder doesn't climb into the checkout around it");
   assert.match(String(await workers.fork(w.id, 'test')), /session to start/);
-  const system = readFileSync(path.join(data, `system-${w.id}.md`), 'utf8');
-  void (assert.match(system, new RegExp(`^You're ${w.name}, a worker in Droid Office`)), assert.doesNotMatch(system, /floor branch|floor-branch\.json|git fetch/));
-  assert.doesNotMatch(system, /\n{3,}/, 'no gap where the branch policy was');
+  assert.equal(launch.args.includes('--append-system-prompt-file'), false);
 });
 test('a worker nobody picked for starts on the office default worker', async (t) => {
   const f = fixture();

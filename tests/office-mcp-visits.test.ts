@@ -116,8 +116,7 @@ test('real MCP discovery, auth and live permissions gate every visit tool', asyn
     assert.equal((await sub.callTool({ name, arguments: args })).isError, true);
   void ((r.settings.visits = false), assert.deepEqual(await tools(lead), []));
   const result = await lead.callTool({ name: 'visit_roster', arguments: {} });
-  void (assert.equal(result.isError, true), assert.match(JSON.stringify(result.content), /turned off/), assert.deepEqual(r.typed, []), assert.match(lead.getInstructions() ?? '', /Otherwise keep to your own task/));
-  assert.match(lead.getInstructions() ?? '', /30 minutes/);
+  void (assert.equal(result.isError, true), assert.match(JSON.stringify(result.content), /turned off/), assert.deepEqual(r.typed, []));
 });
 test('the roster and bounded terminal snapshot are readable, structured and floor-local', async (t) => {
   const r = await rig(t);

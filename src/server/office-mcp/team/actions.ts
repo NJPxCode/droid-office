@@ -19,14 +19,13 @@ export function registerIntegration(server: OfficeMcpServer, deps: OfficeMcpDeps
   server.tool(
     {
       name: 'team_merge',
-      description:
-        'Integrate a reviewed subagent’s committed branch into your branch or a local target (building agents pass target; uncommitted files are excluded). Returns a landed summary, or structured conflict hunks with the Git state left open for resolution. Land foundational branches first, and merge only after team_review approve.',
+      description: 'Integrate committed work into a local branch only when authorized, after worker_diff and team_review approval. Building agents can also integrate watched workers. Conflicts leave Git state open for resolution.',
       inputSchema: z.strictObject({
         worker,
         floor: floorArg,
-        target: z.string().trim().min(1).max(200).optional().describe('Local target branch (required for building agents; a floor lead omits it to integrate into its current branch).'),
+        target: z.string().trim().min(1).max(200).optional().describe('Local target branch. Defaults to the floor lead’s current branch; required for building agents.'),
         mode: z.enum(['merge', 'cherry-pick']).optional().describe('Default merge; cherry-pick replays non-merge commits.'),
-        commits: z.array(z.string().trim().min(1).max(200)).min(1).max(1000).optional().describe('Cherry-pick commits in order.'),
+        commits: z.array(z.string().trim().min(1).max(200)).min(1).max(1000).optional().describe('Selected commits in order; requires cherry-pick mode.'),
       }),
       annotations: changesState,
     },
@@ -36,7 +35,7 @@ export function registerIntegration(server: OfficeMcpServer, deps: OfficeMcpDeps
   server.tool(
     {
       name: 'team_pr',
-      description: 'Open a GitHub PR or GitLab MR from a subagent’s pushed branch (call only when owner-authorized; does not push or merge).',
+      description: 'Open an owner-authorized PR or MR from a worker worktree’s pushed branch. Building agents can also open one for a watched worker. Does not push or merge.',
       inputSchema: z.strictObject({
         worker,
         floor: floorArg,
@@ -55,24 +54,23 @@ export function registerHire(server: OfficeMcpServer, deps: OfficeMcpDeps): void
   server.tool(
     {
       name: 'team_hire',
-      description:
-        'Hire a fresh subagent in its own terminal (and isolated Git worktree on Git floors). Pass top-level title + brief, or structured task for baseBranch, branch, prNumber, or acceptanceCriteria (building agents set floor or task.repo).',
+      description: 'Hire a subagent. First check team_models for owner preferences, availability, capabilities and cost. A worktree starts from a commit, not pending edits. Leave compaction to the Droid CLI harness.',
       inputSchema: z.strictObject({
         title: z.string().trim().min(1).max(80).optional().describe('Short task title (use with top-level brief; omit when passing task).'),
-        brief: text.optional().describe('Ticket: goal, context, exact owned files, checks, and delivery (omit when passing task).'),
+        brief: text.optional().describe('Task instructions when not using a structured ticket.'),
         floor: z.string().trim().min(1).max(4096).optional().describe('Building agents only (floor workers omit): floor id, name, or path.'),
         task: z
           .strictObject({
             title: z.string().trim().min(1).max(80),
             brief: text,
-            repo: z.string().trim().min(1).max(4096).optional().describe('Optional floor checkout path (never "."), or floor id/name/path for building agents; omit to use your floor or top-level floor.'),
+            repo: z.string().trim().min(1).max(4096).optional().describe('Floor repository path. Building agents can also use a floor id or name and must identify an open floor here or in floor.'),
             baseBranch: z.string().trim().min(1).max(4096).optional().describe('The same setting as from: ref, your subagent as worker:<name/id>, or its absolute worktree path; committed state only. Omit for lead HEAD/floor base.'),
             branch: z.string().trim().min(1).max(200).optional().describe('New local branch name.'),
             prNumber: z.number().int().positive().optional(),
             acceptanceCriteria: z.array(z.string().trim().min(1).max(2000)).max(30).optional(),
           })
           .optional()
-          .describe('Structured ticket with optional branch/PR/criteria metadata (overrides top-level title/brief; repo is optional and works on non-git floors too).'),
+          .describe('Structured ticket; its title and brief take precedence over top-level values.'),
         model: z.string().trim().min(1).optional().describe('Exact model id from team_models.'),
         effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).optional().describe('Effort from team_models.'),
         from: z
@@ -114,7 +112,11 @@ export function registerHire(server: OfficeMcpServer, deps: OfficeMcpDeps): void
           ...(task ? { structured: true, ...(task.repo ? { repo: task.repo } : {}), from: task.baseBranch ?? args.from, branch: task.branch } : {}),
           worktree: args.worktree,
         }),
-        (body) => `Hired ${memberText(body.worker as TeamMember)}\nReview its report and commits before integration. Call team_dismiss as soon as this subagent's work is merged, delivered, or no longer needed.`,
+        (body) => {
+          const hired = `Hired ${memberText(body.worker as TeamMember)}`;
+          if (caller.building || !caller.settings.wakeLead) return hired;
+          return `${hired}\nWake the lead is on. When only waiting for workers, end your turn now instead of polling. Their reports will wake you to continue.`;
+        },
       );
     },
   );
@@ -124,8 +126,7 @@ export function registerReview(server: OfficeMcpServer, deps: OfficeMcpDeps): vo
   server.tool(
     {
       name: 'team_review',
-      description:
-        'Record approve, request_changes or comment on a subagent’s latest report after checking worker_diff (also works after the subagent was dismissed). request_changes notifies an active subagent by default to fix and re-report; approve/comment do not wake it by default. Approval is the lead’s workflow gate, not a server-enforced merge lock. Re-review changed work.',
+      description: 'Record a review of a worker’s latest report, including after dismissal. A review does not lock or merge a branch.',
       inputSchema: z.strictObject({
         worker,
         verdict: z.enum(['approve', 'request_changes', 'comment']).describe('approve: verified ready; request_changes: fixes needed; comment: notes.'),

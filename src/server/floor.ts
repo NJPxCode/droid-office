@@ -322,7 +322,7 @@ export class Floor {
         teammatesElsewhere: (lead, rich) => ctx.teammatesElsewhere?.(this, lead, rich) ?? [],
       },
     );
-    void ((workers.subagentContext = (w) => (w.lead ? this.team.siblingSnapshot(w.lead, w.id) : undefined)), (workers.canHire = (w) => !w.ssh && !this.team.cannotHire(w)), (workers.isLeading = (id) => this.team.isManaging(id)));
+    workers.subagentContext = (w) => (w.lead ? this.team.siblingSnapshot(w.lead, w.id) : undefined);
     this.visits = new Visits(
       {
         list: () => workers.list(),

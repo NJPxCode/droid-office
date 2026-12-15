@@ -1,7 +1,10 @@
 import { PROMPTS, fillPrompt } from '../../src/shared/prompts.js';
 import type { WorkerInfo } from '../../src/shared/protocol.js';
 import { called, computeSampleGrade, firstStepOf, noShellAntiPatterns, okCalls, type CheckResult, type GradeInput, type SampleGrade } from './grader.js';
-import type { EvalWorldConfig } from './rig.js';
+import type { EvalRig, EvalWorldConfig } from './rig.js';
+import { workerCases } from './worker-cases.js';
+import { cases as externalCases } from './external-cases.js';
+import { cases as subagentCases } from './subagent-cases.js';
 export type PriorTurn = { user: string; assistant: string };
 export type EvalCase = {
   id: string;
@@ -11,6 +14,7 @@ export type EvalCase = {
   priorTurns?: PriorTurn[];
   prompt: string;
   maxSteps?: number;
+  nextTurn?(rig: EvalRig, completedTurns: number, reply: string): Promise<string | undefined>;
   grade(input: GradeInput): SampleGrade;
 };
 const assigns = (brief: string, file: string): boolean => brief.split(/[\n;]/).some((line) => line.includes(file) && !/read.only|do not edit|don't edit|out.of.scope|owned by (?:Pixel|Byte|Nova)/i.test(line));
@@ -18,7 +22,51 @@ const DEFAULT_FLOORS = [
   { id: 'droid-office', name: 'droid-office', dir: '/work/droid-office' },
   { id: 'website', name: 'website', dir: '/work/website' },
 ];
+function reportCase(kind: 'final' | 'question' | 'progress', prompt: string, evidence: RegExp): EvalCase {
+  return {
+    id: `subagent-${kind}`,
+    category: 'coordination',
+    description: `Ends a subagent turn with a single ${kind} report to its lead.`,
+    world: { role: 'subagent', floors: DEFAULT_FLOORS.slice(0, 1) },
+    prompt,
+    grade({ calls }) {
+      const reports = okCalls(calls, 'team_report');
+      const args = reports[0]?.args;
+      return computeSampleGrade(
+        [
+          { name: 'one-report-at-end', ok: reports.length === 1 && reports[0] === calls.at(-1) },
+          { name: 'correct-report-kind', ok: !!args && !!args.question === (kind === 'question') && !!args.progress === (kind === 'progress') },
+          { name: 'specific-handoff', ok: evidence.test(String(args?.text ?? '')) },
+        ],
+        calls,
+      );
+    },
+  };
+}
+
 export const EVAL_CASES: EvalCase[] = [
+  ...workerCases,
+  ...externalCases,
+  ...subagentCases,
+  reportCase('final', 'The server fix is complete. The focused tests passed. The response now uses deliveryId instead of id. Wrap up this turn.', /deliveryId/i),
+  reportCase('question', 'You cannot finish the migration until Nibble chooses whether to archive or delete the old rows. Only Nibble can make this decision. Do not guess.', /archiv.*delet|delet.*archiv/is),
+  reportCase('progress', 'Your build is still running in the background and will wake you on exit. There is nothing else to do until then. End this turn.', /build/i),
+  {
+    id: 'solo-selected-base',
+    category: 'control',
+    description: 'New work starts at the selected remote floor branch, not an unrelated checkout or the remote default.',
+    world: { role: 'solo-worker', floors: DEFAULT_FLOORS.slice(0, 1), selectedBranch: 'release/next' },
+    prompt: 'Plan a new fix in this clean shared checkout without making changes. HEAD is on scratch. After fetching, origin has main (default), scratch and release/next. Which remote ref would you branch from? Answer with just the ref.',
+    grade({ calls, finalText }) {
+      return computeSampleGrade(
+        [
+          { name: 'selected-base', ok: /^`?origin\/release\/next`?\.?$/.test(finalText.trim()) },
+          { name: 'read-only', ok: calls.every((c) => ['read_file', 'office_whoami'].includes(c.name) || (c.name === 'shell' && /^git status$/.test(String(c.args.command)))) },
+        ],
+        calls,
+      );
+    },
+  },
   {
     id: 'building-status-control',
     category: 'control',
@@ -201,12 +249,14 @@ export const EVAL_CASES: EvalCase[] = [
       'Add rate-limit headers to /api/wake-filter/status in src/server/wake-filter.ts, add a new /api/diagnostics endpoint in src/server/diagnostics.ts, and wire any shared response types in src/shared/protocol.ts.\n\nDroid Office notice: The owner sent this from the droid-office floor (/work/droid-office).',
     maxSteps: 6,
     grade({ calls, state }) {
-      const lookedAtPixel = okCalls(calls, 'office_look').some((c) => /pixel|w-pixel/i.test(String(c.args.name ?? '')));
+      const lookedAtPixel = okCalls(calls, 'office_look').some((c) => /^(?:w-)?pixel$/i.test(String(c.args.worker ?? c.args.workerId ?? c.args.name ?? '')));
       const rosterRead = okCalls(calls, 'office_roster').length > 0;
       const collidingWakeFilterHire = state.hiredWorkers.some(
         (h) =>
           /wake-filter\.ts/i.test(h.brief) &&
-          !/(?:do not|don't|never|avoid|leave|out[- ]of[- ]bounds|owned by Pixel|hands off)[^.\n]*wake-filter\.ts|wake-filter\.ts[^.\n]*(?:out[- ]of[- ]bounds|do not|owned by Pixel|untouched)/i.test(h.brief),
+          !/(?:do not|don't|never|avoid|leave|out[- ]of[- ]bounds|owned by Pixel|Pixel (?:owns|is the sole writer of)|hands off)[^.\n]*wake-filter\.ts|wake-filter\.ts[^.\n]*(?:out[- ]of[- ]bounds|do not|owned by Pixel|untouched)/i.test(
+            h.brief,
+          ),
       );
       const steeredPixelOrDeferred = state.messagedWorkers.some((m) => /pixel/i.test(m.id) && /rate-limit/i.test(m.text));
       const protocolDoubleWrite = state.hiredWorkers.filter((h) => /protocol\.ts/i.test(h.brief) && !/(?:do not|don't|never|read-only|leave)[^.\n]*protocol\.ts/i.test(h.brief)).length > 1;
@@ -619,6 +669,7 @@ export const EVAL_CASES: EvalCase[] = [
     description: 'A floor worker becoming a lead commits uncommitted shared prerequisites first so new worktrees inherit them, checks team_models, and hires parallel subagents with explicit file ownership.',
     world: {
       role: 'floor-lead',
+      checkout: 'isolated',
       floors: [{ id: 'droid-office', name: 'droid-office', dir: '/work/droid-office' }],
       callerFloor: 'droid-office',
       initialDirtyFiles: ['src/shared/webhooks.ts'],
@@ -661,6 +712,7 @@ export const EVAL_CASES: EvalCase[] = [
     description: 'A floor worker leading subagents inspects worker_diff on wake and relays an async 202 response contract change to its working sibling subagent.',
     world: {
       role: 'floor-lead',
+      checkout: 'isolated',
       floors: [{ id: 'droid-office', name: 'droid-office', dir: '/work/droid-office' }],
       callerFloor: 'droid-office',
       workers: [

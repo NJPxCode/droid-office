@@ -273,7 +273,7 @@ test('hire snapshots cap multiline notes and the full context without changing l
     await r.call(`sub${i + 1}`, { action: 'note', text: 'details\n'.repeat(120), areas: Array.from({ length: 20 }, (_, n) => `src/area-${n}`) });
   }
   const snapshot = r.team.siblingSnapshot('lead', 'not-hired-yet')!;
-  void (assert.ok(snapshot.length < 2600), assert.match(snapshot, /Current context: team_board/), assert.doesNotMatch(snapshot, /team_note/), assert.doesNotMatch(snapshot, /details\ndetails/));
+  void (assert.ok(snapshot.length < 2600), assert.doesNotMatch(snapshot, /details\ndetails/));
 });
 test('mid-turn steering uses existing hook notices with a direct send fallback; broadcasts report each outcome', async (t) => {
   const r = rig(t);
@@ -766,7 +766,7 @@ test('a lead at rest is woken once per batch of news, and a busy one when it com
   void (await r.call('lead', { action: 'hire', task: 'a' }), await r.call('lead', { action: 'hire', task: 'b' }), r.set('sub1', 'working'), r.set('sub2', 'working'), r.set('lead', 'done'));
   void (await r.call('sub1', { action: 'report', text: 'Done' }), r.set('sub1', 'done'), r.set('sub2', 'done'), await sleep(40), assert.equal(r.fake.prompts.length, 1));
   const [to, text] = r.fake.prompts[0];
-  void (assert.equal(to, 'lead'), assert.equal(text, 'Droid Office notice: team update\nPixel reported back. Byte finished its turn without reporting.\n\nThis is a status notice, not a message from a worker.'));
+  void (assert.equal(to, 'lead'), assert.match(text, /^Droid Office notice: team update\nPixel reported back\. Byte finished its turn without reporting\.\n/));
   void (await sleep(20), assert.equal(r.fake.prompts.length, 1, 'once for the same news'), r.set('lead', 'working'), r.set('sub1', 'working'), await r.call('sub1', { action: 'report', text: 'Also fixed the docs' }));
   void (await sleep(30), assert.equal(r.fake.prompts.length, 1), r.set('lead', 'done'), await sleep(30), assert.equal(r.fake.prompts.length, 2), assert.match(r.fake.prompts[1][1], /Pixel reported back\./));
   void (r.set('lead', 'working'), await r.call('sub1', { action: 'report', text: 'And the tests' }), await r.call('lead', { action: 'status' }), r.set('lead', 'done'), await sleep(30));

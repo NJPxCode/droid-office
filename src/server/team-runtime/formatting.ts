@@ -73,7 +73,7 @@ export function formatSiblingSnapshot(siblings: TeamBoardMember[]): string | und
     ]),
   );
   const text = lines.join('\n');
-  return `## Siblings at hire time\n${text.length > 2400 ? `${text.slice(0, 2399)}…` : text}\nCurrent context: team_board.`;
+  return `## Siblings at hire time\n${text.length > 2400 ? `${text.slice(0, 2399)}…` : text}`;
 }
 export const formatStatusEvent = (e: TeamEvent) => ({
   seq: e.seq,

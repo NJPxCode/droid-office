@@ -305,7 +305,7 @@ test('WorkerManager routes fresh local hires and subagents through sessionProvis
   if (typeof rootWorker === 'string') return;
   const afterRoot = await waitFor(f.launches, (l) => l.length === 1);
   void (assert.equal(calls.length, 1), assert.equal(calls[0].opts.mcp, undefined, '0-turn provisioning omits throwaway daemon MCP config'), assert.equal(calls[0].opts.modelId, 'claude-haiku-5-5'));
-  void (assert.equal(calls[0].opts.reasoningEffort, 'medium'), assert.equal(calls[0].opts.denyTask, true), assert.match(calls[0].opts.workerSystemPrompt ?? '', /Droid Office MCP tools/));
+  void (assert.equal(calls[0].opts.reasoningEffort, 'medium'), assert.equal(calls[0].opts.denyTask, true), assert.equal(calls[0].opts.workerSystemPrompt, undefined));
   void (assert.equal(workers.get(rootWorker.id)?.sessionId, 'sdk-sid-1'), assert.equal(afterRoot[0].args[0], 'resume'), assert.equal(afterRoot[0].args[1], 'sdk-sid-1'), assert.equal(afterRoot[0].args[2], '--settings'));
   assert.equal(afterRoot[0].args.includes('--append-system-prompt-file'), false, 'systemPrompt is already baked into session state');
   void (assert.equal(afterRoot[0].args.includes('--auto'), false, 'autonomy is already baked into session state'), assert.ok(afterRoot[0].hookToken, 'resumed TUI receives its worker hook token'));

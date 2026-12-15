@@ -5,7 +5,6 @@ import type { TeamModel } from '../../team.js';
 import { formatProviderQuotas, modelPlanName, shortIso, type ProviderQuotaSummary } from '../../worker-status.js';
 import { officeAccess, officeError, officeResult, type OfficeMcpCaller, type OfficeMcpDeps, type OfficeMcpServer } from '../index.js';
 import { readOnly, reply } from './shared.js';
-const MODEL_GUIDE_POINTER = 'See MCP instructions for model-selection rules; use worker_model to switch an existing worker.';
 const BENCHMARK_ATTRIBUTION = 'Benchmark source: Artificial Analysis (artificialanalysis.ai)';
 function prunePace(pace: UsagePace | undefined): UsagePace | undefined {
   if (pace?.state !== 'measured') return undefined;
@@ -53,7 +52,7 @@ export function registerModelsList(server: OfficeMcpServer, deps: OfficeMcpDeps)
   server.tool(
     {
       name: 'models_list',
-      description: 'Read the full model catalogue including disabled or disallowed models (enabled: false), quota, and restrictions. To choose a subagent model, call team_models instead.',
+      description: 'List the full model catalogue, including disabled or disallowed models and their restrictions.',
       inputSchema: z.strictObject({}),
       annotations: readOnly,
     },
@@ -77,12 +76,12 @@ export function registerTeamModels(server: OfficeMcpServer, deps: OfficeMcpDeps)
   server.tool(
     {
       name: 'team_models',
-      description: 'List runnable models, benchmarks, and quotas (Factory Standard/Droid Core, Extra Usage, DroidProxy, cooldowns). Filter with only: "quotas" | "subscriptions" | "available".',
+      description: 'List subagent models, benchmarks, and quotas.',
       inputSchema: z.strictObject({
         only: z
           .enum(['all', 'subscriptions', 'available', 'quotas'])
           .optional()
-          .describe('Filter output: quotas (compact provider summary only), subscriptions (subscription models only), available (runnable models only), or all (default).'),
+          .describe('all (default) includes unavailable models; available excludes them; subscriptions selects subscription models; quotas returns the quota summary and default without model rows.'),
       }),
       annotations: readOnly,
     },
@@ -114,12 +113,11 @@ export function registerTeamModels(server: OfficeMcpServer, deps: OfficeMcpDeps)
       return officeResult(
         [
           ...(quotas?.length ? [formatProviderQuotas(pruneQuotaPace(quotas))] : []),
-          body.restricted ? 'Settings restrict subagent models to the listed picks.' : 'Subagents may use any current Droid model.',
+          body.restricted ? 'Settings restrict subagent models to the listed picks.' : 'No office model allowlist is set.',
           ...(body.unavailable ? ['Droid could not list its models; costs and providers may be missing.'] : []),
           ...(filtered.some((m) => m.benchmarks) ? [BENCHMARK_ATTRIBUTION] : []),
           ...filtered.map(modelText),
           defaultLine,
-          MODEL_GUIDE_POINTER,
         ].join('\n\n'),
         body,
       );

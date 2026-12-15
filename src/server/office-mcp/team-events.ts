@@ -218,7 +218,7 @@ export type CompactFloorWorker = ReturnType<typeof compactFloorWorker>;
 export function compactFloorWorkersText(workers: readonly CompactFloorWorker[]): string[] {
   if (!workers.length) return [];
   return [
-    'Other workers on floor (not in your team; call team_watch to follow):',
+    'Other workers on floor:',
     ...workers.map((w) => {
       const parts = [
         `${w.name} (${w.id})`,
@@ -307,7 +307,7 @@ function watchedWorkers(scopes: TeamScope[], lead: string, names: readonly strin
   for (const name of names) {
     const want = name.trim().toLowerCase();
     const found = scopes.flatMap((s) => s.workers.list().filter((w) => (w.lead === lead || s.team.isWatching?.(lead, w.id)) && (w.id === want || w.name.toLowerCase() === want || w.name.replace(/ 🐚$/, '').toLowerCase() === want)));
-    if (found.length !== 1) return found.length ? `${name} names subagents on several floors: use the worker id` : `No subagent called ${name} in your team: team status lists them`;
+    if (found.length !== 1) return found.length ? `${name} names subagents on several floors: use the worker id` : `No subagent or watched worker called ${name} in your team`;
     ids.add(found[0].id);
   }
   return ids;
@@ -448,7 +448,8 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
   server.tool(
     {
       name: 'team_wait',
-      description: `Wait (when Wake the lead is off or as an external bot) until a subagent reports, asks, blocks, or settles; returns matched events, waiting questions, and cursor by default (pass sections: ["events","questions","workers"] to include the fleet roster; holds up to ${WAIT_HOLD_MAX_SEC}s per call to stay under MCP client timeouts, returning matched: false with cursor; reuse cursor only with same until). On return, inspect worker_diff, answer technical questions via question_answer, and relay contract changes via team_message.`,
+      description:
+        'Wait for matching team events or state transitions. For local leads, available when Wake the lead is off. Local waits mark matching events seen even when omitted from the response; external waits without a cursor start at the latest event and do not acknowledge the inbox. Reuse a cursor with the same filters.',
       inputSchema: z.object({
         until: z
           .array(z.enum(WAIT_FOR))
@@ -456,7 +457,7 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
           .max(WAIT_FOR.length)
           .optional()
           .describe(`Event kinds, blocked, or idle. Default ${WAIT_DEFAULT.join(', ')}.`),
-        workers: z.array(z.string().trim().min(1).max(128)).min(1).max(20).optional().describe('Subagent names or ids; omit for all.'),
+        workers: z.array(z.string().trim().min(1).max(128)).min(1).max(20).optional().describe('Subagent or watched worker names or ids; omit for all.'),
         timeoutSec: z
           .number()
           .int()
@@ -467,7 +468,7 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
         since: cursorArg.optional(),
         floor: floorArg,
         detail: z.enum(DETAIL_LEVELS).optional().describe('compact (default) or full (includes all field groups and full event text).'),
-        include: z.array(z.enum(STATUS_INCLUDE_GROUPS)).min(1).max(STATUS_INCLUDE_GROUPS.length).optional().describe('Extra field groups in compact mode: tools, forge, notes, paths, reports, links.'),
+        include: z.array(z.enum(STATUS_INCLUDE_GROUPS)).min(1).max(STATUS_INCLUDE_GROUPS.length).optional().describe('Additional fields in compact mode.'),
         sections: z.array(z.enum(WAIT_SECTIONS)).min(1).max(WAIT_SECTIONS.length).optional().describe('Sections to return (default: events, questions; add workers for fleet roster).'),
         verbose: z.boolean().optional().describe('Deprecated alias for detail (true -> full, false -> compact).'),
       }),
@@ -481,7 +482,7 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
         workers: statusOutput.workers.optional(),
         cursor: statusOutput.cursor,
       }),
-      annotations: readOnly,
+      annotations: { ...readOnly, readOnlyHint: false, idempotentHint: false },
     },
     mayWait,
     async (args, caller, signal, progress) => {
@@ -636,8 +637,8 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
   server.tool(
     {
       name: 'questions_list',
-      description: 'List open subagent questions (team_report questions and AskUser menus), read-only. Answer technical questions immediately with question_answer; permission prompts show answerable: false (desk approval only).',
-      inputSchema: z.object({ workers: z.array(z.string().trim().min(1).max(128)).min(1).max(20).optional().describe('Subagent names or ids; omit for all.'), floor: floorArg }),
+      description: 'List open team questions and terminal prompts. Permission prompts require the owner and are marked unanswerable.',
+      inputSchema: z.object({ workers: z.array(z.string().trim().min(1).max(128)).min(1).max(20).optional().describe('Subagent or watched worker names or ids; omit for all.'), floor: floorArg }),
       outputSchema: z.looseObject({ questions: z.array(questionOut) }),
       annotations: readOnly,
     },
@@ -654,8 +655,7 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
   server.tool(
     {
       name: 'question_answer',
-      description:
-        'Answer a questions_list id. Team questions accept optionId and/or text as one message. Terminal menus accept optionId OR text, or optionIds with optional text for multi-select, only while the same menu remains. Refuses permission prompts. Combine related updates in the answer rather than sending duplicate messages.',
+      description: 'Answer an open question. Team questions accept a choice and/or text. Terminal answers must match the current menu; only multi-select choices can be combined with text. Permission prompts cannot be answered here.',
       inputSchema: z.object({
         questionId: z.string().trim().min(1).max(400).describe('Question id from questions_list.'),
         optionId: z.string().trim().min(1).max(8).optional().describe('Single option id.'),
