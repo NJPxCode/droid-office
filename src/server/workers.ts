@@ -13,6 +13,7 @@ import { Worktrees, workspaceOf, type WorktreeCleanup, type WorktreeState } from
 import type { DeskDef } from '../shared/layout.js';
 import type { PromptSource } from './prompts.js';
 import { isBusy } from '../shared/status.js';
+import { floorBranchNotice } from '../shared/prompts.js';
 import type { WorkerRuntimeSnapshot } from './worker-status.js';
 import { githubPulls } from './github.js';
 import type { PullHost, PullRef } from './forge.js';
@@ -125,7 +126,6 @@ export class WorkerManager {
     const configuredBase = this.trees.currentBranch();
     this.state = new WorkerStateStore(dataDir, { deskless, cols: DEFAULT_COLS, rows: DEFAULT_ROWS, color: COLORS[0], buildingKnown: (id) => !!this.building?.agents.known(id), heldDesk: (id) => !!this.holds?.desk(id) });
     const settings = new WorkerLaunchSettings(dataDir, {
-      floorBranch: plain ? undefined : () => this.trees.selectedBranch(),
       allowTools: () => this.allowTools,
       denyTask: () => this.denyTask?.() ?? true,
       systemPrompt: () => this.systemPrompt,
@@ -163,6 +163,7 @@ export class WorkerManager {
       tool: (id, refresh) => this.events.tool?.(id, refresh),
       notePrompt: (w, text) => this.turns.notePrompt(w, text),
       beforePrompt: (info) => this.beforePrompt?.(info),
+      sessionStart: (info) => (plain || info.ssh || this.systemPrompt ? undefined : floorBranchNotice(!!info.worktree, this.trees.selectedBranch())),
       beforeStop: (info) => this.beforeStop?.(info),
       nextTurn: (info) => this.nextTurn?.(info),
       delivery: this.delivery,

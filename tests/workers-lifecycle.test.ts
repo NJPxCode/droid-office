@@ -834,7 +834,7 @@ test('sibling notes use real worker hooks without contaminating launch, permissi
   void (t.after(() => team.stop()), (workers.beforeStop = () => team.beforeStop(member())));
   const note = () => team.handle(author, { action: 'note', text: 'Sibling finding, not a new task.' });
   void (assert.equal(member().status, 'starting'), await note(), assert.doesNotMatch(readFileSync(path.join(f.data, 'workers.json'), 'utf8'), /Sibling finding/));
-  void (assert.equal(reply('SessionStart', { source: 'startup' }), ''), reply('UserPromptSubmit', { prompt: 'Continue.' }), await note());
+  void (assert.doesNotMatch(reply('SessionStart', { source: 'startup' }) ?? '', /Sibling finding/), reply('UserPromptSubmit', { prompt: 'Continue.' }), await note());
   assert.match(JSON.parse(reply('PostToolUse', { tool_name: 'Read' })!).hookSpecificOutput.additionalContext, /sibling note from Author/);
   void (reply('Notification', { notification_type: 'permission_prompt', message: 'Approve command?' }), await note());
   void (assert.equal(reply('PostToolUse', { tool_name: 'Read' }), '', 'a permission menu did not gain queued input'), reply('UserPromptSubmit', { prompt: 'Legacy turn.' }, 0), await note());
@@ -846,7 +846,7 @@ test('sibling notes use real worker hooks without contaminating launch, permissi
 test('office notices reach a working droid with its next tool call or as its Stop is blocked, once', async (t) => {
   const { workers, worker, status, token, f } = await liveWorker(t, 'noticed');
   const reply = (event: string, extra: Record<string, unknown> = {}, version = HOOK_VERSION) => workers.hookReply(worker.id, token, event, { session_id: 'noticed', hook_event_name: event, ...extra }, version);
-  void (assert.equal(reply('SessionStart', { source: 'startup' }), ''), assert.equal(workers.notice(worker.id, 'Droid Office notice: hi'), false, 'at rest it is typed in instead'));
+  void (assert.doesNotMatch(reply('SessionStart', { source: 'startup' }) ?? '', /notice: hi/), assert.equal(workers.notice(worker.id, 'Droid Office notice: hi'), false, 'at rest it is typed in instead'));
   void (reply('UserPromptSubmit', { prompt: 'fix the login' }), assert.equal(workers.notice(worker.id, 'Droid Office notice: hi'), true));
   assert.deepEqual(JSON.parse(reply('PostToolUse', { tool_name: 'Read' })!), { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: 'Droid Office notice: hi' } });
   void (assert.equal(reply('PostToolUse', { tool_name: 'Read' }), '', 'handed over once'), workers.notice(worker.id, 'Look at card 3'));

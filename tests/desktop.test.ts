@@ -1,7 +1,8 @@
 import './helpers/neutral-shell.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
@@ -9,7 +10,7 @@ import path from 'node:path';
 import { glBackend, gpuReport } from '../src/desktop/gpu.ts';
 import { companionEditMenu } from '../src/desktop/edit-menu.js';
 import { companionNavigation, companionWindowOpenAction, linkAction } from '../src/desktop/links.ts';
-import { logTail, probePort, startOffice } from '../src/desktop/office.ts';
+import { isOwnOffice, logTail, ownOffice, probePort, startOffice } from '../src/desktop/office.ts';
 import { officeRuntime } from '../src/desktop/runtime.ts';
 import { DEFAULT_PORT, defaultOfficeDir, isolatedPortOk, loadSettings, officeArgs, saveSettings, startedInProject } from '../src/desktop/settings.ts';
 import { desktopEnv, fencedEnv, loginShellEnv, mergeEnv } from '../src/desktop/shell-path.ts';
@@ -111,6 +112,28 @@ test('an office that exits as it starts is reported with the end of its log', as
   const log = path.join(dir, 'office.log');
   await assert.rejects(startOffice({ runtime: process.execPath, cli: fakeCli(dir, 'fail'), args: [], port, env: process.env, log }), /stopped as it started \(exit 1\)[\s\S]*port taken/);
   void (assert.equal(logTail(log), 'port taken'), assert.equal(logTail(path.join(dir, 'missing.log')), ''));
+});
+test('an office the app started before is recognised by its command line, whatever its arguments', () => {
+  const runtime = '/Applications/Droid Office.app/Contents/Frameworks/Droid Office Helper.app/Contents/MacOS/Droid Office Helper';
+  const cli = '/Applications/Droid Office.app/Contents/Resources/app/bin/droid-office.js';
+  void (assert.equal(isOwnOffice(`${runtime} ${cli} /Users/me --port 4600`, runtime, cli), true), assert.equal(isOwnOffice(`${runtime} ${cli}`, runtime, cli), true));
+  void (assert.equal(isOwnOffice(`node bin/droid-office.js /Users/me --port 4600`, runtime, cli), false, 'a checkout run by hand is not the app’s'), assert.equal(isOwnOffice(`${runtime} ${cli}.bak --port 4600`, runtime, cli), false));
+});
+test('an office the app left running is found on its port and stopped with the signal that keeps its workers', async (t) => {
+  const dir = tmp(t);
+  const port = await freePort();
+  const cli = fakeCli(dir, 'serve');
+  const log = path.join(dir, 'orphan.log');
+  const out = openSync(log, 'w');
+  const orphan = spawn(process.execPath, [cli, '--port', String(port)], { stdio: ['ignore', out, out], detached: true });
+  void (closeSync(out), orphan.unref(), t.after(() => void (orphan.exitCode === null && orphan.kill('SIGKILL'))));
+  while ((await probePort(port)) !== 'office') await new Promise((r) => setTimeout(r, 20));
+  void (assert.equal(await ownOffice({ port, runtime: process.execPath, cli: path.join(dir, 'other-cli.mjs') }), undefined, 'another program on the port is left alone'),
+  assert.equal(await ownOffice({ port: await freePort(), runtime: process.execPath, cli }), undefined));
+  const own = await ownOffice({ port, runtime: process.execPath, cli, pollMs: 20 });
+  if (!own) return assert.fail('the orphaned office was not recognised');
+  void (assert.equal(own.url, `http://localhost:${port}/`), await own.stop(true));
+  void (assert.equal(await own.exited, null), assert.equal(await probePort(port), 'free'), assert.match(readFileSync(log, 'utf8'), /stopped by SIGTERM/));
 });
 test('commands written for workers run Electron as Node only under the Mac app', () => {
   assert.deepEqual(runAsNode({ ...process.versions, electron: '44.5.1' }), { sh: 'ELECTRON_RUN_AS_NODE=1 ', cmd: 'set "ELECTRON_RUN_AS_NODE=1" & ' });

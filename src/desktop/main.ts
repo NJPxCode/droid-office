@@ -9,7 +9,7 @@ import { companionEditMenu, contextMenu, editMenu } from './edit-menu.js';
 import { gpuReport } from './gpu.js';
 import type { NativeEvent } from './input-events.js';
 import { linkAction, windowOpenAction } from './links.js';
-import { fetchStatus, type Office, probePort, startOffice } from './office.js';
+import { fetchStatus, type Office, ownOffice, probePort, startOffice } from './office.js';
 import { type InputNative, PresenterInput } from './presenter-input.js';
 import { DISABLED_CHROMIUM_FEATURES } from './presenter-model.js';
 import { PresenterWindow, presenterModule } from './presenter.js';
@@ -277,32 +277,44 @@ function quickSend() {
     if (err) dialog.showErrorBox('Could not open Droid Quick Send', err.message);
   });
 }
+const officeCli = () => path.join(app.getAppPath(), 'bin', 'droid-office.js');
+function watchOffice(mine: Office) {
+  void ((office = mine), (officeUrl = mine.url));
+  void mine.exited.then((code) => {
+    if (office !== mine) return;
+    office = undefined;
+    if (!stopping && !quitting) void officeStopped(code);
+  });
+}
+// An office this app started earlier still runs the code it was started with and has lost its update channel to the app, so it is restarted; workers and their terminals survive.
+async function stopLeftOffice(port: number): Promise<boolean> {
+  if (isolated) return false;
+  const left = await ownOffice({ port, runtime: officeRuntime(process.execPath), cli: officeCli() });
+  if (!left) return false;
+  console.warn(`droid-office: restarting the office this app left running on port ${port}; workers keep running`);
+  return await left.stop(true), true;
+}
 async function openOffice() {
   quickSendEndpoint();
   void ((opening = true), void refreshTray(), show(page('Opening the office…')));
   try {
     const { port, running } = await findPort();
-    if (running) officeUrl = `http://localhost:${port}/`;
+    if (running && !(await stopLeftOffice(port))) officeUrl = `http://localhost:${port}/`;
     else {
       officeEnv = await ensureOfficeEnv();
       const dir = settings.officeDir ?? defaultOfficeDir();
       mkdirSync(logDir, { recursive: true });
-      office = await startOffice({
-        runtime: officeRuntime(process.execPath),
-        cli: path.join(app.getAppPath(), 'bin', 'droid-office.js'),
-        args: [...officeArgs(dir, port)],
-        port,
-        env: officeEnv,
-        log: officeLog,
-        onSpawn: (child) => serveHostUpdates(child, (command) => updates.controller.remote(command)),
-      });
-      officeUrl = office.url;
-      const mine = office;
-      void mine.exited.then((code) => {
-        if (office !== mine) return;
-        office = undefined;
-        if (!stopping && !quitting) void officeStopped(code);
-      });
+      watchOffice(
+        await startOffice({
+          runtime: officeRuntime(process.execPath),
+          cli: officeCli(),
+          args: [...officeArgs(dir, port)],
+          port,
+          env: officeEnv,
+          log: officeLog,
+          onSpawn: (child) => serveHostUpdates(child, (command) => updates.controller.remote(command)),
+        }),
+      );
     }
     if (!quitting) quickSendEndpoint(port);
     void ((opening = false), show(officePage()), void refreshTray());
@@ -636,7 +648,7 @@ else {
       void (await openOffice(), (starting = false), hideDockIfNoWindows(), mkdirSync(logDir, { recursive: true }));
       if (!isolated)
         void (void envReady.then((env) => {
-          if (!quitting) downloadBrowser(officeRuntime(process.execPath), path.join(app.getAppPath(), 'bin', 'droid-office.js'), env, path.join(logDir, 'browser.log'));
+          if (!quitting) downloadBrowser(officeRuntime(process.execPath), officeCli(), env, path.join(logDir, 'browser.log'));
         }),
         updates.start());
     })

@@ -10,6 +10,7 @@ import { BUILDING_TOOLS, ORCHESTRATOR_WHITEBOARD_TOOLS } from '../src/server/off
 import { Worktrees } from '../src/server/worktrees.js';
 import type { PromptSource } from '../src/server/prompts.js';
 import { PROMPTS } from '../src/shared/prompts.js';
+import { HOOK_VERSION } from '../src/server/worker-runtime/hook-transport.js';
 import type { AgentChoice, AgentEffort, WorkerInfo } from '../src/shared/protocol.js';
 import { nextFreeSeat } from '../src/shared/layout.js';
 import {
@@ -99,8 +100,8 @@ test('Droid workers launch with their own hook overlay and resume the correct se
     )
   ).find((r) => r.kind === 'droid' && r.args.includes('--settings'))!;
   const systemFile = path.join(f.data, `system-${worker.id}.md`);
-  assert.deepEqual(first.args.slice(0, 7), ['--settings', path.join(f.data, 'droid-hooks.json'), '--append-system-prompt-file', systemFile, '--auto', 'high', '--from-test']);
-  assert.match(readFileSync(systemFile, 'utf8'), /repository default branch/);
+  assert.deepEqual(first.args.slice(0, 5), ['--settings', path.join(f.data, 'droid-hooks.json'), '--auto', 'high', '--from-test']);
+  assert.equal(existsSync(systemFile), false, 'an independent worker has no system prompt: the floor rule arrives at SessionStart');
   void (assert.equal(first.args.at(-1), '--from-test'), assert.equal(first.env.workerId, worker.id), assert.ok(first.env.hookToken));
   const settings = JSON.parse(readFileSync(path.join(f.data, 'droid-hooks.json'), 'utf8'));
   void (assert.match(settings.hooks.SessionStart[0].hooks[0].command, /\/hooks\/droid/), assert.ok(!settings.hooks.PermissionRequest, 'Droid only receives supported hook events'));
@@ -133,7 +134,7 @@ test('Droid workers launch with their own hook overlay and resume the correct se
       (launches) => launches.length >= 2,
     )
   )[1];
-  void (assert.deepEqual(second.args.slice(-2), ['--resume', 'droid-1']), assert.equal(second.args[second.args.indexOf('--append-system-prompt-file') + 1], systemFile, 'a resume gets the system prompt too'));
+  void (assert.deepEqual(second.args.slice(-2), ['--resume', 'droid-1']), assert.equal(second.args.includes('--append-system-prompt-file'), false));
   void (assert.notEqual(second.env.hookToken, first.env.hookToken), assert.equal(hook('Stop', {}), false, 'hooks from the old process must not control a resumed worker'));
   assert.equal(hook('SessionStart', { source: 'resume' }, second.env.hookToken!), true);
   assert.equal(workers.get(worker.id)?.task?.summary, '- inspect this code', 'tools and follow-up prompts do not replace the initial preview');
@@ -343,11 +344,9 @@ test('explicit visit placeholders respect permissions', async (t) => {
     );
   const systemOf = (id: string) => readFileSync(path.join(f.data, `system-${id}.md`), 'utf8');
 
-  new Worktrees(f.root).saveBranch('release/next');
   const lead = workers.spawn('desk-2', 'test', 'look around');
   if (typeof lead === 'string') return assert.fail(lead);
   await launched(lead.id);
-  assert.ok(systemOf(lead.id).includes('release/next'));
 
   const sub = workers.spawn('desk-3', 'test', 'help out', false, 'agent', undefined, undefined, [], lead.id);
   if (typeof sub === 'string') return assert.fail(sub);
@@ -365,6 +364,38 @@ test('explicit visit placeholders respect permissions', async (t) => {
   const off = workers.spawn('desk-5', 'test', 'read');
   if (typeof off === 'string') return assert.fail(off);
   void (await launched(off.id), assert.doesNotMatch(systemOf(off.id), /visit_roster|team_hire|team_models/), assert.doesNotMatch(systemOf(off.id), /\n{3,}/));
+});
+test('a Git worker learns the floor branch from SessionStart context, read fresh at every session start', async (t) => {
+  const f = fixture();
+  isolateAgentEnvironment(f, t);
+  const previousLog = process.env.FAKE_AGENT_LOG;
+  void ((process.env.FAKE_AGENT_LOG = f.log),
+  t.after(() => {
+    if (previousLog === undefined) delete process.env.FAKE_AGENT_LOG;
+    else process.env.FAKE_AGENT_LOG = previousLog;
+    f.close();
+  }));
+  const workers = managed(f, f.root, f.data, f.droid, [], { url: 'http://127.0.0.1:1', token: '' }, events([]));
+  t.after(() => workers.shutdown());
+  new Worktrees(f.root).saveBranch('release/next');
+  const w = workers.spawn('desk-2', 'test', 'look around');
+  if (typeof w === 'string') return assert.fail(w);
+  const launch = (
+    await waitFor(
+      () => f.read(),
+      (records) => records.some((r) => r.kind === 'droid' && r.env.workerId === w.id && r.args.includes('--settings')),
+    )
+  ).find((r) => r.kind === 'droid' && r.env.workerId === w.id && r.args.includes('--settings'))!;
+  assert.equal(existsSync(path.join(f.data, `system-${w.id}.md`)), false, 'the floor branch is not in the system prompt');
+  const start = (source: string, version = HOOK_VERSION) => workers.hookReply(w.id, launch.env.hookToken!, 'SessionStart', { session_id: 'droid-1', hook_event_name: 'SessionStart', source }, version);
+  const context = (reply: string | undefined) => (JSON.parse(reply!) as { hookSpecificOutput: { hookEventName: string; additionalContext: string } }).hookSpecificOutput;
+  assert.deepEqual(context(start('startup')), {
+    hookEventName: 'SessionStart',
+    additionalContext: 'Droid Office notice:\nBase new work on the floor branch "release/next" unless directed otherwise. Only if you switched the shared checkout, return it there when finished. Leave dirty or occupied checkouts alone.',
+  });
+  new Worktrees(f.root).saveBranch(null);
+  assert.match(context(start('compact')).additionalContext, /Base new work on the repository default branch/, 'a later session start reads the floor branch the owner picked since');
+  assert.equal(start('resume', 0), '', 'a hook command that cannot carry replies gets none');
 });
 test("a plain folder's workers get no branch policy, no worktrees, and git that stops at the folder", async (t) => {
   const f = fixture();
@@ -395,6 +426,7 @@ test("a plain folder's workers get no branch policy, no worktrees, and git that 
   assert.equal(launch.env.ceiling?.split(path.delimiter)[0], realpathSync(f.root), "git run in the folder doesn't climb into the checkout around it");
   assert.match(String(await workers.fork(w.id, 'test')), /session to start/);
   assert.equal(launch.args.includes('--append-system-prompt-file'), false);
+  assert.equal(workers.hookReply(w.id, launch.env.hookToken!, 'SessionStart', { session_id: 'droid-1', hook_event_name: 'SessionStart', source: 'startup' }, HOOK_VERSION), '', 'no floor branch notice either');
 });
 test('a worker nobody picked for starts on the office default worker', async (t) => {
   const f = fixture();

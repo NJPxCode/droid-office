@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writ
 import path from 'node:path';
 import type { WorkerInfo } from '../../shared/protocol.js';
 import { officePrompt, type PromptSource } from '../prompts.js';
-import { checkoutReturnInstruction, WORKER_TEAM_SUBAGENT, WORKER_VISITS } from '../../shared/prompts.js';
+import { WORKER_TEAM_SUBAGENT, WORKER_VISITS } from '../../shared/prompts.js';
 import { hookScript, HOOK_EVENTS, HOOK_VERSION, SSH_REMOTE_DIR } from './hook-transport.js';
 import { runAsNode, shq } from './process.js';
 const ENFORCED_SESSION_DEFAULTS = { interactionMode: 'auto', autonomyLevel: 'high' } as const;
@@ -217,7 +217,6 @@ export function syncDroidProfile(file: string | undefined, opts: { platform?: No
   }
 }
 type LaunchSettingsContext = {
-  floorBranch?: () => string | undefined;
   allowTools(): { matcher: string; reason: string } | undefined;
   denyTask(): boolean;
   systemPrompt(): ((info: WorkerInfo) => string | undefined) | undefined;
@@ -292,8 +291,7 @@ export class WorkerLaunchSettings {
     if (systemPrompt) return systemPrompt(info) || undefined;
     const team = info.lead ? WORKER_TEAM_SUBAGENT : '';
     const visits = info.kind === 'agent' && !info.lead && this.context.visitsOn() ? WORKER_VISITS : '';
-    const branchPolicy = this.context.floorBranch && !info.ssh ? checkoutReturnInstruction(!!info.worktree, this.context.floorBranch()) : '';
-    let text = officePrompt(this.context.prompts, 'worker.system', { name: info.name, team, visits, branchPolicy });
+    let text = officePrompt(this.context.prompts, 'worker.system', { name: info.name, team, visits });
     // A saved custom prompt may hold the visits paragraph verbatim.
     if (!visits && text.includes(WORKER_VISITS))
       text = text

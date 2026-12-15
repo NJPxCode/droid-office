@@ -24,6 +24,7 @@ type HookContext = {
   tool(workerId: string, refresh: ToolRefresh): void;
   notePrompt(worker: Worker, text: string): void;
   beforePrompt?(info: WorkerInfo): string | undefined;
+  sessionStart?(info: WorkerInfo): string | undefined;
   beforeStop(info: WorkerInfo): string | undefined;
   nextTurn(info: WorkerInfo): void;
   delivery: Pick<WorkerDelivery, 'sendLaunchPrompt' | 'takeOutbox'>;
@@ -109,10 +110,14 @@ export class WorkerHooks {
       const name = typeof report.task_name === 'string' && report.task_name ? report.task_name : 'A subagent';
       if (w.info.status === 'working') w.info.activity = truncate(`${name} finished${typeof report.task_error === 'string' && report.task_error ? ' with an error' : ''}`, 80);
     } else if (event === 'PreCompact') w.info.activity = COMPACTING;
+    if (event === 'SessionStart' && replies) {
+      const note = this.context.sessionStart?.(w.info);
+      if (note) reply = this.hookContext('SessionStart', [note]);
+    }
     if (event === 'SessionStart' || event === 'UserPromptSubmit' || event === 'Stop') this.context.refreshModel(w);
     return reply;
   }
-  private hookContext(event: 'UserPromptSubmit' | 'PostToolUse', notes: readonly string[]): string | undefined {
+  private hookContext(event: 'SessionStart' | 'UserPromptSubmit' | 'PostToolUse', notes: readonly string[]): string | undefined {
     return !notes.length ? undefined : JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: officeSays(notes.join('\n\n')) } });
   }
   private stopped(w: Worker, report: Record<string, unknown>, replies: boolean): string | undefined {

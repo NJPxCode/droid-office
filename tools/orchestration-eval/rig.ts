@@ -20,7 +20,7 @@ import { WhiteboardStore } from '../../src/server/whiteboard.js';
 import { readMenu } from '../../src/shared/asks.js';
 import { DESKS } from '../../src/shared/layout.js';
 import { ORCHESTRATOR_ID, type MissionAgent } from '../../src/shared/mission-control.js';
-import { checkoutReturnInstruction, WORKER_TEAM_SUBAGENT, WORKER_VISITS } from '../../src/shared/prompts.js';
+import { floorBranchNotice, officeSays, WORKER_TEAM_SUBAGENT, WORKER_VISITS } from '../../src/shared/prompts.js';
 import { SUBAGENT_DEFAULTS, type SubagentSettings, type WorkerInfo } from '../../src/shared/protocol.js';
 import type { ModelAvailability, ModelUsage } from '../../src/shared/subscriptions.js';
 export type EvalRole = 'orchestrator' | 'external-bot' | 'floor-lead' | 'solo-worker' | 'subagent';
@@ -490,15 +490,13 @@ export async function createEvalRig(config: EvalWorldConfig, toolsOnly = false) 
     : config.role === 'orchestrator'
       ? officePrompt(undefined, 'orchestrator.system', { name: 'Orchestrator', folder: '/tmp/droid-office/orchestrator' })
       : isFloorWorker
-        ? officePrompt(undefined, 'worker.system', {
-            name: 'Nibble',
-            team: '',
-            visits: settings.visits ? WORKER_VISITS : '',
-            branchPolicy: checkoutReturnInstruction(config.checkout === 'isolated', config.selectedBranch),
-          })
+        ? [officePrompt(undefined, 'worker.system', { name: 'Nibble', team: '', visits: settings.visits ? WORKER_VISITS : '' }), officeSays(floorBranchNotice(config.checkout === 'isolated', config.selectedBranch))]
+            .filter(Boolean)
+            .join('\n\n')
         : config.role === 'subagent'
           ? [
-              officePrompt(undefined, 'worker.system', { name: 'Pixel', branchPolicy: checkoutReturnInstruction(true), team: WORKER_TEAM_SUBAGENT, visits: '' }),
+              officePrompt(undefined, 'worker.system', { name: 'Pixel', team: WORKER_TEAM_SUBAGENT, visits: '' }),
+              officeSays(floorBranchNotice(true)),
               officePrompt(undefined, 'subagent.brief', {
                 name: 'Pixel',
                 lead: 'Nibble',

@@ -1,9 +1,11 @@
-import { type ChildProcess, spawn } from 'node:child_process';
+import { type ChildProcess, execFile, spawn } from 'node:child_process';
 import { closeSync, openSync, readFileSync } from 'node:fs';
 import http from 'node:http';
 export type PortState = 'office' | 'other' | 'free';
 export type OfficeOptions = { runtime: string; cli: string; args: string[]; port: number; env: NodeJS.ProcessEnv; log: string; timeoutMs?: number; onSpawn?: (child: ChildProcess) => void };
-export type Office = { url: string; child: ChildProcess; exited: Promise<number | null>; stop(keepWorkers: boolean): Promise<void> };
+export type Office = { url: string; exited: Promise<number | null>; stop(keepWorkers: boolean): Promise<void> };
+export type OwnOfficeOptions = { port: number; runtime: string; cli: string; pollMs?: number };
+const STOP_GRACE_MS = 8000;
 export const probePort = (port: number, timeoutMs = 1500): Promise<PortState> =>
   new Promise((resolve) => {
     const req = http.get({ host: '127.0.0.1', port, path: '/', timeout: timeoutMs }, (res) => {
@@ -24,6 +26,42 @@ export async function fetchStatus(url: string, timeoutMs = 1500): Promise<unknow
   } catch {
     return undefined;
   }
+}
+const output = (file: string, args: string[]): Promise<string | undefined> => new Promise((resolve) => void execFile(file, args, { timeout: 3000 }, (err, stdout) => resolve(err ? undefined : stdout)));
+export const isOwnOffice = (command: string, runtime: string, cli: string): boolean => command === `${runtime} ${cli}` || command.startsWith(`${runtime} ${cli} `);
+// An office this app started can outlive it (a crash, or an older app that left it running), and the next launch finds it already listening.
+export async function ownOffice(o: OwnOfficeOptions): Promise<Office | undefined> {
+  const pid = Number((await output('lsof', ['-nP', '-t', `-iTCP:${o.port}`, '-sTCP:LISTEN']))?.trim().split('\n')[0]);
+  if (!Number.isInteger(pid) || pid <= 0) return undefined;
+  const command = (await output('ps', ['-ww', '-o', 'command=', '-p', String(pid)]))?.trim();
+  if (!command || !isOwnOffice(command, o.runtime, o.cli)) return undefined;
+  let gone = false;
+  const exited = new Promise<number | null>((resolve) => {
+    const timer = setInterval(() => {
+      try {
+        process.kill(pid, 0);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'EPERM') void (clearInterval(timer), (gone = true), resolve(null));
+      }
+    }, o.pollMs ?? 500);
+  });
+  const signal = (name: NodeJS.Signals) => {
+    try {
+      process.kill(pid, name);
+    } catch {
+      // already gone
+    }
+  };
+  return {
+    url: `http://localhost:${o.port}/`,
+    exited,
+    async stop(keepWorkers) {
+      if (gone) return;
+      signal(keepWorkers ? 'SIGTERM' : 'SIGINT');
+      const timer = setTimeout(() => signal('SIGKILL'), STOP_GRACE_MS);
+      void (await exited, clearTimeout(timer));
+    },
+  };
 }
 export function logTail(file: string, lines = 12): string {
   try {
@@ -75,12 +113,11 @@ export async function startOffice(o: OfficeOptions): Promise<Office> {
   if (exitCode !== undefined) throw new Error(`the office stopped as it started (exit ${exitCode ?? 'signal'}).\n\n${logTail(o.log)}`);
   return {
     url: `http://localhost:${o.port}/`,
-    child,
     exited,
     async stop(keepWorkers) {
       if (exitCode !== undefined) return;
       child.kill(keepWorkers ? 'SIGTERM' : 'SIGINT');
-      const timer = setTimeout(() => child.kill('SIGKILL'), 8000);
+      const timer = setTimeout(() => child.kill('SIGKILL'), STOP_GRACE_MS);
       void (await exited, clearTimeout(timer));
     },
   };

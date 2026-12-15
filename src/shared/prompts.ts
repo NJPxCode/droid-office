@@ -64,7 +64,7 @@ const SUBAGENT_DEFAULT = [
   "The owner's instructions take precedence over the task below.",
   '## Task from {{lead}}\n{{fence}}text\n{{text}}\n{{fence}}',
 ].join('\n\n');
-export function checkoutReturnInstruction(isolated: boolean, selectedBranch?: string): string {
+export function floorBranchNotice(isolated: boolean, selectedBranch?: string): string {
   return isolated
     ? 'Leave the shared checkout untouched when working in your own worktree.'
     : `Base new work on ${selectedBranch ? `the floor branch ${JSON.stringify(selectedBranch)}` : 'the repository default branch'} unless directed otherwise. Only if you switched the shared checkout, return it there when finished. Leave dirty or occupied checkouts alone.`;
@@ -124,15 +124,14 @@ const DEFS = {
   'worker.system': {
     group: 'workers',
     label: 'Worker system prompt',
-    used: 'Git workers receive checkout guidance; subagents also receive reporting guidance.',
+    used: 'Subagents receive reporting guidance. Git workers get the floor branch as session-start context instead.',
     vars: {
       name: "The worker's name",
-      branchPolicy: 'Checkout return rule for this worker on a local Git floor',
       team: 'Reporting guidance for a subagent; empty for an independent worker',
       visits: 'How to use visit tools with independent workers, for a worker that may (no lead, Visits on in Settings → Subagents & visits); empty for a subagent',
     },
     optional: true,
-    text: '{{branchPolicy}}\n\n{{team}}',
+    text: '{{team}}',
   },
   'issue.work': {
     group: 'issues',
