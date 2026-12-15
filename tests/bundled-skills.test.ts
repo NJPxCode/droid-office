@@ -7,7 +7,7 @@ import { BUNDLED_SKILL_MARK, BundledSkills, defaultCompatSkillDirs, syncBundledS
 import { loadPage } from '../src/server/whiteboard-assets.js';
 import type { BundledSkillsState } from '../src/shared/protocol.js';
 import { FACTORY_ARTIFACT_CSS } from '../src/shared/whiteboard/artifact-css.js';
-const EXPECTED_SKILLS = ['babysit-pr', 'council', 'file-pr', 'full-send', 'full-stop', 'leaving-pr-comments', 'modernize', 'review-loop', 'takeover', 'whiteboard-droid-office', 'whiteboard-guide'] as const;
+const EXPECTED_SKILLS = ['babysit-pr', 'council', 'file-pr', 'full-send', 'full-stop', 'leaving-pr-comments', 'review-loop', 'whiteboard-droid-office', 'whiteboard-guide'] as const;
 function tempRig(t: { after(fn: () => void): void }) {
   const root = mkdtempSync(path.join(tmpdir(), 'droid-office-bundled-skills-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));

@@ -201,8 +201,10 @@ export function syncBundledSkills(options: SyncBundledSkillsOptions): SyncBundle
     return { entries, problems };
   }
   const compatDirs = options.compatDirs ?? defaultCompatSkillDirs(options.skillsDir);
-  const retired = removeManagedSkill(path.join(options.skillsDir, 'sol-loop'));
-  if (retired) problems.push(retired);
+  for (const retiredName of ['sol-loop', 'modernize', 'takeover']) {
+    const retired = removeManagedSkill(path.join(options.skillsDir, retiredName));
+    if (retired) problems.push(retired);
+  }
   for (const spec of specs) {
     const targetDir = path.join(options.skillsDir, spec.name);
     const skillFile = path.join(targetDir, 'SKILL.md');
@@ -287,7 +289,7 @@ export class BundledSkills {
       const raw = JSON.parse(readFileSync(this.path, 'utf8')) as Partial<SavedBundledSkills>;
       const on = typeof raw.on === 'boolean' ? raw.on : true;
       const names = Array.isArray(raw.disabled) ? raw.disabled.filter((v): v is string => typeof v === 'string' && !!v.trim()) : [];
-      const disabled = [...new Set(names.map((name) => (name === 'sol-loop' ? 'review-loop' : name)))].sort((a, b) => a.localeCompare(b));
+      const disabled = [...new Set(names.map((name) => (name === 'sol-loop' ? 'review-loop' : name)).filter((name) => name !== 'modernize' && name !== 'takeover'))].sort((a, b) => a.localeCompare(b));
       const state: SavedBundledSkills = { on, disabled };
       if (isValidDroidModel(raw.reviewModel)) state.reviewModel = raw.reviewModel;
       if (typeof raw.by === 'string') void ((state.by = raw.by), (state.at = typeof raw.at === 'number' ? raw.at : 0));

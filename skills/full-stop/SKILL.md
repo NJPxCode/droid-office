@@ -5,54 +5,48 @@ description: Drive a change autonomously through proof, review-loop, PR filing, 
 
 # Full Stop
 
-Run the complete [full-send](../full-send/SKILL.md) workflow — implementation,
-direct proof, [review-loop](../review-loop/SKILL.md), [file-pr](../file-pr/SKILL.md),
-and [babysit-pr](../babysit-pr/SKILL.md) — then stop at the merge gate with the
-pull request open and ready for the user to merge.
+Complete the task end-to-end until the PR is ready for the user to merge. Never
+merge it.
 
-Read [full-send](../full-send/SKILL.md) first and follow its steps, proof bar,
-and asking rules. An explicit "full stop" request grants `full-send`'s
-autonomous execution and testing permissions (including browser, desktop, clone,
-and runtime verification without asking first), while withholding merge
-permission. Every rule below overrides `full-send`'s merge step.
+Read [full-send](../full-send/SKILL.md) and follow its steps and merge gate,
+with the merge step replaced by the handoff below.
 
-## Never merge
+## Permissions and guardrails
 
-Commit, push, rebase, resolve conflicts, and update this task's branch with
-`--force-with-lease` as needed, while leaving the merge strictly to the user:
+- You may commit, push, rebase, and `--force-with-lease` on this task's branch.
+- You may run direct proof and tests without asking first (browser, device,
+  app, dev server), overriding ask-first test rules.
+- **Never merge**, enable auto-merge, enter a merge queue, push to the default
+  branch, or delegate merging (including `team_merge` into the base branch).
+  Disable existing auto-merge and remove the PR from any merge queue before
+  starting and before each push. If auto-merge cannot be disabled, stop and ask
+  before pushing.
 
-- Never run `gh pr merge`, enable auto-merge, enqueue the PR in a merge queue,
-  push directly to the base branch, use `team_merge` to land into the PR's base
-  branch, bypass branch protection, or delegate merging to a subagent.
-- Before starting work and before every push, check whether auto-merge or a
-  merge queue is active on the PR; disable auto-merge (`gh pr merge <n> --disable-auto --repo <owner>/<repo>`)
-  and remove it from any merge queue, reporting that you did so. If repository
-  settings prevent disabling automatic merge, stop and ask via `AskUser` (or
-  `team_report(question: true)` for Droid Office subagents) before pushing.
+## WIP on pushback
 
-## Stop at the gate
+If the PR is open and the user pushes back in any way (disagrees, asks for
+changes, or questions the diff), mark it WIP immediately before investigating or
+editing:
 
-Use `full-send`'s merge gate as your readiness gate, and re-verify proof and
-review coverage whenever conflict resolution or bot fixes alter behavior.
+1. Convert to draft (`gh pr ready --undo --repo <owner>/<repo>`) and prefix
+   the title with `WIP:`.
+2. Confirm auto-merge is off and not in a merge queue. If you cannot convert to
+   draft, still add `WIP:`, disable auto-merge, and warn the user it is still
+   mergeable. (If already merged or closed, stop and report immediately.)
+3. Keep draft + `WIP:` while iterating or if handing back unresolved. Once
+   resolved and pushed, remove `WIP:` and mark ready (`gh pr ready`) so CI and
+   bots run before stopping at the gate.
 
-Before handing off or asking a blocking question, stop any running background
-`pr-wait` process with `TaskStop` (or `kill <pid>`). Fetch `origin` and inspect
-the live PR (`gh pr view <n> --repo <owner>/<repo> --json state,isDraft,headRefOid,baseRefName,mergeStateStatus,reviewDecision,autoMergeRequest`):
-confirm it is `OPEN`, ready for review (not a draft), and has `autoMergeRequest`
-unset. If someone else already merged it, report that fact.
+## Handoff and blockers
 
-Classify the handoff into one of three outcomes:
+Confirm on live GitHub that the PR is open, up to date with the base branch,
+mergeable, not draft/`WIP:`, auto-merge is off, required checks are green, and
+review bots/human requests are resolved. Stop any running `pr-wait` before
+handing off.
 
-- **Ready to merge**: every check, bot review, thread, proof, and base-freshness
-  requirement in the merge gate passes. Leave the PR open and unmerged.
-- **Waiting for required approval**: every technical gate passes and only a
-  required human review remains.
-- **Blocked**: state what blocks readiness, what you tried, and the decision
-  needed, using `AskUser` (or `team_report(question: true)` for subagents).
-
-In Droid Office, subagents send the handoff via `team_report` with `prUrl` and
-`pushedSha` (and independent floor workers return any switched shared checkout
-only after the user lands or moves off the branch, keeping dedicated worktrees
-on their task branch). Report the PR link, final head SHA, readiness verdict,
-proof, `review-loop` summary, remaining risks, and explicit confirmation that the
-PR remains open and unmerged.
+Report: PR link, head SHA, readiness state (ready / waiting on human approval /
+blocked), proof, review outcome, risks, and explicit confirmation that the PR
+is open, unmerged, and whether it is draft/WIP. If blocked (cannot prove,
+ambiguous goal, obsolete PR, or out-of-scope action), stop watching and ask the
+user with `AskUser` (or `team_report(question: true)` for Droid Office
+subagents), recommendation first.

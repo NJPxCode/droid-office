@@ -5,115 +5,38 @@ description: Convene three flagship models from distinct providers to review or 
 
 # Council
 
-Before convening a council review, resolve outstanding PR comments, fix issues
-you already know about, and run covering checks so delegates audit your best
-implementation rather than known defects. Skip pre-fixes only when the user
-wants to discard the current implementation and explore replacement designs.
+Before auditing, address outstanding PR comments, fix known issues, and run
+checks (skip fixes to code being replaced).
 
-## Roster
+Run three read-only delegates in parallel (one flagship model from each of
+three different providers at high reasoning effort, or whichever models the
+user names). If fewer than three providers can run, or a named member is
+unavailable, stop and report it instead of substituting.
 
-Convene three delegates from **three distinct model providers** at `high`
-reasoning effort (or the highest effort a chosen model supports). Honor any
-council roster or `non-blocking` markers in `AGENTS.md` or the user's prompt.
-Otherwise pick the strongest runnable model from each of three separate
-providers using the live model catalogue (`team_models` in Droid Office, or
-`droid exec --help` outside Droid Office) rather than guessing stale model IDs.
+In Droid Office, resolve models with `team_models` and hire with
+`team_hire` (`worktree: false`, `effort: "high"`). Subagents who cannot
+hire escalate via `team_report(question: true)`.
 
-If fewer than three providers are runnable, a named council member cannot run,
-or Droid Office settings cap subagents below three, stop and report which model,
-provider, or setting blocks the council instead of silently substituting or
-shrinking the roster.
+For code reviews or `council N`, ask each delegate for a score out of 10. Tell
+them to flag low-value or redundant tests and not deduct points for missing
+permanent tests on narrow fixes or UI polish when proof is provided. Pass
+each delegate the goal, base SHA, intent, check results, and proof, and tell
+them to diff the exact checkout they were pointed at.
 
-## Running the delegates
+## Running rounds
 
-Give every delegate the user's goal, exact absolute repository/worktree path,
-base SHA, intent, check results, any verification proof, and read-only review
-instructions (forbidding file edits, commits, PR comments, and nested
-subagents). Always instruct delegates to run `git -C "<abs-repo>" diff <base>` and
-`git -C "<abs-repo>" status --short` against that exact path. For code reviews,
-include test requirements and the testing bar, and ask each delegate for a
-score out of 10. Tell delegates to flag low-value or redundant tests and not to
-deduct points solely for missing permanent tests on narrow fixes, UI polish, or
-rare edges when direct proof exists and neither the user nor repository
-requires them.
+- Verify each delegate's findings against the code as results arrive, but do
+  not edit files until all delegates finish the round.
+- Fix real bugs and run fresh rounds until every delegate hits `N/10` (or is
+  satisfied).
+- Fight scope creep: never add tests or helpers just to chase nits or higher
+  scores. If the PR size starts to grow meaningfully from review changes, stop
+  immediately and check with the user.
 
-### In Droid Office (`droid-office` MCP available)
+## Reporting
 
-1. Check `office_whoami` if your role is unknown. Subagents cannot hire
-   (`May hire: no`): if you are a subagent, escalate via
-   `team_report(question: true)` so your lead runs the council rather than
-   invoking CLI or `Task` subagents (Droid Office refuses `Task` by default).
-2. Check `team_status` and dismiss any finished subagents first so you have
-   three free team slots under **Settings → Subagents & visits → Team size**.
-3. Call `team_models(only: "available")` once. Pick exact runnable model IDs
-   from three distinct `provider` families, honoring `Owner's note`,
-   `cannotRun`, cooldowns, Factory Standard / Droid Core windows and overage
-   mode, DroidProxy subscription quotas/pace, and benchmarks. Respect
-   **Settings → Subagents & visits → Models leads can pick** if restricted.
-4. Hire all three delegates in parallel via `team_hire` with `worktree: false`
-   (omit `from`, `baseBranch`, and `branch`), explicit `model`, and
-   `effort: "high"` (when supported).
-   - **Important**: `worktree: false` starts subagents in the floor's main
-     checkout, not your private worktree, so always pass your exact absolute
-     checkout/worktree path (`pwd`) in the brief and tell delegates to use
-     `git -C "<abs-checkout>"` and absolute file paths under it.
-   - **Orchestrator / building agents**: pass `floor` (or `task.repo`) on each
-     `team_hire` call and point delegates at the target checkout or worker
-     worktree path.
-   - Tell each delegate to return its review and `/10` score through
-     `team_report`.
-5. End your turn when `Wake the lead: on`, or call `team_wait` when wake notes
-   are off. If a delegate hits a rate limit or cooldown mid-council and another
-   healthy route exists for that same provider, switch it with `worker_model`
-   instead of losing its review context.
-
-### In standalone Droid (`DROID_OFFICE_WORKER_ID` unset)
-
-1. If `AGENTS.md` routes subagents through `rex-subagents` and `$REX_SESSION` is
-   set, open three read-only provider panes in parallel via `rex-subagents`.
-2. Otherwise, if three read-only custom droids in `.factory/droids/` or
-   `~/.factory/droids/` pin runnable models from three distinct providers,
-   launch all three in one message via `Task` (saving each `task_id` for
-   `resume`).
-3. Otherwise, inspect `droid exec --help` to confirm runnable models across
-   three providers, write the review brief to a temp file, and launch three
-   parallel background `Execute` jobs (`fireAndForget: true`) running read-only
-   `droid exec`:
-   ```bash
-   droid exec --cwd "<abs-repo>" -m <model-id> -r high -o json -f <brief-file>
-   ```
-   Save each returned `session_id` from JSON output for Round 2+ (`-s <session_id>`).
-
-## Acting on results and iterating
-
-Work incrementally as results arrive:
-
-- When one delegate finishes (`team_status` / `team_report_get` in Droid Office,
-  or background job wakeup in standalone Droid), verify its claims against the
-  code immediately and plan your fixes while remaining blocking delegates run.
-- Keep the reviewed checkout/worktree unedited while any delegate is still
-  actively reviewing it.
-- If the user's instructions mark a delegate as non-blocking, proceed as soon as
-  all blocking delegates report; treat a late non-blocking reply as advisory
-  feedback and omit its score from the table.
-
-Once the round's active reviewers finish, synthesize agreements, disagreements,
-and next steps. Fight scope creep: fix real bugs and design flaws within the
-goal, push back on speculative bloat with evidence, re-run checks, and start a
-fresh round (via `team_message(workers: [...])`, `Task(resume: ...)`, or
-`droid exec -s <session_id>`) whenever you make behavior changes. Count each
-full review pass as one round and loop until all blocking delegates agree. Do
-not add tests or extract helpers solely for optional nits or to chase a higher
-score.
-
-In Droid Office, record `team_review` and `team_dismiss` on all three council
-subagents as soon as the council concludes.
-
-## Recording council scores
-
-When the work produces or updates a pull request, edit the PR description via
-`--body-file` (never post a separate PR comment for this) and place this
-section directly above the `Created with ...` attribution line:
+Report all results in the thread. If a PR is open, edit the PR description (do
+not post a comment) to place this table before the final attribution line:
 
 ```markdown
 ## Council review
@@ -122,12 +45,9 @@ Rounds: 2
 
 | Delegate | Round 1 | Round 2 |
 | --- | --- | --- |
-| Claude Opus 5.5 | 7/10 | 9/10 |
-| GPT-6.1 Sol | 8/10 | 10/10 |
-| Gemini 3.1 Pro | 7/10 | 9/10 |
+| Claude Opus | 7/10 | 9/10 |
+| GPT Sol | 8/10 | 10/10 |
+| Gemini Pro | 7/10 | 9/10 |
 ```
 
-Write `no score` when a delegate omits a score rather than inventing one. When
-there is no PR, include the same table in your final reply (and in Droid Office,
-optionally share an architectural council synthesis via `whiteboard_card` when
-helpful).
+Write `no score` if a delegate omits one; never invent a score.
