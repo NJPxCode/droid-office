@@ -1,6 +1,7 @@
 import type { Net } from '../net';
 import { type store, saveSettings, type Profile } from '../state';
 import { describeSky } from '../world/sky';
+import { setGunSkin } from '../world/gun-finish';
 import type { OfficeSound } from '../sound';
 import type { DesktopNotifier } from '../notify';
 import { openCharacter } from '../ui/character';
@@ -22,6 +23,7 @@ export type OfficeSettingsHost = {
 };
 export function createOfficeSettings(host: OfficeSettingsHost) {
   const { net, store, settings, sound, notifier, hireForWorktreeSetup, showMyProfile, applyGraphics, invalidateHint } = host;
+  setGunSkin(settings.gunSkin);
   window.addEventListener(OPEN_SETTINGS_EVENT, (e) => {
     const want = (e as CustomEvent<{ pane?: string }>).detail?.pane;
     const pane = resolveSettingsPane(want);
@@ -38,7 +40,7 @@ export function createOfficeSettings(host: OfficeSettingsHost) {
         settings,
         onChange: (s) => {
           void (Object.assign(settings, s), saveSettings(settings), sound.setVolume(settings.volume, settings.muted), sound.setAlertsMuted(settings.alertsMuted), sound.setMusicVolume(settings.music, settings.musicMuted));
-          void (applyGraphics(), invalidateHint());
+          void (setGunSkin(settings.gunSkin), applyGraphics(), invalidateHint());
         },
         onCharacter: editProfile,
         previewSound: () => sound.floorChime(),

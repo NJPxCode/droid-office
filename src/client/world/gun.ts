@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { Interactable } from './office';
-import { toonUnique } from './toon';
+import { ChargeDial, gunMaterial } from './gun-finish';
 export const GUN_LEN = 0.2846;
 const DRUM_AT = new THREE.Vector3(0, 0.047, 0.03);
 const CRANE_AT = new THREE.Vector2(0.008, 0.012);
@@ -34,19 +34,18 @@ export function gunHit(
 export const MUZZLE_AT = new THREE.Vector3(0, 0.062, 0.235);
 export const SPIN_AT = new THREE.Vector3(0, -0.007, 0.05);
 const CRANE_SWING = -1.75;
-const PARTS: Record<string, string> = { GunFrame: 'gun-frame', GunSteel: 'gun-steel', GunWalnut: 'gun-walnut', GunDark: 'gun-details', GunOrange: 'gun-sight' };
+const PARTS: Record<string, string> = { GunFrame: 'gun-frame', GunSteel: 'gun-steel', GunWalnut: 'gun-grip', GunDark: 'gun-details', GunOrange: 'gun-sight' };
 const DRUM_PARTS: Record<string, string> = { GunSteel: 'gun-cylinder', GunDark: 'gun-chambers', GunBrass: 'gun-brass' };
 type Model = { body: THREE.Mesh[]; arm: THREE.Mesh[]; drum: THREE.Mesh[] };
 let model: Model | null = null;
 const shared = new WeakSet<object>();
 const waiting = new Set<THREE.Group>();
-type GunCylinder = { crane: THREE.Object3D; drum: THREE.Object3D };
+type GunCylinder = { crane: THREE.Object3D; drum: THREE.Object3D; dial: ChargeDial };
 export function setMagnumModel(scene: THREE.Object3D) {
-  const toons = new Map<string, THREE.MeshToonMaterial>();
   const part = (source: THREE.Mesh, names: Record<string, string>): THREE.Mesh => {
     const from = source.material as THREE.MeshStandardMaterial;
-    let material = toons.get(from.name);
-    if (!material) void ((material = toonUnique(from.color)), (material.name = from.name), toons.set(from.name, material), shared.add(material));
+    const material = gunMaterial(from.name, names === DRUM_PARTS);
+    shared.add(material);
     const mesh = new THREE.Mesh(source.geometry, material);
     return (mesh.name = names[from.name] ?? from.name), shared.add(source.geometry), mesh;
   };
@@ -76,15 +75,18 @@ export function magnum(): THREE.Group {
   const crane = new THREE.Group();
   void ((crane.name = 'gun-crane'), crane.position.set(CRANE_AT.x, CRANE_AT.y, 0));
   const drum = new THREE.Group();
-  void ((drum.name = 'gun-drum'), drum.position.set(DRUM_AT.x - CRANE_AT.x, DRUM_AT.y - CRANE_AT.y, DRUM_AT.z), crane.add(drum), gun.add(crane), (gun.userData.cylinder = { crane, drum } satisfies GunCylinder));
+  const dial = new ChargeDial();
+  drum.add(dial.ring);
+  void ((drum.name = 'gun-drum'), drum.position.set(DRUM_AT.x - CRANE_AT.x, DRUM_AT.y - CRANE_AT.y, DRUM_AT.z), crane.add(drum), gun.add(crane), (gun.userData.cylinder = { crane, drum, dial } satisfies GunCylinder));
   if (model) fill(gun);
   else waiting.add(gun);
   return gun;
 }
-export function setCylinder(gun: THREE.Object3D, open: number, turn: number) {
+export function setCylinder(gun: THREE.Object3D, open: number, turn: number, dial = 0) {
   const c = gun.userData.cylinder as GunCylinder | undefined;
   if (!c) return;
   void ((c.crane.rotation.z = CRANE_SWING * open), (c.drum.rotation.z = turn));
+  c.dial.update(dial);
 }
 export function disposeGun(prop: THREE.Group) {
   void (prop.removeFromParent(), waiting.delete(prop));
@@ -99,6 +101,22 @@ export function disposeGun(prop: THREE.Group) {
 export type FlashLight = { color: string; intensity: number; distance: number; decay: number; ahead: number };
 const ROOM_FLASH: FlashLight = { color: '#ffb347', intensity: 14, distance: 7, decay: 2, ahead: 0.1 };
 const FLASH_TIME = 0.09;
+let flare: THREE.DataTexture | null = null;
+function flashTexture() {
+  if (flare) return flare;
+  const size = 64;
+  const pixels = new Uint8Array(size * size * 4);
+  for (let i = 0; i < size * size; i++) {
+    const x = ((i % size) + 0.5) / size - 0.5;
+    const y = (Math.floor(i / size) + 0.5) / size - 0.5;
+    const a = Math.max(0, 1 - 2 * Math.hypot(x, y));
+    pixels.set([255, 255, 255, 255 * a * a], i * 4);
+  }
+  flare = new THREE.DataTexture(pixels, size, size);
+  flare.minFilter = flare.magFilter = THREE.LinearFilter;
+  flare.needsUpdate = true;
+  return flare;
+}
 export class Muzzle {
   readonly group = new THREE.Group();
   private t = Infinity;
@@ -115,16 +133,22 @@ export class Muzzle {
   ) {
     this.group.position.copy(at);
     const additive = (color: string, opacity: number) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-    void ((this.core = new THREE.Mesh(new THREE.SphereGeometry(0.035, 10, 8), additive(colors.core, 0))), this.group.add(this.core), (this.star = []));
+    this.core = new THREE.Mesh(new THREE.PlaneGeometry(0.19, 0.19), additive(colors.core, 0));
+    this.core.material.map = flashTexture();
+    this.core.position.z = 0.018;
+    this.group.add(this.core);
+    this.star = [];
     for (const [w, l] of [
-      [0.05, 0.22],
-      [0.05, 0.22],
-      [0.09, 0.12],
+      [0.086, 0.36],
+      [0.13, 0.28],
+      [0.026, 0.24],
     ]) {
       const blade = new THREE.Mesh(new THREE.PlaneGeometry(w, l), additive(colors.star, 0));
-      if (this.star.length === 1) blade.rotation.z = Math.PI / 2;
-      if (this.star.length === 2) blade.rotation.y = Math.PI / 2;
-      void ((blade.rotation.x = this.star.length === 2 ? 0 : Math.PI / 2), (blade.position.z = 0.08), this.group.add(blade), this.star.push(blade));
+      blade.material.map = flashTexture();
+      if (this.star.length < 2) blade.rotation.set(Math.PI / 2, 0, (this.star.length * Math.PI) / 2, 'ZXY');
+      blade.position.z = this.star.length === 2 ? 0.026 : 0.1;
+      this.group.add(blade);
+      this.star.push(blade);
     }
     for (let i = 0; i < 2; i++) {
       const ring = new THREE.Mesh(new THREE.RingGeometry(0.91, 1, 48), additive(i ? '#ffae64' : '#fff0cb', 0));
@@ -150,7 +174,10 @@ export class Muzzle {
   }
   private show(k: number) {
     void ((this.core.material.opacity = k), this.core.scale.setScalar(0.6 + 0.4 * k));
-    for (const b of this.star) b.material.opacity = k * 0.9;
+    for (const b of this.star) {
+      b.material.opacity = k * 0.95;
+      b.scale.set(0.25 + 0.75 * k, 1.3 - 0.3 * k, 1);
+    }
     void (this.group.scale.setScalar((this.heavy ? 1.8 : 1) * (1 + (1 - k) * 0.6)), (this.light.intensity = this.flash.intensity * (this.heavy ? 1.6 : 1) * k * k));
     for (const [i, ring] of this.rings.entries()) {
       const p = Math.max(0, Math.min(1, (this.t - i * 0.025) / 0.18));

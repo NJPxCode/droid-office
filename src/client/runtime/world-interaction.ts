@@ -1,9 +1,8 @@
 import * as THREE from 'three';
 import { SEATING_BY_ID } from '../../shared/layout';
-import { orchestratorStarted } from '../mission';
 import { orchestratorAwake } from '../mission-office';
 import type { CarriedIssue, GhIssue, GongWhy } from '../../shared/protocol';
-import { isAsleep, isBusy } from '../../shared/status';
+import { isBusy } from '../../shared/status';
 import { isTyping } from '../player';
 import type { Interactable } from '../world/office';
 import type { BoardSpot } from '../world/board-layout';
@@ -18,7 +17,7 @@ import { rememberedChoice } from '../ui/models';
 import { openWhiteboard } from '../ui/whiteboard';
 import type { AutomationKey } from '../automation';
 import type { Hint, WorldInteractionHost } from './world-interaction/types';
-import { aimedAt, cantTakeCard, CROSSHAIR, freePlace, noteUnder, pickProximityTarget, runUnder as runUnderAim, spotUnder } from './world-interaction/targeting';
+import { aimedAt, cantTakeCard, CROSSHAIR, freePlace, noteUnder, pickProximityTarget, rAction, runUnder as runUnderAim, spotUnder } from './world-interaction/targeting';
 import { carryHint, climbHint, gunHint, hangHint, hintFor } from './world-interaction/hints';
 import { burstOver as burstOverConfetti, ceilingOver, CONFETTI_DENSITY, floorArea, triggerDanceParty, triggerGongRang } from './world-interaction/celebration';
 import { createEmoteControls } from './world-interaction/emotes';
@@ -43,7 +42,6 @@ export function createWorldInteraction(host: WorldInteractionHost) {
       if (key === 'P') return promptAtDesk(target.deskId);
       if (key === 'E') return w ? openWorkerTerminal(w.id) : hireAtDesk(target.deskId);
       if (key === 'C' && w) return openWorkerChanges(w.id);
-      if (key === 'R' && w && isAsleep(w.status)) return resumeWorker(w);
       if (key === 'X' && w) return killWorker(w.id);
       if (key === 'O' && w) return pullRequestFor(w);
       return;
@@ -66,7 +64,6 @@ export function createWorldInteraction(host: WorldInteractionHost) {
     if (key === 'O') return openOrchestratorTerminal();
     const w = orchestratorAwake(store.missionControl);
     if (key === 'X' && w && isBusy(w.status)) stopOrchestrator(net, w.name);
-    if (key === 'R' && orchestratorStarted(store.missionControl)) restartOrchestrator(net);
   }
   function openPane(target: Interactable, runId?: number): boolean {
     if (target.off) return false;
@@ -173,7 +170,7 @@ export function createWorldInteraction(host: WorldInteractionHost) {
       if (hint) applyHint(el, hint);
       return;
     }
-    if (sidearm.gunOut && !modalOpen()) return applyHint(el, gunHint(sidearm));
+    if (sidearm.gunOut && !modalOpen()) return applyHint(el, gunHint(sidearm, rAction(target, store, sidearm.drawnArm)?.label));
     if ((!target && !carrying) || modalOpen()) {
       if (hintKey || !el.classList.contains('hidden')) void (el.classList.add('hidden'), (hintKey = ''));
       return;
@@ -198,9 +195,23 @@ export function createWorldInteraction(host: WorldInteractionHost) {
     void (hands.reach(), me.reach());
   }
   const { emote, emoteWheel, emoteKey } = createEmoteControls(host);
-  function use(it: Interactable | null, key: AutomationKey, note = aimedNote, spot = aimedSpot) {
-    if (!it) return;
+  function use(it: Interactable | null, key: AutomationKey, note = aimedNote, spot = aimedSpot): boolean {
+    if (key === 'R') {
+      const action = rAction(it, store, sidearm.gunOut ? sidearm.drawnArm : null);
+      if (!action) return false;
+      if (action.kind === 'reload') {
+        emoteWheel.close();
+        sidearm.gunTrick('reload');
+        return false;
+      }
+      reach();
+      if (action.kind === 'resume') resumeWorker(action.worker);
+      else restartOrchestrator(net);
+      return true;
+    }
+    if (!it) return false;
     void (reach(), interact(it, key, note, spot));
+    return true;
   }
   function hangingKey(code: string): boolean {
     switch (code) {

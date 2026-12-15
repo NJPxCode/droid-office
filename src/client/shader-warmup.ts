@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { LightProbeGridWebGL } from 'three/examples/jsm/lighting/LightProbeGridWebGL.js';
 import { casualtyMarkers } from './world/casualties';
 import { toonifyProp } from './world/factory-props';
-import { BloodSpray, Muzzle, Puff, magnum } from './world/gun';
+import { BloodSpray, Muzzle, Puff, magnum, setCylinder } from './world/gun';
 import { allocateAtlas } from './world/remaster';
 import { bakeRoomLight } from './world/sky/room-light';
 import { toonUnique } from './world/toon';
@@ -55,7 +55,9 @@ export function spellStandIns(): { world: THREE.Group; hands: THREE.Group } {
   detail.setAttribute('color', detail.getAttribute('normal').clone());
   world.add(new THREE.Mesh(detail, finish));
   const superMuzzle = new Muzzle();
-  void (superMuzzle.fire(true), hands.add(new Wand().group, magnum(), new Muzzle().group, superMuzzle.group, pageLeaf(true)));
+  const sidearm = magnum();
+  setCylinder(sidearm, 1, 0, 1);
+  void (superMuzzle.fire(true), hands.add(new Wand().group, sidearm, new Muzzle().group, superMuzzle.group, pageLeaf(true)));
   for (const root of [world, hands])
     void (hideLights(root),
     root.traverse((object) => {

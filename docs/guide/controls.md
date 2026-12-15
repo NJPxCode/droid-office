@@ -10,7 +10,7 @@
 | P | Prompt: give a task to a new worker, or to the one at this desk |
 | C | Changes: the files the worker at this desk changed and their diff; open its existing PR if it has one (a tab per repository when the task spans several). In it, **T** switches between the diff and the worker's terminal |
 | B | Open a shell at an empty desk |
-| R | Resume a sleeping worker (or restart a shell) |
+| R | Resume a sleeping worker, restart a stopped shell, or restart the Orchestrator in a fresh session once it has started. Otherwise, with the Magnum drawn, replay its reload animation |
 | X | Send a worker home (frees the desk; a worker with its own worktree asks what to do with it) |
 | O | View a worker’s existing pull request (or its pull requests across several projects) |
 | N | Go to the worker that has waited longest on someone (the Orchestrator counts); again for the next one |
@@ -19,7 +19,7 @@
 | Command + ← / → | Previous / next running terminal on this floor, in desk order, then the Orchestrator's once it has one, then the boss monitor’s shell. Wraps at either end. From the office, opens the first / last terminal; other text fields and dialogs keep their normal shortcuts |
 | F | Hang a picture from your computer or the web on a wall (scroll to size it, click to hang it) |
 | Q | Put back the issue card you're carrying |
-| G / 1–6 | Emote: hold G for the wheel (point and let go) or press 1–6 to wave, give a thumbs up, clap, dance, point or facepalm; it plays on your character. With the wand drawn, 1–5 are its spells: Lumos, swish and flick, sparkler, ship it, run the build. With the Magnum drawn they're its tricks: twirl, inspect, cylinder spin, yy, blow the smoke off, flip |
+| G / 1–6 | Emote: hold G for the wheel (point and let go) or press 1–6 to wave, give a thumbs up, clap, dance, point or facepalm; it plays on your character. With the wand drawn, 1–5 are its spells: Lumos, swish and flick, sparkler, ship it, run the build. With the Magnum drawn they're its tricks: Pendulum, Showroom, Jackpot, Quickstep, Halo, Meteor |
 | 7 | Draw the droid wand, or the .44 Magnum if you picked it in ⚙️ Settings → You (or put it away; mash it to cancel one into the other); tap left-click on a worker to open its terminal, hold for 0.75s and release to dismiss it; either opens a laptop screen's UI from any distance |
 | / | Search every terminal on your floor |
 | Tab | The ☰ menu: every window, and what shows on screen |

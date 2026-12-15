@@ -296,7 +296,7 @@ export class Person {
     void ((arm.rotation.x = lerp(arm.rotation.x, -1.55 - p.y * 2.6 - p.z * 1.6 - p.kick * 0.55, out)), (arm.rotation.z = lerp(arm.rotation.z, 0.12 - p.x * 2.4 + p.z * 1.8, out)), (arm.rotation.y = 0));
     void (g.prop.scale.setScalar(THREE.MathUtils.smoothstep(out, 0.02, 0.3) || 0.001), g.wrist.rotation.set(-p.pitch, p.yaw, -p.roll), g.mount.position.copy(PERSON_GUN_MOUNT), (g.mount.position.y -= 0.035 * p.finger));
     if (p.lift) g.mount.position.add(v1.set(0, p.lift * 1.7, 0).applyQuaternion(q1.copy(arm.quaternion).invert()));
-    void (g.pivot.rotation.set(p.spin, p.turn, p.tilt), setCylinder(g.prop, p.crane, p.cylinder), (this.finger.visible = p.finger > 0.5));
+    void (g.pivot.rotation.set(p.spin, p.turn, p.tilt), setCylinder(g.prop, p.crane, p.cylinder, p.dial), (this.finger.visible = p.finger > 0.5));
     if (p.left > 0) void ((this.armR.rotation.x = lerp(this.armR.rotation.x, -1.45 - p.palm * 0.12, p.left)), (this.armR.rotation.z = lerp(this.armR.rotation.z, -0.6, p.left)));
     const look = THREE.MathUtils.clamp(p.z / 0.1, 0, 1.6);
     void ((this.head.rotation.x += 0.22 * look), (this.head.rotation.y -= 0.3 * look), g.muzzle.update(dt));

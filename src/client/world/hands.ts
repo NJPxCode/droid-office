@@ -6,6 +6,7 @@ import { HeldCard } from './card';
 import { REACH_TIME, emoteEnvelope, reachCurve } from './character';
 import { handMaterial, knitUV } from './character/hand-material';
 import { Muzzle, SPIN_AT, disposeGun, magnum, setCylinder } from './gun';
+import { gunLight, gunMaterial } from './gun-finish';
 import type { GunPose } from './gun-motion';
 import { Glove, gunHand, type HandShape, SHAPES, WAND_GRIP_AT, WAND_GRIP_AXIS } from './glove';
 import { mesh, toonUnique } from './toon';
@@ -14,7 +15,7 @@ import type { WandPose } from './wand-motion';
 export type HandsInput = { yaw: number; pitch: number; walkPhase: number; walking: boolean; airborne: boolean; jitter: number; grip?: 'ladder' | null };
 const GLOVE = '#35445a';
 const CUFF = '#56667f';
-const TOSS_SLIDE = 0.06;
+const TOSS_SLIDE = 0.048;
 const lift = new THREE.Vector3();
 const handTurn = new THREE.Quaternion();
 const away = new THREE.Vector3();
@@ -41,7 +42,7 @@ const turnQ = new THREE.Quaternion();
 const sideAxis = new THREE.Vector3();
 const upAxis = new THREE.Vector3(0, 1, 0);
 const camX = new THREE.Vector3(1, 0, 0);
-type Arm = { group: THREE.Group; base: THREE.Vector3; baseRot: THREE.Euler; side: 1 | -1; glove: Glove };
+type Arm = { group: THREE.Group; forearm: THREE.Group; liner: THREE.Group; base: THREE.Vector3; baseRot: THREE.Euler; side: 1 | -1; glove: Glove };
 export class Hands {
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(55, 1, 0.01, 5);
@@ -143,14 +144,24 @@ export class Hands {
     this.emoting = emote ? { emote, t: 0 } : null;
   }
   setGunPose(pose: Readonly<GunPose> | null) {
-    if (this.gun && !pose) void (disposeGun(this.gun.prop), this.gun.mount.removeFromParent(), (this.gun = null));
+    if (this.gun && !pose) {
+      disposeGun(this.gun.prop);
+      this.gun.mount.removeFromParent();
+      this.gun = null;
+      for (const arm of [this.right, this.left]) {
+        arm.forearm.quaternion.identity();
+        arm.liner.visible = false;
+      }
+      gunLight(0, 0);
+    }
     if (!pose) return;
     if (this.gun) {
       this.gun.pose = pose;
       return;
     }
     const mount = new THREE.Group();
-    void ((mount.rotation.y = Math.PI), this.right.glove.shape(gunHand(pose.finger), true));
+    this.emoting = null;
+    mount.rotation.y = Math.PI;
     const pivot = new THREE.Group();
     pivot.position.copy(SPIN_AT);
     const prop = magnum();
@@ -182,14 +193,25 @@ export class Hands {
   }
   private arm(side: 1 | -1): Arm {
     const group = new THREE.Group();
+    const forearm = new THREE.Group();
+    forearm.position.copy(WRIST_AT);
+    group.add(forearm);
     const sleeve = new THREE.CapsuleGeometry(0.058, 0.42, 6, 14).rotateX(Math.PI / 2);
-    group.add(mesh(knitUV(sleeve, 0.364, 0.602), this.sleeve, 0, 0, 0.34));
-    group.add(mesh(new THREE.CylinderGeometry(0.044, 0.04, 0.025, 28).rotateX(Math.PI / 2), this.cuffMat, 0, 0, 0.07));
+    forearm.add(mesh(knitUV(sleeve, 0.364, 0.602), this.sleeve, 0, 0, 0.34 - WRIST_AT.z));
+    forearm.add(mesh(new THREE.CylinderGeometry(0.044, 0.04, 0.025, 28).rotateX(Math.PI / 2), this.cuffMat, 0, 0, 0.07 - WRIST_AT.z));
+    const liner = new THREE.Group();
+    const fabric = knitUV(new THREE.SphereGeometry(0.029, 24, 12), 0.182, 0.091);
+    fabric.setAttribute('color', new THREE.BufferAttribute(new Float32Array(fabric.getAttribute('position').count * 3).fill(0.74), 3));
+    const seal = mesh(fabric, this.glove);
+    seal.scale.z = 0.7;
+    liner.add(seal, mesh(new THREE.CylinderGeometry(0.043, 0.042, 0.0025, 28).rotateX(Math.PI / 2), gunMaterial('GunOrange', false), 0, 0, 0.019));
+    liner.visible = false;
+    forearm.add(liner);
     const glove = new Glove(side, { glove: this.glove, steel: this.cuffMat, pinwheel: this.pinwheel });
     group.add(glove.group);
     const base = new THREE.Vector3(side * 0.25, -0.185, -0.44);
     const baseRot = new THREE.Euler(0.2, side * 0.22, side * -0.25);
-    return group.position.copy(base), group.rotation.copy(baseRot), this.scene.add(group), { group, base, baseRot, side, glove };
+    return group.position.copy(base), group.rotation.copy(baseRot), this.scene.add(group), { group, forearm, liner, base, baseRot, side, glove };
   }
   update(dt: number, t: number, s: HandsInput) {
     if (this.last && dt > 0) {
@@ -243,7 +265,7 @@ export class Hands {
   }
   private rightShape(reach: number): HandShape {
     const g = this.gun;
-    if (g) return gunHand(g.onFinger);
+    if (g) return g.pose.bare > 0 ? SHAPES.relaxed : gunHand(g.onFinger);
     if (this.wand) return SHAPES.wand;
     const both = this.bothShape();
     if (both) return both;
@@ -266,34 +288,68 @@ export class Hands {
     const both = this.bothShape();
     if (both) return both;
     const g = this.gun;
-    if (g && g.pose.left > 0.25) return SHAPES.cylinder;
+    if (g && g.pose.left > 0.15) return g.pose.dial > 0 ? SHAPES.cup : SHAPES.cylinder;
     const id = this.emoting?.emote.id;
     return id === 'clap' ? SHAPES.flat : id === 'dance' ? SHAPES.fist : SHAPES.relaxed;
   }
   private bothShape(): HandShape | null {
     return this.ladderK > 0.5 ? SHAPES.rung : this.card.held || this.book ? SHAPES.pinch : null;
   }
+  // The cuff pivots at the wrist, keeping the sleeve connected to an elbow
+  // below the frame even when the palm turns across the camera.
+  private bendWrist(arm: Arm, amount: number) {
+    const { group, forearm, side } = arm;
+    arm.liner.visible = amount > 0;
+    if (!arm.liner.visible) {
+      forearm.quaternion.identity();
+      return;
+    }
+    const wrist = wristTurned.copy(WRIST_AT).applyQuaternion(group.quaternion).add(group.position);
+    const dir = aimDir
+      .set(side * 0.39, -0.46, -0.17)
+      .sub(wrist)
+      .normalize();
+    dir.applyQuaternion(handTurn.copy(group.quaternion).invert());
+    forearm.quaternion.identity().slerp(turnQ.setFromUnitVectors(along.set(0, 0, 1), dir), amount);
+  }
   private gunStep(dt: number, r: THREE.Group, l: THREE.Group) {
     const g = this.gun!;
     const p = g.pose;
+    // Change grips below the bottom edge, not on a visible resting glove.
+    g.mount.visible = p.bare === 0 || p.out > 0.25;
+    if (!g.mount.visible) {
+      r.position.y -= 0.4 * (1 - p.bare);
+      this.bendWrist(this.right, 0);
+      this.bendWrist(this.left, 0);
+      return;
+    }
     const down = 1 - p.out;
-    void ((r.position.x += 0.05 + p.x + 0.06 * down), (r.position.y += -0.035 + p.y - 0.4 * down + p.kick * 0.09), (r.position.z += -0.06 + p.z + 0.12 * down + p.kick * 0.06));
-    void (r.rotation.set(0.25 + p.pitch - 1.1 * down + p.kick * 0.18, 0.3 + p.yaw - 0.25 * down, -0.08 + p.roll), r.updateMatrixWorld(true), (g.onFinger += (p.finger - g.onFinger) * (1 - Math.exp(-dt * 30))));
+    const bob = r.position.y - this.right.base.y;
+    r.position.x += -0.024 + p.x + 0.09 * down;
+    r.position.y += 0.013 + p.y - 0.4 * down + p.kick * 0.046;
+    r.position.z += -0.008 + p.z + 0.08 * down + p.kick * 0.043;
+    r.rotation.set(0.165 + p.pitch - 0.85 * down + p.kick * 0.28 + bob * 0.65, 0.43 + p.yaw - 0.25 * down + this.sway.x * 1.2, -0.15 + p.roll + this.sway.x * 1.8);
+    this.bendWrist(this.right, p.out);
+    r.updateMatrixWorld(true);
+    g.onFinger += (p.finger - g.onFinger) * (1 - Math.exp(-dt * 39));
     void (this.right.glove.shape(gunHand(g.onFinger), true), this.right.glove.gunMount(g.onFinger, g.mount.position));
     if (p.lift) {
       g.mount.position.x -= Math.min(p.lift, TOSS_SLIDE);
       const up = p.lift - TOSS_SLIDE;
       if (up > 0) g.mount.position.add(lift.set(0, up, 0).applyQuaternion(handTurn.copy(r.quaternion).invert()));
     }
-    void (g.pivot.rotation.set(p.spin, p.turn, p.tilt), setCylinder(g.prop, p.crane, p.cylinder), (l.position.y -= 0.2 * p.out));
+    gunLight(p.sweep, p.glow);
+    void (g.pivot.rotation.set(p.spin, p.turn, p.tilt), setCylinder(g.prop, p.crane, p.cylinder, p.dial), (l.position.y -= 0.2 * p.out));
     if (p.left > 0) {
       const prop = g.prop;
-      prop.updateMatrixWorld(true);
+      prop.updateWorldMatrix(true, false);
       const drum = prop.worldToLocal(prop.getObjectByName('gun-drum')!.getWorldPosition(lift));
       const hinge = prop.worldToLocal(prop.getObjectByName('gun-crane')!.getWorldPosition(away));
       void (away.set(drum.x - hinge.x, drum.y - hinge.y, 0).normalize(), along.set(-away.y, away.x, 0), drum.addScaledVector(away, CYLINDER_PALM).addScaledVector(along, -p.palm * 0.03));
       void (palmAt.makeBasis(along, away, back).setPosition(drum).premultiply(prop.matrixWorld), palmAt.decompose(lift, handTurn, scale), l.position.lerp(lift, p.left), l.quaternion.slerp(handTurn, p.left));
+      l.position.y += 0.17 * p.left * (1 - p.left);
     }
+    this.bendWrist(this.left, p.left);
     g.muzzle.update(dt);
   }
   private wandStep(dt: number, r: THREE.Group, l: THREE.Group) {

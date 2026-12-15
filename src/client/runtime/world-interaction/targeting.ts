@@ -2,11 +2,21 @@ import * as THREE from 'three';
 import { SLAB, seatPlace, type SeatDef, type SeatPlace } from '../../../shared/layout';
 import type { GhIssue, WorkerInfo } from '../../../shared/protocol';
 import { isAsleep } from '../../../shared/status';
+import { orchestratorStarted } from '../../mission';
+import type { Sidearm } from '../../world/wand';
 import type { InteractKind, Interactable } from '../../world/office';
 import type { BoardSpot } from '../../world/board-layout';
 import { firstVisibleIntersection } from '../../world/picking';
 import type { AimedHit, WorldInteractionHost } from './types';
 export const CROSSHAIR = new THREE.Vector2(0, 0);
+export function rAction(target: Pick<Interactable, 'kind' | 'deskId'> | null, store: Pick<WorldInteractionHost['store'], 'workerAtDesk' | 'missionControl'>, drawn: Sidearm | null) {
+  if (target?.kind === 'desk' && target.deskId) {
+    const worker = store.workerAtDesk(target.deskId);
+    if (worker && isAsleep(worker.status)) return { kind: 'resume', worker, label: worker.kind === 'shell' ? 'Restart' : 'Resume' } as const;
+  }
+  if (target?.kind === 'orchestrator' && orchestratorStarted(store.missionControl)) return { kind: 'restart', label: 'Restart' } as const;
+  return drawn === 'magnum' ? ({ kind: 'reload', label: 'Reload' } as const) : null;
+}
 export const REACH: Record<InteractKind, number> = {
   desk: 4.5,
   issues: 9,

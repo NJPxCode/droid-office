@@ -3,6 +3,7 @@ import { $, h, openModal, STATUS_LABEL } from './dom';
 import { droidDisplayName, modelBadge } from './models';
 import { modelLogo } from './model-logo';
 import { withoutGlyph } from '../world/glyph';
+import { GUN_TRICKS } from '../world/gun-motion';
 import { windowHeader } from './kit';
 import { cloudLine } from './factory-cloud';
 import { TEAM_MARK, teamStanding, teamSummary, workersByTeam } from '../../shared/team';
@@ -92,7 +93,7 @@ export function openHelp(sidearm: Sidearm = 'wand') {
         ['Changes', 'The files and diff of the worker you face, and a link to its pull request', ['C']],
         ['Shared shell', 'Dev servers, git, tests, at an empty desk', ['B']],
         ['Previous / next terminal', 'Cycle through this floor’s running agent and shell terminals in desk order, then the Orchestrator’s, then the boss monitor’s shell. Wraps at either end; stopped workers stay asleep', ['⌘←', '⌘→']],
-        ['Resume', 'Wake a sleeping worker', ['R']],
+        ['Resume or restart', 'Wake a sleeping worker, restart a stopped shell, or restart the Orchestrator in a fresh session once it has started', ['R']],
         ['Send home', 'Frees the desk', ['X']],
         ['Pull request', 'View the worker’s existing pull requests', ['O']],
       ],
@@ -112,10 +113,11 @@ export function openHelp(sidearm: Sidearm = 'wand') {
       [
         [
           'Emote',
-          `Hold G and point at one, or press 1–6: wave, thumbs up, clap, dance, point, facepalm. ${sidearm === 'wand' ? 'With the wand drawn they are its spells: Lumos, swish and flick, sparkler, ship it, run the build, Protego' : 'With the Magnum drawn they are its tricks'}`,
+          `Hold G and point at one, or press 1–6: wave, thumbs up, clap, dance, point, facepalm. ${sidearm === 'wand' ? 'With the wand drawn, 1–5 are its spells: Lumos, swish and flick, sparkler, ship it, run the build' : `With the Magnum drawn: ${GUN_TRICKS.map((trick) => trick.label).join(', ')}`}`,
           ['G', 'or', '1–6'],
         ],
         seven,
+        ...(sidearm === 'magnum' ? [['Reload', 'Replay the Magnum animation any time. Resume and restart take priority.', ['R']] satisfies HelpRow] : []),
         ['The gong', 'Rings when a pull request merges: confetti, and every worker dances on its desk. E bangs it yourself', ['E']],
         ['Rooftop', 'Up the elevator: an empty deck, and the city all around', ['E']],
       ],

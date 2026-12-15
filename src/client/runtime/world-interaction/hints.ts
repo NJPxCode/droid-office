@@ -244,14 +244,14 @@ function teamNote(w: WorkerInfo, host: WorldInteractionHost): string {
   const lead = w.lead ? host.workerScene.anyWorker(w.lead) : undefined;
   return lead ? `🧭 ${lead.name}'s subagent` : (summary ?? '');
 }
-export function gunHint(sidearm: WorldInteractionHost['sidearm']): Hint {
+export function gunHint(sidearm: WorldInteractionHost['sidearm'], rLabel?: string): Hint {
   const wand = sidearm.drawnArm === 'wand';
   const now = wand ? sidearm.wandMotion.doing : sidearm.gunMotion.doing;
-  const doing = now === 'cast' ? { id: 'cast', emoji: '✨', label: 'Casting' } : armMoves(sidearm.drawnArm, sidearm.lumos).find((x) => x.id === now);
-  const k = `gun|${doing?.id ?? ''}|${sidearm.drawnArm}|${sidearm.lumos}`;
+  const doing = now === 'cast' ? { emoji: '✨', label: 'Casting' } : now === 'reload' ? { emoji: '🔄', label: 'Reloading' } : armMoves(sidearm.drawnArm, sidearm.lumos).find((x) => x.id === now);
+  const k = `gun|${now ?? ''}|${sidearm.drawnArm}|${sidearm.lumos}|${rLabel ?? ''}`;
   const a = sidearm.arms();
   const title = doing ? `${doing.emoji} ${doing.label}` : wand && sidearm.lumos ? '🪄 Wand · 💡 Lumos' : a.name;
-  return { k, parts: [h('span.title', {}, title), key('Click', a.fire), key('Hold', 'Charge'), key(wand ? '1–5' : '1–6', wand ? 'Spells' : 'Tricks'), key('7', a.away)] };
+  return { k, parts: [h('span.title.sidearm-title', {}, title), key('Click', a.fire), key('Hold', 'Charge'), rLabel ? key('R', rLabel) : '', key(wand ? '1–5' : '1–6', wand ? 'Spells' : 'Tricks'), key('7', a.away)] };
 }
 export function climbHint(navigation: WorldInteractionHost['navigation']): Hint | null {
   const title = (text: string) => h('span.title', {}, text);

@@ -407,6 +407,7 @@ function officeKey(e: KeyboardEvent): boolean {
   const deskKey = DESK_KEYS[e.code as keyof typeof DESK_KEYS];
   if (deskKey) {
     if (deskKey === 'P') e.preventDefault();
+    if (deskKey === 'R') return !e.repeat && world.use(world.target, deskKey);
     return world.use(world.target, deskKey), true;
   }
   switch (e.code) {

@@ -29,6 +29,7 @@ import { WORKER_LABEL_DEFAULTS, type WorkerLabelState } from '../shared/worker-l
 import { kittyImageSignature } from '../shared/kitty';
 import type { ScreenBitmap, ScreenState } from './world/laptop';
 import type { Sidearm } from './world/wand';
+import { gunSkin, type GunSkin } from './gun-skins';
 import { randomLook, sanitizeLook, type Look } from '../shared/avatar';
 import type { Decoration } from '../shared/decor';
 import { JUKEBOX_TUNES, type JukeboxState } from '../shared/jukebox';
@@ -115,6 +116,7 @@ export type Settings = {
   hud: Record<HudPanel, boolean>;
   pins: string[];
   sidearm: Sidearm;
+  gunSkin: GunSkin;
   graphics: GraphicsSettings;
 };
 export type { Sidearm };
@@ -156,7 +158,20 @@ export function rememberSpot(s: Spot) {
 export const spotParams = (floor: string | null, at: Spot | null): { x: string; y: string; z: string; rotY: string } | null =>
   !floor || at?.floor !== floor ? null : { x: at.x.toFixed(2), y: at.y.toFixed(2), z: at.z.toFixed(2), rotY: at.facing.toFixed(3) };
 export function loadSettings(): Settings {
-  const s: Settings = { rememberDeskModels: true, volume: 0.7, muted: false, music: 0.5, musicMuted: false, notify: true, alertsMuted: false, hud: { ...HUD_DEFAULTS }, pins: [], sidearm: 'wand', graphics: { ...GRAPHICS_DEFAULTS } };
+  const s: Settings = {
+    rememberDeskModels: true,
+    volume: 0.7,
+    muted: false,
+    music: 0.5,
+    musicMuted: false,
+    notify: true,
+    alertsMuted: false,
+    hud: { ...HUD_DEFAULTS },
+    pins: [],
+    sidearm: 'wand',
+    gunSkin: gunSkin().id,
+    graphics: { ...GRAPHICS_DEFAULTS },
+  };
   try {
     const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? 'null');
     if (typeof saved?.rememberDeskModels === 'boolean') s.rememberDeskModels = saved.rememberDeskModels;
@@ -167,6 +182,7 @@ export function loadSettings(): Settings {
     if (typeof saved?.notify === 'boolean') s.notify = saved.notify;
     if (typeof saved?.alertsMuted === 'boolean') s.alertsMuted = saved.alertsMuted;
     if (saved?.sidearm === 'wand' || saved?.sidearm === 'magnum') s.sidearm = saved.sidearm;
+    s.gunSkin = gunSkin(saved?.gunSkin).id;
     s.graphics = normalizeGraphics(saved?.graphics);
     for (const k of Object.keys(s.hud) as HudPanel[]) if (typeof saved?.hud?.[k] === 'boolean') s.hud[k] = saved.hud[k];
     if (Array.isArray(saved?.pins)) s.pins = saved.pins.filter((p: unknown): p is string => typeof p === 'string' && p !== 'people' && p !== 'chat').slice(0, 30);

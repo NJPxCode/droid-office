@@ -1,5 +1,6 @@
 import { FPS_CAPS, LOOK_SENSITIVITY_MAX, LOOK_SENSITIVITY_MIN, LOOK_SENSITIVITY_STEP, OVERHEAD_STEP, normalizeLookSensitivity, normalizeOverhead, type FpsCap, type GraphicsSettings } from '../../graphics';
 import type { Net } from '../../net';
+import { GUN_SKINS } from '../../gun-skins';
 import { askNotifyPermission, notifyPermission } from '../../notify';
 import { store, type Sidearm } from '../../state';
 import { h } from '../dom';
@@ -25,7 +26,40 @@ export function officeDisplayRows(office: OfficeSettings) {
     () => settings.sidearm,
     (value) => void ((settings = { ...settings, sidearm: value }), onChange(settings), paintSidearm()),
   );
-  const paintSidearm = () => void (sidearm.paint(), (sidearmNote.textContent = SIDEARMS.find(([value]) => value === settings.sidearm)?.[2] ?? ''));
+  const finishes = h('div.magnum-finishes', { role: 'group', 'aria-label': 'Magnum finish' });
+  const swatches = GUN_SKINS.map((skin) => {
+    const tile = h('span.magnum-swatch', { 'aria-hidden': 'true' });
+    for (const part of ['frame', 'steel', 'grip', 'accent'] as const) tile.style.setProperty(`--${part}`, skin[part]);
+    const button = h(
+      'button.chip',
+      {
+        type: 'button',
+        onclick: () => {
+          settings = { ...settings, gunSkin: skin.id };
+          onChange(settings);
+          paintFinish();
+        },
+      },
+      tile,
+      skin.label,
+    );
+    finishes.append(button);
+    return button;
+  });
+  function paintFinish() {
+    swatches.forEach((button, i) => {
+      const on = settings.gunSkin === GUN_SKINS[i].id;
+      button.setAttribute('aria-pressed', String(on));
+      button.classList.toggle('on', on);
+    });
+  }
+  const finishPicker = h('div.stack.tight', {}, h('span.magnum-title', {}, 'Magnum finish'), finishes);
+  function paintSidearm() {
+    sidearm.paint();
+    sidearmNote.textContent = SIDEARMS.find(([value]) => value === settings.sidearm)?.[2] ?? '';
+    finishPicker.classList.toggle('hidden', settings.sidearm !== 'magnum');
+    paintFinish();
+  }
   paintSidearm();
   const volumeRow = (label: string, level: 'volume' | 'music', muted: 'muted' | 'musicMuted', preview?: () => void) => {
     const slider = h('input', { type: 'range', min: 0, max: 100, step: 1, 'aria-label': label });
@@ -155,7 +189,7 @@ export function officeDisplayRows(office: OfficeSettings) {
       group('Profile', card('Your character', { desc: desc('How you look and the name above your head.'), control: character })),
       group(
         'Controls',
-        card('What 7 puts in your hand', { desc: sidearmNote, control: sidearm.row }),
+        card('What 7 puts in your hand', { desc: sidearmNote, control: sidearm.row, below: [finishPicker] }),
         card('Look sensitivity', { desc: desc('How far the view turns for the same mouse movement. 1× is the office’s own speed.'), control: lookRow }),
         card('Raw mouse input', { desc: desc('Skips macOS pointer acceleration, so the same hand movement always turns the view the same amount. Applies the next time the office captures the mouse.'), control: rawMouse.el }),
       ),

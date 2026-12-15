@@ -22,26 +22,35 @@ export function playSidearmCharge(kit: SynthKit, wand: boolean): () => void {
     for (const v of voices) v.stop(t + 0.04);
   };
 }
+function metal(kit: SynthKit, at: number, pitch: number, level: number) {
+  const base = pitch * rand(0.965, 1.035);
+  click(kit, at, base * 2.1, level * 0.7);
+  blip(kit.ctx, kit.ambience, at, base, 0.98, 0.135, level * 0.37);
+  blip(kit.ctx, kit.ambience, at + 0.003, base * 2.73, 0.995, 0.085, level * 0.14);
+}
+function knock(kit: SynthKit, at: number, level: number) {
+  blip(kit.ctx, kit.ambience, at, rand(168, 194), 0.42, 0.15, level);
+  noiseBurst(kit, { type: 'bandpass', freq: 830, q: 0.65, t0: at, stop: 0.09, env: [0.002, level, 0.075, 0] });
+}
 export function playGunshot(kit: SynthKit, superShot = false) {
   const { ctx } = kit;
   if (ctx.state === 'suspended') void ctx.resume();
   kit.count(superShot ? 'gunSuperShot' : 'gunshot');
   const t0 = ctx.currentTime + 0.005;
-  noiseBurst(kit, { type: 'bandpass', freq: superShot ? 1100 : 1600, q: 0.5, t0, stop: 0.35, env: [superShot ? 0.002 : 0.008, superShot ? 0.75 : 0.9, 0.09, superShot ? 0.3 : 0.25, superShot ? 0.22 : 0.3, 0] });
-  noiseBurst(kit, {
-    buf: kit.buf.brown,
-    loop: true,
-    type: 'lowpass',
-    freq: superShot ? 300 : 420,
-    q: 0.6,
-    freqEnd: [superShot ? 55 : 90, superShot ? 0.7 : 0.5, 'exp'],
-    t0,
-    stop: superShot ? 1 : 0.75,
-    exp: [0.015, superShot ? 0.8 : 0.7, superShot ? 0.95 : 0.7, 0.0001],
-  });
+  const pitch = rand(0.94, 1.06) * (superShot ? 0.73 : 1);
+  const body = superShot ? 0.52 : 0.33;
+  noiseBurst(kit, { type: 'bandpass', freq: 2650 * pitch, q: 0.58, freqEnd: [620, 0.105, 'exp'], t0, stop: 0.16, offset: rand(0, 3), exp: [0.002, 0.78, 0.036, 0.37, 0.15, 0.0001] });
+  blip(ctx, kit.ambience, t0, 158 * pitch, 0.31, body, 0.4);
+  noiseBurst(kit, { buf: kit.buf.brown, type: 'lowpass', freq: 500 * pitch, q: 0.6, freqEnd: [75, body, 'exp'], t0, stop: body + 0.08, offset: rand(0, 3), exp: [0.012, 0.64, body, 0.0001] });
+  for (const delay of [0.049, 0.103]) {
+    const tail = superShot ? 0.56 : 0.32;
+    noiseBurst(kit, { type: 'bandpass', freq: (1260 - delay * 5400) * pitch, q: 0.8, t0: t0 + delay, stop: tail, offset: rand(0, 3), exp: [0.009, 0.18 - delay, tail, 0.0001] });
+  }
+  metal(kit, t0 + 0.093, 1450 * pitch, 0.075);
   if (superShot) {
-    void (blip(ctx, kit.ambience, t0, 92, 0.42, 0.38, 0.22, 'sine'), swish(kit, t0 + 0.025, 0.08, 1800, 420, 0.2, 0.6), blip(ctx, kit.ambience, t0 + 0.04, 2140, 0.94, 0.22, 0.025, 'triangle'));
-    click(kit, t0 + 0.26, 2600, 0.07);
+    swish(kit, t0 + 0.018, 0.21, 2150, 270, 0.24, 0.65);
+    blip(ctx, kit.ambience, t0 + 0.035, 88, 0.44, 0.59, 0.26);
+    metal(kit, t0 + 0.25, 1120, 0.08);
   }
 }
 export function playGunCue(kit: SynthKit, cue: GunCue) {
@@ -50,32 +59,49 @@ export function playGunCue(kit: SynthKit, cue: GunCue) {
   const t0 = ctx.currentTime + 0.005;
   switch (cue) {
     case 'draw':
-      return kit.count('gunDraw'), swish(kit, t0, 0.2, 500, 2600, 0.22, 1.1), playBuffer(kit, pick(kit.buf.steps), { gain: 0.3, rate: 1.6, when: t0 });
+      kit.count('gunDraw');
+      playBuffer(kit, kit.buf.rustle, { gain: 0.24, rate: 1.85, when: t0 });
+      return swish(kit, t0, 0.19, 430, 2230, 0.18, 0.9);
     case 'holster':
-      return kit.count('gunHolster'), swish(kit, t0 - 0.08, 0.14, 2200, 600, 0.12, 1.1), playBuffer(kit, pick(kit.buf.steps), { gain: 0.5, rate: 0.9, when: t0 }), click(kit, t0 + 0.03, 1900, 0.05);
+      kit.count('gunHolster');
+      knock(kit, t0, 0.19);
+      return metal(kit, t0 + 0.024, 840, 0.084);
     case 'whoosh':
       return kit.count('gunWhoosh'), swish(kit, t0, 0.15, rand(700, 1000), rand(1500, 2100), 0.2, 2.2);
     case 'swap':
-      return kit.count('gunSwap'), swish(kit, t0, 0.09, 1800, 700, 0.16, 1.4), playBuffer(kit, kit.buf.rustle, { gain: 0.18, rate: 2.4, when: t0 });
+      kit.count('gunSwap');
+      return swish(kit, t0, 0.116, rand(1800, 2400), 420, 0.18, 1.2);
     case 'catch':
-      return kit.count('gunCatch'), playBuffer(kit, pick(kit.buf.steps), { gain: 0.55, rate: 1.9, when: t0 }), noiseBurst(kit, { type: 'bandpass', freq: 1300, q: 0.9, t0, stop: 0.06, env: [0.003, 0.28, 0.04, 0] });
+      kit.count('gunCatch');
+      knock(kit, t0, 0.23);
+      return metal(kit, t0 + 0.017, 1120, 0.072);
     case 'cock':
-      return kit.count('gunCock'), click(kit, t0, 3300, 0.07), click(kit, t0 + 0.075, 2400, 0.12);
+      kit.count('gunCock');
+      metal(kit, t0, 1280, 0.084);
+      return metal(kit, t0 + 0.052, 1870, 0.105);
     case 'handle':
-      return kit.count('gunHandle'), playBuffer(kit, kit.buf.rustle, { gain: 0.22, rate: rand(1.4, 1.7), when: t0 });
+      return kit.count('gunHandle'), playBuffer(kit, kit.buf.rustle, { gain: 0.18, rate: rand(1.6, 2.1), when: t0 });
     case 'open':
-      return kit.count('gunOpen'), click(kit, t0, 2800, 0.08), click(kit, t0 + 0.06, 2100, 0.1), blip(ctx, kit.ambience, t0 + 0.06, 1750, 0.99, 0.28, 0.025, 'triangle');
-    case 'ratchet': {
-      kit.count('gunRatchet');
-      for (let i = 0, at = t0, gap = 0.032; at < t0 + 1.05 && i < 40; i++, at += gap, gap *= 1.09) click(kit, at, rand(3600, 4200), 0.05 * Math.max(0.35, 1 - (at - t0) * 0.6));
-      return;
-    }
+      kit.count('gunOpen');
+      metal(kit, t0, 2030, 0.1);
+      return metal(kit, t0 + 0.042, 1010, 0.15);
+    case 'tick':
+      return kit.count('gunTick'), metal(kit, t0, 1640, 0.08);
     case 'shut':
-      return kit.count('gunShut'), click(kit, t0, 2000, 0.2), click(kit, t0 + 0.012, 3100, 0.12), blip(ctx, kit.ambience, t0, 1380, 0.98, 0.35, 0.05, 'triangle'), playBuffer(kit, pick(kit.buf.steps), { gain: 0.5, rate: 1.4, when: t0 });
-    case 'blow':
-      return kit.count('gunBlow'), noiseBurst(kit, { type: 'bandpass', freq: 650, q: 0.8, freqEnd: [1050, 0.45, 'lin'], t0, stop: 0.6, env: [0.09, 0.32, 0.3, 0.22, 0.55, 0] });
+      kit.count('gunShut');
+      knock(kit, t0, 0.26);
+      metal(kit, t0, 860, 0.18);
+      return metal(kit, t0 + 0.018, 1590, 0.12);
+    case 'pulse':
+      kit.count('gunPulse');
+      blip(ctx, kit.ambience, t0, 270, 3.1, 0.26, 0.083);
+      return swish(kit, t0, 0.22, 560, 3800, 0.095, 2.4);
+    case 'chime':
+      kit.count('gunChime');
+      metal(kit, t0, 1480, 0.066);
+      return arp(ctx, kit.ambience, [1318.5, 1975.5], t0, 0.042, 1, 0.32, 0.037);
     case 'puff':
-      return;
+      return noiseBurst(kit, { type: 'bandpass', freq: 790, q: 0.76, t0, stop: 0.19, env: [0.04, 0.11, 0.17, 0] });
   }
 }
 export function playWandZap(kit: SynthKit) {

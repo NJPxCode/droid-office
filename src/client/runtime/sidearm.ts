@@ -138,7 +138,7 @@ export function createSidearm(host: SidearmHost) {
     }
     host.invalidateHint();
   }
-  function gunTrick(id: GunTrickId) {
+  function gunTrick(id: GunTrickId | 'reload') {
     cancelShotCharge();
     if (!gunMotion.trick(id)) return;
     host.invalidateHint();

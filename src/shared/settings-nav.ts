@@ -42,7 +42,7 @@ const OWN_COMPUTER = ['office', 'mac-companion'] as const;
 export type CardDef = { pane: SettingsPane; title: string; keywords: string; on?: readonly SettingsSurface[] };
 export const SETTINGS_CARDS = [
   { pane: 'you', title: 'Your character', keywords: 'avatar appearance look name character profile', on: OFFICE },
-  { pane: 'you', title: 'What 7 puts in your hand', keywords: 'wand magnum gun weapon sidearm 7 hand', on: OFFICE },
+  { pane: 'you', title: 'What 7 puts in your hand', keywords: 'wand magnum gun weapon sidearm 7 hand skin finish space gray grey carbon tidal royal sakura reload', on: OFFICE },
   { pane: 'you', title: 'Look sensitivity', keywords: 'mouse sensitivity speed look turn view', on: OFFICE },
   { pane: 'you', title: 'Raw mouse input', keywords: 'mouse raw pointer acceleration look turn', on: OFFICE },
   { pane: 'sound', title: 'Office sounds', keywords: 'volume mute typing thunder audio sound', on: OFFICE },
