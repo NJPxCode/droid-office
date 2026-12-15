@@ -1,4 +1,47 @@
 import SwiftUI
+import UniformTypeIdentifiers
+
+private struct Attachment: Identifiable {
+    let id = UUID()
+    let data: Data
+    let preview: NSImage
+}
+
+@Observable private final class Draft {
+    var text = ""
+    var images: [Attachment] = []
+    var error: String?
+    var sending = false
+
+    func attach(_ data: Data, type: NSPasteboard.PasteboardType) {
+        guard images.count < 10 else {
+            error = "Send up to 10 images at a time."
+            return
+        }
+        var bytes = data
+        if type == .tiff {
+            guard let png = NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:]) else {
+                error = "Couldn’t read that image."
+                return
+            }
+            bytes = png
+        }
+        guard bytes.count <= 25 * 1024 * 1024 else {
+            error = "Each image must be 25 MB or smaller."
+            return
+        }
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                       kCGImageSourceCreateThumbnailWithTransform: true,
+                                       kCGImageSourceThumbnailMaxPixelSize: 144]
+        guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+              let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            error = "Couldn’t read that image."
+            return
+        }
+        images.append(Attachment(data: bytes, preview: NSImage(cgImage: thumbnail, size: .zero)))
+        error = nil
+    }
+}
 
 private final class QuickWindow: NSWindow {
     override var canBecomeKey: Bool { true }
@@ -20,14 +63,13 @@ private let rotor = NSImage(contentsOf: Bundle.main.url(forResource: "Rotor", wi
 
 private struct Composer: View {
     let flight: Flight
+    @Bindable var draft: Draft
     let dismiss: () -> Void
-    @State private var draft = ""
-    @State private var error: String?
-    @State private var sending = false
     @State private var sent = false
     @FocusState private var focused: Bool
 
-    private var prompt: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var prompt: String { draft.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var empty: Bool { prompt.isEmpty && draft.images.isEmpty }
 
     var body: some View {
         let progress = flight.progress
@@ -38,7 +80,7 @@ private struct Composer: View {
         let height = flight.docked + (32 - flight.docked) * settle * settle * (3 - 2 * settle)
         let width = cap + (sent ? 84 : 296) * expansion
         let pill = RoundedRectangle(cornerRadius: cap / 2)
-        // A taller composer showing an error flies as the same round cap.
+        // A taller composer flies as the same round cap.
         let tall: CGFloat? = expansion < 1 ? cap : nil
         VStack(alignment: .leading, spacing: 7) {
             if sent {
@@ -48,29 +90,55 @@ private struct Composer: View {
                     .frame(width: 84, height: cap, alignment: .leading)
             } else {
                 HStack(spacing: 10) {
-                    TextField("Message Orchestrator", text: $draft)
+                    TextField("Message Orchestrator", text: $draft.text)
                         .textFieldStyle(.plain)
                         .font(.system(size: 16))
                         .focused($focused)
-                        .disabled(sending)
+                        .disabled(draft.sending)
                         .onSubmit(send)
-                        .onChange(of: draft) { error = nil }
-                    if sending {
+                        .onChange(of: draft.text) { draft.error = nil }
+                    if draft.sending {
                         ProgressView().controlSize(.small)
                     } else {
                         Button(action: send) {
                             Image(systemName: "arrow.up.circle.fill")
                                 .font(.system(size: 26))
-                                .foregroundStyle(prompt.isEmpty ? Color.secondary : Color.orange)
+                                .foregroundStyle(empty ? Color.secondary : Color.orange)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Send")
-                        .disabled(prompt.isEmpty)
+                        .disabled(empty)
                     }
                 }
                 .padding(.trailing, 10)
                 .frame(width: 296, height: cap)
-                if let error {
+                if !draft.images.isEmpty {
+                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(48), spacing: 10), count: 5), spacing: 10) {
+                        ForEach(Array(draft.images.enumerated()), id: \.element.id) { index, image in
+                            Image(nsImage: image.preview).resizable().scaledToFit()
+                                .frame(width: 48, height: 48)
+                                .background(.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 7))
+                                .clipShape(RoundedRectangle(cornerRadius: 7))
+                                .overlay(alignment: .topTrailing) {
+                                    Button {
+                                        draft.images.removeAll { $0.id == image.id }
+                                        draft.error = nil
+                                        focused = true
+                                    } label: {
+                                        Image(systemName: "xmark.circle.fill").symbolRenderingMode(.palette)
+                                            .foregroundStyle(.white, .black).font(.system(size: 16))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("Remove image \(index + 1)")
+                                    .offset(x: 4, y: -4)
+                                }
+                        }
+                    }
+                    .frame(width: 280)
+                    .padding(.bottom, 14)
+                    .disabled(draft.sending)
+                }
+                if let error = draft.error {
                     Text(error).foregroundStyle(.orange).font(.callout)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(width: 280, alignment: .leading)
@@ -106,27 +174,27 @@ private struct Composer: View {
         .preferredColorScheme(.dark)
         .onAppear { focused = true }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in focused = true }
-        .onExitCommand { if !sending { dismiss() } }
+        .onExitCommand { if !draft.sending { dismiss() } }
     }
 
     private func send() {
-        guard !sending, !prompt.isEmpty else { return }
+        guard !draft.sending, !empty else { return }
         guard prompt.utf16.count <= 20_000 else {
-            error = "Shorten your message to 20,000 characters or fewer."
+            draft.error = "Shorten your message to 20,000 characters or fewer."
             return
         }
         let message = prompt
-        sending = true
-        error = nil
+        draft.sending = true
+        draft.error = nil
         Task {
             do {
                 let office = try await Office.current()
-                error = await office.send(message)
+                draft.error = await office.send(message, images: draft.images.map(\.data))
             } catch {
-                self.error = "Couldn’t reach Droid Office. Open it and try again."
+                draft.error = "Couldn’t reach Droid Office. Open it and try again."
             }
-            if error != nil {
-                sending = false
+            if draft.error != nil {
+                draft.sending = false
                 focused = true
                 return
             }
@@ -140,6 +208,7 @@ private struct Composer: View {
 private final class Launcher: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let window = QuickWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
     private let flight = Flight()
+    private let draft = Draft()
     private let lifted = Bundle.main.image(forResource: "Lifted")
     private var dock = NSPoint.zero
     private var landing = NSPoint.zero
@@ -156,9 +225,11 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSWindowDelegate 
         app.addItem(withTitle: "Quit Droid Quick Send", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         menu.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = app
         let edit = NSMenu(title: "Edit")
-        for (title, key) in [("Undo", "z"), ("Redo", "Z"), ("Cut", "x"), ("Copy", "c"), ("Paste", "v"), ("Select All", "a")] {
-            edit.addItem(withTitle: title, action: NSSelectorFromString(title == "Select All" ? "selectAll:" : "\(title.lowercased()):"), keyEquivalent: key)
+        for (title, key) in [("Undo", "z"), ("Redo", "Z"), ("Cut", "x"), ("Copy", "c")] {
+            edit.addItem(withTitle: title, action: NSSelectorFromString("\(title.lowercased()):"), keyEquivalent: key)
         }
+        edit.addItem(withTitle: "Paste", action: #selector(pasteIntoDraft), keyEquivalent: "v").target = self
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         menu.addItem(withTitle: "Edit", action: nil, keyEquivalent: "").submenu = edit
         NSApp.mainMenu = menu
         window.title = "Droid Quick Send"
@@ -170,10 +241,24 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSWindowDelegate 
         window.backgroundColor = .clear
         window.isOpaque = false
         window.hasShadow = false
-        window.contentView = NSHostingView(rootView: Composer(flight: flight) { [weak self] in self?.dismiss(quit: true) })
+        window.contentView = NSHostingView(rootView: Composer(flight: flight, draft: draft) { [weak self] in self?.dismiss(quit: true) })
         window.setContentSize(NSSize(width: cap + 296 + margin * 2, height: cap + margin * 2))
         window.delegate = self
         show()
+    }
+
+    // The plain text field disables Paste for image-only clipboards.
+    @objc private func pasteIntoDraft() {
+        guard window.isKeyWindow, !draft.sending else { return }
+        let board = NSPasteboard.general
+        let types: [NSPasteboard.PasteboardType] = [
+            .png, .init(UTType.jpeg.identifier), .init(UTType.gif.identifier), .init(UTType.webP.identifier), .tiff
+        ]
+        if let type = board.availableType(from: types), let data = board.data(forType: type) {
+            draft.attach(data, type: type)
+        } else {
+            NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: self)
+        }
     }
 
     private func show() {
@@ -218,7 +303,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSWindowDelegate 
         window.setFrameOrigin(NSPoint(x: center.x - margin - cap / 2, y: center.y + margin + cap / 2 - window.frame.height))
     }
 
-    // An error makes the composer taller; keep the Rotor where it is.
+    // Keep the Rotor anchored when the composer changes height.
     func windowDidResize(_ notification: Notification) {
         place()
     }

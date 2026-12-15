@@ -2,7 +2,7 @@ import { writeFakeNode } from './helpers/fake-node.js';
 import './helpers/neutral-shell.js';
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { once } from 'node:events';
@@ -19,6 +19,7 @@ import { HOOK_VERSION } from '../src/server/workers.js';
 import { DevicesStore } from '../src/server/devices.js';
 import { OFFICE_MCP_PATH, OFFICE_MCP_WORKER_HEADER } from '../src/server/office-mcp/index.js';
 import { ORCHESTRATOR_ID } from '../src/shared/mission-control.js';
+import { splitImages } from '../src/shared/drops.js';
 import type { ClientMsg, ServerMsg } from '../src/shared/protocol.js';
 import { OWNER_AUTHOR } from '../src/shared/whiteboard.js';
 import type { PairingState } from '../src/shared/devices.js';
@@ -276,22 +277,37 @@ test('Mac Quick Send reports refusals and sends a building-wide prompt only once
   const run = promisify(execFile);
   const binary = path.join(o.dir, 'quick-send');
   await run('swiftc', ['native/quick-send/Office.swift', 'tests/helpers/quick-send.swift', '-o', binary]);
-  const send = async () => (await run(binary, [new URL(o.base).port])).stdout.trim();
+  const send = async (prompt: string, ...images: string[]) => (await run(binary, [new URL(o.base).port, prompt, ...images])).stdout.trim();
+  const png = 'src/client/public/icons/icon-192.png';
+  const jpg = 'android/docs/unpaired.jpg';
+  const staged = path.join(o.dir, '.droid-office/orchestrator/.droid-office/drops/staged');
   const enable = async (on: boolean) => {
     const requestId = String(on);
     owner.send({ t: 'orchestrator.set', settings: { on }, requestId });
     assert.equal((await owner.wait('action.result', (m) => m.requestId === requestId)).ok, true);
   };
   await enable(false);
-  assert.match(await send(), /Orchestrator is off/);
+  assert.match(await send('Plan the release'), /Orchestrator is off/);
+  assert.match(await send('', png), /Orchestrator is off/);
+  assert.deepEqual(readdirSync(staged), []);
   await enable(true);
-  assert.equal(await send(), '');
+  assert.match(await send('Not without both images', png, 'package.json'), /Only PNG/);
+  assert.deepEqual(readdirSync(staged), []);
+  assert.equal(await send('Plan the release', png, jpg), '');
   const session = await o.launched(ORCHESTRATOR_ID);
   await o.hook(session, 'SessionStart', { source: 'startup' });
   const end = Date.now() + 8000;
   while (!o.typed(ORCHESTRATOR_ID).length && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 25));
-  assert.deepEqual(o.typed(ORCHESTRATOR_ID), ['Plan the release']);
-  assert.equal(await o.hook(session, 'UserPromptSubmit', { prompt: 'Plan the release' }), '');
+  const prompts = o.typed(ORCHESTRATOR_ID);
+  assert.equal(prompts.length, 1);
+  const delivered = splitImages(prompts[0]);
+  assert.equal(delivered?.text, 'Plan the release');
+  assert.deepEqual(
+    delivered.paths.map((p) => readFileSync(p)),
+    [readFileSync(png), readFileSync(jpg)],
+  );
+  assert.deepEqual(readdirSync(staged), []);
+  assert.equal(await o.hook(session, 'UserPromptSubmit', { prompt: prompts[0] }), '');
 });
 test('the Orchestrator finds Mission Control in office_roster and may read only its own terminal there', async (t) => {
   const o = await missionOffice(t);

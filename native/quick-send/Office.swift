@@ -42,13 +42,37 @@ struct Office: Decodable {
         let workerId: String?
     }
 
-    func send(_ prompt: String) async -> String? {
+    private struct Prompt: Encodable {
+        let t = "orchestrator.prompt"
+        let requestId: String
+        let prompt: String
+        let images: [String]
+    }
+
+    private struct Upload: Decodable, Error {
+        let id: String?
+        let error: String?
+    }
+
+    private func imageRequest(removing id: String? = nil) -> URLRequest {
+        let origin = "http://127.0.0.1:\(port)"
+        let query = id.map { "id=\($0)" } ?? "name=Clipboard"
+        var request = URLRequest(url: URL(string: "\(origin)/api/prompt/image?worker=orchestrator&\(query)")!)
+        request.httpMethod = id == nil ? "POST" : "DELETE"
+        request.setValue(origin, forHTTPHeaderField: "Origin")
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        request.timeoutInterval = id == nil ? 15 : 2
+        return request
+    }
+
+    func send(_ prompt: String, images: [Data]) async -> String? {
+        let session = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
         let id = UUID().uuidString
         // A connection without a landing would silently give the first floor as context.
         let address = "127.0.0.1:\(port)"
         var request = URLRequest(url: URL(string: "ws://\(address)/ws?floor=@roof")!)
         request.setValue("http://\(address)", forHTTPHeaderField: "Origin")
-        let session = URLSession(configuration: .ephemeral, delegate: NoRedirects(), delegateQueue: nil)
         let socket = session.webSocketTask(with: request)
         socket.maximumMessageSize = 16 * 1024 * 1024
         socket.resume()
@@ -56,10 +80,8 @@ struct Office: Decodable {
             try await Task.sleep(for: .seconds(15))
             socket.cancel()
         }
-        defer {
-            timeout.cancel()
-            session.invalidateAndCancel()
-        }
+        defer { timeout.cancel() }
+        var staged: [String] = []
         var attempted = false
         do {
             while true {
@@ -71,7 +93,16 @@ struct Office: Decodable {
                 }
                 let reply = try JSONDecoder().decode(Response.self, from: data)
                 if !attempted && reply.t == "welcome" {
-                    let body = try JSONEncoder().encode(["t": "orchestrator.prompt", "requestId": id, "prompt": prompt])
+                    for image in images {
+                        let (data, response) = try await session.upload(for: imageRequest(), from: image)
+                        let upload = try JSONDecoder().decode(Upload.self, from: data)
+                        guard (response as? HTTPURLResponse)?.statusCode == 200, let imageId = upload.id,
+                              imageId.wholeMatch(of: #/[0-9a-f]{16}/#) != nil else {
+                            throw upload
+                        }
+                        staged.append(imageId)
+                    }
+                    let body = try JSONEncoder().encode(Prompt(requestId: id, prompt: prompt, images: staged))
                     attempted = true
                     try await socket.send(.string(String(decoding: body, as: UTF8.self)))
                 } else if attempted && reply.t == "action.result" && reply.requestId == id {
@@ -80,7 +111,11 @@ struct Office: Decodable {
                 }
             }
         } catch {
-            return attempted ? "Delivery not confirmed. Check Mission Control before retrying." : "Couldn’t connect. Check Droid Office and try again."
+            // Once sent, the server owns the staged images even if its acknowledgement is lost.
+            if attempted { return "Delivery not confirmed. Check Mission Control before retrying." }
+            for id in staged { _ = try? await session.data(for: imageRequest(removing: id)) }
+            if let upload = error as? Upload { return upload.error ?? "Couldn’t attach the image. Try again." }
+            return "Couldn’t connect. Check Droid Office and try again."
         }
     }
 }
