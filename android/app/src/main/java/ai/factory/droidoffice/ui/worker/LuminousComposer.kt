@@ -8,7 +8,8 @@ import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.platform.LocalGraphicsContext
 import androidx.compose.ui.unit.*
 internal enum class LuminousCadence {
     Idle,
@@ -16,6 +17,7 @@ internal enum class LuminousCadence {
     Thinking,
     Ready,
 }
+private val BLOOM_RADIUS = 14.dp
 internal fun luminousContrastRatio(a: Color, b: Color): Float { val la = a.luminance(); val lb = b.luminance(); return (maxOf(la, lb) + 0.05f) / (minOf(la, lb) + 0.05f) }
 internal fun luminousContrastInk(surface: Color, fill: Color): Color = if (luminousContrastRatio(Color.White, fill) >= luminousContrastRatio(surface, fill)) Color.White else surface
 @Composable internal fun Modifier.luminousComposerShell(palette: LuminousComposerPalette, cadence: LuminousCadence, cornerRadius: Dp, onArtwork: Boolean): Modifier {
@@ -64,19 +66,26 @@ internal fun luminousContrastInk(surface: Color, fill: Color): Color = if (lumin
         breath = infinite.animateFloat(initialValue = 0f, targetValue = 1f, animationSpec = infiniteRepeatable(animation = tween(breathMs, easing = ThreadMotion.Ease), repeatMode = RepeatMode.Reverse), label = "lumenBreath")
     } else { drift = staticZero; breath = staticMid }
     val surfaceAlpha = if (onArtwork) 0.90f else 0.94f
-    val shellSize = remember { mutableStateOf(IntSize.Zero) }
-    return this.onSizeChanged { shellSize.value = it }.dropShadow(RoundedCornerShape(cornerRadius)) {
-            val (w, h) = shellSize.value
-            if (w == 0 || h == 0) return@dropShadow
-            radius = 14.dp.toPx()
-            val span = w * 2.2f
-            val shift = -drift.value * (span - w)
-            brush = Brush.linearGradient(palette.bloomStops, Offset(shift, 0f), Offset(shift + span, h * 0.35f))
-            alpha = bloomMin.value + (bloomMax.value - bloomMin.value) * breath.value
-        }.drawBehind {
+    val graphics = LocalGraphicsContext.current
+    // Compose caches a blurred bitmap for every distinct Shadow and never evicts it, so an animated brush or
+    // alpha leaks one bitmap per frame. Keep the Shadow fixed and tint it with the moving gradient instead.
+    val bloom = remember(graphics, cornerRadius) { graphics.shadowContext.createDropShadowPainter(RoundedCornerShape(cornerRadius), Shadow(radius = BLOOM_RADIUS, color = Color.White)) }
+    val bloomLayer = remember { Paint() }
+    return this.drawBehind {
             val w = size.width
             val h = size.height
             if (w <= 0f || h <= 0f) return@drawBehind
+            val glow = (bloomMin.value + (bloomMax.value - bloomMin.value) * breath.value).coerceIn(0f, 1f)
+            if (glow > 0f) {
+                val reach = BLOOM_RADIUS.toPx() * 2f
+                val span = w * 2.2f
+                val shift = -drift.value * (span - w)
+                bloomLayer.alpha = glow
+                drawContext.canvas.withSaveLayer(Rect(-reach, -reach, w + reach, h + reach), bloomLayer) {
+                    with(bloom) { draw(size) }
+                    drawRect(Brush.linearGradient(palette.bloomStops, Offset(shift, 0f), Offset(shift + span, h * 0.35f)), Offset(-reach, -reach), Size(w + reach * 2f, h + reach * 2f), blendMode = BlendMode.SrcIn)
+                }
+            }
             val radiusPx = cornerRadius.toPx()
             val cr = CornerRadius(radiusPx, radiusPx)
             drawRoundRect(color = palette.surface.copy(alpha = surfaceAlpha), cornerRadius = cr)

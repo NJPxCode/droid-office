@@ -74,7 +74,7 @@ private const val USER_LINES = 8
     rewindError: String? = null,
     onRewindCancel: () -> Unit = {},
     onQueuePanel: (ThreadQueue.Panel) -> Unit = {},
-    feeds: MutableMap<String, ThreadFeed> = remember { mutableMapOf() },
+    feeds: ThreadFeeds = remember { ThreadFeeds() },
     onEntries: (List<ThreadEntry>) -> Unit = {},
 ) {
     val graph = LocalGraph.current
@@ -86,7 +86,7 @@ private const val USER_LINES = 8
     val effectiveFloor = data.workerFloorId(w.id) ?: data.floorId
     val floorScope = MissionControl.floorScope(effectiveFloor, w.id)
     val kept = "${data.officeId}/$floorScope/${w.id}"
-    val feed = remember(kept) { feeds.getOrPut(kept) { ThreadFeed(w.id) } }
+    val feed = remember(kept) { feeds.obtain(kept, w.id) }
     DisposableEffect(feed) { onDispose { feed.disconnected() } }
     var state by remember(feed) { mutableStateOf(feed.state) }
     var polls by remember(feed) { mutableIntStateOf(0) }

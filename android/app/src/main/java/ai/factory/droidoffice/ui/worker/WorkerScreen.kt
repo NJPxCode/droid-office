@@ -46,6 +46,7 @@ internal fun resolveWorkerTty(isShell: Boolean, isSsh: Boolean, isCloud: Boolean
 private val PhoneSizingSaver = Saver<PhoneSizing, List<Int>>(save = { listOf(it.original?.cols ?: 0, it.original?.rows ?: 0) + it.sentSizes.flatMap { size -> listOf(size.cols, size.rows) } }, restore = { PhoneSizing(if (it[0] > 0) TermSize(it[0], it[1]) else null, it.drop(2).chunked(2).map { size -> TermSize(size[0], size[1]) }) })
 private class QueueReceipts(val queue: ThreadQueue, var onDisk: String?)
 private val localThreadQueues = mutableMapOf<String, QueueReceipts>()
+private val threadFeeds = ThreadFeeds()
 internal val compactWorkerWindow: Boolean
     @Composable get() = LocalWindowInfo.current.containerDpSize.width < 600.dp
 internal val PhoneStripHeight = 28.dp
@@ -130,7 +131,6 @@ internal val themedPhoneWorker: Boolean
         val initialTtyChoice = initialWorkerTtyChoice(worker.isShell, worker.isSsh, draft, initialView)
         var ttyChoice by rememberSaveable(workerId, initialView, openQuestion, launchId) { mutableStateOf<Boolean?>(initialTtyChoice) }
         val threadStates = rememberSaveableStateHolder()
-        val threadFeeds = remember(workerId) { mutableMapOf<String, ThreadFeed>() }
         var directInput by rememberSaveable(workerId) { mutableStateOf(false) }
         var composerFocus by remember(workerId) { mutableIntStateOf(0) }
         var sent by remember(workerId) { mutableIntStateOf(0) }

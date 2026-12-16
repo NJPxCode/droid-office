@@ -270,3 +270,13 @@ class ThreadFeed(val workerId: String, private val prefix: String = Uuid.random(
         const val SESSION_NOT_READY = "The local conversation file is not available yet."
     }
 }
+class ThreadFeeds(private val limit: Int = LIMIT) {
+    private val feeds = LinkedHashMap<String, ThreadFeed>()
+    fun obtain(key: String, workerId: String): ThreadFeed {
+        val feed = feeds.remove(key)?.takeIf { it.workerId == workerId } ?: ThreadFeed(workerId)
+        feeds[key] = feed
+        while (feeds.size > limit) feeds.remove(feeds.keys.first())
+        return feed
+    }
+    companion object { const val LIMIT = 8 }
+}
