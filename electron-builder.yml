@@ -42,6 +42,8 @@ mac:
   icon: build/icon.png
   identity: Nikhil Anand (NW6B3R27LQ)
   hardenedRuntime: true
+  binaries:
+    - Contents/Resources/app/node_modules/@ccusage/ccusage-darwin-arm64/bin/ccusage
   # macOS 14 for CAMetalDisplayLink, which the native presenter drives frames with. Written into the app's
   # Info.plist as LSMinimumSystemVersion. src/desktop/requirements.ts (MIN_MACOS) checks it again at startup.
   minimumSystemVersion: '14.0'

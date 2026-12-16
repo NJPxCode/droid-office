@@ -115,7 +115,7 @@ store.on('decor', () => gallery.sync(store.decor));
 const confetti = new Confetti((x, z, y) => groundAt(office.colliders, x, z, y, false));
 scene.add(confetti.mesh);
 const renderTv = mountFactoryTv(store, office, () => void (renderWorkers(openWorkerTerminal), invalidateHint()));
-void loadFonts().then(() => void (wallBoards.repaint(), renderTv(true), redrawText()));
+void loadFonts().then(() => void (wallBoards.repaint(), renderTv(), redrawText()));
 const bossLaptop = new Laptop();
 office.bossLaptopAnchor.add(bossLaptop.root);
 const net = new Net(() => store.profile, whereNow);

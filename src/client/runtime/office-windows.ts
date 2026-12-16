@@ -5,6 +5,8 @@ import type { buildOffice } from '../world/office';
 import type { Person } from '../world/character';
 import type * as THREE from 'three';
 import { FactoryTvTexture } from '../world/factory-tv';
+import type { DroidUsage } from '../../shared/droid-usage';
+import { withToken } from '../token';
 import type { Hands } from '../world/hands';
 import { toast } from '../ui/dom';
 import { openPipelines, type PipelinesOpen } from '../ui/pipelines';
@@ -60,13 +62,26 @@ export function createOfficeWindows(host: OfficeWindowsHost) {
 }
 export function mountFactoryTv(state: typeof store, office: ReturnType<typeof buildOffice>, creditsChanged: () => void) {
   const tvTex = new FactoryTvTexture();
-  const renderTv = (force = false) => tvTex.render(state.factory, Date.now(), force);
+  let usage: DroidUsage | undefined;
+  let failed = false;
+  const renderTv = () => tvTex.render(usage, failed);
+  async function refresh() {
+    try {
+      const response = await fetch(withToken('/api/droid-usage'), { cache: 'no-store', signal: AbortSignal.timeout(50_000) });
+      if (!response.ok) throw new Error();
+      usage = await response.json();
+      failed = false;
+    } catch {
+      failed = true;
+    }
+    renderTv();
+    setTimeout(refresh, failed ? 60_000 : 300_000);
+  }
   const tvMat = office.tvScreen.material as THREE.MeshBasicMaterial;
-  void (tvMat.color.set('#ffffff'), (tvMat.map = tvTex.texture), (tvMat.toneMapped = false), renderTv(true), setInterval(() => renderTv(), 30_000));
+  void (tvMat.color.set('#ffffff'), (tvMat.map = tvTex.texture), (tvMat.toneMapped = false), renderTv(), refresh());
   let workerCredits = '';
   return (
     state.on('factory', () => {
-      renderTv();
       const k = JSON.stringify(state.factory.sessions.office);
       if (k === workerCredits) return;
       void ((workerCredits = k), creditsChanged());

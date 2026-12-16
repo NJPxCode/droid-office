@@ -16,6 +16,7 @@ import type { HotReload } from '../hot-reload.js';
 import { officeStatus } from '../office-status.js';
 import { orchestratorNeedsOwner, ORCHESTRATOR_ID, type MissionControlState } from '../../shared/mission-control.js';
 import { readGpuStats } from '../gpu-stats.js';
+import { createDroidUsage } from '../droid-usage.js';
 import { hireSessions } from '../hire-sessions.js';
 import type { WorkerInfo } from '../../shared/protocol.js';
 import { SEARCH_MAX } from '../../shared/search.js';
@@ -74,6 +75,7 @@ type HttpContext = {
 };
 const PUBLIC_NO_CACHE = new Set(['/favicon.svg', '/factory-glyph.svg', '/manifest.webmanifest', '/dashboard.webmanifest']);
 export function createHttpHandler(ctx: HttpContext) {
+  const droidUsage = createDroidUsage();
   const {
     cfg,
     lanToken,
@@ -276,6 +278,13 @@ export function createHttpHandler(ctx: HttpContext) {
             orchestratorNeedsOwner(missionState()) ? [orchestrator.info!] : [],
           ),
         );
+      }
+      if (p === '/api/droid-usage' && req.method === 'GET') {
+        try {
+          return send(res, 200, await droidUsage());
+        } catch {
+          return send(res, 503, { error: 'Droid usage unavailable' });
+        }
       }
       if (p === '/api/gpu' && req.method === 'GET') {
         if (!ownPage(req)) return send(res, 200, { stats: null, reason: 'not on the office’s machine' });

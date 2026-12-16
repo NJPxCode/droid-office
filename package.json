@@ -52,6 +52,7 @@
     "@factory/droid-sdk": "^0.12.0",
     "@lydell/node-pty": "^1.2.0-beta.18",
     "@modelcontextprotocol/server": "2.4.0",
+    "ccusage": "20.1.3",
     "electron-updater": "^6.8.11",
     "playwright-core": "1.65.2",
     "selfsigned": "^5.5.0",

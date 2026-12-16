@@ -495,6 +495,12 @@ jobs:
           codesign -dvv "$node" 2>&1 | tee presenter-signature.log
           grep -q 'TeamIdentifier=NW6B3R27LQ' presenter-signature.log
           grep -q 'flags=0x10000(runtime)' presenter-signature.log
+          usage="$app/Contents/Resources/app/node_modules/@ccusage/ccusage-darwin-arm64/bin/ccusage"
+          codesign --verify --strict "$usage"
+          codesign -dvv "$usage" 2>&1 | tee ccusage-signature.log
+          grep -q 'TeamIdentifier=NW6B3R27LQ' ccusage-signature.log
+          grep -q 'flags=0x10000(runtime)' ccusage-signature.log
+          CCUSAGE_TELEMETRY_DISABLED=1 "$usage" --version
           spctl --assess --type execute -vv "$app" 2>&1 | tee spctl.log
           grep -q 'source=Notarized Developer ID' spctl.log
           # electron-builder notarizes the app inside; the disk image around it gets its own ticket.
