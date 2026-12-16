@@ -17,15 +17,12 @@ import { onOpenTeammate, openTerminal, type TerminalFind } from '../ui/terminal'
 import { openSearch } from '../ui/search';
 import { openChanges } from '../ui/changes';
 import { openRepoPulls, workerRepos } from '../ui/repos';
-import { openPrompt, confirmDialog, sendHomeDialog, lostWorktreeDialog } from '../ui/prompt';
+import { openPrompt, openSetupPrompt, confirmDialog, sendHomeDialog, lostWorktreeDialog } from '../ui/prompt';
 import { openPull } from '../ui/pull';
 import { askFromBoard } from '../ui/ask';
 import { hireCloud, openCloudWindow, runsOnPicker, sendCloudHome } from '../ui/factory-cloud';
 import { cloudBadge, sshSendHomeCopy, sshWhere } from '../../shared/factory-cloud';
 import type { SettingsPane } from '../ui/settings';
-import { officePrompt } from '../ui/prompts';
-import { forgeVars } from '../../shared/prompts';
-import { INCLUDE_FILE, SETUP_FILE, describeSetup } from '../../shared/worktree-setup';
 import { officeFull, pressureNote } from '../world/machine';
 import type { Settings } from '../state';
 export type WorkerActionsHost = {
@@ -131,20 +128,9 @@ export function createWorkerActions(host: WorkerActionsHost) {
     const desk = nearestFreeDesk();
     if (!desk) return toast('Every desk on this floor is taken — send a worker home first', 'warn');
     if (officeIsFull()) return;
-    const now = store.worktreeSetup ? describeSetup(store.worktreeSetup.resolved) : 'runs what the office detects from its lockfiles';
-    openPrompt({
-      title: `🌿 Set up worktrees at ${desk.label}`,
-      subtitle: 'A worker writes this repository’s worktree setup, tests it, and opens a pull request with it. Pick its model, edit the task if you like, then hire.',
-      warning: pressureNote(store.machine),
-      initial: officePrompt('worktree.setup', { file: SETUP_FILE, include: INCLUDE_FILE, now, ...forgeVars(store.project?.forge) }),
-      submitLabel: 'Hire & start',
-      modelOption: true,
-      worktreeOption: true,
-      worktreeChecked: true,
-      floor: store.floor ?? undefined,
-      imagesOption: true,
-      deskId: desk.id,
-      onSubmit: (text, o) => hire(desk.id, text, o.worktree, o.model, o.effort, undefined, o.repos, o.images),
+    openSetupPrompt({ title: `Set up worktrees at ${desk.label}`, warning: pressureNote(store.machine), deskId: desk.id }, async (floor, prompt, choices) => {
+      const result = await net.request({ t: 'worker.spawn', deskId: desk.id, kind: 'agent', requestFloor: floor, prompt, ...choices, worktree: true });
+      return result.ok ? undefined : (result.error ?? 'Could not hire the setup worker.');
     });
   }
   function killWorker(id: string) {

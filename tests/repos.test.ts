@@ -145,7 +145,21 @@ test('a worker across repositories gets a workspace with a worktree of each on o
     () => f.starts(),
     (s) => s.length === 1,
   );
-  void (assert.equal(realpathSync(start.cwd), ws), assert.equal(start.top, null), assert.equal(start.ceiling, path.dirname(ws)), workers.shutdown());
+  void (assert.equal(realpathSync(start.cwd), ws), assert.equal(start.top, null), assert.equal(start.ceiling, path.dirname(ws)));
+  for (const dir of [f.a, f.b, f.c]) {
+    const data = path.join(dir, '.droid-office');
+    mkdirSync(data, { recursive: true });
+    writeFileSync(path.join(data, 'worktree-setup.json'), JSON.stringify({ setup: 'echo ready > rebuilt.txt', copy: [] }));
+  }
+  rmSync(path.join(ws, 'api'), { recursive: true });
+  assert.equal((await workers.rebuild(w.id)).rebuilt, true);
+  await waitFor(
+    () => f.starts(),
+    (s) => s.length === 2,
+  );
+  assert.equal(readFileSync(path.join(ws, 'api', 'rebuilt.txt'), 'utf8').trim(), 'ready');
+  for (const name of ['web', 'admin']) assert.equal(existsSync(path.join(ws, name, 'rebuilt.txt')), false);
+  workers.shutdown();
   const again = manager(f, t);
   assert.deepEqual(
     again.get(w.id)?.repos?.map((r) => r.name),

@@ -79,7 +79,7 @@ export class WorkerManager {
   allowTools?: { matcher: string; reason: string };
   asleep?: (info: WorkerInfo) => boolean;
   beforeLaunch?: () => void;
-  onSetup?: (info: WorkerInfo, phase: 'start' | 'done', failures: number) => void;
+  onSetup?: (info: WorkerInfo, phase: 'start' | 'done', failures: number, key?: string) => void;
   private get forge(): Forge {
     return this.pulls.forge ?? 'github';
   }
@@ -138,8 +138,8 @@ export class WorkerManager {
     rmSync(path.join(dataDir, 'bin', 'team'), { recursive: true, force: true });
     try {
       this.setupScript = writeSetupScript(dataDir);
-    } catch {
-      // without it, new worktrees just aren't set up
+    } catch (err) {
+      console.warn(`droid-office: could not write the worktree setup script: ${(err as Error).message}`);
     }
     void ((this.agentPath = resolveAgent(agentCmd)), (this.host = new PtyHost(dataDir, () => this.events.toast("The workers' terminal host stopped — resuming them", 'warn'))), (this.scrollback = new ScrollbackStore(dataDir)));
     this.drops = new DropStore(dataDir);
@@ -160,7 +160,7 @@ export class WorkerManager {
       setStatus: (w, status) => this.turns.setStatus(w, status),
       setup: (w, report) => {
         if (!this.turns.setupHook(w, report)) return false;
-        this.onSetup?.(w.info, report.phase === 'start' ? 'start' : 'done', Array.isArray(report.failed) ? report.failed.length : 0);
+        this.onSetup?.(w.info, report.phase === 'start' ? 'start' : 'done', Array.isArray(report.failed) ? report.failed.length : 0, typeof report.key === 'string' ? report.key : undefined);
         return true;
       },
       refreshModel: (w) => this.turns.refreshDroidModel(w),
@@ -331,6 +331,9 @@ export class WorkerManager {
   }
   fetchBase(checkout = false): Promise<void> | undefined {
     return this.checkout.fetchBase(checkout);
+  }
+  worktreeStart() {
+    return this.trees.startOf(this.checkout.freshBase() ? 'main' : 'checkout');
   }
   branchState() {
     return this.checkout.branchState();

@@ -10,6 +10,7 @@ import { officeDisplayRows, officeFloorsRows } from './settings/office-display';
 import { phoneRows, sharingRows } from './settings/sharing-phone';
 import { terminalRows, threadRows } from './settings/thread-terminal';
 import { modelsRows, orchestratorRows, subagentsRows, workersRows } from './settings/workers-models';
+import { worktreePanel } from './worktree-setup';
 export type { OfficeSettings, SettingsOptions, SettingsPane };
 let lastPane: SettingsPane = 'office';
 function viewPreferences(pane: 'you' | 'sound' | 'graphics' | 'appearance') {
@@ -27,7 +28,8 @@ export function openSettings(net: Net, opts: SettingsOptions) {
   const appearance = office ? undefined : appearanceSettings();
   const threadPane = threadRows();
   const terminalPane = terminalRows(net);
-  const workersPane = workersRows(net, () => void (modal.close(), hireForSetup()));
+  const workersPane = workersRows(net);
+  const worktrees = worktreePanel(net, () => void (modal.close(), hireForSetup()));
   const modelsPane = modelsRows(net);
   const subagentsPane = subagentsRows(net);
   const orchestratorPane = orchestratorRows(net);
@@ -51,7 +53,7 @@ export function openSettings(net: Net, opts: SettingsOptions) {
     subagents: subagentsPane.groups,
     orchestrator: orchestratorPane.groups,
     connections: connectionsPane.groups,
-    office: officePane.groups,
+    office: [group('Worktrees', card('Worktree setup', { below: [worktrees.element] })), ...officePane.groups],
     phone: store.localOwner ? phoneRows() : [h('p.note.info', {}, 'Pair devices and manage remote access in Settings on the computer running the office.')],
     sharing: sharingRows(net),
   };
@@ -168,7 +170,7 @@ export function openSettings(net: Net, opts: SettingsOptions) {
     doing: '⚙️ in settings',
     onClose: () => {
       void (offSearchEscape(), clearTimeout(flashTimer), wide.removeEventListener('change', orient), display?.dispose(), appearance?.dispose(), threadPane.dispose(), terminalPane.dispose(), workersPane.dispose());
-      void (modelsPane.dispose(), subagentsPane.dispose(), orchestratorPane.dispose(), connectionsPane.dispose(), officePane.dispose());
+      void (modelsPane.dispose(), subagentsPane.dispose(), orchestratorPane.dispose(), connectionsPane.dispose(), officePane.dispose(), worktrees.dispose());
     },
   });
   void (show(first ?? lastPane), close.addEventListener('click', () => modal.close()));

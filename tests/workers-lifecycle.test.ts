@@ -280,6 +280,7 @@ test('a worker whose worktree was deleted outside the office waits, marked lost,
   void (await after.start(), await new Promise((resolve) => setTimeout(resolve, 200)), assert.equal(launchesOf(f).length, launched), assert.deepEqual(toasts, []));
   void (assert.deepEqual(after.get(kept.id)?.lost, { branch: 'here' }), assert.deepEqual(after.get(gone.id)?.lost, { branch: 'gone' }), assert.equal(after.get(kept.id)?.status, 'offline'));
   void (assert.match(after.resume(kept.id) ?? '', /worktree .* was deleted outside droid-office/), assert.equal(launchesOf(f).length, launched));
+  writeFileSync(path.join(f.data, 'worktree-setup.json'), JSON.stringify({ setup: 'echo ready > rebuilt.txt', copy: [] }));
   void (assert.deepEqual(await after.rebuild(kept.id), { rebuilt: true, note: undefined }), assert.equal(git(keptDir, 'rev-parse', '--abbrev-ref', 'HEAD'), kept.worktree!.branch));
   void (assert.ok(existsSync(path.join(keptDir, 'work.txt'))), assert.equal(after.get(kept.id)?.lost, undefined));
   const resumed = await waitFor(
@@ -287,6 +288,7 @@ test('a worker whose worktree was deleted outside the office waits, marked lost,
     (x) => x.length > 0,
   );
   assert.ok(resumed[0].args.includes('--resume') && resumed[0].args.includes('kept-branch'));
+  assert.equal(readFileSync(path.join(keptDir, 'rebuilt.txt'), 'utf8').trim(), 'ready');
   const again = await after.rebuild(gone.id);
   void (assert.equal(again.rebuilt, true), assert.match(again.note ?? '', /was deleted too/), assert.equal(git(path.join(f.root, gone.worktree!.path), 'rev-parse', 'HEAD'), gone.worktree!.base));
   void (assert.equal(after.get(gone.id)?.lost, undefined), assert.deepEqual(toasts, []));

@@ -95,11 +95,20 @@ private fun WorkerList(officeName: String, legacy: Boolean, link: Link, data: Of
     }
     LaunchedEffect(requested) { if (requested == null) return@LaunchedEffect; delay(5_000); requested = null }
     val slideTo: (String) -> Unit = { id -> val at = FloorPager.page(ids, id); if (at == null) onFloor(id) else scope.launch { pager.animateScrollToPage(at) } }
+    val setup = data.worktreeSetup?.takeIf {
+        it.git && link.phase == Phase.Connected && data.synced && data.floor?.home != true && data.floor?.plain != true &&
+            it.floor == data.floorId && (ids.size < 2 || ids.getOrNull(pager.currentPage) == it.floor)
+    }
+    var reviewing by remember(data.officeId, data.floorId) { mutableStateOf(false) }
+    var hiringFor by remember(data.officeId, data.floorId) { mutableStateOf<WorktreeSetupState?>(null) }
+    if (reviewing && setup != null) WorktreeSetupSheet(setup, data.floor?.name ?: setup.floor, onDismiss = { reviewing = false }, onHire = { reviewing = false; hiringFor = setup })
+    hiringFor?.let { HireSheet(onDismiss = { hiringFor = null }, setup = it) }
     Column(Modifier.fillMaxSize()) {
-        TopBar(officeName, data, link, onOffices)
+        TopBar(officeName, data, link, onOffices, if (setup != null && setup.warning == null) ({ reviewing = true }) else null)
         ConnectionBanner(link, legacy, data.synced, onRetry, onScan)
         if (link.phase == Phase.Unauthorized) { Repair(officeName, legacy, onScan); return@Column }
         if (data.floors.size > 1) FloorChips(data, slideTo, highlight = ids.getOrNull(pager.currentPage) ?: data.floorId)
+        setup?.warning?.let { WorktreeWarning(it) { reviewing = true } }
         PullToRefreshBox(isRefreshing = refreshing, onRefresh = { refreshing = true; onRetry() }, modifier = Modifier.fillMaxSize()) {
             if (!data.synced) { Box(Modifier.fillMaxSize().tagged(Tags.Home.LOADING).semantics { contentDescription = "Loading the office" }, contentAlignment = Alignment.Center) { if (link.phase == Phase.Connecting || link.phase == Phase.Idle) Spinner(Modifier.size(26.dp)) } } else if (ids.size < 2) { FloorPage(data.floor, data, now, selected, onOpen, onActions, onHire) } else { HorizontalPager(state = pager, modifier = Modifier.fillMaxSize().tagged(Tags.Home.PAGER), pageSpacing = 16.dp, key = { ids[it] }) { page -> FloorPage(data.floors[page], data, now, selected, onOpen, onActions, onHire) } }
         }
@@ -121,7 +130,7 @@ private fun WorkerList(officeName: String, legacy: Boolean, link: Link, data: Of
         }
     }
 }
-@Composable private fun TopBar(officeName: String, data: OfficeData, link: Link, onOffices: () -> Unit) {
+@Composable private fun TopBar(officeName: String, data: OfficeData, link: Link, onOffices: () -> Unit, onSetup: (() -> Unit)?) {
     Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = "Switch office", onClick = onOffices).tagged(Tags.Home.OFFICES).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f, fill = false)) {
@@ -130,6 +139,7 @@ private fun WorkerList(officeName: String, legacy: Boolean, link: Link, data: Of
                 Row(verticalAlignment = Alignment.CenterVertically) { Text(officeName, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false)); Icon(Icons.Default.KeyboardArrowDown, "Offices", Modifier.size(20.dp), tint = Palette.TextSecondary) }
             }
         }
+        if (onSetup != null) IconButton(onClick = onSetup, modifier = Modifier.tagged(Tags.WorktreeSetup.OPEN)) { Icon(OfficeIcons.Branch, "Worktree setup", tint = Palette.TextSecondary) }
         RouteBadge(link.kind, link.phase == Phase.Connected, unpaired = link.phase == Phase.Unauthorized, tag = Tags.Home.ROUTE)
     }
 }

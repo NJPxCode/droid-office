@@ -12,6 +12,7 @@ import { SCREEN_SETTLE_MS } from '../src/server/droid-screen.js';
 import { WorkerHookSpool, HOOK_VERSION, SSH_REMOTE_DIR } from '../src/server/worker-runtime/hook-transport.js';
 import { WorkerLaunchSettings, buildSshDroidSettings, enforcedAgentArgs, syncDroidProfile, trustedRoots } from '../src/server/worker-runtime/launch-settings.js';
 import { WorkerStateStore } from '../src/server/worker-runtime/persistence.js';
+import { writePlan } from '../src/server/worktree-setup.js';
 import { midTurn, newWorker, type Worker } from '../src/server/worker-runtime/state.js';
 const info = (): WorkerInfo => ({ id: 'worker', kind: 'agent', name: 'Pixel', deskId: 'desk-1', color: '#ff8a5b', status: 'working', sessionId: 'session', acked: true, createdBy: 'test', createdAt: 1, cols: 136, rows: 39, open: false });
 function deliveryRig(t: TestContext) {
@@ -427,6 +428,30 @@ test('worker state recovery keeps terminal claims, pending forks, notices and re
     JSON.parse(readFileSync(file, 'utf8')).find((row: { id: string }) => row.id === retired.id),
     retired,
   );
+});
+test('restart preserves a pending setup once and accepts completion from an adopted setup terminal', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'worker-setup-restore-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const state = new WorkerStateStore(root, { deskless: false, cols: 136, rows: 39, color: '#ff8a5b', buildingKnown: () => false, heldDesk: () => false });
+  const { worker } = deliveryRig(t);
+  worker.info.id = 'aabbcc112233';
+  worker.info.worktree = { path: '.droid-office/worktrees/one', base: 'head', branch: 'office/one' };
+  const restore = () => {
+    state.save([worker], { closing: false, stopping: false, onShutdown: false });
+    const workers = new Map<string, Worker>();
+    state.restore(workers);
+    return workers.get(worker.info.id)!;
+  };
+  const pty = worker.pty;
+  worker.pty = undefined;
+  worker.setupPlan = writePlan(root, worker.info.id, [{ dir: root, root, copy: [], setup: 'make' }]);
+  assert.equal(restore().setupPlan, worker.setupPlan);
+  rmSync(worker.setupPlan);
+  assert.equal(restore().setupPlan, undefined);
+  worker.setupPlan = undefined;
+  worker.pty = pty;
+  worker.settingUp = true;
+  assert.equal(restore().settingUp, true);
 });
 test('a closed worker state store cannot overwrite successor state except for its explicit shutdown save', (t) => {
   const root = mkdtempSync(path.join(tmpdir(), 'worker-state-close-'));

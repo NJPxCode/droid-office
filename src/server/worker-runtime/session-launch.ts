@@ -97,6 +97,8 @@ export function createSessionLaunch(ctx: SessionLaunchDependencies) {
       return;
     }
     const plan = w.setupPlan;
+    w.settingUp = false;
+    w.setupDoneAt = undefined;
     if (provisionFresh) {
       startProvisioned(w, { cwd, env, prelude, shell, command, commandPath, settingsPath: settingsPath!, systemPrompt: systemText, plan });
       return;
@@ -126,6 +128,7 @@ export function createSessionLaunch(ctx: SessionLaunchDependencies) {
         proc = ctx.host.spawn({ file: shell, args: shellRun(line), ...where });
       }
     } catch (err) {
+      w.settingUp = false;
       ctx.startFailed(w, (err as Error).message);
       return;
     }

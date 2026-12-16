@@ -43,7 +43,7 @@ private val PastedTextListSaver = listSaver<SnapshotStateList<ThreadCompose.Past
         }
     },
 )
-@Composable fun HireSheet(onDismiss: () -> Unit, deskId: String? = null) {
+@Composable fun HireSheet(onDismiss: () -> Unit, deskId: String? = null, setup: WorktreeSetupState? = null) {
     val graph = LocalGraph.current
     val connection = graph.connection
     val link by connection.link.collectAsStateWithLifecycle()
@@ -53,7 +53,9 @@ private val PastedTextListSaver = listSaver<SnapshotStateList<ThreadCompose.Past
     val worktreeOption = data.floor?.home != true && data.floor?.plain != true && !data.project?.branch.isNullOrBlank()
     val places = remember(factory) { FactoryCloud.choices(factory) }
     val otherRepos = remember(data.floors, data.floorId) { repoChoices(data.floors, data.floorId) }
-    var prompt by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(promptDraft, TextRange(promptDraft.length))) }
+    var prompt by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(if (setup != null) TextFieldValue(setup.task.orEmpty()) else TextFieldValue(promptDraft, TextRange(promptDraft.length))) }
+    val scope = rememberCoroutineScope()
+    var submitting by remember { mutableStateOf(false) }
     val pastes = rememberSaveable(saver = PastedTextListSaver) { mutableStateListOf() }
     var pasteSeq by rememberSaveable { mutableIntStateOf(0) }
     var promptError by remember { mutableStateOf<String?>(null) }
@@ -70,7 +72,7 @@ private val PastedTextListSaver = listSaver<SnapshotStateList<ThreadCompose.Past
     val floorId = data.floorId
     var slashList by remember(floorId) { mutableStateOf(SlashCommands.ALL) }
     val files = remember(floorId) { MentionFiles() }
-    fun editPrompt(next: TextFieldValue) { if (next.text != prompt.text) { promptError = null; pastes.retainAll { next.text.contains(it.token) } }; prompt = next; promptDraft = ThreadCompose.expandPastes(next.text, pastes) }
+    fun editPrompt(next: TextFieldValue) { if (next.text != prompt.text) { promptError = null; pastes.retainAll { next.text.contains(it.token) } }; prompt = next; if (setup == null) promptDraft = ThreadCompose.expandPastes(next.text, pastes) }
     fun typedPrompt(next: TextFieldValue) {
         val paste = ThreadCompose.inserted(prompt.text, prompt.selection.start, prompt.selection.end, next.text, next.selection.end)?.takeIf { ThreadCompose.isLargePaste(it.text) } ?: return editPrompt(next)
         val held = ThreadCompose.pastedText(++pasteSeq, paste.text)
@@ -121,6 +123,16 @@ private val PastedTextListSaver = listSaver<SnapshotStateList<ThreadCompose.Past
         val refused = if (!cloud) SlashCommands.refusal(expanded, "the new worker", busy = false, commands = slashList) else null
         if (refused != null) { promptError = refused; return }
         val e = shownEffort
+        if (setup != null) {
+            if (expanded.isBlank() || submitting) return
+            submitting = true
+            scope.launch {
+                promptError = connection.hireSetupWorker(setup, expanded, modelId, e)
+                submitting = false
+                if (promptError == null) onDismiss()
+            }
+            return
+        }
         val ownWorktree = worktreeOption && worktree && !cloud
         val also = if (ownWorktree) repos.filter { id -> otherRepos.any { it.id == id } } else emptyList()
         val ok = connection.hire(expanded.takeIf { it.isNotBlank() }, "agent", modelId, e, ownWorktree, deskId, if (cloud) FactoryCloud.hire(place, folder) else null, also, ssh)
@@ -132,11 +144,11 @@ private val PastedTextListSaver = listSaver<SnapshotStateList<ThreadCompose.Past
             Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 20.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onDismiss, modifier = Modifier.tagged(Tags.Hire.CLOSE)) { Icon(Icons.Default.Close, "Close", tint = Palette.Text) }
                 Spacer(Modifier.width(4.dp))
-                Column(Modifier.weight(1f)) { Text("Hire a worker", style = MaterialTheme.typography.titleLarge); Text(if (deskId != null) "At ${deskLabel(deskId)}" else "At the next free desk", style = MaterialTheme.typography.bodySmall) }
+                Column(Modifier.weight(1f)) { Text(if (setup != null) "Set up worktrees" else "Hire a worker", style = MaterialTheme.typography.titleLarge); Text(if (setup != null) "${data.floor?.name ?: setup.floor} · Own worktree" else if (deskId != null) "At ${deskLabel(deskId)}" else "At the next free desk", style = MaterialTheme.typography.bodySmall) }
             }
             Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.Border))
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
-                KindSwitch(connected, ::openShell)
+                if (setup == null) KindSwitch(connected, ::openShell)
                 Field("Task") {
                     val livePastes = ThreadCompose.livePastes(prompt.text, pastes)
                     AnimatedVisibility(livePastes.isNotEmpty()) { PasteChips(livePastes) { paste, replacement -> ThreadCompose.replacePaste(prompt.text, paste, replacement)?.let { editPrompt(TextFieldValue(it.value, selection = TextRange(it.cursor))) } } }
@@ -145,7 +157,7 @@ private val PastedTextListSaver = listSaver<SnapshotStateList<ThreadCompose.Past
                         onValueChange = ::typedPrompt,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 260.dp).tagged(Tags.Hire.PROMPT),
                         placeholder = { Text("What should it work on?", color = Palette.TextTertiary) },
-                        supportingText = { Text(promptError ?: "Leave it empty to brief it later.", color = if (promptError != null) Palette.Danger else Palette.TextTertiary) },
+                        supportingText = { Text(promptError ?: if (setup == null) "Leave it empty to brief it later." else "Review the task and model before hiring.", color = if (promptError != null) Palette.Danger else Palette.TextTertiary) },
                         textStyle = MaterialTheme.typography.bodyLarge,
                         shape = RoundedCornerShape(12.dp),
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
@@ -172,7 +184,7 @@ private val PastedTextListSaver = listSaver<SnapshotStateList<ThreadCompose.Past
                 }
                 Field("Model") { ModelPicker(catalogue, loadingModels && connected, modelId, pickable) { m -> modelId = m.id; effort = ModelEffort.defaultOf(m.id, m.defaultReasoningEffort, catalogue?.defaultModel, catalogue?.defaultReasoningEffort) } }
                 if (efforts.isNotEmpty()) EffortSlider(label = "Reasoning", options = efforts.map { EffortSliderOption(wire = it.wire, label = it.label) }, selectedWire = shownEffort, onSelect = { effort = it }, tagFor = Tags.Hire::effort)
-                if (places.size > 1) Field("Runs on") {
+                if (setup == null && places.size > 1) Field("Runs on") {
                     RunsOnMenu(places, place) { placeKey = it.key }
                     if (cloudBlocked) Text("Your own models can't run on a Factory computer. Pick one of Factory's models, or run it on this machine.", style = MaterialTheme.typography.bodySmall, color = Palette.Danger, modifier = Modifier.padding(top = 8.dp).tagged(Tags.Hire.CLOUD_MODEL))
                 }
@@ -193,12 +205,12 @@ private val PastedTextListSaver = listSaver<SnapshotStateList<ThreadCompose.Past
                     )
                     FactoryCloud.note(place, ssh)?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.TextTertiary, modifier = Modifier.padding(top = 4.dp, start = 16.dp).tagged(Tags.Hire.FOLDER_NOTE)) }
                 }
-                if (worktreeOption && !cloud) { WorktreeSwitch(worktree) { worktree = it; if (!it) repos = emptyList() }; if (otherRepos.isNotEmpty()) RepoPicks(otherRepos, repos) { id -> repos = if (id in repos) repos - id else repos + id; if (id in repos) worktree = true } }
+                if (setup == null && worktreeOption && !cloud) { WorktreeSwitch(worktree) { worktree = it; if (!it) repos = emptyList() }; if (otherRepos.isNotEmpty()) RepoPicks(otherRepos, repos) { id -> repos = if (id in repos) repos - id else repos + id; if (id in repos) worktree = true } }
             }
             Column(Modifier.fillMaxWidth().background(Palette.Surface)) {
                 Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.Border))
                 Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)).padding(horizontal = 20.dp, vertical = 14.dp)) {
-                    PrimaryButton("Hire", { hire() }, Modifier.fillMaxWidth().tagged(Tags.Hire.SUBMIT), enabled = connected && !Availability.cannotRun(availability[modelId]) && !cloudBlocked, icon = OfficeIcons.Sparkle)
+                    PrimaryButton(if (setup == null) "Hire" else "Hire & start", { hire() }, Modifier.fillMaxWidth().tagged(Tags.Hire.SUBMIT), enabled = connected && !Availability.cannotRun(availability[modelId]) && !cloudBlocked && (setup == null || prompt.text.isNotBlank()), icon = OfficeIcons.Sparkle, loading = submitting)
                     val status = when {
                         !connected -> "Waiting for the office…"
                         failed -> "Not connected to the office yet"

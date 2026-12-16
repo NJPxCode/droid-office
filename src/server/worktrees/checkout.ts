@@ -107,7 +107,7 @@ export abstract class FloorCheckout {
   private branchFor(start: 'main' | 'checkout'): string | undefined {
     return start === 'main' || this.selectedBranch() ? (this.baseBranch() ?? this.currentBranch()) : this.currentBranch();
   }
-  protected startOf(start: WorktreeStart): { base: string; from?: string; note?: string; existingHeads?: string[] } {
+  startOf(start: WorktreeStart): { base: string; from?: string; note?: string; existingHeads?: string[] } {
     if (typeof start === 'object') return { base: start.commit, from: start.branch };
     const snap = this.readRefSnapshot();
     const selected = this.selectedBranch();

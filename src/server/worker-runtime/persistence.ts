@@ -6,6 +6,7 @@ import { TEAM_EMBLEMS, settleTeams } from '../../shared/team.js';
 import { DESK_BY_ID } from '../../shared/layout.js';
 import { validTodoProgress } from '../../shared/todos.js';
 import type { WorktreeOwnership } from '../worktrees.js';
+import { planFile } from '../worktree-setup.js';
 import { isValidDroidModel } from '../agents.js';
 import { midTurn, newWorker, type Worker } from './state.js';
 type RecoveryContext = { deskless: boolean; cols: number; rows: number; color: string; buildingKnown(id: string): boolean; heldDesk(id: string): boolean };
@@ -23,7 +24,7 @@ export class WorkerStateStore {
     if (state.closing && !state.onShutdown) return;
     const saved = [...workers]
       .filter((w) => !w.info.remote)
-      .map(({ info, hookToken, pty, bootBlocked, stopAt, interrupted, worktreeOwnership, launchPrompt, hiredSession, pendingFork, outbox }) => ({
+      .map(({ info, hookToken, pty, bootBlocked, stopAt, interrupted, worktreeOwnership, launchPrompt, hiredSession, pendingFork, outbox, setupPlan, settingUp }) => ({
         id: info.id,
         kind: info.kind,
         model: info.model,
@@ -37,6 +38,8 @@ export class WorkerStateStore {
         worktree: info.worktree,
         ssh: info.ssh,
         worktreeOwnership,
+        ...(setupPlan ? { pendingSetup: true } : {}),
+        ...(pty && settingUp ? { settingUp: true } : {}),
         repos: info.repos,
         title: info.title,
         sessionId: info.sessionId,
@@ -70,6 +73,8 @@ export class WorkerStateStore {
         pty?: any;
         midTurn?: unknown;
         worktreeOwnership?: Record<string, WorktreeOwnership>;
+        pendingSetup?: boolean;
+        settingUp?: boolean;
         hiredSession?: boolean;
         pendingFork?: Worker['pendingFork'];
         lastInput?: unknown;
@@ -112,6 +117,11 @@ export class WorkerStateStore {
         };
         const w = newWorker(info, typeof s.hookToken === 'string' && s.hookToken ? s.hookToken : undefined);
         w.worktreeOwnership = s.worktreeOwnership;
+        if (info.worktree && s.pendingSetup && /^[a-f0-9]{12}$/.test(info.id)) {
+          const file = planFile(path.dirname(this.statePath), info.id);
+          if (existsSync(file)) w.setupPlan = file;
+        }
+        if (info.worktree && s.pty?.id && s.settingUp === true) w.settingUp = true;
         if (!info.sessionId && typeof s.pendingFork?.sessionId === 'string') w.pendingFork = { sessionId: s.pendingFork.sessionId, prompt: typeof s.pendingFork.prompt === 'string' ? s.pendingFork.prompt : undefined };
         if ((info.sessionId || w.pendingFork) && s.hiredSession === true) w.hiredSession = true;
         w.screenDirty = false;

@@ -71,6 +71,34 @@ function socket(t: TestContext, base: string, query: string, origin = base) {
   const send = (msg: ClientMsg) => ws.send(JSON.stringify(msg));
   return { ws, messages, wait, send };
 }
+test('worktree setup arrives with the floor, confirms edits across owners and refuses stale, malformed and cross-floor writes', async (t) => {
+  const first = await office(t);
+  const owner = socket(t, first.base, 'name=Owner');
+  const dashboard = socket(t, first.base, 'client=dashboard');
+  const initial = (await owner.wait('worktreeSetup')).state;
+  const { floor } = await dashboard.wait('welcome');
+  assert.equal(initial.floor, floor);
+  assert.equal((await dashboard.wait('worktreeSetup')).state.revision, initial.revision);
+  const setup = { setup: 'echo first', copy: ['/local'] };
+  const write = async (requestId: string, change: typeof setup, requestFloor = initial.floor) => {
+    owner.send({ t: 'worktreeSetup.set', requestId, requestFloor, setup: change, revision: initial.revision });
+    return owner.wait('action.result', (m) => m.requestId === requestId);
+  };
+  assert.equal((await write('wrong', setup, 'not-this-floor')).ok, false);
+  assert.equal((await write('oversize', { ...setup, setup: 'x'.repeat(2001) })).ok, false);
+  assert.equal((await write('saved', setup)).ok, true);
+  const other = (await dashboard.wait('worktreeSetup', (m) => m.state.override?.setup === setup.setup)).state;
+  assert.deepEqual(other.resolved.copy, setup.copy);
+  assert.equal((await write('stale', { ...setup, setup: 'ignored' })).ok, false);
+  const hire = { t: 'worker.spawn', deskId: 'auto', kind: 'agent', prompt: 'Check setup', requestFloor: initial.floor } as const;
+  owner.send({ ...hire, requestId: 'stale-hire', worktree: true, setupRevision: initial.revision });
+  assert.match((await owner.wait('action.result', (m) => m.requestId === 'stale-hire')).error!, /setup changed/);
+  owner.send({ ...hire, requestId: 'shared-hire', worktree: false, setupRevision: other.revision });
+  assert.match((await owner.wait('action.result', (m) => m.requestId === 'shared-hire')).error!, /own worktree/);
+  dashboard.send({ t: 'worktreeSetup.set', setup: null, requestId: 'reset', revision: other.revision });
+  assert.equal((await dashboard.wait('action.result', (m) => m.requestId === 'reset')).ok, true);
+  assert.equal(existsSync(path.join(first.dir, '.droid-office/worktree-setup.json')), false);
+});
 test('a passive dashboard gets the exact terminal checkpoint and ordered output across another window’s resize', async (t) => {
   const { base } = await office(t);
   const owner = socket(t, base, 'client=dashboard');

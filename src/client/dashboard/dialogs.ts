@@ -1,12 +1,9 @@
 import type { ClientMsg, ServerMsg, WorkerInfo } from '../../shared/protocol';
 import { sshSendHomeCopy } from '../../shared/factory-cloud';
 import type { SettingsPane } from '../../shared/settings-nav';
-import { forgeVars } from '../../shared/prompts';
-import { INCLUDE_FILE, SETUP_FILE, describeSetup } from '../../shared/worktree-setup';
 import { store } from '../state';
 import { modalOpen, toast } from '../ui/dom';
 import { bindSettingsNavigation } from '../ui/settings/navigation';
-import { officePrompt } from '../ui/prompts';
 import type { DashboardConnection } from './connection';
 import type { OfficeBoard } from './boards';
 export type WorkerAction = (msg: ClientMsg, id?: string, intendedFloor?: string, done?: string, targetPane?: number) => Promise<string | undefined>;
@@ -114,22 +111,10 @@ export function createDashboardDialogs({ connection, action, canDismiss, goFloor
   function hireForWorktreeSetup() {
     if (!live() || !store.currentFloor() || !connection.abilities.owner) return;
     const intended = status.floor;
-    const now = store.worktreeSetup ? describeSetup(store.worktreeSetup.resolved) : 'runs what the office detects from its lockfiles';
     void (promptUi ? Promise.resolve(promptUi) : import('../ui/prompt')).then((loadedPrompt) => {
       promptUi = loadedPrompt;
       if (!live() || status.floor !== intended || !store.currentFloor()) return;
-      promptUi.openPrompt({
-        title: 'Set up worktrees',
-        subtitle: 'A worker writes this repository’s worktree setup, tests it, and opens a pull request with it. Pick its model, edit the task if you like, then hire.',
-        initial: officePrompt('worktree.setup', { file: SETUP_FILE, include: INCLUDE_FILE, now, ...forgeVars(store.project?.forge) }),
-        submitLabel: 'Hire & start',
-        modelOption: true,
-        worktreeOption: true,
-        worktreeChecked: true,
-        floor: intended,
-        imagesOption: true,
-        onSubmit: (text, opts) => action({ t: 'worker.spawn', deskId: 'auto', kind: 'agent', prompt: text, ...opts }, '', intended, 'Droid hired.'),
-      });
+      promptUi.openSetupPrompt({ title: 'Set up worktrees' }, (floor, prompt, choices) => action({ t: 'worker.spawn', deskId: 'auto', kind: 'agent', requestFloor: floor, prompt, ...choices, worktree: true }, '', floor, 'Droid hired.'));
     });
   }
   async function openBoard(card?: string) {
@@ -164,6 +149,7 @@ export function createDashboardDialogs({ connection, action, canDismiss, goFloor
     addFloor,
     sendHome,
     showSettings,
+    hireForWorktreeSetup,
     openBoard,
     route,
     get promptUi() {

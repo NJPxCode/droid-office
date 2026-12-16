@@ -59,6 +59,39 @@ enum class Effort(val wire: String, val label: String) {
 @Serializable data class GhPulls(val items: List<GhPull> = emptyList(), val loading: Boolean = false, val error: String? = null)
 @Serializable data class Arrival(val floor: String? = null, val via: String = "", val removed: Boolean = false)
 @Serializable data class WorktreeState(val exists: Boolean = true, val dirty: Int = 0, val ahead: Int = 0, val unpushed: Int = 0, val error: String? = null)
+@Serializable data class SetupPlan(val setup: String? = null, val copy: List<String> = emptyList(), val from: List<String> = emptyList(), val automatic: Boolean = false, val error: String? = null)
+@Serializable data class WorktreeSetupState(
+    val floor: String, val git: Boolean, val revision: String, val resolved: SetupPlan, val branch: String? = null,
+    val warning: String? = null, val error: String? = null, val repo: SetupPlan? = null, val override: SetupPlan? = null,
+    val suggestion: SetupPlan? = null, val task: String? = null,
+) {
+    val command get() = if (warning == "missing") suggestion?.setup ?: resolved.setup else resolved.setup
+    val description get() = when (warning) {
+        "failed" -> "Setup failed. The worker still started, but dependencies or local files may be missing. Check its terminal or change the plan."
+        "invalid" -> error ?: repo?.error ?: "Check this floor’s worktree setup."
+        "missing" -> when {
+            resolved.setup != null -> "No setup saved. New worktrees already use this detected plan. Confirm it or ask a worker to test it."
+            suggestion != null -> "No setup saved. New worktrees run no install command yet. Review this suggestion or ask a worker to test it."
+            else -> "No install command detected. Ask a worker to check what this project needs."
+        }
+        else -> when {
+            override?.automatic == true -> "Automatic setup confirmed. A committed .droid-office.json takes precedence."
+            override != null -> "This floor overrides the repository. Reset to follow the repository again."
+            else -> "From .droid-office.json on the floor branch."
+        }
+    }
+    val preview get() = buildString {
+        append("Copy: ${resolved.copy.joinToString("  ").ifEmpty { "Nothing" }}\n")
+        append(if (warning == "missing" && resolved.setup == null && suggestion != null) "Suggested: " else "Run: ")
+        append(command ?: "No command")
+        if (warning == "missing" || override?.automatic == true) suggestion?.from?.takeIf { it.isNotEmpty() }?.let { append("\nDetected in: ${it.joinToString()}") }
+    }
+}
+sealed interface SetupChange {
+    data object Automatic : SetupChange
+    data object Reset : SetupChange
+    data class Custom(val command: String, val patterns: String) : SetupChange
+}
 data class Run(val text: String, val fg: Int = -1, val bg: Int = -1, val flags: Int = 0)
 data class FloorView(val floor: String?, val project: ProjectInfo?, val workers: List<WorkerInfo>, val pulls: GhPulls)
 @Serializable data class FloorRoster(val floor: String = "", val workers: List<WorkerInfo> = emptyList(), val pulls: List<GhPull> = emptyList())
@@ -78,6 +111,7 @@ sealed interface ServerMsg {
     data class WorkerUpdate(val worker: WorkerInfo) : ServerMsg
     data class WorkerRemove(val workerId: String) : ServerMsg
     data class Worktree(val workerId: String, val state: WorktreeState) : ServerMsg
+    data class WorktreeSetup(val state: WorktreeSetupState) : ServerMsg
     data class Screen(val workerId: String, val cols: Int, val rows: Int, val lines: Map<Int, List<Run>>, val full: Boolean, val cursor: Pair<Int, Int>) : ServerMsg
     data class TermSnapshot(val workerId: String, val event: TermEvent.Snapshot) : ServerMsg
     data class TermData(val workerId: String, val event: TermEvent.Data) : ServerMsg
@@ -125,6 +159,7 @@ object Protocol {
         )
         "floor.enter" -> ServerMsg.FloorEnter(o.obj("arrival")?.let { OfficeJson.decodeFromJsonElement<Arrival>(it) } ?: Arrival(), floorView(o))
         "floors" -> ServerMsg.Floors(decodeList(o["floors"]))
+        "worktreeSetup" -> ServerMsg.WorktreeSetup(OfficeJson.decodeFromJsonElement(o.getValue("state")))
         "workerLabels" -> ServerMsg.WorkerLabels(o.obj("state")?.obj("settings")?.bool("on") == true)
         "missionControl" -> MissionControl.parse(o["state"])?.let(ServerMsg::MissionControl) ?: ServerMsg.Ignored(t)
         "building.worker" -> o.str("floor")?.takeIf { it.isNotBlank() }?.let { ServerMsg.BuildingWorker(it, OfficeJson.decodeFromJsonElement(o.getValue("worker"))) } ?: ServerMsg.Ignored(t)
@@ -205,7 +240,21 @@ object ClientMsg {
             choice?.let { put("choice", it) }; choices?.let { put("choices", JsonArray(it.map(::JsonPrimitive))) }; text?.let { put("text", it) }
         }
     }
-    fun spawn(deskId: String, prompt: String?, worktree: Boolean, kind: String, model: String?, effort: String?, cloud: CloudHire? = null, repos: List<String> = emptyList(), ssh: Boolean = false): String = obj("worker.spawn") {
+    fun worktreeSetupGet(floor: String) = obj("worktreeSetup.get") { put("requestFloor", floor) }
+    fun worktreeSetupSet(state: WorktreeSetupState, requestId: String, change: SetupChange) = obj("worktreeSetup.set") {
+        put("requestId", requestId); put("requestFloor", state.floor); put("revision", state.revision)
+        when (change) {
+            SetupChange.Automatic -> put("setup", "automatic")
+            SetupChange.Reset -> put("setup", JsonNull)
+            is SetupChange.Custom -> put("setup", buildJsonObject {
+                put("setup", change.command.trim())
+                put("copy", JsonArray(change.patterns.lines().map(String::trim).filter { it.isNotEmpty() && !it.startsWith("#") }.distinct().map(::JsonPrimitive)))
+            })
+        }
+    }
+    fun spawn(deskId: String, prompt: String?, worktree: Boolean, kind: String, model: String?, effort: String?, cloud: CloudHire? = null, repos: List<String> = emptyList(), ssh: Boolean = false, requestId: String? = null, setup: WorktreeSetupState? = null): String = obj("worker.spawn") {
+        requestId?.let { put("requestId", it) }
+        setup?.let { put("requestFloor", it.floor); put("setupRevision", it.revision) }
         val inCloud = cloud != null && kind == "agent"
         require(!ssh || inCloud) { "SSH spawn requires kind == \"agent\" and a Factory target" }
         put("deskId", deskId); if (!prompt.isNullOrBlank()) put("prompt", prompt)

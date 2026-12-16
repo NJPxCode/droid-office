@@ -51,6 +51,7 @@ export type Worker = {
   interrupted?: boolean;
   unsaved?: boolean;
   rebuilding?: boolean;
+  rebuiltDirs?: Set<string>;
   worktreeOwnership?: Record<string, WorktreeOwnership>;
   setupPlan?: string;
   settingUp?: boolean;

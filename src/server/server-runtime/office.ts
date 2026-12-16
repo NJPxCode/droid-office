@@ -721,7 +721,13 @@ export async function startServer(cfg: Config) {
     if (!existsSync(def.dir)) return console.error(`droid-office: the ${def.name} floor's checkout is gone (${def.dir}) — it stays closed until it's back`), undefined;
     try {
       const floor = new Floor(def, floorContext);
-      floor.workers.onSetup = (w, phase, failures) => telemetry.record({ src: 'server', surface: 'agent', type: 'worker.lifecycle', worker: w.id, floor: floor.id, sessionId: w.sessionId, d: { event: 'setup', phase, failures } });
+      floor.workers.onSetup = (w, phase, failures, key) => {
+        telemetry.record({ src: 'server', surface: 'agent', type: 'worker.lifecycle', worker: w.id, floor: floor.id, sessionId: w.sessionId, d: { event: 'setup', phase, failures } });
+        if (phase === 'done' && key && !w.repos?.length && !w.lead && !w.forkedFrom) {
+          floor.worktreeSetup.completed(failures > 0, key);
+          floor.refreshSetup();
+        }
+      };
       void (floors.set(def.id, floor), syncDroidSettings(), remoteOffice.syncWatches());
       for (const w of floor.everyone()) {
         telemetry.worker(floor.id, w);
@@ -1411,6 +1417,8 @@ export async function startServer(cfg: Config) {
         const { resumeSessionId, forkSessionId } = msg;
         const savedSessionId = resumeSessionId !== undefined ? resumeSessionId : forkSessionId;
         const rejectHire = (error: string) => void (floor.workers.unstage(images), refuse(error));
+        if (msg.setupRevision !== undefined && (c.guest || c.owner || msg.requestFloor !== floor.id || msg.kind !== 'agent' || msg.worktree !== true || msg.cloud || msg.ssh || msg.repos?.length || savedSessionId !== undefined))
+          return rejectHire('A setup worker must be a local Droid in its own worktree on this floor.');
         if (savedSessionId !== undefined) {
           if (c.guest || c.owner) return refuse('Only the office owner can hire from a saved session');
           if (resumeSessionId !== undefined && forkSessionId !== undefined) return rejectHire('Choose either resume or fork, not both');
@@ -1479,6 +1487,10 @@ export async function startServer(cfg: Config) {
         }
         const hire = () => {
           if (c.floor !== floor.id) return floor.workers.unstage(images), done('The active floor changed before hiring. No worker was hired.');
+          if (msg.setupRevision !== undefined && msg.setupRevision !== floor.worktreeSetup.read().revision) {
+            floor.refreshSetup();
+            return rejectHire('The setup changed. Reopen worktree setup to review the current plan.');
+          }
           // The check and seating must be synchronous: another floor may have hired it during lookup or fetch.
           if (resumeSessionId && allWorkers().some((w) => w.sessionId === resumeSessionId)) return rejectHire('A worker in this office already uses that session');
           const wanted = str(msg.deskId, 32);
@@ -1973,6 +1985,7 @@ export async function startServer(cfg: Config) {
         const on = msg.on === true;
         if (on === freshMain.on) break;
         void (freshMain.set(on, who), toastAll(on ? `🌿 ${who} set fresh workers to start from the latest main` : `🌿 ${who} set fresh workers to start from the branch the checkout is on`));
+        for (const f of floors.values()) f.refreshSetup();
         break;
       }
       case 'telemetry.batch':
@@ -2083,28 +2096,21 @@ export async function startServer(cfg: Config) {
       }
       case 'worktreeSetup.get': {
         const floor = here();
-        if (floor) sendTo(c, { t: 'worktreeSetup', state: floor.worktreeSetup() });
+        if (floor) void (sendTo(c, { t: 'worktreeSetup', state: floor.worktreeSetup.read(true) }), done());
         break;
       }
       case 'worktreeSetup.set': {
         const floor = here();
         if (!floor) break;
         if (!floor.project.branch) return stop("This floor's project isn't a git checkout, so its workers have no worktrees to set up");
-        const s = msg.setup;
-        if (s !== null && (!s || typeof s !== 'object' || typeof s.setup !== 'string' || !Array.isArray(s.copy))) return finish?.('Invalid worktree setup');
-        const setupCfg = s && {
-          setup: str(s.setup, 2000).trim(),
-          copy: s.copy
-            .slice(0, 50)
-            .map((p) => str(p, 300).trim())
-            .filter(Boolean),
-        };
         try {
-          toFloor(floor, { t: 'worktreeSetup', state: floor.setWorktreeSetup(setupCfg, who) });
+          toFloor(floor, { t: 'worktreeSetup', state: floor.worktreeSetup.save(msg.setup, who, msg.revision) });
         } catch (err) {
+          sendTo(c, { t: 'worktreeSetup', state: floor.worktreeSetup.read() });
           return stop(`Could not save the worktree setup: ${(err as Error).message}`);
         }
-        toastFloor(floor, setupCfg ? `🌿 ${who} set how this floor's new worktrees are set up` : `🌿 ${who} put this floor's worktree setup back to the repository's`);
+        toastFloor(floor, msg.setup ? `Worktree setup saved for ${floor.def.name}.` : `Worktree setup reset for ${floor.def.name}.`);
+        done();
         break;
       }
       case 'machine.limit': {

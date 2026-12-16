@@ -2,10 +2,34 @@ export const SETUP_FILE = '.droid-office.json';
 export const INCLUDE_FILE = '.worktreeinclude';
 export const DEFAULT_COPY: readonly string[] = ['/.env', '/.env.*'];
 export type WorktreeSetupFile = { setup?: string; copy?: string[] };
-export type WorktreeSetupOverride = { setup: string; copy: string[]; by?: string; at?: number };
+export type SetupChoice = { setup: string; copy: string[] };
+export type WorktreeSetupOverride = SetupChoice & { by?: string; at?: number; automatic?: boolean };
+export type SetupChange = SetupChoice | 'automatic' | null;
+export type DetectedSetup = { setup: string; from: string[] };
 export type SetupSource = 'office' | 'repo' | 'detected' | 'default' | 'none';
 export type ResolvedSetup = { setup?: string; setupFrom: SetupSource; detectedFrom?: string[]; copy: string[]; copyFrom: SetupSource };
-export type WorktreeSetupState = { floor: string; git: boolean; repo?: WorktreeSetupFile & { error?: string }; include?: string[]; detected?: { setup: string; from: string[] }; override?: WorktreeSetupOverride; resolved: ResolvedSetup };
+export type SetupInputs = { repo?: WorktreeSetupFile & { error?: string }; include?: string[]; detected?: DetectedSetup; suggestion?: DetectedSetup; error?: string };
+export type WorktreeSetupState = SetupInputs & {
+  floor: string;
+  git: boolean;
+  branch?: string;
+  override?: WorktreeSetupOverride;
+  resolved: ResolvedSetup;
+  warning?: 'missing' | 'invalid' | 'failed';
+  revision: string;
+  task?: string;
+};
+export const COMMAND_LIMIT = 2000;
+export const PATTERN_LIMIT = 50;
+export const PATTERN_LENGTH = 300;
+export function setupProblem(value: unknown): string | undefined {
+  if (!value || typeof value !== 'object') return 'Invalid worktree setup.';
+  const { setup, copy } = value as Partial<SetupChoice>;
+  if (typeof setup !== 'string' || setup.length > COMMAND_LIMIT || setup.includes('\0')) return `Enter a setup command of at most ${COMMAND_LIMIT} characters without null bytes.`;
+  if (!Array.isArray(copy) || copy.length > PATTERN_LIMIT || copy.some((p) => typeof p !== 'string' || p.length > PATTERN_LENGTH || /[\0\r\n]/.test(p)))
+    return `Enter up to ${PATTERN_LIMIT} file patterns, each on one line and at most ${PATTERN_LENGTH} characters.`;
+  return undefined;
+}
 const LOCKFILES: readonly { files: string[]; setup: string; js?: boolean }[] = [
   { files: ['bun.lock', 'bun.lockb'], setup: 'bun install --frozen-lockfile', js: true },
   { files: ['pnpm-lock.yaml'], setup: 'pnpm install --frozen-lockfile', js: true },
@@ -18,7 +42,7 @@ const LOCKFILES: readonly { files: string[]; setup: string; js?: boolean }[] = [
   { files: ['composer.lock'], setup: 'composer install' },
   { files: ['mix.lock'], setup: 'mix deps.get' },
 ];
-export function detectSetup(has: (file: string) => boolean): { setup: string; from: string[] } | undefined {
+export function detectSetup(has: (file: string) => boolean): DetectedSetup | undefined {
   const steps: string[] = [];
   const from: string[] = [];
   let js = false;
@@ -31,29 +55,61 @@ export function detectSetup(has: (file: string) => boolean): { setup: string; fr
   }
   return steps.length ? { setup: steps.join(' && '), from } : undefined;
 }
+const MANIFESTS: Record<string, string> = {
+  'uv.lock': 'pyproject.toml',
+  'poetry.lock': 'pyproject.toml',
+  'Pipfile.lock': 'Pipfile',
+  'Gemfile.lock': 'Gemfile',
+  'composer.lock': 'composer.json',
+  'mix.lock': 'mix.exs',
+};
+export const PROJECT_FILES = [...new Set([...LOCKFILES.flatMap((l) => l.files), 'package.json', ...Object.values(MANIFESTS)])];
+// Only suggest commands for tracked project roots. Never interpolate arbitrary Git filenames into a shell.
+export function suggestNestedSetup(files: ReadonlySet<string>): DetectedSetup | undefined {
+  const dirs = new Set<string>();
+  for (const file of files) {
+    const i = file.lastIndexOf('/');
+    if (i < 0 || !LOCKFILES.some((l) => l.files.includes(file.slice(i + 1)))) continue;
+    const dir = file.slice(0, i);
+    if (dir.split('/').some((p) => !/^[a-z0-9_][a-z0-9_.-]*$/i.test(p) || /^(node_modules|vendor|dist|build|fixtures?|tests?|examples?|templates?|third_party)$/i.test(p))) continue;
+    dirs.add(dir);
+  }
+  const steps: string[] = [];
+  const from: string[] = [];
+  for (const dir of [...dirs].sort()) {
+    const plan = detectSetup((name) => files.has(`${dir}/${name}`) && files.has(`${dir}/${MANIFESTS[name] ?? 'package.json'}`));
+    if (!plan) continue;
+    steps.push(`(cd ./${dir} && ${plan.setup})`);
+    from.push(...plan.from.map((name) => `${dir}/${name}`));
+    if (steps.length > 8) return undefined;
+  }
+  const setup = steps.join(' && ');
+  return setup && setup.length <= COMMAND_LIMIT ? { setup, from } : undefined;
+}
 export function parseSetupFile(text: string): WorktreeSetupFile | { error: string } {
   let json: unknown;
   try {
     json = JSON.parse(text);
-  } catch (err) {
-    return { error: `${SETUP_FILE} isn't valid JSON: ${(err as Error).message}` };
+  } catch {
+    return { error: `${SETUP_FILE} isn't valid JSON` };
   }
-  const wt = json && typeof json === 'object' ? (json as Record<string, unknown>).worktree : undefined;
+  if (!json || typeof json !== 'object' || Array.isArray(json)) return { error: `${SETUP_FILE} should contain an object` };
+  const wt = (json as Record<string, unknown>).worktree;
   if (wt === undefined) return {};
   if (!wt || typeof wt !== 'object' || Array.isArray(wt)) return { error: `"worktree" in ${SETUP_FILE} should be an object` };
   const { setup, copy } = wt as Record<string, unknown>;
-  if (setup !== undefined && typeof setup !== 'string') return { error: `"worktree.setup" in ${SETUP_FILE} should be a string` };
-  if (copy !== undefined && (!Array.isArray(copy) || copy.some((p) => typeof p !== 'string'))) return { error: `"worktree.copy" in ${SETUP_FILE} should be a list of strings` };
+  if (setup !== undefined && (typeof setup !== 'string' || setup.includes('\0'))) return { error: `"worktree.setup" in ${SETUP_FILE} should be a string without null bytes` };
+  if (copy !== undefined && (!Array.isArray(copy) || copy.some((p) => typeof p !== 'string' || /[\0\r\n]/.test(p)))) return { error: `"worktree.copy" in ${SETUP_FILE} should be a list of single-line strings` };
   const out: WorktreeSetupFile = {};
   if (setup !== undefined) out.setup = setup.trim();
   if (copy !== undefined) out.copy = cleanPatterns(copy as string[]);
   return out;
 }
 export const parsePatterns = (text: string): string[] => cleanPatterns(text.split(/\r?\n/));
-function cleanPatterns(list: string[]): string[] {
+export function cleanPatterns(list: string[]): string[] {
   return [...new Set(list.map((p) => p.trim()).filter((p) => p && !p.startsWith('#')))];
 }
-export function resolveSetup(o: { override?: WorktreeSetupOverride; repo?: WorktreeSetupFile; include?: string[]; detected?: { setup: string; from: string[] } }): ResolvedSetup {
+export function resolveSetup(o: { override?: WorktreeSetupOverride; repo?: WorktreeSetupFile; include?: string[]; detected?: DetectedSetup }): ResolvedSetup {
   const cmd: Pick<ResolvedSetup, 'setup' | 'setupFrom' | 'detectedFrom'> = o.override
     ? { setup: o.override.setup.trim() || undefined, setupFrom: o.override.setup.trim() ? 'office' : 'none' }
     : o.repo?.setup !== undefined

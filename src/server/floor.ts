@@ -37,8 +37,7 @@ import type { GuestNamed } from '../shared/guest-policy.js';
 import type { ModelAvailability, ModelUsage } from '../shared/subscriptions.js';
 import type { BenchmarkModel } from '../shared/benchmarks.js';
 import type { FactoryState } from '../shared/factory.js';
-import type { WorktreeSetupState } from '../shared/worktree-setup.js';
-import { setupState, writeOverride } from './worktree-setup.js';
+import { FloorSetup } from './floor-setup.js';
 import { WhiteboardStore, renderInfo } from './whiteboard.js';
 import type { WhiteboardRenderers } from './whiteboard-render.js';
 import { boardReaders } from './whiteboard-agent.js';
@@ -136,6 +135,7 @@ export class Floor {
   readonly project: ProjectInfo;
   private branchInfo: Pick<FloorInfo, 'baseBranch' | 'selectedBranch'> = {};
   readonly workers: WorkerManager;
+  readonly worktreeSetup: FloorSetup;
   readonly shell: OfficeShell;
   readonly board: Board;
   readonly jira: FloorJira;
@@ -207,7 +207,11 @@ export class Floor {
           return dropped;
         },
         toast: (text, level, workerId, about) => ctx.toast(this, text, level, workerId, about),
-        checkout: (branch) => void ((this.project.branch = branch), (this.branchInfo = { baseBranch: this.workers.baseBranch, selectedBranch: this.workers.selectedBranch })),
+        checkout: (branch) => {
+          const changed = this.project.branch !== branch || this.branchInfo.selectedBranch !== this.workers.selectedBranch;
+          void ((this.project.branch = branch), (this.branchInfo = { baseBranch: this.workers.baseBranch, selectedBranch: this.workers.selectedBranch }));
+          if (changed) this.refreshSetup();
+        },
         tool: (workerId, refresh) => {
           if (refresh.changes) this.changes.touched(workerId);
           this.afterTool(refresh);
@@ -221,6 +225,7 @@ export class Floor {
       ctx.building ? { agents: ctx.building, floor: this.id } : undefined,
     );
     this.branchInfo = { baseBranch: this.workers.baseBranch, selectedBranch: this.workers.selectedBranch };
+    this.worktreeSetup = new FloorSetup(this.id, this.project, ctx.prompts, () => this.workers.worktreeStart());
     const own = this.workers;
     const ownNames = () => own.list().map((w) => w.name.replace(/ 🐚$/, ''));
     this.cloud = new CloudWorkers(
@@ -419,6 +424,7 @@ export class Floor {
     void (void this.ready.then(startBoard, startBoard), void this.board.refresh(), void this.jira.refresh());
     this.timer = setInterval(() => {
       const active = this.active();
+      if (active) this.refreshSetup();
       if (active || Date.now() - this.board.issues.fetchedAt > IDLE_REFRESH_MS) void this.board.refresh();
       if (active || Date.now() - this.jira.fetchedAt > IDLE_REFRESH_MS) void this.jira.refresh();
     }, REFRESH_MS);
@@ -505,6 +511,7 @@ export class Floor {
     return [...this.workers.list(), ...this.cloud.list()];
   }
   arrived(owner = true) {
+    if (owner) this.refreshSetup();
     if (Date.now() - Math.max(this.board.issues.fetchedAt, this.board.pulls.fetchedAt) > REFRESH_MS) void this.board.refresh();
     if (owner && Date.now() - this.jira.fetchedAt > REFRESH_MS) void this.jira.refresh();
     if (Date.now() - this.pipelines.state.fetchedAt > PIPELINES_STALE_MS) void this.pipelines.refresh();
@@ -512,11 +519,8 @@ export class Floor {
   private active(): boolean {
     return this.ctx.connections(this) > 0 || this.ctx.lent(this) || this.workers.list().some((w) => isBusy(w.status));
   }
-  worktreeSetup(): WorktreeSetupState {
-    return setupState(this.id, this.dir, path.join(this.dir, '.droid-office'), !!this.project.branch);
-  }
-  setWorktreeSetup(setup: { setup: string; copy: string[] } | null, by: string): WorktreeSetupState {
-    return writeOverride(path.join(this.dir, '.droid-office'), setup && { ...setup, by, at: Date.now() }), this.worktreeSetup();
+  refreshSetup() {
+    if (!this.plain && this.ctx.connections(this)) this.ctx.emit(this, { t: 'worktreeSetup', state: this.worktreeSetup.read() });
   }
   info(): FloorInfo {
     const ws = this.everyone();

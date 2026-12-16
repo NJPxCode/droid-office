@@ -66,6 +66,7 @@ Prefer a workspace without the walk? Switch to **Office Companion** from the Mac
 ## More than a desk
 
 - **Parallel work.** Workers can use separate git worktrees and branches, or work across several repositories. A worker can hire its own subagents through the [Office MCP](docs/office-mcp.md).
+- **Worktree setup.** Click **Set up worktrees** on a Git floor to review what gets copied and installed before a worker starts. Confirm the suggested plan, customize it or have a worker test and propose a setup for the repository.
 - **Mission Control.** Ask the Orchestrator to plan, hire and direct workers across projects. External agents can join Mission Control through [Tailscale MCP](docs/mission-control.md).
 - **Your tools and models.** Workers run [Factory Droid](https://factory.ai) with models available to your account, including configured custom models. Connect Claude or ChatGPT subscriptions on a Mac through DroidProxy, or use Factory computers for cloud workers.
 - **Issues, pull requests and CI.** Connect GitHub or GitLab; use Jira Cloud's read-only boards; and opt in to a Pipeline agent that investigates failing CI.

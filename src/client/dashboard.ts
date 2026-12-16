@@ -29,6 +29,7 @@ import { createLayoutMenu } from './dashboard/layouts';
 import { bindDashboardMessages } from './dashboard/messages';
 import { createDashboardPresenter } from './dashboard/present';
 import { createDashboardSidebar } from './dashboard/sidebar';
+import { worktreeWarning } from './ui/worktree-setup';
 import { createWorkspaceFrame, place } from './dashboard/splitter';
 import { read, remember } from './dashboard/storage';
 import { createWorkspace, ordered } from './dashboard/workspace';
@@ -106,7 +107,8 @@ const settingsBtn = h('button.btn.icon.sm.ghost.dash-top-btn', { type: 'button',
 const guestBadgeEl = h('span.dash-guest-badge', { hidden: true });
 const shortcuts = boardShortcuts(connection, (kind) => dialogs.showBoard(kind, (id) => openHere(id, true)));
 const tools = h('div.dash-tools', {}, shortcuts.el, board, subscriptions, settingsBtn);
-const upperDeck = h('div.dash-top-upper', {}, brand, guestBadgeEl, gitPill, dragSpacer, pulse, topSep, h('div.dash-top-end', {}, allWorkersBtn, layoutMenu.el, tools));
+const setupWarning = worktreeWarning(net, dialogs.hireForWorktreeSetup, () => connection.abilities.owner && live());
+const upperDeck = h('div.dash-top-upper', {}, brand, guestBadgeEl, gitPill, setupWarning.button, dragSpacer, pulse, topSep, h('div.dash-top-end', {}, allWorkersBtn, layoutMenu.el, tools));
 const top = h('header.dash-top', {}, upperDeck, lowerDeck);
 const content = h('div.dash-body', { hidden: true }, side, mainEl);
 const buildingView = createBuildingView({
@@ -272,6 +274,7 @@ function paint() {
 }
 function paintNow() {
   workerMenu.refresh();
+  setupWarning.paint();
   shortcuts.update();
   const { officeName, authorized } = status;
   const { abilities } = connection;

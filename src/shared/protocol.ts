@@ -24,7 +24,7 @@ import type { OpEnvelope, WhiteboardUpdate } from './whiteboard.js';
 import type { PingHow } from './whiteboard-ping.js';
 import type { WorkerLabelSettings, WorkerLabelState } from './worker-labels.js';
 import type { ThreadEntry } from './worker-thread.js';
-import type { WorktreeSetupState } from './worktree-setup.js';
+import type { SetupChange, WorktreeSetupState } from './worktree-setup.js';
 export type WorkerStatus = 'starting' | 'idle' | 'working' | 'needs_input' | 'done' | 'exited' | 'offline';
 export type WorkerKind = 'agent' | 'shell' | 'cloud';
 export type WorkerAction = 'read' | 'edit' | 'test' | 'web' | 'failing';
@@ -293,6 +293,7 @@ type ClientMessage =
   | {
       t: 'worker.spawn';
       deskId: string;
+      setupRevision?: string;
       prompt?: string;
       worktree?: boolean;
       kind?: WorkerKind;
@@ -404,7 +405,7 @@ type ClientMessage =
   | { t: 'prompts.set'; id: PromptId; text: string | null }
   | { t: 'prompts.agent'; choice: AgentChoice | null }
   | { t: 'worktreeSetup.get' }
-  | { t: 'worktreeSetup.set'; setup: { setup: string; copy: string[] } | null }
+  | { t: 'worktreeSetup.set'; setup: SetupChange; revision: string }
   | { t: 'whiteboard.apply'; floor: string; envelope: OpEnvelope }
   | { t: 'whiteboard.sync'; floor: string }
   | { t: 'whiteboard.ping'; worker: string; card?: { floor: string; id: string } }

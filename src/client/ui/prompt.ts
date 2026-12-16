@@ -2,7 +2,7 @@ import { DESK_BY_ID } from '../../shared/layout';
 import { PROMPT_MAX } from '../../shared/prompts';
 import type { AgentEffort, FloorInfo, LostBranch, ServerMsg, WorktreeCleanup, WorktreeState } from '../../shared/protocol';
 import { slashRefusal } from '../../shared/slash-commands';
-import { store } from '../state';
+import { store, words } from '../state';
 import { attachComposerAssist, type ComposerAssist } from './composer-assist';
 import { claimEscape, h, openModal, type Child } from './dom';
 import { promptImages, type PromptImages } from './images';
@@ -20,6 +20,7 @@ export type PromptOptions = {
   warning?: string;
   placeholder?: string;
   initial?: string;
+  reviewInitial?: boolean;
   submitLabel?: string;
   allowEmpty?: boolean;
   worktreeOption?: boolean;
@@ -81,6 +82,28 @@ export function worktreeRow(id: string, checked: boolean): { row: HTMLElement; b
 export const sendHint = (pictures: boolean): HTMLElement =>
   h('span.grow.send-hint', {}, h('span.key', {}, 'Enter'), 'send', h('span.key', {}, '⇧ Enter'), 'new line', pictures ? h('span.send-hint-more', {}, '· paste or drop pictures') : null);
 export const pictureHint = (): HTMLElement => h('p.field-hint', {}, 'Paste or drop pictures to attach them.');
+export function openSetupPrompt(
+  options: Pick<PromptOptions, 'title' | 'warning' | 'deskId'>,
+  submit: (floor: string, text: string, choices: { model?: string; effort?: AgentEffort; images: string[]; setupRevision: string }) => Promise<string | undefined>,
+) {
+  const state = store.worktreeSetup;
+  if (!state?.task || !state.git || state.floor !== store.floor) return;
+  const floor = state.floor;
+  openPrompt({
+    ...options,
+    subtitle: `Own worktree · ${store.project?.remote ? `Opens a ${words().pull}` : 'Local change'} · ${store.project?.name}`,
+    initial: state.task,
+    reviewInitial: true,
+    submitLabel: 'Hire & start',
+    modelOption: true,
+    imagesOption: true,
+    floor,
+    onSubmit: async (text, { model, effort, images }) => {
+      if (store.floor !== floor || store.worktreeSetup?.revision !== state.revision) return 'The floor or setup changed. Reopen worktree setup to review the current plan.';
+      return submit(floor, text, { model, effort, images, setupRevision: state.revision });
+    },
+  });
+}
 export function openPrompt(opts: PromptOptions) {
   const ta = h('textarea.input', {
     'data-tel': opts.library ? 'worker.resume.prompt' : opts.modelOption ? 'worker.hire.prompt' : 'worker.prompt',
@@ -319,7 +342,13 @@ export function openPrompt(opts: PromptOptions) {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) void (e.preventDefault(), send());
   });
   if (library) library.search.focus();
-  else setTimeout(() => void (ta.focus(), ta.setSelectionRange(ta.value.length, ta.value.length)), 30);
+  else
+    setTimeout(() => {
+      const caret = opts.reviewInitial ? 0 : ta.value.length;
+      ta.setSelectionRange(caret, caret);
+      ta.focus();
+      if (opts.reviewInitial) ta.scrollTop = 0;
+    }, 30);
 }
 export function confirmDialog(title: string, body: string, confirmLabel: string, onConfirm: () => void, focus: 'confirm' | 'cancel' = 'confirm') {
   const yes = h('button.btn.danger', { type: 'button' }, confirmLabel);

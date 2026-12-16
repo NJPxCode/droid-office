@@ -1,13 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { DEFAULT_COPY, describeSetup, detectSetup, parsePatterns, parseSetupFile, resolveSetup } from '../src/shared/worktree-setup.js';
-import { copiesFrom, inspectCheckout, readOverride, setupState, setupStep, writeOverride, writePlan, writeSetupScript } from '../src/server/worktree-setup.js';
+import { DEFAULT_COPY, describeSetup, detectSetup, parsePatterns, parseSetupFile, resolveSetup, suggestNestedSetup } from '../src/shared/worktree-setup.js';
+import { FloorSetup } from '../src/server/floor-setup.js';
+import { OfficePrompts } from '../src/server/prompts.js';
+import { Worktrees } from '../src/server/worktrees.js';
+import { inspectCheckout, planKey, readOverride, setupState, setupStep, writeOverride, writePlan, writeSetupScript } from '../src/server/worktree-setup.js';
 import { setupFailedNote, setupLine } from '../src/server/workers.js';
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd, encoding: 'utf8' }).trim();
 function checkout(t: { after(fn: () => void): void }, files: Record<string, string> = {}): string {
@@ -30,6 +33,112 @@ test('the setup file is read leniently and refused with a reason when it is wron
   void (assert.match((parseSetupFile('{') as { error: string }).error, /isn't valid JSON/), assert.match((parseSetupFile('{"worktree":[]}') as { error: string }).error, /should be an object/));
   void (assert.match((parseSetupFile('{"worktree":{"setup":1}}') as { error: string }).error, /setup.*string/), assert.match((parseSetupFile('{"worktree":{"copy":"x"}}') as { error: string }).error, /copy.*list/));
   assert.deepEqual(parsePatterns('# comment\n/.env\n\n  /config/local.json  \r\n'), ['/.env', '/config/local.json']);
+});
+test('suggestions use tracked manifests, not arbitrary directory names or duplicate workspace installs', (t) => {
+  const suggest = (...names: string[]) => suggestNestedSetup(new Set(names));
+  assert.equal(suggest('cli/uv.lock', 'vendor/tool/uv.lock', 'vendor/tool/pyproject.toml', 'bad;cmd/package-lock.json', 'bad;cmd/package.json'), undefined);
+  assert.deepEqual(suggest('ui/package-lock.json', 'ui/package.json', 'cli/uv.lock', 'cli/pyproject.toml'), { setup: '(cd ./cli && uv sync) && (cd ./ui && npm ci)', from: ['cli/uv.lock', 'ui/package-lock.json'] });
+  const dir = checkout(t, { 'pom.xml': '', mvnw: '', 'ui/package-lock.json': '', 'ui/package.json': '' });
+  const { setup, data } = floorSetup(dir);
+  const state = setup.read();
+  assert.deepEqual(state.suggestion, { setup: './mvnw -B dependency:go-offline', from: ['pom.xml'] });
+  assert.equal(setupStep(dir, dir, data), undefined);
+  setup.save('automatic', 'owner', state.revision);
+  assert.equal(setupStep(dir, dir, data)?.setup, state.suggestion?.setup);
+  rmSync(path.join(dir, 'mvnw'));
+  assert.equal(inspectCheckout(dir).suggestion?.setup, 'mvn -B dependency:go-offline');
+  assert.equal(setupStep(dir, dir, data), undefined);
+  writeFileSync(path.join(dir, 'package-lock.json'), '{}');
+  assert.deepEqual(inspectCheckout(dir).suggestion, { setup: 'npm ci', from: ['package-lock.json'] });
+});
+function floorSetup(dir: string, gitFloor = true) {
+  const data = path.join(dir, '.droid-office');
+  mkdirSync(data, { recursive: true });
+  const trees = new Worktrees(dir);
+  const setup = new FloorSetup('one', { name: 'One', dir, branch: gitFloor ? 'main' : undefined, forge: 'gitlab', agentCmd: 'droid' }, new OfficePrompts(data, () => {}), () => trees.startOf('main'));
+  return { setup, trees, data };
+}
+test('the warning and automatic choice follow the fresh worker commit, not dirty files, and yield to a committed setup', (t) => {
+  const dir = checkout(t, { 'cli/uv.lock': '', 'cli/pyproject.toml': '' });
+  const { setup, trees, data } = floorSetup(dir);
+  const file = path.join(dir, '.droid-office.json');
+  writeFileSync(file, '{"worktree":{"setup":"uncommitted"}}');
+  const before = setup.read();
+  assert.equal(before.warning, 'missing');
+  assert.equal(before.resolved.setup, undefined);
+  assert.equal(before.suggestion?.setup, '(cd ./cli && uv sync)');
+  assert.match(before.task!, /merge request with `glab`/);
+  const wt = path.join(data, 'worktrees', 'first');
+  git(dir, 'worktree', 'add', '-q', '-b', 'office/first', wt);
+  assert.equal(setupStep(dir, wt, data), undefined);
+  const chosen = setup.save('automatic', 'owner', before.revision);
+  assert.equal(chosen.warning, undefined);
+  assert.equal(chosen.override?.automatic, true);
+  assert.equal(setupStep(dir, wt, data)?.setup, before.suggestion?.setup);
+  assert.equal(floorSetup(dir).setup.read().warning, undefined);
+  assert.throws(() => setup.save(null, 'owner', before.revision), /changed/);
+  git(dir, 'checkout', '-qb', 'other');
+  git(dir, 'add', '.droid-office.json');
+  git(dir, 'commit', '-qm', 'set up other');
+  assert.equal(setup.read().resolved.setup, before.suggestion?.setup);
+  trees.saveBranch('other');
+  assert.equal(setup.read().resolved.setup, 'uncommitted');
+  assert.equal(setup.read().override, undefined);
+  assert.equal(setupStep(dir, dir, data)?.setup, 'uncommitted');
+  trees.saveBranch(null);
+  git(dir, 'checkout', '-q', 'main');
+  git(dir, 'rm', '-q', 'cli/uv.lock');
+  git(dir, 'commit', '-qm', 'drop uv');
+  assert.equal(setup.read().warning, 'missing');
+  assert.equal(setupStep(dir, dir, data), undefined);
+});
+test('plain floors, explicit no-ops, broken inputs, failed runs and stale or invalid writes stay distinct', (t) => {
+  const dir = checkout(t, { 'package-lock.json': '{}', '.droid-office.json': '{' });
+  const { setup, data } = floorSetup(dir);
+  const plain = floorSetup(dir, false).setup;
+  assert.equal(plain.read().warning, undefined);
+  assert.throws(() => plain.save(null, 'owner', plain.read().revision), /Git/);
+  assert.equal(setup.read().warning, 'invalid');
+  assert.equal(setup.read().resolved.setup, 'npm ci');
+  assert.throws(() => setup.save('automatic', 'owner', setup.read().revision), /configuration/);
+  const previousKey = planKey(setup.read().resolved);
+  const saved = setup.save({ setup: '', copy: [] }, 'owner', setup.read().revision);
+  assert.equal(saved.warning, undefined);
+  assert.equal(saved.resolved.setup, undefined);
+  assert.equal(setupStep(dir, dir, data), undefined);
+  for (const value of [
+    { setup: 'x'.repeat(2001), copy: [] },
+    { setup: 'test', copy: ['bad\0name'] },
+    { setup: '', copy: Array(51).fill('hello') },
+  ])
+    assert.throws(() => setup.save(value, 'owner', saved.revision));
+  assert.equal(setup.read().revision, saved.revision);
+  setup.completed(true, previousKey);
+  assert.equal(setup.read().warning, undefined);
+  setup.completed(true, planKey(saved.resolved));
+  setup.completed(false, previousKey);
+  assert.equal(setup.read().warning, 'failed');
+  setup.completed(false, planKey(saved.resolved));
+  assert.equal(setup.read().warning, undefined);
+  writeFileSync(path.join(data, 'worktree-setup.json'), '{"setup":"oops","copy":[false]}');
+  assert.match(setup.read().error!, /worktree-setup.json/);
+  assert.equal(setup.save(null, 'owner', setup.read().revision).warning, 'invalid');
+  symlinkSync('README.md', path.join(dir, '.worktreeinclude'));
+  assert.ok(setupStep(dir, dir, data)?.problem);
+  setup.save({ setup: '', copy: [] }, 'owner', setup.read().revision);
+  assert.equal(setupStep(dir, dir, data), undefined);
+  const empty = checkout(t, { '.droid-office.json': '{"worktree":{"setup":"","copy":[]}}', 'package-lock.json': '{}' });
+  const explicit = floorSetup(empty).setup.read();
+  assert.equal(explicit.warning, undefined);
+  assert.equal(explicit.resolved.setup, undefined);
+  const bare = floorSetup(checkout(t)).setup;
+  const state = bare.read();
+  assert.equal(state.warning, 'missing');
+  assert.equal(bare.save('automatic', 'owner', state.revision).warning, undefined);
+  const root = floorSetup(checkout(t, { 'uv.lock': '' })).setup;
+  const rootState = root.read();
+  assert.equal(rootState.warning, 'missing');
+  assert.equal(root.save('automatic', 'owner', rootState.revision).resolved.setup, 'uv sync');
 });
 test("the floor's own setup wins, then the repository's, then the lockfiles and the .env files", () => {
   const detected = { setup: 'npm ci', from: ['package-lock.json'] };
@@ -62,9 +171,9 @@ test('a worktree with nothing to run or copy gets no setup step', (t) => {
   const dir = checkout(t);
   const data = path.join(dir, '.droid-office');
   void (mkdirSync(data), writeFileSync(path.join(data, 'workers.json'), '[]'), assert.equal(setupStep(dir, dir, data), undefined), writeFileSync(path.join(dir, '.env'), 'A=1'));
-  void (assert.deepEqual(copiesFrom(dir, [...DEFAULT_COPY]), ['.env']), assert.deepEqual(setupStep(dir, dir, data, 'web'), { dir, root: dir, label: 'web', copy: [...DEFAULT_COPY] }));
+  assert.deepEqual(setupStep(dir, dir, data, 'web'), { dir, root: dir, label: 'web', copy: [...DEFAULT_COPY] });
+  assert.match(setupStep(path.join(dir, 'missing'), dir, data)?.problem ?? '', /Could not list/);
   void (writeOverride(data, { setup: 'make', copy: [] }), assert.deepEqual(setupStep(dir, dir, data), { dir, root: dir, setup: 'make', from: 'set for this floor in Settings', copy: [] }));
-  assert.deepEqual(copiesFrom(path.join(dir, 'missing'), ['/x']), []);
 });
 test('the setup line runs the script with the office’s node, then the agent in its place', () => {
   const base = { node: '/n/node', script: "/d/it's.cjs", plan: '/d/p.json', args: ['--settings', 'a b'], asNode: { sh: 'ELECTRON_RUN_AS_NODE=1 ', cmd: 'set "ELECTRON_RUN_AS_NODE=1" & ' } };
@@ -104,12 +213,22 @@ test('the setup script copies the untracked files asked for, runs the command th
   const wt = path.join(root, '.droid-office', 'worktrees', 'w1');
   void (git(root, 'worktree', 'add', '-q', '-b', 'office/w1', wt), writeFileSync(path.join(wt, '.env.local'), 'mine'));
   const record = `require('fs').writeFileSync('ran.json', JSON.stringify({ root: process.env.DROID_OFFICE_ROOT_PATH, wt: process.env.DROID_OFFICE_WORKTREE_PATH, electron: process.env.ELECTRON_RUN_AS_NODE ?? null }))`;
-  const { code, out, reports, plan } = await runScript(t, [{ dir: wt, root, setup: `"${process.execPath}" -e "${record}"`, from: 'from .droid-office.json', copy: [...DEFAULT_COPY] }]);
+  const step = { dir: wt, root, setup: `"${process.execPath}" -e "${record}"`, from: 'from .droid-office.json', copy: [...DEFAULT_COPY] };
+  const { code, out, reports, plan } = await runScript(t, [step]);
   void (assert.equal(code, 0), assert.equal(readFileSync(path.join(wt, '.env'), 'utf8'), 'A=1'), assert.equal(readFileSync(path.join(wt, '.env.local'), 'utf8'), 'mine'));
   void (assert.ok(!existsSync(path.join(wt, 'node_modules')), 'anchored patterns only match at the root'), assert.deepEqual(JSON.parse(readFileSync(path.join(wt, 'ran.json'), 'utf8')), { root, wt, electron: null }));
   void (assert.match(out, /Copied from the checkout: \.env\b/), assert.match(out, /Setting up this worktree:.*\(from \.droid-office\.json\)/), assert.match(out, /✓ Set up in/), assert.equal(reports.length, 2));
   void (assert.equal(reports[0].phase, 'start'), assert.equal(reports[0].hook_event_name, 'WorktreeSetup'), assert.equal((reports[0].commands as string[]).length, 1));
-  void (assert.deepEqual(reports[1], { hook_event_name: 'WorktreeSetup', phase: 'done', failed: [] }), assert.ok(!existsSync(plan), 'the plan is used once'));
+  void (assert.deepEqual(reports[1], { hook_event_name: 'WorktreeSetup', phase: 'done', failed: [], key: planKey(step) }), assert.ok(!existsSync(plan), 'the plan is used once'));
+});
+test('a corrupt plan reports the error and still starts the worker', async (t) => {
+  for (const steps of [[], [{ dir: '.', root: '.' }]]) {
+    const { code, reports, out } = await runScript(t, steps);
+    assert.equal(code, 0);
+    assert.match(out, /agent starts anyway/);
+    assert.equal(reports.at(-1)?.phase, 'done');
+    assert.equal((reports.at(-1)!.failed as unknown[]).length, 1);
+  }
 });
 test('a failing setup is reported and the script still exits 0 so the agent starts', async (t) => {
   const root = checkout(t);
@@ -119,4 +238,22 @@ test('a failing setup is reported and the script still exits 0 so the agent star
   const { code, out, reports } = await runScript(t, [{ dir: wt, root, label: 'api', setup: command, copy: [] }]);
   void (assert.equal(code, 0), assert.match(out, /api/), assert.match(out, /no lockfile/), assert.match(out, /Setup failed with exit code 3/));
   assert.deepEqual((reports[1].failed as unknown[])[0], { command, code: 3, label: 'api', output: 'first\nno lockfile' });
+});
+test('copy errors are reported, not hidden; directory patterns preserve tracked files and never write through symlinks', async (t) => {
+  const root = checkout(t, { 'config/tracked': 'tracked', '.gitignore': 'config/local\nlocal/\n' });
+  const wt = path.join(root, '.droid-office/worktrees/copy');
+  git(root, 'worktree', 'add', '-q', '-b', 'office/copy', wt);
+  mkdirSync(path.join(root, 'local'));
+  mkdirSync(path.join(root, 'outside'));
+  symlinkSync(path.join(root, 'outside'), path.join(wt, 'local'));
+  writeFileSync(path.join(root, 'local/file'), 'keep out');
+  writeFileSync(path.join(root, 'config/local'), 'copy me');
+  writeFileSync(path.join(wt, 'config/tracked'), 'keep me');
+  const { code, reports } = await runScript(t, [{ dir: wt, root, copy: ['/local/', '/config/'], setup: 'echo after > installed' }]);
+  assert.equal(code, 0);
+  assert.equal(existsSync(path.join(root, 'outside/file')), false);
+  assert.equal(readFileSync(path.join(wt, 'config/local'), 'utf8'), 'copy me');
+  assert.equal(readFileSync(path.join(wt, 'config/tracked'), 'utf8'), 'keep me');
+  assert.equal(readFileSync(path.join(wt, 'installed'), 'utf8').trim(), 'after');
+  assert.match(JSON.stringify(reports[1].failed), /Could not copy local\/file/);
 });

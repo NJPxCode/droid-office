@@ -29,6 +29,7 @@ import { openWelcome } from '../ui/welcome';
 import { openPhone } from '../ui/phone';
 import { openCompanion } from '../ui/companion';
 import { toggleFloorMenu } from '../ui/floormenu';
+import { worktreeWarning } from '../ui/worktree-setup';
 import { openComputers } from '../ui/factory-computers';
 import { actionLabel, actionOffered, mountHud, type HudAction } from '../ui/menu';
 import { openWhiteboard, whiteboardChanged } from '../ui/whiteboard';
@@ -50,7 +51,7 @@ export type HudDockHost = {
   hanger: Hanger;
   navigation: Pick<ReturnType<typeof createNavigation>, 'upTop' | 'builtFloors' | 'standAt' | 'standAtOrchestrator'>;
   windows: ReturnType<typeof createOfficeWindows>;
-  workers: Pick<ReturnType<typeof createWorkerActions>, 'boardActions' | 'showSearch' | 'orchestratorKey'>;
+  workers: Pick<ReturnType<typeof createWorkerActions>, 'boardActions' | 'showSearch' | 'orchestratorKey' | 'hireForWorktreeSetup'>;
   readonly trip: boolean;
   plainFloor(): boolean;
   floorGithubRepo: ReturnType<typeof mountWallBoards>['floorGithubRepo'];
@@ -64,6 +65,8 @@ export function createHudDock(host: HudDockHost) {
   const { boardActions, showSearch, orchestratorKey } = host.workers;
   const { showPipelines, showCi, showComputers, showBookshelf, showElevator } = host.windows;
   const workerPos = new THREE.Vector3();
+  const setup = worktreeWarning(net, host.workers.hireForWorktreeSetup, () => net.up);
+  $('project').after(setup.button);
   function renderUpgrade() {
     const u = store.upgrade;
     const banner = $('upgrade-banner');

@@ -1,0 +1,25 @@
+.project-stack { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; gap: var(--space-1); }
+.project-stack > .project { max-width: min(40vw, 100%); }
+.worktree-warning:not([hidden]) { display: inline-flex; flex: none; align-items: center; gap: 6px; height: var(--control-h-sm); padding: 0 var(--space-2); font: 500 var(--text-label)/1 var(--font-mono); letter-spacing: .05em; text-transform: uppercase; white-space: nowrap; color: var(--warning); border: 1px solid color-mix(in srgb, var(--warning) 46%, transparent); border-radius: var(--radius); background: var(--surface-raised); cursor: pointer; }
+.worktree-warning:is(:hover, :focus-visible) { border-color: var(--warning); background: var(--surface-hover); }
+.wt-panel { min-width: 0; overflow-wrap: anywhere; }
+.wt-panel [hidden], .worktree-warning[hidden] { display: none !important; }
+.wt-panel .row { gap: var(--space-2); }
+.wt-panel .btn { white-space: normal; min-height: var(--control-h-sm); height: auto; }
+.wt-floor { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 500 var(--text-small)/1.4 var(--font-mono); }
+.wt-detail { margin: 0; color: var(--text); font-size: var(--text-body); line-height: var(--leading-body); }
+.wt-plan { display: grid; align-items: baseline; grid-template-columns: max-content minmax(0,1fr); gap: var(--space-2) var(--space-4); padding: var(--space-3); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.wt-plan span { color: var(--text-secondary); font: 500 var(--text-label)/1.4 var(--font-mono); text-transform: uppercase; letter-spacing: .05em; }
+.wt-plan code { white-space: pre-wrap; font: 400 var(--text-small)/1.45 var(--font-mono); max-height: 8em; overflow: auto; }
+.wt-panel textarea { font-family: var(--font-mono); resize: vertical; }
+@media (max-width: 1100px) {
+  .dash-top-upper .worktree-warning { padding: 0 6px; }
+  .dash-top-upper .worktree-warning .icon:last-child { display: none; }
+}
+@media (max-width: 900px) {
+  .dash-top-upper .worktree-warning span { display: none; }
+}
+@media (max-width: 520px) {
+  .wt-plan { grid-template-columns: 1fr; gap: var(--space-1); }
+  .wt-panel .btn { min-height: var(--control-h); }
+}

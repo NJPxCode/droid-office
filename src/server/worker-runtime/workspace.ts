@@ -25,16 +25,17 @@ type WorkspaceDependencies = {
   readonly workers: Map<string, Worker>;
 };
 export function createWorkspace(ctx: WorkspaceDependencies) {
-  function planSetup(id: string, wt: Worktree, others: WorkerRepo[] | undefined, source?: WorkerInfo): string | undefined {
-    if (!ctx.setupScript) return undefined;
+  function planSetup(id: string, wt: Worktree, others: WorkerRepo[] | undefined, source?: WorkerInfo, rebuilt?: Set<string>): string | undefined {
     try {
+      if (!ctx.setupScript || !existsSync(ctx.setupScript)) throw new Error('The setup script is unavailable. Restart the office to recreate it.');
       const many = !!others?.length;
       const steps = [
-        setupStep(source?.worktree ? path.join(ctx.dir, source.worktree.path) : ctx.dir, path.join(ctx.dir, wt.path), ctx.dataDir, many ? path.basename(wt.path) : undefined),
-        ...(others ?? []).map((r, i) => setupStep(source?.repos?.[i] ? path.join(ctx.dir, source.repos[i].path) : r.dir, path.join(ctx.dir, r.path), path.join(r.dir, '.droid-office'), r.name)),
+        !rebuilt || rebuilt.has(ctx.dir) ? setupStep(source?.worktree ? path.join(ctx.dir, source.worktree.path) : ctx.dir, path.join(ctx.dir, wt.path), ctx.dataDir, many ? path.basename(wt.path) : undefined) : undefined,
+        ...(others ?? []).map((r, i) => (!rebuilt || rebuilt.has(r.dir) ? setupStep(source?.repos?.[i] ? path.join(ctx.dir, source.repos[i].path) : r.dir, path.join(ctx.dir, r.path), path.join(r.dir, '.droid-office'), r.name) : undefined)),
       ].filter((s): s is SetupStep => !!s);
       return steps.length ? writePlan(ctx.dataDir, id, steps) : undefined;
-    } catch {
+    } catch (err) {
+      ctx.events.toast(`Worktree setup could not start: ${(err as Error).message} The worker will start without setup.`, 'warn', id);
       return undefined;
     }
   }
@@ -174,7 +175,7 @@ export function createWorkspace(ctx: WorkspaceDependencies) {
   }
   function checkLost(w: Worker, recheck = false): boolean {
     const { info } = w;
-    if (!info.worktree || existsSync(ctx.cwd(info))) {
+    if (!info.worktree || (existsSync(path.join(ctx.dir, info.worktree.path)) && !info.repos?.some((r) => !existsSync(path.join(ctx.dir, r.path))))) {
       if (info.lost) void ((info.lost = undefined), ctx.emitUpdate(w));
       return false;
     }
@@ -194,11 +195,11 @@ export function createWorkspace(ctx: WorkspaceDependencies) {
     const { info } = w;
     if (!info.worktree) return { error: `${info.name} works in the main checkout` };
     if (w.rebuilding) return {};
-    const folder = ctx.cwd(info);
-    const wasLost = !!info.lost || checkLost(w);
+    const missing = checkLost(w);
     const froms: string[] = [];
-    if (!existsSync(folder)) {
+    if (missing) {
       const across = !!info.repos?.length;
+      const rebuilt = (w.rebuiltDirs ??= new Set<string>());
       w.rebuilding = true;
       try {
         for (const t of treesOf(info)) {
@@ -206,6 +207,7 @@ export function createWorkspace(ctx: WorkspaceDependencies) {
           const r = await t.trees.restore(t.ref);
           const which = across ? `${t.name}'s ` : '';
           if ('error' in r) return { error: `Couldn't rebuild ${info.name}'s worktree${across ? ` of ${t.name}` : ''}: ${r.error}` };
+          rebuilt.add(t.dir);
           if (r.from === 'origin') froms.push(`${which}${t.ref.branch} came back from origin`);
           if (r.from === 'gone') froms.push(`${which}${t.ref.branch} was deleted too, so it starts again from where it began`);
         }
@@ -219,12 +221,14 @@ export function createWorkspace(ctx: WorkspaceDependencies) {
             // The worktrees are what it needs; the brief only says which folder is which.
           }
         }
+        w.setupPlan = planSetup(id, info.worktree, info.repos, undefined, rebuilt);
+        w.rebuiltDirs = undefined;
       } finally {
         w.rebuilding = false;
       }
     }
-    if (wasLost && !checkLost(w)) restartIn(w);
-    if (!wasLost) {
+    if (missing && !checkLost(w)) restartIn(w);
+    if (!missing) {
       if (!w.pty) ctx.resume(id);
       return { note: `${info.name}'s worktree is already there` };
     }

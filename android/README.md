@@ -18,6 +18,8 @@ Markdown cards keep their floating index in the visible portion of the card as y
 
 ## What it does
 
+On a Git floor, tap **Set up worktrees** under the floor chips to see which files new workers copy and which command they run. Confirm the suggested setup, customize it for this floor, or review a task for a local Droid that tests the repository setup in its own worktree. After setup, the branch icon next to the connection badge reopens the plan. If setup fails, the worker still starts and the warning returns.
+
 On compact phones, the Thread / Raw TTY tabs sit beside the worker's name instead of taking a row of their own, and the tabs and the Phone / Direct quick keys use short, single-line controls, so more terminal rows fit at the same text size. With artwork selected, Raw TTY has no separate frame; the tabs, quick keys and reply field share the wallpaper's tint. Charts drawn with partial blocks and shades show the pane through them unless the program sets a background. Reverse video uses the theme’s opaque ground as glyph ink. Original keeps its framed terminal, and wider windows retain their roomier spacing.
 
 On phones held upright, a theme can show artwork composed for a tall screen. Tablets and landscape windows continue to show the widescreen composition.
@@ -125,6 +127,8 @@ ANDROID_CLI_APKSIM=1 android apksim -- am start -a android.intent.action.VIEW -d
 ```
 
 ## Drive it by name
+
+- **Worktree setup.** On Office, `worktree_setup.warning` or `worktree_setup.open` opens `worktree_setup.sheet`. Check `worktree_setup.status` and `worktree_setup.plan`. Under the same `worktree_setup.` prefix, `automatic` accepts the displayed plan, `edit` opens `command` and `copy` with `save` and `cancel`, `reset` removes the floor choice, `refresh` checks again, `error` explains a refused save and `close` dismisses the sheet. `worker` opens `hire.sheet` with `hire.prompt` filled in. Setup hires always use their own local worktree, so there is no shell, cloud, worktree or repository picker.
 
 `artwork.open` opens `artwork.picker`. Tap the radio row `artwork.choice/<theme-id>` (or `artwork.choice/default` for Original), then `artwork.close`. With an artwork theme, the options below the themes are radio controls: `artwork.glass/<crystal|clear|tinted|frosted|smoked|solid>`, `artwork.wallpaper/<theme|none>`, `artwork.dim/<none|low|medium|high>` and `artwork.blur/<none|soft|strong>` (shown only with the artwork), `artwork.motion/<live|still>`, and the `artwork.reset` button. The selected row is exposed to accessibility.
 

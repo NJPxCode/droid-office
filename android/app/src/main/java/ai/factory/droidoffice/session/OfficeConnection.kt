@@ -28,6 +28,7 @@ data class OfficeData(
     val labelsOn: Boolean = false,
     val threadActions: Boolean = false,
     val mission: MissionControlState? = null,
+    val worktreeSetup: WorktreeSetupState? = null,
 ) {
     val floor: FloorInfo? get() = floors.firstOrNull { it.id == floorId }
     val workersByFloor: Map<String, Collection<WorkerInfo>>
@@ -146,6 +147,14 @@ private data class SessionEnd(val welcomed: Boolean, val reason: String, val unp
     fun resnapshot(workerId: String) { if (workerId in attached) send(ClientMsg.attach(workerId)) }
     fun goFloor(floorId: String): Boolean { val sent = send(ClientMsg.floorGo(floorId)); if (sent) scope.launch { _data.value.officeId?.let { id -> store.update(id) { it.copy(lastFloor = floorId) } } }; return sent }
     fun reorderFloor(floorId: String, before: String?): Boolean = send(ClientMsg.floorReorder(floorId, before))
+    suspend fun hireSetupWorker(plan: WorktreeSetupState, prompt: String, model: String?, effort: String?): String? {
+        val data = _data.value
+        if (plan.floor != data.floorId || plan.revision != data.worktreeSetup?.revision || !plan.git) return "The floor or setup changed. Review the plan before hiring."
+        val id = Uuid.random().toString()
+        hireAskedAt = nowMs()
+        val result = actionConfirmed(id, ClientMsg.spawn("auto", prompt, true, "agent", model, effort, requestId = id, setup = plan))
+        return if (result?.ok == true) null else result?.error ?: "Hire not confirmed. Check the floor before trying again."
+    }
     fun hire(prompt: String?, kind: String, model: String?, effort: String?, worktree: Boolean, deskId: String? = null, cloud: ai.factory.droidoffice.core.CloudHire? = null, repos: List<String> = emptyList(), ssh: Boolean = false): Boolean {
         val office = store.snapshot.value.active
         val desk = deskId ?: if (office?.auth == AuthMode.Lan) Workers.freeDesk(_data.value.workers.values) else "auto"
@@ -323,6 +332,7 @@ private data class SessionEnd(val welcomed: Boolean, val reason: String, val unp
             is ServerMsg.HiddenModels -> { _hiddenModels.value = msg.ids; _hideNativeModels.value = msg.hideNative }
             is ServerMsg.Factory -> _factory.value = msg.state
             is ServerMsg.Floors -> _data.update { val valid = msg.floors.map(FloorInfo::id).toSet(); it.copy(floors = msg.floors, buildingWorkers = it.buildingWorkers.filterKeys(valid::contains), buildingPulls = it.buildingPulls.filterKeys(valid::contains)) }
+            is ServerMsg.WorktreeSetup -> _data.update { if (msg.state.floor == it.floorId) it.copy(worktreeSetup = msg.state) else it }
             is ServerMsg.Subscriptions -> { _availability.value = msg.availability; _subscriptions.value = msg.state }
             is ServerMsg.WorkerLabels -> _data.update { it.copy(labelsOn = msg.on) }
             is ServerMsg.MissionControl -> mission(msg.state)
@@ -397,7 +407,7 @@ private data class SessionEnd(val welcomed: Boolean, val reason: String, val unp
         _data.update { d -> val viewFloor = view.floor
             val nextBuildingWorkers = if (d.hasBuildingRoster && viewFloor != null) d.buildingWorkers + (viewFloor to floorWorkers) else d.buildingWorkers
             val nextBuildingPulls = if (d.hasBuildingRoster && viewFloor != null) d.buildingPulls + (viewFloor to view.pulls.items) else d.buildingPulls
-            d.copy(officeId = officeId, floors = floors ?: d.floors, floorId = view.floor, project = view.project, workers = floorWorkers, pulls = view.pulls.items, buildingWorkers = nextBuildingWorkers, buildingPulls = nextBuildingPulls, version = version ?: d.version, synced = true)
+            d.copy(officeId = officeId, floors = floors ?: d.floors, floorId = view.floor, project = view.project, worktreeSetup = null, workers = floorWorkers, pulls = view.pulls.items, buildingWorkers = nextBuildingWorkers, buildingPulls = nextBuildingPulls, version = version ?: d.version, synced = true)
         }
     }
     private companion object {

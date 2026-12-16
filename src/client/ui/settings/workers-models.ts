@@ -1,12 +1,11 @@
 import { DEFAULT_ORCHESTRATOR_SETTINGS, type OrchestratorSettings } from '../../../shared/mission-control';
 import { SUBAGENT_MAX_PER_LEAD, type AgentChoice, type SubagentSettings } from '../../../shared/protocol';
-import { INCLUDE_FILE, SETUP_FILE, describeSetup, parsePatterns } from '../../../shared/worktree-setup';
 import { ORCHESTRATOR_MODEL_CHANGE, orchestratorStarted } from '../../mission';
 import type { Net } from '../../net';
 import { loadSettings, rememberDeskModels, saveSettings, SETTINGS_KEY, store } from '../../state';
 import { h } from '../dom';
 import { hiddenModelSettings } from '../hidden-models';
-import { disclosure, field, toggle as kitToggle } from '../kit';
+import { disclosure, toggle as kitToggle } from '../kit';
 import { modelPicker } from '../model-picker';
 import { agentFields, droidCatalogue, modelBadge, officeChoice, pickerModel } from '../models';
 import { restartOrchestrator } from '../orchestrator';
@@ -14,7 +13,7 @@ import { openPromptEditor } from '../prompts';
 import { subagentModelPicker } from '../subagent-models';
 import { workerLabelSettings } from '../worker-labels';
 import { card, choiceLabel, desc, group, nest, radios, subagentSettings, toggle } from './helpers';
-export function workersRows(net: Net, onHireForSetup: () => void) {
+export function workersRows(net: Net) {
   const freshNote = desc();
   const fresh = radios(
     'Where fresh workers start',
@@ -72,68 +71,6 @@ export function workersRows(net: Net, onHireForSetup: () => void) {
       : 'A merged worker stays at its desk, outlined in purple, until you send it home.';
   };
   paintLeave();
-  const setupNote = desc();
-  const setupFail = h('p.note.bad', { role: 'alert' });
-  const setupCmd = h('input.input', { type: 'text', placeholder: 'npm ci', 'aria-label': 'Setup command', spellcheck: 'false', autocomplete: 'off' }) as HTMLInputElement;
-  const setupCopy = h('textarea.input', { rows: 3, placeholder: '/.env\n/.env.local', 'aria-label': 'Files to copy', spellcheck: 'false' }) as HTMLTextAreaElement;
-  const setupSave = h('button.btn.sm.primary', { type: 'button' }, 'Save');
-  const setupCancel = h('button.btn.sm.ghost', { type: 'button' }, 'Cancel');
-  const setupForm = h(
-    'div.stack.tight',
-    {},
-    field('Setup command', setupCmd, 'One command line, run in the new worktree in the worker’s terminal before the agent starts. Empty runs nothing.'),
-    field('Files to copy', setupCopy, 'Gitignore patterns of untracked files in the checkout to copy into the new worktree, one per line. Empty copies nothing.'),
-    h('div.row', {}, setupSave, setupCancel),
-  );
-  const setupHire = h('button.btn.sm', { type: 'button' }, 'Have a worker set it up…');
-  const setupActions = h('div.row.wrap', {}, setupHire);
-  let setupDraft = false;
-  const setupMode = radios(
-    'Where the worktree setup comes from',
-    [
-      [false, 'Automatic'],
-      [true, 'This floor’s own'],
-    ] as const,
-    () => setupDraft || !!store.worktreeSetup?.override,
-    (own) => {
-      const st = store.worktreeSetup;
-      if (!own) {
-        setupDraft = false;
-        if (st?.override) net.send({ t: 'worktreeSetup.set', setup: null });
-        return paintSetup();
-      }
-      void ((setupDraft = true), (setupCmd.value = st?.resolved.setup ?? ''), (setupCopy.value = (st?.resolved.copy ?? []).join('\n')), paintSetup(), setupCmd.focus());
-    },
-  );
-  const paintSetup = () => {
-    const st = store.worktreeSetup;
-    const git = !!st?.git;
-    void (setupMode.paint(), setupMode.row.classList.toggle('hidden', !git), setupActions.classList.toggle('hidden', !git));
-    const own = !!st?.override;
-    void (setupForm.classList.toggle('hidden', !git || !(setupDraft || own)), setupCancel.classList.toggle('hidden', !setupDraft || own));
-    const repoError = st?.repo && 'error' in st.repo ? st.repo.error : undefined;
-    void (setupFail.classList.toggle('hidden', !repoError), (setupFail.textContent = repoError ? `${repoError}. New worktrees go by the lockfiles until it’s fixed.` : ''));
-    if (!st) {
-      setupNote.textContent = store.floor ? 'Reading this floor’s checkout…' : 'Take the elevator to a floor to set up its worktrees.';
-      return;
-    }
-    if (!git) {
-      setupNote.textContent = 'This floor’s project isn’t a git checkout, so its workers don’t get worktrees.';
-      return;
-    }
-    const r = st.resolved;
-    const from =
-      r.setupFrom === 'office'
-        ? 'Set for this floor, in place of the repository’s.'
-        : r.setupFrom === 'repo' || r.copyFrom === 'repo'
-          ? `From ${SETUP_FILE}${st.include ? ` and ${INCLUDE_FILE}` : ''} in the repository.`
-          : r.setupFrom === 'detected'
-            ? `Detected from its lockfiles; commit a ${SETUP_FILE} to pin it.`
-            : `Nothing to install was detected; commit a ${SETUP_FILE} to say what runs.`;
-    setupNote.textContent = `On this floor, a new worktree ${describeSetup(r, (c) => `“${c}”`)}. ${from} The agent starts once it’s done, even if it fails.`;
-  };
-  void (paintSetup(), setupSave.addEventListener('click', () => void ((setupDraft = false), net.send({ t: 'worktreeSetup.set', setup: { setup: setupCmd.value.trim(), copy: parsePatterns(setupCopy.value) } }))));
-  void (setupCancel.addEventListener('click', () => void ((setupDraft = false), paintSetup())), setupHire.addEventListener('click', onHireForSetup), net.send({ t: 'worktreeSetup.get' }));
   const promptsOpen = h('button.btn.sm', { type: 'button', onclick: () => openPromptEditor(net) }, 'View prompts…');
   const promptsNote = desc();
   const paintPrompts = () => void (promptsNote.textContent = 'What the office tells workers for you: handoffs, reviews, subagent briefs, visits and the sign writer.');
@@ -225,11 +162,6 @@ export function workersRows(net: Net, onHireForSetup: () => void) {
     store.on('bundledSkills', paintBundledSkills),
     store.on('subagents', paintReview),
     store.on('workerLabels', paintLabels),
-    store.on('worktreeSetup', paintSetup),
-    store.on('floor', () => {
-      void ((setupDraft = false), paintSetup());
-      if (store.floor) net.send({ t: 'worktreeSetup.get' });
-    }),
   ];
   return {
     groups: [
@@ -239,7 +171,6 @@ export function workersRows(net: Net, onHireForSetup: () => void) {
         card('Worker limit', { desc: limitNote, control: limitRow }),
         card('Workers whose pull request merged', { desc: leaveNote, control: leave.row }),
       ),
-      group('Worktrees', card('Worktree setup', { desc: setupNote, control: setupMode.row, below: [setupFail, setupForm, setupActions] })),
       group(
         'Guidance',
         card('Prompts', { desc: promptsNote, control: promptsOpen }),

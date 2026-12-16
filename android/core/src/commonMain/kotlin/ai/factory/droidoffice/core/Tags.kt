@@ -231,6 +231,24 @@ object Tags {
         fun floorMore(id: String) = "home.floor_more/$id"
         fun worker(id: String) = "home.worker/$id"
     }
+    object WorktreeSetup {
+        const val WARNING = "worktree_setup.warning"
+        const val OPEN = "worktree_setup.open"
+        const val SHEET = "worktree_setup.sheet"
+        const val STATUS = "worktree_setup.status"
+        const val PLAN = "worktree_setup.plan"
+        const val AUTO = "worktree_setup.automatic"
+        const val WORKER = "worktree_setup.worker"
+        const val EDIT = "worktree_setup.edit"
+        const val COMMAND = "worktree_setup.command"
+        const val COPY = "worktree_setup.copy"
+        const val SAVE = "worktree_setup.save"
+        const val CANCEL = "worktree_setup.cancel"
+        const val RESET = "worktree_setup.reset"
+        const val REFRESH = "worktree_setup.refresh"
+        const val ERROR = "worktree_setup.error"
+        const val CLOSE = "worktree_setup.close"
+    }
     object Mission {
         const val SECTION = "mission.section"
         const val TOGGLE = "mission.toggle"

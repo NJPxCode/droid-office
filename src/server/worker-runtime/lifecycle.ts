@@ -132,6 +132,7 @@ export function createLifecycle(ctx: LifecycleDependencies) {
     } catch {
       // already gone
     }
+    if (w.setupPlan) rmSync(w.setupPlan, { force: true });
     return w.term?.dispose(), ctx.scrollback.remove(id), ctx.drops.remove(id), rmSync(ctx.spool.file(id), { force: true }), ctx.events.remove(id, false, w.info.repos, w.info.kind), ctx.persist(), true;
   }
   function wakeAll() {
@@ -188,6 +189,7 @@ export function createLifecycle(ctx: LifecycleDependencies) {
     if (w.info.kind === 'agent')
       try {
         void (rmSync(path.join(ctx.dataDir, `system-${id}.md`), { force: true }), rmSync(ctx.spool.file(id), { force: true }));
+        if (w.setupPlan) rmSync(w.setupPlan, { force: true });
         if (w.info.model !== undefined || w.info.effort !== undefined) rmSync(path.join(ctx.dataDir, `droid-${id}.json`), { force: true });
       } catch {
         // a leftover overlay is harmless: the next launch rewrites it

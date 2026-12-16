@@ -12,6 +12,29 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 class ProtocolTest {
     @Test
+    fun worktreeSetupOffersAnExplicitFloorScopedPlanAndHire() {
+        val state = (Protocol.decode("""{"t":"worktreeSetup","state":{"floor":"f1","branch":"trunk","revision":"r1","git":true,"warning":"missing","resolved":{"copy":["/.env"]},"suggestion":{"setup":"(cd ./cli && uv sync)","from":["cli/uv.lock"]},"task":"Test setup"}}""") as ServerMsg.WorktreeSetup).state
+        assertEquals("(cd ./cli && uv sync)", state.command)
+        assertTrue(state.preview.contains("Suggested: (cd ./cli && uv sync)"))
+        assertTrue(state.preview.contains("cli/uv.lock"))
+        assertEquals(listOf("/.env"), state.resolved.copy)
+        assertNull(state.resolved.setup)
+        assertNull(state.copy(warning = null, override = SetupPlan(setup = "")).command)
+        val automatic = Json.parseToJsonElement(ClientMsg.worktreeSetupSet(state, "id", SetupChange.Automatic)).jsonObject
+        assertEquals("automatic", automatic["setup"]?.jsonPrimitive?.content)
+        assertEquals("r1", automatic["revision"]?.jsonPrimitive?.content)
+        assertEquals("f1", automatic["requestFloor"]?.jsonPrimitive?.content)
+        assertEquals("id", automatic["requestId"]?.jsonPrimitive?.content)
+        val custom = Json.parseToJsonElement(ClientMsg.worktreeSetupSet(state, "id", SetupChange.Custom(" build ", "/local\n # skip\n/local"))).jsonObject
+        assertEquals(Json.parseToJsonElement("""{"setup":"build","copy":["/local"]}"""), custom["setup"])
+        assertEquals("null", Json.parseToJsonElement(ClientMsg.worktreeSetupSet(state, "id", SetupChange.Reset)).jsonObject.getValue("setup").toString())
+        val hire = Json.parseToJsonElement(ClientMsg.spawn("auto", state.task, true, "agent", null, null, requestId = "hire", setup = state)).jsonObject
+        assertEquals("true", hire["worktree"]?.jsonPrimitive?.content)
+        assertEquals("r1", hire["setupRevision"]?.jsonPrimitive?.content)
+        assertEquals("f1", hire["requestFloor"]?.jsonPrimitive?.content)
+        assertEquals("Test setup", hire["prompt"]?.jsonPrimitive?.content)
+    }
+    @Test
     fun liveContextAndRetryAreTransientAndValidated() {
         fun decode(fields: String) = (Protocol.decode("""{"t":"thread.live","workerId":"w","sessionId":"session","live":{"rev":2,"at":1000,"working":"thinking","status":"pondering",$fields}}""") as ServerMsg.ThreadLiveUpdate).live
         val retry = decode(""""label":"Retry 2 · Rate limited","context":{"used":12345,"limit":200000}""")
