@@ -1,9 +1,12 @@
 import { PROMPT_MAX } from '../../shared/prompts';
+import { repoChoices } from '../../shared/floors';
+import { DESK_BY_ID } from '../../shared/layout';
+import { isAsleep } from '../../shared/status';
 import type { AgentEffort, WorkerStatus } from '../../shared/protocol';
 import { slashRefusal } from '../../shared/slash-commands';
 import { store } from '../state';
 import { attachComposerAssist } from './composer-assist';
-import { claimEscape, h, openModal, STATUS_LABEL } from './dom';
+import { claimEscape, h, openModal, STATUS_LABEL, toast } from './dom';
 import { promptImages } from './images';
 import { colorDot } from './kit';
 import { agentPicker, type AgentFields } from './models';
@@ -24,6 +27,24 @@ export type AskOptions = {
   onSubmit(prompt: string, to: string | null, worktree: boolean, model?: string, effort?: AgentEffort, repos?: string[], images?: string[]): void;
 };
 const WT_KEY = 'droid-office.worktree';
+export function askFromBoard(title: string, text: Pick<AskOptions, 'initial' | 'context'>, desk: string | null, onSubmit: AskOptions['onSubmit']) {
+  const awake = [...store.workers.values()].filter((w) => (w.kind === 'agent' || (w.kind === 'cloud' && !w.cloud?.error)) && !isAsleep(w.status));
+  if (!desk && !awake.length) {
+    toast('Every desk and bean bag is taken — send a worker home first', 'warn');
+    return;
+  }
+  openAsk({
+    title,
+    ...text,
+    newDesk: desk ? DESK_BY_ID.get(desk)!.label : undefined,
+    workers: awake.map((w) => ({ id: w.id, name: w.name, color: w.color, status: w.status, cloud: !!w.cloud, ssh: !!w.ssh })),
+    worktreeOption: !store.currentFloor()?.home && !!store.project?.branch,
+    modelOption: true,
+    repoOptions: repoChoices(store.floors, store.floor),
+    floor: store.floor ?? undefined,
+    onSubmit,
+  });
+}
 export function openAsk(opts: AskOptions) {
   let to: string | null = opts.newDesk ? null : (opts.workers[0]?.id ?? null);
   const ta = h('textarea.input', { id: 'ask-prompt', rows: opts.initial ? 9 : 5, placeholder: opts.placeholder ?? 'What should the worker do?', 'aria-label': 'Prompt' }) as HTMLTextAreaElement;

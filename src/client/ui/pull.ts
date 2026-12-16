@@ -148,7 +148,8 @@ export function openIssue(first: GhIssue, net: Net, actions: BoardActions) {
     void (detail.comments.push(c), render());
   });
   const closeIssue = h('button.btn.danger', { type: 'button', title: `Close this issue on ${words().site}`, onclick: () => openClose('issue', it, net, load) }, 'Close issue…');
-  const pickUp = h('button.btn', { type: 'button', title: 'Carry its card to an empty desk or a worker, and press E there', onclick: () => actions.pickUp(it) }, 'Pick it up');
+  const carry = actions.pickUp;
+  const pickUp = carry ? h('button.btn', { type: 'button', title: 'Carry its card to an empty desk or a worker, and press E there', onclick: () => carry(it) }, 'Pick it up') : null;
   const info = h('div.gh-side-info');
   conv.append(h('div.gh-detail', {}, h('div.gh-col', {}, thread, comment.el), h('aside.gh-side', {}, info)));
   const title = h('h3.gh-title', { title: it.title }, it.title);
@@ -192,7 +193,7 @@ export function openIssue(first: GhIssue, net: Net, actions: BoardActions) {
         ),
       ),
     );
-    void ((pill.className = `pill ${isOpen ? 'done' : 'offline'}`), (pill.textContent = isOpen ? 'open' : 'closed'), closeIssue.classList.toggle('hidden', !isOpen), pickUp.classList.toggle('hidden', !isOpen));
+    void ((pill.className = `pill ${isOpen ? 'done' : 'offline'}`), (pill.textContent = isOpen ? 'open' : 'closed'), closeIssue.classList.toggle('hidden', !isOpen), pickUp?.classList.toggle('hidden', !isOpen));
   };
   const render = () => {
     thread.replaceChildren(commentCard({ id: 'body', author: it.author, body: detail?.body ?? it.body, createdAt: it.createdAt, url: it.url }, itemUrl, 'opened this'));

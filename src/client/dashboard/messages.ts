@@ -53,7 +53,7 @@ export function bindDashboardMessages({ connection, workspace, chat, presenter, 
     }
     if (entering || msg.t === 'floors' || msg.t === 'worker.update' || (msg.t === 'whiteboard' && msg.update.kind === 'snapshot')) followLink();
   });
-  for (const topic of ['floors', 'workers', 'building', 'pulls', 'whiteboard', 'project', 'missionControl', 'workerLabels'] as const) store.on(topic, schedulePaint);
+  for (const topic of ['floors', 'workers', 'building', 'pulls', 'jiraBoard', 'whiteboard', 'project', 'missionControl', 'workerLabels'] as const) store.on(topic, schedulePaint);
   void (store.on('whiteboard', () => presenter.onBoardUpdate()), store.on('subagents', () => presenter.onSubagentsChange()));
   store.on('screens', (changedId) => {
     if (document.hidden) return;

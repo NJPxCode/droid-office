@@ -19,7 +19,7 @@ import { openChanges } from '../ui/changes';
 import { openRepoPulls, workerRepos } from '../ui/repos';
 import { openPrompt, confirmDialog, sendHomeDialog, lostWorktreeDialog } from '../ui/prompt';
 import { openPull } from '../ui/pull';
-import { openAsk } from '../ui/ask';
+import { askFromBoard } from '../ui/ask';
 import { hireCloud, openCloudWindow, runsOnPicker, sendCloudHome } from '../ui/factory-cloud';
 import { cloudBadge, sshSendHomeCopy, sshWhere } from '../../shared/factory-cloud';
 import type { SettingsPane } from '../ui/settings';
@@ -286,24 +286,9 @@ export function createWorkerActions(host: WorkerActionsHost) {
   }
   function sendToWorker(title: string, text: { context?: string; initial?: string }, issue?: number) {
     const desk = freeDesk();
-    const awake = [...store.workers.values()].filter((w) => (w.kind === 'agent' || (w.kind === 'cloud' && !w.cloud?.error)) && !isAsleep(w.status));
-    if (!desk && !awake.length) {
-      toast('Every desk and bean bag is taken — send a worker home first', 'warn');
-      return;
-    }
-    openAsk({
-      title,
-      ...text,
-      newDesk: desk ? DESK_BY_ID.get(desk)!.label : undefined,
-      workers: awake.map((w) => ({ id: w.id, name: w.name, color: w.color, status: w.status, cloud: !!w.cloud, ssh: !!w.ssh })),
-      worktreeOption: !store.currentFloor()?.home && !!store.project?.branch,
-      modelOption: true,
-      repoOptions: repoChoices(),
-      floor: store.floor ?? undefined,
-      onSubmit: (prompt, to, worktree, model, effort, repos, images) => {
-        if (to) net.send({ t: 'worker.prompt', workerId: to, prompt, issue, images: images?.length ? images : undefined });
-        else if (desk) hire(desk, prompt, worktree, model, effort, issue, repos, images);
-      },
+    askFromBoard(title, text, desk, (prompt, to, worktree, model, effort, repos, images) => {
+      if (to) net.send({ t: 'worker.prompt', workerId: to, prompt, issue, images: images?.length ? images : undefined });
+      else if (desk) hire(desk, prompt, worktree, model, effort, issue, repos, images);
     });
   }
   function boardActions() {

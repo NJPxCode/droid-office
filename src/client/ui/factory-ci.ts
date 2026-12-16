@@ -25,7 +25,7 @@ import { store } from '../state';
 import { type Modal, h, openModal, timeAgo, toast } from './dom';
 import { emptyState, field, toggle } from './kit';
 import { modelLogo } from './model-logo';
-import { type NoneOption, modelPicker } from './model-picker';
+import { type NoneOption, modelPicker, OPEN_SETTINGS_EVENT } from './model-picker';
 import type { PickerModel } from './model-search';
 import { droidCatalogue, factoryModels, pickerModel } from './models';
 import { confirmDialog } from './prompt';
@@ -53,7 +53,7 @@ function aliasModel(alias: string): PickerModel {
 }
 function blocked(): string | undefined {
   const { connection: c, ci } = store.factory;
-  if (!c.connected) return 'Connect Factory in ⚙️ Settings → Connections to see the Droid workflows in your repositories.';
+  if (!c.connected) return 'Connect Factory to see the Droid workflows in your repositories.';
   if (c.rejected) return `Factory turned the key down (${c.rejected}). Check it again in ⚙️ Settings → Connections.`;
   const cap = capabilityOf(c, 'ci');
   if (cap?.status === 'denied') return `The key can’t read CI automations: ${cap.reason ?? 'no access'}.`;
@@ -75,15 +75,9 @@ export function openCiWindow(opts: { floorRepo?: string; add?: boolean } = {}): 
   const tabButtons: Record<Tab, HTMLButtonElement> = { workflows: h('button.tab', { type: 'button', role: 'tab' }), runs: h('button.tab', { type: 'button', role: 'tab' }), prs: h('button.tab', { type: 'button', role: 'tab' }) };
   const [notice, body, note, footActions] = [h('div.note.good.ci-notice', { role: 'status' }), h('div.body.ci-body'), h('span.grow'), h('div.row.ci-foot-actions')];
   const add = h('button.btn.primary', { type: 'button', onclick: () => startForm() }, '+ Add a workflow') as HTMLButtonElement;
-  const el = h(
-    'div.modal.xl.ci-window',
-    { role: 'dialog', 'aria-label': 'CI automations' },
-    h('header', {}, h('div.titles', {}, h('h2', {}, 'CI automations'), status), h('div.actions', {}, rescan)),
-    h('nav.tabs.ci-tabs', { role: 'tablist' }, tabButtons.workflows, tabButtons.runs, tabButtons.prs),
-    notice,
-    body,
-    h('footer', {}, note, footActions),
-  );
+  const tabs = h('nav.tabs.ci-tabs', { role: 'tablist' }, tabButtons.workflows, tabButtons.runs, tabButtons.prs);
+  const footer = h('footer', {}, note, footActions);
+  const el = h('div.modal.xl.ci-window', { role: 'dialog', 'aria-label': 'CI automations' }, h('header', {}, h('div.titles', {}, h('h2', {}, 'CI automations'), status), h('div.actions', {}, rescan)), tabs, notice, body, footer);
   const paintNotice = () => {
     void (notice.replaceChildren(), notice.classList.toggle('hidden', !done));
     if (!done) return;
@@ -103,6 +97,9 @@ export function openCiWindow(opts: { floorRepo?: string; add?: boolean } = {}): 
     tabButtons.prs.replaceChildren('Workflow PRs', h('span.n', {}, mine.jobs.length));
     for (const [t, b] of Object.entries(tabButtons)) void (b.classList.toggle('on', !form && t === tab), b.setAttribute('aria-selected', String(!form && t === tab)));
     const why = blocked();
+    const { connected, rejected } = store.factory.connection;
+    const setup = !form && (!connected || !!rejected);
+    for (const control of [tabs, footer, rescan]) control.classList.toggle('hidden', setup);
     void ((status.textContent = status.title = ci.error ? ci.error : ci.scannedAt ? `Scanned ${timeAgo(ci.scannedAt)}` : 'Droid in GitHub Actions, from Factory'), status.classList.toggle('bad', !!ci.error));
     void ((rescan.disabled = rescanning || !!why), (rescan.textContent = rescanning ? 'Scanning…' : 'Rescan'), (add.disabled = !!why || ci.github === false || !opts.floorRepo));
     footActions.replaceChildren(...(form ? formActions : [add]));
@@ -110,6 +107,10 @@ export function openCiWindow(opts: { floorRepo?: string; add?: boolean } = {}): 
     void ((note.textContent = form ? '' : ci.fetchedAt ? `Read ${timeAgo(ci.fetchedAt)}${owners ? ` · GitHub: ${owners}` : ''}` : ''), paintNotice());
     if (form) return;
     if (why === READING) return body.replaceChildren(...[0, 1, 2, 3].map(() => h('div.skeleton.ci-skeleton', { 'aria-label': READING })));
+    if (setup) {
+      const connect = h('button.btn', { type: 'button', onclick: () => window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { pane: 'connections' } })) }, 'Open connections');
+      return body.replaceChildren(emptyState('🏭', rejected ? 'Check your Factory key' : 'Connect Factory', why, connect));
+    }
     if (why) return body.replaceChildren(emptyState('🏭', ci.github === false ? 'GitHub isn’t connected' : 'Nothing to show yet', why));
     const repo = opts.floorRepo;
     if (!repo) return body.replaceChildren(emptyState('⌂', 'No GitHub repository', 'This floor’s checkout has no GitHub origin. Other repositories are not listed here.'));

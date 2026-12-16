@@ -4,10 +4,11 @@ import { resolveSettingsPane, type SettingsPane } from '../../shared/settings-na
 import { forgeVars } from '../../shared/prompts';
 import { INCLUDE_FILE, SETUP_FILE, describeSetup } from '../../shared/worktree-setup';
 import { store } from '../state';
-import { toast } from '../ui/dom';
+import { modalOpen, toast } from '../ui/dom';
 import { OPEN_SETTINGS_EVENT } from '../ui/model-picker';
 import { officePrompt } from '../ui/prompts';
 import type { DashboardConnection } from './connection';
+import type { OfficeBoard } from './boards';
 export type WorkerAction = (msg: ClientMsg, id?: string, intendedFloor?: string, done?: string, targetPane?: number) => Promise<string | undefined>;
 type DialogOptions = {
   connection: DashboardConnection;
@@ -27,6 +28,7 @@ export function createDashboardDialogs({ connection, nativeCompanion, action, ca
   let whiteboard: typeof import('../ui/whiteboard') | undefined;
   let settingsUi: typeof import('../ui/settings') | undefined;
   let changesUi: typeof import('../ui/changes') | undefined;
+  let boardsUi: typeof import('./boards') | undefined;
   let promptUi: typeof import('../ui/prompt') | undefined;
   let addFloorUi: typeof import('../ui/add-floor') | undefined;
   let folderUi: typeof import('../ui/folder-browser') | undefined;
@@ -142,7 +144,15 @@ export function createDashboardDialogs({ connection, nativeCompanion, action, ca
     const ui = await loadWhiteboard();
     if (live() && intended === status.floor && store.currentFloor()) ui.openWhiteboard(net, { ...(card ? { card } : {}), queueOffline: false, readOnly: !connection.abilities.work });
   }
+  async function showBoard(kind: OfficeBoard, openWorker: (id: string) => void) {
+    const intended = status.floor;
+    boardsUi ??= await import('./boards');
+    const floor = store.currentFloor();
+    if (!live() || modalOpen() || !connection.abilities.owner || intended !== status.floor || !floor || floor.plain) return;
+    boardsUi.openOfficeBoard(kind, connection, action, openWorker);
+  }
   function route(msg: ServerMsg) {
+    boardsUi?.routeBoardMessage(msg);
     void (terminal?.routeTerminalMessage(msg), whiteboard?.routeWhiteboardMessage(msg), promptUi?.routeWorktreeMessage(msg), addFloorUi?.routeAddFloorMessage(msg), folderUi?.routeFolderMessage(msg));
     changesUi?.routeChangesMessage(msg);
     if (msg.t === 'welcome') {
@@ -155,6 +165,7 @@ export function createDashboardDialogs({ connection, nativeCompanion, action, ca
     loadTerminal,
     toBoard,
     showChanges,
+    showBoard,
     showFloorOrder,
     addFloor,
     sendHome,

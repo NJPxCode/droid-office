@@ -19,6 +19,7 @@ import { buildingWaitingCount, companionDocumentTitle } from './dashboard-title'
 import { setBackdropCovered } from './ui/companion-theme';
 import { guestBadge } from './dashboard-guest';
 import { createDashboardAccess } from './dashboard/access';
+import { boardShortcuts } from './dashboard/board-shortcuts';
 import { createDashboardConnection } from './dashboard/connection';
 import { createDashboardDialogs, warn } from './dashboard/dialogs';
 import { createFloorNavigation } from './dashboard/floors';
@@ -96,7 +97,9 @@ const subscriptions = h(
 );
 const settingsBtn = h('button.btn.icon.sm.ghost.dash-top-btn', { type: 'button', 'aria-label': 'Settings', title: 'Settings (⌘ ,)', onclick: () => void showSettings() }, icon('settings', 14));
 const guestBadgeEl = h('span.dash-guest-badge', { hidden: true });
-const upperDeck = h('div.dash-top-upper', {}, brand, guestBadgeEl, gitPill, dragSpacer, pulse, topSep, h('div.dash-top-end', {}, allWorkersBtn, layoutMenu.el, board, subscriptions, settingsBtn));
+const shortcuts = boardShortcuts(connection, (kind) => dialogs.showBoard(kind, (id) => openHere(id, true)));
+const tools = h('div.dash-tools', {}, shortcuts.el, board, subscriptions, settingsBtn);
+const upperDeck = h('div.dash-top-upper', {}, brand, guestBadgeEl, gitPill, dragSpacer, pulse, topSep, h('div.dash-top-end', {}, allWorkersBtn, layoutMenu.el, tools));
 const top = h('header.dash-top', {}, upperDeck, lowerDeck);
 const content = h('div.dash-body', { hidden: true }, side, mainEl);
 const buildingView = createBuildingView({
@@ -262,6 +265,7 @@ function paint() {
 }
 function paintNow() {
   workerMenu.refresh();
+  shortcuts.update();
   const { officeName, authorized } = status;
   const { abilities } = connection;
   title.textContent = officeName;
