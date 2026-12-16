@@ -5,14 +5,14 @@ description: Create, style, preview and present Droid Office Whiteboard cards. U
 
 # Droid Office Whiteboard
 
-## 1. Choose the simplest card that works
+## 1. Default to an app card
 
 Keep short answers in the terminal. For reviewable work, use `whiteboard_card`:
 
-- **Read or decide:** Markdown for plans, checklists and approval buttons. `{ action: "init", template: "markdown", title }` starts a linked draft. For themes, actions and media options see [file cards](references/files.md).
-- **Inspect:** give `create` the original image or video for zoom or frame stepping. For a blank surface to mark up, use `{ action: "create", title, source: { canvas: true } }`.
-- **Compare or annotate:** for a bespoke static layout or short form, copy [index.html](starter/index.html) and [factory.css](starter/factory.css) together into a new card subfolder. Edit the copy, then link its HTML file.
-- **Use or play:** for tools, games, drag-and-drop boards or configurators, call `{ action: "init", template: "app", title }`. Read the returned folder's `AGENTS.md` first. Only `init` builds apps. If builds are off or Node/npm is missing, offer a document or static alternative.
+- **Visual, interactive or structured work (default):** call `{ action: "init", title }` (`template` defaults to `"app"`). Use an app card for dashboards, visual plans, comparisons, forms, diagrams, prototypes, review UIs, tools and games. The office scaffolds a Vite, React and TypeScript project with Factory tokens and typed `src/whiteboard.ts` hooks, rebuilds on every save and reflows it in companion split panes. Read the returned folder's `AGENTS.md` first. Only `init` builds apps.
+- **Plain editable prose:** use `{ action: "init", template: "markdown", title }` (or link a `.md` file via `create`) only for text-first documents, RFCs or checklists the owner may want to edit in place as Markdown. For themes, actions and media options see [file cards](references/files.md).
+- **Raw media or blank board:** give `create` the original image or video for native zoom, frame stepping and timestamp comments. For a blank surface to mark up, use `{ action: "create", title, source: { canvas: true } }`.
+- **Static HTML (fallback only):** standalone `.html` files are refused for local workers while app builds are enabled. Only use raw HTML for SSH workers (inline `html`) or when app builds are turned off in Settings (copy [index.html](starter/index.html) and [factory.css](starter/factory.css) into a card subfolder and link the copy).
 
 For file cards, write inside **Card folder** from `office_whoami` (git-ignored), then call `whiteboard_card { action: "create", title, source: { path } }`. SSH workers use inline HTML or Markdown instead. See [file cards](references/files.md) for folder packages, broken links and `checkout`.
 

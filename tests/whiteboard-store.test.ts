@@ -314,6 +314,45 @@ test('an unreadable key is kept aside, loudly, and a new one is made', (t) => {
   const again = open(checkout);
   void (again.stop(), assert.equal(readdirSync(dir).filter((n) => n.startsWith('key.unreadable-')).length, 1, 'a good key is reused'));
 });
+test('healthy file and folder links run with zero idle polling; broken parent dirs engage fallback polling until recovery or removal', async (t) => {
+  const { checkout, work } = dirs(t);
+  const store = new WhiteboardStore(checkout, { linkPollMs: 30, linkDebounceMs: 20 });
+  t.after(() => store.stop());
+  const file = path.join(work, 'doc.md');
+  const pkg = path.join(work, 'pkg');
+  void (writeFileSync(file, '# v1\n'), mkdirSync(pkg), writeFileSync(path.join(pkg, 'index.html'), '<p>p1</p>'));
+  const epoch = store.issueEpoch();
+  const r = store.apply(
+    {
+      epoch,
+      seq: 1,
+      ops: [
+        { op: 'card.create', card: 'c1', kind: 'html', title: 'Doc', content: { load: { path: file } } },
+        { op: 'card.create', card: 'c2', kind: 'html', title: 'Pkg', content: { load: { path: pkg, dir: true } } },
+      ] as unknown as Op[],
+    },
+    PIXEL,
+    'agent',
+  );
+  void (assert.equal(r.kind, 'ack', JSON.stringify(r)), assert.equal(store.linkPolling, false, 'healthy watchers do not poll'));
+  // Edits, atomic replaces, deletion and restoration work with zero polling.
+  void (writeFileSync(file, '# v2\n'), await waitFor(() => store.serve(store.cardCap('c1'), 'document.md')!.body.toString().includes('v2')));
+  void (assert.equal(store.linkPolling, false), writeFileSync(path.join(pkg, 'index.html'), '<p>p2</p>'));
+  void (await waitFor(() => store.serve(store.cardCap('c2'), '')!.body.toString().includes('p2')), assert.equal(store.linkPolling, false));
+  // Deleting the folder itself is caught by its parent watcher (still zero polling).
+  void (rmSync(pkg, { recursive: true, force: true }), await waitFor(() => findCard(store.board, 'c2')!.link?.status === 'broken'), assert.equal(store.linkPolling, false));
+  void (mkdirSync(pkg), writeFileSync(path.join(pkg, 'index.html'), '<p>p3</p>'), await waitFor(() => findCard(store.board, 'c2')!.link?.status === 'ok' && store.serve(store.cardCap('c2'), '')!.body.toString().includes('p3')));
+  assert.equal(store.linkPolling, false);
+  // Deleting the whole parent work dir makes the parent unwatchable -> fallback polling engages.
+  const nested = path.join(work, 'sub');
+  const nestedFile = path.join(nested, 'nested.md');
+  void (mkdirSync(nested), writeFileSync(nestedFile, '# n1\n'));
+  assert.equal(store.apply({ epoch, seq: 2, ops: [{ op: 'card.create', card: 'c3', kind: 'html', title: 'Nested', content: { load: { path: nestedFile } } } as unknown as Op] }, PIXEL, 'agent').kind, 'ack');
+  void (assert.equal(store.linkPolling, false), rmSync(nested, { recursive: true, force: true }), await waitFor(() => findCard(store.board, 'c3')!.link?.status === 'broken'));
+  assert.equal(store.linkPolling, true, 'missing parent directory engages fallback polling');
+  void (mkdirSync(nested), writeFileSync(nestedFile, '# n2\n'), await waitFor(() => findCard(store.board, 'c3')!.link?.status === 'ok' && store.serve(store.cardCap('c3'), 'document.md')!.body.toString().includes('n2')));
+  assert.equal(store.linkPolling, false, 'fallback polling stops once parent watcher recovers');
+});
 test('loadPage and loadPackage refuse what they cannot take', (t) => {
   const { work } = dirs(t);
   void (assert.throws(() => loadPage(path.join(work, 'none.html'))), assert.throws(() => loadPackage(path.join(work, 'none'))), mkdirSync(path.join(work, 'pkg')));

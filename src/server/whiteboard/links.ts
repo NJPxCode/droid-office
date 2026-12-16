@@ -4,13 +4,36 @@ import { findCard, jsonEqual, type Author, type Board, type CardLink, type Op } 
 import { appSignature } from '../whiteboard-apps.js';
 import { LoadError, loadLinkedFile, loadPackage, type Loaded } from '../whiteboard-assets.js';
 import type { ApplyOutcome } from './storage.js';
-const LINK_POLL_MS = 2000;
+const LINK_FALLBACK_POLL_MS = 10_000;
 const LINK_DEBOUNCE_MS = 150;
-type PathWatch = { watcher: FSWatcher; ino: bigint; recursive: boolean };
-type LinkWatch = { card: string; link: CardLink; files: string[]; sig: string; watchers: Map<string, PathWatch>; timer?: NodeJS.Timeout; verifyTimer?: NodeJS.Timeout; force?: boolean };
+type WatchFilter = { kind: 'names'; names: Set<string> } | { kind: 'dir'; app: boolean } | { kind: 'all' };
+type PathWatch = { watcher: FSWatcher; ino: bigint; recursive: boolean; filter: WatchFilter };
+type LinkWatch = { card: string; link: CardLink; files: string[]; sig: string; watchers: Map<string, PathWatch>; watchComplete: boolean; timer?: NodeJS.Timeout; verifyTimer?: NodeJS.Timeout; force?: boolean };
 export type InitialLinkState = { files: string[]; sig: string };
 export type LinkWatcherHost = { getBoard(): Board; applyOffice(ops: Op[], actor?: Author, blobs?: Map<string, Buffer>): ApplyOutcome; linkPollMs?: number; linkDebounceMs?: number; appChanged?(card: string, force: boolean): void };
 export const watchedFiles = (loaded: Pick<Loaded, 'files' | 'watch'>): string[] => [...new Set([...loaded.files, ...(loaded.watch ?? [])])];
+function ignoresDirEvent(filename: string, app: boolean): boolean {
+  const parts = filename.replace(/\\/g, '/').split('/').filter(Boolean);
+  if (!parts.length) return false;
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (part === 'node_modules') return true;
+    if (app && i === 0 && part === 'dist') return true;
+    if (part.startsWith('.')) {
+      const env = app && i === 0 && (part === '.env' || part.startsWith('.env.'));
+      if (!env) return true;
+    }
+  }
+  return false;
+}
+function matchesFilter(filter: WatchFilter, filename: string | Buffer | null): boolean {
+  if (!filename) return true;
+  const name = typeof filename === 'string' ? filename : filename.toString('utf8');
+  if (!name) return true;
+  if (filter.kind === 'names') return filter.names.has(name);
+  if (filter.kind === 'dir') return !ignoresDirEvent(name, filter.app);
+  return true;
+}
 export function signatureFor(link: CardLink, files: string[]): string {
   if (link.app) return appSignature(link.path, 'poll');
   const parts: string[] = [];
@@ -57,6 +80,9 @@ export class LinkWatcher {
   private poll?: NodeJS.Timeout;
   private stopped = false;
   constructor(private readonly host: LinkWatcherHost) {}
+  get polling(): boolean {
+    return !!this.poll;
+  }
   sync(check: boolean, initial?: ReadonlyMap<string, InitialLinkState>): void {
     if (this.stopped) return;
     const board = this.host.getBoard();
@@ -65,18 +91,19 @@ export class LinkWatcher {
       const card = linked.get(id);
       if (!card || card.link!.path !== w.link.path || !!card.link!.dir !== !!w.link.dir) void (this.unwatch(w), this.links.delete(id));
       else {
+        const statusChanged = card.link!.status !== w.link.status || !!card.link!.app !== !!w.link.app;
         w.link = card.link!;
         const fresh = initial?.get(id);
         if (fresh) {
           void ((w.files = fresh.files), (w.sig = fresh.sig), this.rewatch(w));
           if (this.signature(w) !== w.sig) this.schedule(w);
-        }
+        } else if (statusChanged) this.rewatch(w);
       }
     }
     for (const [id, card] of linked) {
       let w = this.links.get(id);
       if (!w) {
-        void ((w = { card: id, link: card.link!, files: [], sig: '', watchers: new Map() }), this.links.set(id, w));
+        void ((w = { card: id, link: card.link!, files: [], sig: '', watchers: new Map(), watchComplete: false }), this.links.set(id, w));
         if (check) this.checkLink(w, true);
         else {
           const fresh = initial?.get(id);
@@ -97,13 +124,17 @@ export class LinkWatcher {
     for (const w of this.links.values()) this.unwatch(w);
     this.links.clear();
   }
+  private needsPoll(): boolean {
+    for (const w of this.links.values()) if (!w.watchComplete) return true;
+    return false;
+  }
   private syncPoll(): void {
-    if (this.stopped || !this.links.size) {
+    if (this.stopped || !this.needsPoll()) {
       if (this.poll) void (clearInterval(this.poll), (this.poll = undefined));
       return;
     }
     if (!this.poll) {
-      const ms = this.host.linkPollMs ?? LINK_POLL_MS;
+      const ms = this.host.linkPollMs ?? LINK_FALLBACK_POLL_MS;
       void ((this.poll = setInterval(() => this.pollLinks(), ms)), this.poll.unref?.());
     }
   }
@@ -123,14 +154,18 @@ export class LinkWatcher {
   }
   private pollLinks(): void {
     for (const w of this.links.values()) {
+      if (w.watchComplete) continue;
+      this.rewatch(w);
       const sig = this.signature(w);
       if (sig === w.sig) continue;
       if (w.link.app) w.sig = sig;
       this.schedule(w);
     }
+    this.syncPoll();
   }
   private schedule(w: LinkWatch): void {
     if (w.link.app) {
+      if (!w.watchers.has(w.link.path)) this.rewatch(w);
       this.host.appChanged?.(w.card, false);
       return;
     }
@@ -181,17 +216,34 @@ export class LinkWatcher {
     if (!w.sig || this.signature(w) !== w.sig) this.schedule(w);
   }
   private rewatch(w: LinkWatch): void {
-    const want = new Map<string, boolean>();
+    const want = new Map<string, { recursive: boolean; filter: WatchFilter }>();
+    const requiredDirs = new Set<string>();
     if (w.link.dir) {
-      want.set(w.link.path, true);
-      for (const f of w.files.slice(0, 32)) if (f !== w.link.path) want.set(f, false);
+      const parent = path.dirname(w.link.path);
+      if (parent !== w.link.path) {
+        want.set(parent, { recursive: false, filter: { kind: 'names', names: new Set([path.basename(w.link.path)]) } });
+        requiredDirs.add(parent);
+      }
+      want.set(w.link.path, { recursive: true, filter: { kind: 'dir', app: Boolean(w.link.app) } });
+      for (const f of w.files.slice(0, 32)) if (f !== w.link.path && f !== parent) want.set(f, { recursive: false, filter: { kind: 'all' } });
     } else {
-      for (const f of w.files) want.set(path.dirname(f), false);
-      for (const f of w.files.slice(0, 32)) want.set(f, false);
+      const dirNames = new Map<string, Set<string>>();
+      for (const f of w.files) {
+        const dir = path.dirname(f);
+        let names = dirNames.get(dir);
+        if (!names) void ((names = new Set()), dirNames.set(dir, names));
+        names.add(path.basename(f));
+      }
+      for (const [dir, names] of dirNames) {
+        want.set(dir, { recursive: false, filter: { kind: 'names', names } });
+        requiredDirs.add(dir);
+      }
+      for (const f of w.files.slice(0, 32)) if (!want.has(f)) want.set(f, { recursive: false, filter: { kind: 'all' } });
     }
-    for (const [target, cur] of w.watchers) if (want.get(target) !== cur.recursive) void (cur.watcher.close(), w.watchers.delete(target));
+    for (const [target, cur] of w.watchers) if (want.get(target)?.recursive !== cur.recursive) void (cur.watcher.close(), w.watchers.delete(target));
     let added = false;
-    for (const [target, recursive] of want) {
+    let dirExists = false;
+    for (const [target, spec] of want) {
       let ino: bigint;
       try {
         ino = statSync(target, { bigint: true }).ino;
@@ -200,22 +252,35 @@ export class LinkWatcher {
         if (old) void (old.watcher.close(), w.watchers.delete(target));
         continue;
       }
+      if (w.link.dir && target === w.link.path) dirExists = true;
       const existing = w.watchers.get(target);
-      if (existing && existing.ino === ino) continue;
+      if (existing && existing.ino === ino) {
+        existing.filter = spec.filter;
+        continue;
+      }
       void (existing?.watcher.close(), w.watchers.delete(target));
       try {
-        const watcher = watch(target, { persistent: false, recursive }, () => this.schedule(w));
-        const entry: PathWatch = { watcher, ino, recursive };
-        void (watcher.on('error', () => {
-          watcher.close();
-          if (w.watchers.get(target) === entry) w.watchers.delete(target);
+        const entry: PathWatch = {
+          watcher: watch(target, { persistent: false, recursive: spec.recursive }, (_event, filename) => {
+            if (matchesFilter(entry.filter, filename)) this.schedule(w);
+          }),
+          ino,
+          recursive: spec.recursive,
+          filter: spec.filter,
+        };
+        void (entry.watcher.on('error', () => {
+          entry.watcher.close();
+          if (w.watchers.get(target) === entry) void (w.watchers.delete(target), (w.watchComplete = false), this.syncPoll());
         }),
         w.watchers.set(target, entry),
         (added = true));
       } catch {
-        // gone meanwhile: the folder watcher or poll notices when it's back
+        // gone meanwhile or unsupported recursive watch: fallback poll notices recovery
       }
     }
+    const parentsCovered = [...requiredDirs].every((d) => w.watchers.has(d));
+    w.watchComplete = parentsCovered && (!w.link.dir || !dirExists || w.watchers.has(w.link.path));
+    this.syncPoll();
     if (added) {
       clearTimeout(w.verifyTimer);
       w.verifyTimer = setTimeout(() => {
@@ -229,5 +294,6 @@ export class LinkWatcher {
     void (clearTimeout(w.timer), clearTimeout(w.verifyTimer));
     for (const x of w.watchers.values()) x.watcher.close();
     w.watchers.clear();
+    w.watchComplete = false;
   }
 }

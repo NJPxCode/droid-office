@@ -84,7 +84,11 @@ function takeoverProblem(card: Card | undefined, caller: OfficeMcpCaller, active
   if (!card || link?.status !== 'ok' || link.author.kind !== 'worker' || link.author.id === caller.worker.id || takeover === true) return undefined;
   return !active(link.author.id) ? undefined : `Card "${card.id}" follows ${link.path}, which ${link.author.name} linked and still edits. Pass takeover: true to take it over (its buttons then tell you).`;
 }
-function fileOnlyProblem(ops: Record<string, unknown>[], board: Board, caller: OfficeMcpCaller, cwd: string, active: (id: string) => boolean): string | undefined {
+function htmlFileRefusal(checked: CheckedSource, appsEnabled: boolean): string | undefined {
+  if (!appsEnabled || checked.kind !== 'html') return undefined;
+  return `Standalone HTML files (${path.basename(checked.path)}) are refused while app cards are enabled. Use whiteboard_card with action "init" (template defaults to "app") to create a Vite + React + TypeScript app card instead, or link Markdown, image or video files.`;
+}
+function fileOnlyProblem(ops: Record<string, unknown>[], board: Board, caller: OfficeMcpCaller, cwd: string, active: (id: string) => boolean, appsEnabled: boolean): string | undefined {
   const folder = cardFolder(cwd, caller.worker.id);
   for (const [i, op] of ops.entries()) {
     const at = `Operation ${i} (${String(op.op)})`;
@@ -97,12 +101,16 @@ function fileOnlyProblem(ops: Record<string, unknown>[], board: Board, caller: O
       if (!load || Object.keys(op.content as object).some((k) => k !== 'load')) return `${at}: ${inlineRefusal(folder)} In a batch that is content: {load: {path}}.`;
       const checked = checkFileSource(load, cwd, ['dir']);
       if (typeof checked === 'string') return `${at}: ${checked}`;
+      const htmlProblem = htmlFileRefusal(checked, appsEnabled);
+      if (htmlProblem) return `${at}: ${htmlProblem}`;
     } else if (op.op === 'card.content') return `${at}: a card's content comes from its file. Edit the file it follows, relink it with card.linkTo, or use whiteboard_card action "checkout" to get an editable copy.`;
     else if (op.op === 'card.unlink') return `${at}: agent cards always follow a file. Relink it with card.linkTo instead.`;
     else if (op.op === 'card.linkTo') {
       const { op: _op, card: _card, takeover, ...rest } = op;
       const checked = checkFileSource(rest, cwd, ['dir']);
       if (typeof checked === 'string') return `${at}: ${checked}`;
+      const htmlProblem = htmlFileRefusal(checked, appsEnabled);
+      if (htmlProblem) return `${at}: ${htmlProblem}`;
       const problem = takeoverProblem(typeof op.card === 'string' ? findCard(board, op.card) : undefined, caller, active, takeover);
       if (problem) return `${at}: ${problem}`;
     }
@@ -114,7 +122,7 @@ function applyOnFloor(floor: BoardFloor, caller: OfficeMcpCaller, ops: Record<st
   if (caller.worker.ssh && ops.some(usesDisk)) return officeError('SSH workers can use inline Whiteboard content, but the office cannot read files from the remote checkout.');
   const store = floor.whiteboard;
   if (!caller.worker.ssh) {
-    const problem = fileOnlyProblem(ops, store.board, caller, caller.cwd ?? floor.dir, floor.active);
+    const problem = fileOnlyProblem(ops, store.board, caller, caller.cwd ?? floor.dir, floor.active, store.apps.enabled);
     if (problem) return officeError(printable(problem));
   }
   const out = store.apply({ epoch: store.issueEpoch(), seq: 1, ops: resolvePaths(ops, caller.cwd ?? floor.dir) }, workerAuthor(caller.worker), 'agent');
@@ -281,17 +289,26 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
     {
       name: 'whiteboard_card',
       description:
-        'Create or edit a live file card. Init scaffolds an app or Markdown; preview opens a private test URL for a built app. Show selects the 3D wall; present requests a companion pane without focus (sent does not confirm opening). Update changes the title only for local workers; checkout gives you an editable copy. Card pages have network access: keep secrets out. Load whiteboard-guide for apps, custom HTML or Factory marks.',
+        'Create or edit a Whiteboard card. Default to action "init" (template defaults to "app": a Vite + React + TypeScript app that rebuilds on every save and reflows in companion panes) for visual, interactive, structured or custom artifacts. Use action "create" for existing Markdown docs, images, videos or blank canvases; standalone .html files are refused for local workers while app builds are enabled. Preview opens a private test URL for a built app; show selects the 3D wall; present requests a companion pane without focus (sent does not confirm opening). Update changes the title only for local workers; checkout gives you an editable copy. Card pages have network access: keep secrets out. Load whiteboard-guide for design tokens, SDK hooks and Factory marks.',
       inputSchema: z.object({
         floor: floorArg,
-        action: z.enum(['create', 'update', 'remove', 'show', 'checkout', 'init', 'preview', 'present']).describe('Preview: pass card after a successful app build. Present: request the existing card beside the owner.'),
-        card: z.string().optional().describe('Card id (optional on create).'),
-        title: z.string().optional().describe('Required on create unless inferred from the source file or Markdown heading.'),
-        source: source.optional().describe('Local create: {path, entry?, caption?, poster?, theme?} relative to your working directory, or {canvas: true}. SSH create and update use inline content; canvas is create-only.'),
-        show: z.boolean().optional().describe('With create/update: select this card on the 3D wall in the same batch.'),
+        action: z
+          .enum(['init', 'create', 'update', 'remove', 'show', 'checkout', 'preview', 'present'])
+          .describe('Default to "init" for new visual/interactive/structured artifacts. Preview: pass card after a successful app build. Present: request the existing card beside the owner.'),
+        card: z.string().optional().describe('Card id (optional on init/create).'),
+        title: z.string().optional().describe('Required on init, and on create unless inferred from the source file or Markdown heading.'),
+        source: source
+          .optional()
+          .describe(
+            'Local create: {path, entry?, caption?, poster?, theme?} for Markdown, image, video or folder (standalone .html files are refused while app builds are enabled), or {canvas: true}. SSH create and update use inline content; canvas is create-only.',
+          ),
+        show: z.boolean().optional().describe('With init/create/update: select this card on the 3D wall in the same batch.'),
         grid: z.boolean().optional().describe('Show only: true selects the card grid (omit card).'),
         takeover: z.boolean().optional().describe('Checkout only: take over a card another active worker’s file still drives.'),
-        template: z.enum(['app', 'markdown']).optional().describe('Init only: "app" copies a Vite, React and TypeScript app into your card folder and rebuilds the card after every save; "markdown" writes a Markdown file and links it.'),
+        template: z
+          .enum(['app', 'markdown'])
+          .optional()
+          .describe('Init only (default "app"): "app" copies a Vite, React and TypeScript app into your card folder and rebuilds the card after every save; "markdown" writes a Markdown file for plain editable docs.'),
         name: z.string().optional().describe('Init only: the folder or file name (default: a slug of the title).'),
         present: z.boolean().optional().describe('Create/init: request web companion placement, not a readiness check. App init queues until the first good build.'),
       }),
@@ -392,6 +409,8 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
       }
       const checked = checkFileSource(fields, cwd);
       if (typeof checked === 'string') return officeError(printable(checked));
+      const htmlProblem = htmlFileRefusal(checked, floor.whiteboard.apps.enabled);
+      if (htmlProblem) return officeError(printable(htmlProblem));
       const title = args.title?.trim() || fileTitle(checked);
       if (!title) return officeError('Create needs a nonempty title.');
       const result = apply([{ op: 'card.create', card, title, kind: 'html', content: { load: sourceFields(checked) } }, ...showOp], { card, path: checked.path, ...shown });

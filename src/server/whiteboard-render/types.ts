@@ -19,7 +19,7 @@ export const HARNESS_HOST = new URL(HARNESS_ORIGIN).host;
 export const RENDER_MEDIA_CHUNK_BYTES = 2 * 1024 * 1024;
 export type Capture = { width: number; height: number; tiles: Buffer[]; tileHeight: number; capped?: { capPx: number }; thumb?: Buffer; origin?: Point; scale?: number; marks: DrawnMark[]; verdicts: { id: string; detached: boolean }[] };
 export type CaptureOptions = { signal: AbortSignal; settleMs: number; tileHeight: number; maxTiles: number; blocked?: (url: URL) => boolean };
-export type FloorHooks = { onRendered?: (cardId: string) => void; resolveMarks?: (cardId: string, key: RenderKey, marks: { id: string; detached: boolean }[]) => void };
+export type FloorHooks = { cacheDir?: string; onRendered?: (cardId: string) => void; resolveMarks?: (cardId: string, key: RenderKey, marks: { id: string; detached: boolean }[]) => void };
 export type WhiteboardRenderers = { floor(floorId: string, hooks?: FloorHooks): WhiteboardRenderer };
 export type RenderEngineOptions = {
   onStatus?: (status: WhiteboardRendererStatus) => void;
@@ -39,7 +39,17 @@ export type RenderEngineOptions = {
   capture?: (pin: PinnedCard, o: CaptureOptions) => Promise<Capture>;
 };
 export type Failure = { kind: string; summary: string; fix: string; at: number };
-export type Slot = { id: string; image?: RenderImage; error?: CardRenders['error']; wanted?: RenderKey; pin?: () => PinnedCard | undefined; timer?: NodeJS.Timeout; queued: boolean; running: boolean; dirty: boolean };
+export type Slot = {
+  id: string;
+  image?: RenderImage;
+  error?: CardRenders['error'];
+  wanted?: RenderKey;
+  pin?: () => PinnedCard | undefined;
+  timer?: NodeJS.Timeout;
+  queued: boolean;
+  running: boolean;
+  dirty: boolean;
+};
 export type Draw = { id: string; kind: 'thread' | 'sticky' | 'picture'; x: number; y: number; w: number; h: number; detached: boolean; color?: string; text?: string; src?: string; n?: number; resolved?: boolean };
 export type CanvasPlan = { x: number; y: number; w: number; h: number; scale: number; marks: (Draw & { id: string })[] };
 export type Harness = {

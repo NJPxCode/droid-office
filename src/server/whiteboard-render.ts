@@ -2,6 +2,7 @@ import type { Browser } from 'playwright-core';
 import type { WhiteboardRendererStatus } from '../shared/protocol.js';
 import { sameKey, type CardRenders, type PinnedCard, type RenderImage, type RenderKey, type RenderOutcome, type WhiteboardRenderer } from './whiteboard.js';
 import { BrowserLifecycle, createOfficeBlocker } from './whiteboard-render/browser-lifecycle.js';
+import { deleteCachedRender, pruneCachedRenders, readCachedRender, writeCachedRender } from './whiteboard-render/cache.js';
 import { capture } from './whiteboard-render/capture.js';
 import { capRenderMediaRange } from './whiteboard-render/harness.js';
 import { canvasPlan } from './whiteboard-render/marks.js';
@@ -24,7 +25,7 @@ import {
 export { CANVAS_MARGIN, THUMB_WIDTH, canvasPlan, capRenderMediaRange, type Capture, type CaptureOptions, type FloorHooks, type RenderEngineOptions, type WhiteboardRenderers };
 const DEBOUNCE_MS = 400;
 const CONCURRENCY = 2;
-const MAX_QUEUE = 64;
+const MAX_QUEUE = 512;
 const RENDER_TIMEOUT_MS = 45_000;
 const SETTLE_MS = 10_000;
 type Job = { floor: FloorRenderer; slot: Slot };
@@ -186,6 +187,7 @@ export class RenderEngine implements WhiteboardRenderers {
       if (slot.image && slot.image.rev >= out.image.rev) return out;
       slot.image = out.image;
       if (slot.error && slot.error.rev <= out.image.rev) slot.error = undefined;
+      f.persist(out.image);
     } else {
       if (slot.image && slot.image.rev >= pin.rev) return out;
       if (slot.error && slot.error.rev > pin.rev) return out;
@@ -227,21 +229,34 @@ export class FloorRenderer implements WhiteboardRenderer {
   }
   latest(cardId: string): CardRenders {
     const s = this.cards.get(cardId);
-    return { ...(s?.image ? { image: s.image } : {}), ...(s?.error ? { error: s.error } : {}) };
+    const image = s?.image ?? (!this.stopped && this.hooks.cacheDir ? readCachedRender(this.hooks.cacheDir, cardId) : undefined);
+    return { ...(image ? { image } : {}), ...(s?.error ? { error: s.error } : {}) };
   }
   forget(cardId: string): void {
+    this.dropSlot(cardId, true);
+  }
+  prune(keepCardIds: ReadonlySet<string>): void {
+    if (this.hooks.cacheDir) pruneCachedRenders(this.hooks.cacheDir, keepCardIds);
+  }
+  persist(image: RenderImage): void {
+    if (this.hooks.cacheDir) writeCachedRender(this.hooks.cacheDir, image);
+  }
+  private dropSlot(cardId: string, deleteDisk: boolean): void {
     const s = this.cards.get(cardId);
-    if (!s) return;
-    void (clearTimeout(s.timer), this.engine.dequeue(this, s), this.cards.delete(cardId));
+    if (s) void (clearTimeout(s.timer), this.engine.dequeue(this, s), this.cards.delete(cardId));
+    if (deleteDisk && this.hooks.cacheDir) deleteCachedRender(this.hooks.cacheDir, cardId);
   }
   stop(): void {
     if (this.stopped) return;
-    for (const id of [...this.cards.keys()]) this.forget(id);
+    for (const id of [...this.cards.keys()]) this.dropSlot(id, false);
     void ((this.stopped = true), this.engine.dropFloor(this));
   }
   slot(cardId: string, make = true): Slot | undefined {
     let s = this.cards.get(cardId);
-    if (!s && make) void ((s = { id: cardId, queued: false, running: false, dirty: false }), this.cards.set(cardId, s));
+    if (!s && make) {
+      const cached = this.hooks.cacheDir ? readCachedRender(this.hooks.cacheDir, cardId) : undefined;
+      void ((s = { id: cardId, ...(cached ? { image: cached } : {}), queued: false, running: false, dirty: false }), this.cards.set(cardId, s));
+    }
     return s;
   }
   slots(): Slot[] {

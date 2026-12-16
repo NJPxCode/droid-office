@@ -478,3 +478,29 @@ test('init with a pending present: the first good build sends it through the pre
   void (assert.equal(sent.length, 1, 'a failed first build presents nothing'), assert.equal(presenter.dropPending('f1', 'c2'), false, 'and the pending present is gone'));
   assert.match(notices[0], /wasn't opened beside the owner/);
 });
+test('shared template cache primes npm ci once, clones node_modules into matching app cards with zero idle polling, and still runs npm ci when package-lock diverges', async (t) => {
+  const { root, checkout, cards } = dirs(t);
+  const stub = stubTemplate(root);
+  const cacheDir = path.join(root, 'app-cache');
+  const installs = path.join(root, 'install-count');
+  writeFileSync(path.join(stub.dir, 'install.sh'), `echo x >> ${JSON.stringify(installs)}\nmkdir -p node_modules/pkg\necho '{"name":"pkg","version":"1.0.0"}' > node_modules/pkg/package.json\n`);
+  const store = new WhiteboardStore(checkout, { linkDebounceMs: 20, apps: { templateDir: () => stub.dir, toolchain: stub.toolchain, cacheDir, limit: new JobLimit(2), debounceMs: 40 } });
+  t.after(() => store.stop());
+  const first = await store.apps.init({ card: 'c1', title: 'One', folder: cards, author: PIXEL });
+  const second = await store.apps.init({ card: 'c2', title: 'Two', folder: cards, author: PIXEL });
+  await waitFor(() => state(store, 'c1') === 'ok' && state(store, 'c2') === 'ok', 10_000, 'both cached app builds');
+  assert.equal(store.linkPolling, false, 'healthy app links do not run background polling');
+  if (process.platform === 'darwin') {
+    const count = readFileSync(installs, 'utf8').trim().split('\n').length;
+    void (assert.equal(count, 1, 'shared template cache ran npm ci only once across both cards'),
+    assert.equal(args(first.dir).filter((a) => a.startsWith('ci')).length, 0),
+    assert.equal(args(second.dir).filter((a) => a.startsWith('ci')).length, 0));
+    // Each card has an independent node_modules directory (mutating one never mutates the other or cache).
+    writeFileSync(path.join(first.dir, 'node_modules', 'only-in-one.txt'), 'local');
+    assert.equal(existsSync(path.join(second.dir, 'node_modules', 'only-in-one.txt')), false);
+    // Diverging package-lock.json triggers per-card npm ci.
+    writeFileSync(path.join(second.dir, 'package-lock.json'), JSON.stringify({ name: 'stub', lockfileVersion: 3, packages: { '': {}, 'node_modules/extra': { version: '2.0.0' } } }));
+    await waitFor(() => args(second.dir).some((a) => a.startsWith('ci')), 10_000, 'per-card npm ci on diverged lockfile');
+    await waitFor(() => state(store, 'c2') === 'ok', 10_000, 'rebuild after diverged lockfile');
+  }
+});

@@ -141,9 +141,12 @@ export class WhiteboardStore {
   get board(): Board {
     return this.current;
   }
+  get linkPolling(): boolean {
+    return this.linkWatcher.polling;
+  }
   start() {
     if (this.stopped) return;
-    void (this.linkWatcher.sync(true), this.prune());
+    void (this.linkWatcher.sync(true), this.prune(), this.renderer.prune?.(new Set(this.current.cards.map((c) => c.id))));
     for (const card of this.current.cards) this.renderer.changed(card.id, renderKey(card), () => this.pin(card.id));
   }
   stop() {

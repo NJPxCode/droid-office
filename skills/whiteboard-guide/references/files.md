@@ -33,7 +33,7 @@ Add `caption` and `theme: "light"` inside `source` as needed. Both viewers suppo
 
 ## HTML (.html, .htm) and packages
 
-A file collects relative markup and CSS assets inside its directory. For runtime imports or `fetch`, link a dedicated folder with `source: { path, entry: "index.html" }`. The entry must stay inside the folder. Keep unrelated files out. For SSH, use `source: { html }` with inline styles or `source: { markdown }`, not local paths or `init`.
+Prefer `whiteboard_card { action: "init", title }` (`template: "app"`) over hand-authored HTML: standalone `.html`/`.htm` files are refused for local workers while app builds are enabled. When app builds are off, an HTML file collects relative markup and CSS assets inside its directory; for runtime imports or `fetch`, link a dedicated folder with `source: { path, entry: "index.html" }` (the entry must stay inside the folder; keep unrelated files out). For SSH, use `source: { html }` with inline styles or `source: { markdown }`, not local paths or `init`.
 
 ## Recover an editable copy
 

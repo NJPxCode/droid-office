@@ -22,6 +22,7 @@ export type WhiteboardRenderer = {
   changed(cardId: string, key: RenderKey, pin: () => PinnedCard | undefined): void;
   latest(cardId: string): CardRenders;
   forget(cardId: string): void;
+  prune?(keepCardIds: ReadonlySet<string>): void;
   stop(): void;
 };
 export type RenderStatus = WhiteboardRendererStatus & {

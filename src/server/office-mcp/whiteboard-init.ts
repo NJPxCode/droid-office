@@ -24,12 +24,12 @@ export async function initCard(args: InitArgs, ctx: InitContext): Promise<Return
   const { caller, floor, cwd } = ctx;
   const refused = initRefusal(caller);
   if (refused) return officeError(refused);
-  if (!args.template) return officeError('Init needs template: "app" (a Vite, React and TypeScript app the office builds) or "markdown".');
+  const template = args.template ?? 'app';
   const title = args.title?.trim();
   if (!title) return officeError('Init needs a nonempty title.');
   const folder = ensureCardFolder(cwd, caller.worker.id);
   const author = workerAuthor(caller.worker);
-  if (args.template === 'markdown') {
+  if (template === 'markdown') {
     let file: string;
     try {
       file = initMarkdown(folder, title, args.name);

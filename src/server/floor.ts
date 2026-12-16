@@ -94,6 +94,7 @@ export type FloorContext = {
   lent(floor: Floor): boolean;
   onWhiteboardCardRemoved?(floorId: string, card: string): void;
   onAppFirstBuild?(floorId: string, card: string, ok: boolean): boolean | undefined;
+  appCacheDir?: string;
   renderer?: WhiteboardRenderers;
   sharedImages?: SharedDropImages;
   wakeFilter?: WakeGate;
@@ -375,6 +376,7 @@ export class Floor {
     this.whiteboard = new WhiteboardStore(def.dir, {
       readers: () => boardReaders(this.workers.list()),
       renderer: ctx.renderer?.floor(this.id, {
+        cacheDir: path.join(def.dir, '.droid-office', 'whiteboard', 'renders'),
         onRendered: (card) => {
           const store = this.whiteboard;
           const info =
@@ -394,6 +396,7 @@ export class Floor {
       },
       apps: {
         enabled: () => ctx.subagents().appCardBuilds,
+        cacheDir: ctx.appCacheDir,
         notice: (author, text) => {
           if (author.kind === 'worker' && this.workers.get(author.id)) this.workers.tell(author.id, text);
         },

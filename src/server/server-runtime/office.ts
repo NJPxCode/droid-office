@@ -653,6 +653,7 @@ export async function startServer(cfg: Config) {
     shellIntegration: () => shellIntegration.on,
     onWhiteboardCardRemoved: (floorId, card) => whiteboardPresent.dropPending(floorId, card),
     onAppFirstBuild: (floorId, card, ok) => (ok ? Boolean(whiteboardPresent.flushPending(floorId, card)) : whiteboardPresent.dropPending(floorId, card)),
+    appCacheDir: path.join(cfg.dataDir, 'whiteboard-app-cache'),
     subagents: () => subagents.settings,
     droidModels: droidModels.get,
     modelGate,

@@ -294,6 +294,7 @@ export type AppBuildOptions = {
   onFirstBuild?: (card: string, ok: boolean) => boolean | undefined;
   toolchain?: () => Promise<ToolchainResult>;
   templateDir?: () => string | undefined;
+  cacheDir?: string;
   limit?: JobLimit;
   debounceMs?: number;
   installTimeoutMs?: number;
@@ -518,10 +519,26 @@ export class AppBuilds {
       if (link.app?.build?.state !== 'installing') this.setBuild(cardId, link, 'installing', undefined, { status: 'ok', reason: undefined });
       rmSync(path.join(dir, APP_MARKER), { force: true });
       const lock = sha256File(path.join(dir, 'package-lock.json'));
-      const r = await runGroup(npm, ['ci', '--include=dev', '--prefer-offline', '--no-audit', '--no-fund'], dir, env, this.opts.installTimeoutMs ?? APP_INSTALL_TIMEOUT_MS, (kill) => (job.kill = kill));
-      void ((job.kill = undefined), (link = this.live(cardId, s, job)));
-      if (!link) return;
-      if (r.timedOut || r.code !== 0 || r.signal) return this.fail(cardId, s, link, first, outcome('npm ci', r, this.opts.installTimeoutMs ?? APP_INSTALL_TIMEOUT_MS), r.output);
+      const timeoutMs = this.opts.installTimeoutMs ?? APP_INSTALL_TIMEOUT_MS;
+      let installedFromCache = false;
+      const cacheDir = this.opts.cacheDir;
+      const tpl = cacheDir && lock ? this.templateDir() : undefined;
+      if (cacheDir && lock && tpl && canCowClone() && lock === sha256File(path.join(tpl, TEMPLATE_LOCK))) {
+        const cached = await ensureTemplateCache(cacheDir, lock, tpl, { npm, env }, timeoutMs);
+        link = this.live(cardId, s, job);
+        if (!link) return;
+        if (cached) {
+          installedFromCache = await cloneNodeModules(cached, path.join(dir, 'node_modules'));
+          link = this.live(cardId, s, job);
+          if (!link) return;
+        }
+      }
+      if (!installedFromCache) {
+        const r = await runGroup(npm, ['ci', '--include=dev', '--prefer-offline', '--no-audit', '--no-fund'], dir, env, timeoutMs, (kill) => (job.kill = kill));
+        void ((job.kill = undefined), (link = this.live(cardId, s, job)));
+        if (!link) return;
+        if (r.timedOut || r.code !== 0 || r.signal) return this.fail(cardId, s, link, first, outcome('npm ci', r, timeoutMs), r.output);
+      }
       if (lock) writeFileSync(path.join(dir, APP_MARKER), lock);
     }
     link = this.live(cardId, s, job);
@@ -621,5 +638,80 @@ function hasFiles(dir: string): boolean {
     return lstatSync(dir).isDirectory() && readdirSync(dir).length > 0;
   } catch {
     return false;
+  }
+}
+const canCowClone = (): boolean => process.platform === 'darwin' || process.platform === 'linux';
+const templateCachePrimes = new Map<string, Promise<string | undefined>>();
+function hasWarmCache(entryDir: string, lock: string): boolean {
+  try {
+    return existsSync(path.join(entryDir, 'node_modules')) && readFileSync(path.join(entryDir, APP_MARKER), 'utf8').trim() === lock;
+  } catch {
+    return false;
+  }
+}
+function ensureTemplateCache(cacheDir: string, lock: string, templateDir: string, tools: Pick<Toolchain, 'npm' | 'env'>, timeoutMs: number): Promise<string | undefined> {
+  const entryDir = path.join(cacheDir, lock);
+  if (hasWarmCache(entryDir, lock)) return Promise.resolve(path.join(entryDir, 'node_modules'));
+  const key = `${path.resolve(cacheDir)}\0${lock}`;
+  const inflight = templateCachePrimes.get(key);
+  if (inflight) return inflight;
+  const work = (async (): Promise<string | undefined> => {
+    const stage = path.join(cacheDir, `.stage-${randomBytes(6).toString('hex')}`);
+    try {
+      mkdirSync(cacheDir, { recursive: true });
+      if (hasWarmCache(entryDir, lock)) return path.join(entryDir, 'node_modules');
+      cpSync(templateDir, stage, { recursive: true, filter: (src) => !/[\\/](node_modules|dist|\.office-build)$/.test(src) && !src.endsWith(APP_MARKER) });
+      renameSync(path.join(stage, TEMPLATE_LOCK), path.join(stage, 'package-lock.json'));
+      const r = await runGroup(tools.npm, ['ci', '--include=dev', '--prefer-offline', '--no-audit', '--no-fund'], stage, tools.env, timeoutMs, () => {});
+      if (r.timedOut || r.code !== 0 || r.signal) {
+        rmSync(stage, { recursive: true, force: true });
+        return undefined;
+      }
+      writeFileSync(path.join(stage, APP_MARKER), lock);
+      if (!hasWarmCache(entryDir, lock)) {
+        rmSync(entryDir, { recursive: true, force: true });
+        renameSync(stage, entryDir);
+      } else rmSync(stage, { recursive: true, force: true });
+      for (const name of readdirSync(cacheDir)) if (name !== lock && !name.startsWith('.stage-')) rmSync(path.join(cacheDir, name), { recursive: true, force: true });
+      return path.join(entryDir, 'node_modules');
+    } catch {
+      rmSync(stage, { recursive: true, force: true });
+      return undefined;
+    }
+  })().finally(() => {
+    if (templateCachePrimes.get(key) === work) templateCachePrimes.delete(key);
+  });
+  return templateCachePrimes.set(key, work), work;
+}
+async function cloneNodeModules(src: string, dst: string): Promise<boolean> {
+  const args = process.platform === 'darwin' ? ['-cRp', src] : process.platform === 'linux' ? ['--reflink=always', '-a', src] : undefined;
+  if (!args) return false;
+  const stage = path.join(path.dirname(dst), `.node_modules-clone-${randomBytes(6).toString('hex')}`);
+  const ok = await new Promise<boolean>((resolve) => {
+    let child: ChildProcess;
+    try {
+      child = spawn('cp', [...args, stage], { stdio: 'ignore' });
+    } catch {
+      resolve(false);
+      return;
+    }
+    const timer = setTimeout(() => {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // already exited
+      }
+      resolve(false);
+    }, 60_000);
+    timer.unref?.();
+    void (child.on('error', () => void (clearTimeout(timer), resolve(false))), child.on('close', (code, signal) => void (clearTimeout(timer), resolve(code === 0 && !signal))));
+  });
+  if (!ok) return rmSync(stage, { recursive: true, force: true }), false;
+  try {
+    rmSync(dst, { recursive: true, force: true });
+    renameSync(stage, dst);
+    return true;
+  } catch {
+    return rmSync(stage, { recursive: true, force: true }), false;
   }
 }

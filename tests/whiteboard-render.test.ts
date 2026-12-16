@@ -104,3 +104,60 @@ test('capRenderMediaRange bounds open-ended video Range headers to 2 MiB chunks'
   void (assert.equal(capRenderMediaRange('bytes=1000-', 'audio/ogg'), `bytes=1000-${1000 + twoMb - 1}`), assert.equal(capRenderMediaRange('bytes=100-499', 'video/mp4'), 'bytes=100-499'));
   void (assert.equal(capRenderMediaRange('bytes=0-', 'text/html'), 'bytes=0-'), assert.equal(capRenderMediaRange(undefined, 'image/png'), undefined));
 });
+test('persisted renders survive restarts without re-rendering, clean up on delete/prune, and recover from corruption', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'droid-office-wb-render-cache-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const cacheDir = path.join(root, '.droid-office', 'whiteboard', 'renders');
+  const make = () => {
+    const fake = fakeCapture();
+    const engine = new RenderEngine({ launch: async () => ({}) as never, capture: fake.capture, debounceMs: 10 });
+    const floor = engine.floor('f1', { cacheDir });
+    const store = new WhiteboardStore(root, { renderer: floor });
+    return { fake, engine, floor, store };
+  };
+  const first = make();
+  const epoch = first.store.issueEpoch();
+  assert.equal(first.store.apply({ epoch, seq: 1, ops: [page('a', '<p>a</p>'), page('b', '<p>b</p>')] }, AGENT, 'agent').kind, 'ack');
+  const pinA = first.store.pin('a')!;
+  const pinB = first.store.pin('b')!;
+  void (await first.floor.render(pinA, { timeoutMs: 5000 }), await first.floor.render(pinB, { timeoutMs: 5000 }), pinA.release(), pinB.release());
+  void (assert.equal(first.fake.calls.length, 2), first.store.stop(), await first.engine.close());
+  // Restart: both cards load immediately from disk with zero new captures.
+  const orphan = path.join(cacheDir, 'deadbeef000000000000000000000000');
+  const { existsSync, mkdirSync, writeFileSync } = await import('node:fs');
+  void (mkdirSync(orphan, { recursive: true }), writeFileSync(path.join(orphan, 'meta.json'), '{}'));
+  const second = make();
+  t.after(async () => void (second.store.stop(), await second.engine.close()));
+  second.store.start();
+  void (assert.equal(existsSync(orphan), false, 'orphaned cache dirs are pruned on start'), assert.equal(second.floor.latest('a').image?.rev, 1), assert.equal(second.floor.latest('b').image?.rev, 1));
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(second.fake.calls.length, 0, 'matching persisted renders are not re-captured on startup');
+  // Removing card b deletes its cached render folder.
+  assert.equal(second.store.applyOffice([{ op: 'card.rm', card: 'b' }]).kind, 'ack');
+  assert.equal(second.floor.latest('b').image, undefined);
+  second.store.stop();
+  await second.engine.close();
+  // Corrupt meta.json on card a falls back cleanly to a fresh render.
+  const { renderCacheKey } = await import('../src/server/whiteboard-render/cache.js');
+  void (assert.equal(existsSync(path.join(cacheDir, renderCacheKey('b'))), false), writeFileSync(path.join(cacheDir, renderCacheKey('a'), 'meta.json'), '{bad json'));
+  const third = make();
+  t.after(async () => void (third.store.stop(), await third.engine.close()));
+  assert.equal(third.floor.latest('a').image, undefined);
+  third.store.start();
+  for (let i = 0; !third.floor.latest('a').image && i < 100; i++) await new Promise((r) => setTimeout(r, 20));
+  void (assert.equal(third.fake.calls.length, 1), assert.equal(third.floor.latest('a').image?.rev, third.store.board.rev));
+});
+test('the default render queue handles more than 64 cards without dropping any', async (t) => {
+  const fake = fakeCapture();
+  const { apply, floor } = rig(t, { capture: fake.capture, debounceMs: 5 });
+  const ops = Array.from({ length: 70 }, (_, i) => page(`c${i}`, `<p>${i}</p>`));
+  apply('agent', ...ops);
+  for (let i = 0; i < 200; i++) {
+    if (ops.every((_, idx) => floor.latest(`c${idx}`).image)) break;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  for (let i = 0; i < 70; i++) {
+    assert.ok(floor.latest(`c${i}`).image, `card c${i} rendered`);
+    assert.equal(floor.latest(`c${i}`).error, undefined, `card c${i} was not dropped`);
+  }
+});
