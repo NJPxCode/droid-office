@@ -160,7 +160,7 @@ export function createWorldInteraction(host: WorldInteractionHost) {
   const pickTarget = () => pickProximityTarget(player.pos, usable);
   function applyHint(el: HTMLElement, hint: Hint, keyStr = hint.k) {
     if (keyStr === hintKey) return;
-    void ((hintKey = keyStr), el.replaceChildren(...hint.parts), el.classList.remove('hidden'));
+    void ((hintKey = keyStr), el.replaceChildren(...hint.parts()), el.classList.remove('hidden'));
   }
   function renderHint() {
     const el = $('hint');

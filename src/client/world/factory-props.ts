@@ -129,7 +129,12 @@ function buildRack(kit: DressingKit, waiting: Waiting[], updates: ((t: number, d
         void (screen.position.set(READOUT.x, READOUT.y, READOUT.z + 0.0004), model.add(screen));
         const r = { ctx, tex, data: c, cpu: c.cpu };
         void (paintReadout(r.ctx, r.cpu, c.mem, c.dsk), (tex.needsUpdate = true), readouts.push(r), root.add(model));
-        if (i === 0) root.add(rackLabel(maxX, cz));
+        if (i === 0) {
+          const label = rackLabel(maxX, cz);
+          void (root.add(label), label.updateMatrix(), (label.matrixAutoUpdate = false));
+        }
+        void (wash.updateMatrix(), (wash.matrixAutoUpdate = false), model.updateMatrixWorld(true));
+        model.traverse((n) => void (n.updateMatrix(), (n.matrixAutoUpdate = false)));
       },
     });
   });

@@ -110,8 +110,50 @@ export function installWorkbenches(source: THREE.Object3D, desks: Iterable<THREE
     return furnitureFinish(m.color, m.name === 'BenchSteel' ? 'brushed' : 'powder');
   });
   model.name = 'workbench-model';
+  const mounts: { desk: THREE.Group; mount: THREE.Object3D }[] = [];
   for (const desk of desks) {
-    const w = desk.getObjectByName('workbench');
-    if (w) void (w.clear(), w.add(model.clone(true)));
+    const mount = desk.getObjectByName('workbench');
+    if (mount) mounts.push({ desk, mount });
   }
+  if (!mounts.length) return;
+  const host = mounts[0].desk.parent;
+  if (host && mounts.every(({ desk }) => desk.parent === host)) {
+    host.getObjectByName('workbench-instances')?.removeFromParent();
+    void (host.updateMatrixWorld(true), model.updateMatrixWorld(true));
+    const hostInv = host.matrixWorld.clone().invert();
+    const batches = new THREE.Group();
+    batches.name = 'workbench-instances';
+    for (const { mount } of mounts) mount.clear();
+    // Cluster nearby desks (one batch per bay) so frustum culling skips off-screen bays.
+    const clusters: { seed: THREE.Vector3; items: typeof mounts }[] = [];
+    for (const item of mounts) {
+      const pos = new THREE.Vector3().setFromMatrixPosition(item.mount.matrixWorld);
+      const found = clusters.find((c) => Math.abs(c.seed.y - pos.y) <= 1.5 && Math.hypot(c.seed.x - pos.x, c.seed.z - pos.z) <= 5.5);
+      if (found) found.items.push(item);
+      else clusters.push({ seed: pos, items: [item] });
+    }
+    const parts: THREE.Mesh[] = [];
+    model.traverse((node) => {
+      if (node instanceof THREE.Mesh) parts.push(node);
+    });
+    const partLocal = new THREE.Matrix4();
+    const instanceMatrix = new THREE.Matrix4();
+    for (const { items } of clusters) {
+      const interacts = items.map(({ desk }) => desk.userData.interact);
+      for (const node of parts) {
+        const batch = new THREE.InstancedMesh(node.geometry, node.material, items.length);
+        batch.name = node.name || 'workbench-part';
+        batch.userData.instanceInteract = interacts;
+        batch.userData.staticCaster = true;
+        for (let i = 0; i < items.length; i++) {
+          partLocal.multiplyMatrices(hostInv, items[i].mount.matrixWorld);
+          batch.setMatrixAt(i, instanceMatrix.multiplyMatrices(partLocal, node.matrixWorld));
+        }
+        void ((batch.instanceMatrix.needsUpdate = true), batch.computeBoundingBox(), batch.computeBoundingSphere(), batches.add(batch));
+      }
+    }
+    host.add(batches);
+    return;
+  }
+  for (const { mount } of mounts) void (mount.clear(), mount.add(model.clone(true)));
 }

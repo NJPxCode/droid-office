@@ -54,4 +54,4 @@ export type WorldInteractionHost = {
   renderWake(): void;
 };
 export type AimedHit = { it: Interactable; near: boolean; hit: THREE.Intersection };
-export type Hint = { k: string; parts: (HTMLElement | string)[] };
+export type Hint = { k: string; parts: () => (HTMLElement | string)[] };

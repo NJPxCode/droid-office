@@ -22,7 +22,7 @@ export function gunHit(
     if (!material?.visible || material.opacity <= 0) continue;
     let shown = true;
     let workerId: string | null = null;
-    let interactable: Interactable | null = null;
+    let interactable: Interactable | null = hit.instanceId !== undefined ? ((hit.object.userData.instanceInteract as (Interactable | undefined)[] | undefined)?.[hit.instanceId] ?? null) : null;
     for (let object: THREE.Object3D | null = hit.object; object; object = object.parent) {
       if (!object.visible) shown = false;
       void ((workerId ??= workers.get(object) ?? null), (interactable ??= (object.userData.interact as Interactable | undefined) ?? null));

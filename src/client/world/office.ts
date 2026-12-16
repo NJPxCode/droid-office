@@ -36,6 +36,7 @@ import { dressFactoryFloor } from './factory-floor';
 import { placeFactoryProps } from './factory-props';
 import { screenMaterial } from './screen';
 import { type ContactFootprint, setContactFootprints } from './surface';
+import { syncTaskChairs } from './task-chair';
 import type { Collider, DeskView, Door, GitOnlyParts, Interactable, Looks, MissionMounts, Office } from './office/types';
 import { box, chair, floorTexture, getSlabCanvas, glassPane, mount, overheadLit, PALETTE, wallBoard } from './office/materials';
 import { buildCeiling, buildExitStairs, buildWalls, doorFrame, exitDoor, exitPlug, windowIn, workCells } from './office/shell';
@@ -195,7 +196,7 @@ export function buildOffice(): Office {
       if (d.open === want) continue;
       void ((d.open = want > d.open ? Math.min(1, d.open + dt * 2.5) : Math.max(0, d.open - dt * 1.6)), d.show(d.open));
     }
-    void (elevator.update(dt), gong.update(dt));
+    void (syncTaskChairs(), elevator.update(dt), gong.update(dt));
     for (const d of dressing) d.update(t, dt);
   };
   const occupants = [...desks].flatMap(([id, d]): THREE.Object3D[] => (beanbags.has(id) ? [d.group] : [d.laptopAnchor, d.seatAnchor, d.stage]));
@@ -223,6 +224,36 @@ export function buildOffice(): Office {
       for (let i = 0; i < children.length; i++) visit(children[i]);
     };
     visit(group);
+  };
+  // Called after shader warmup so bakeRoomLight and captureReflections keep their exact caster set.
+  const freezePostWarmup = () => {
+    group.updateMatrixWorld(true);
+    const freezeTree = (root: THREE.Object3D, keepSelf = new Set<THREE.Object3D>(), skipNode?: (n: THREE.Object3D) => boolean) => {
+      const visit = (node: THREE.Object3D) => {
+        if (node.userData.dynamicSubtree || skipNode?.(node)) return;
+        if (!keepSelf.has(node)) void (node.updateMatrix(), (node.matrixAutoUpdate = false));
+        const children = node.children;
+        for (let i = 0; i < children.length; i++) visit(children[i]);
+      };
+      visit(root);
+    };
+    freezeTree(shelf.group);
+    freezeTree(jukebox.group, undefined, (n) => n instanceof THREE.Sprite);
+    freezeTree(gong.group);
+    const doorPanels = new Set<THREE.Object3D>();
+    for (const name of ['elevator-panel-left', 'elevator-panel-right']) {
+      const panel = elevator.group.getObjectByName(name);
+      if (panel) doorPanels.add(panel);
+    }
+    freezeTree(elevator.group, doorPanels);
+    const rackFrame = group.getObjectByName('droid-rack-frame');
+    if (rackFrame) freezeTree(rackFrame);
+    for (const chair of [bossChair, ...[...desks.values()].map((d) => d.chair)]) {
+      if (chair.children.length === 0) void (chair.updateMatrix(), (chair.matrixAutoUpdate = false));
+    }
+    for (const anchor of [bossLaptopAnchor, ...[...desks.values()].flatMap((d) => [d.laptopAnchor, d.seatAnchor, d.stage])]) {
+      void (anchor.updateMatrix(), (anchor.matrixAutoUpdate = false));
+    }
   };
   return {
     group,
@@ -252,6 +283,7 @@ export function buildOffice(): Office {
     setLevel,
     night,
     freezeStatics,
+    freezePostWarmup,
     update,
   };
 }

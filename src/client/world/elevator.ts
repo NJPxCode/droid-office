@@ -92,7 +92,7 @@ export function buildElevator(): Elevator {
     const kicker = /floor|lobby|roof/i.test(name) ? undefined : 'FLOOR';
     sign = textPlane(name, { bg: INDICATOR, color: '#eeeeee', size: 64, border: '#2e2e2e', index: '\u25B2', kicker });
     const { width: sw } = sign.geometry.parameters;
-    void (sign.scale.multiplyScalar(Math.min(1.6, (width + 0.6) / sw)), sign.position.set(x, doorHeight + 0.75, front + 0.03), group.add(sign));
+    void (sign.scale.multiplyScalar(Math.min(1.6, (width + 0.6) / sw)), sign.position.set(x, doorHeight + 0.75, front + 0.03), sign.updateMatrix(), (sign.matrixAutoUpdate = false), group.add(sign));
   };
   let open = false;
   let openness = 0;

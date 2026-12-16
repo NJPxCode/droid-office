@@ -9,13 +9,21 @@ const span = new THREE.Vector3(width, WALL_HEIGHT, depth);
 const shadowSize = new THREE.Vector2(1536, 1024);
 const slopes = [new THREE.Vector2(0.8, -0.48), new THREE.Vector2(-0.88, 0.5), new THREE.Vector2(0.25, 0.68), new THREE.Vector2(-0.33, -0.72)];
 const clipHeight = GLASS_ROOM.height - 0.1;
+const slopeDir = (s: THREE.Vector2) => {
+  const v = new THREE.Vector3(-s.x, 1, -s.y).normalize();
+  return `vec3(${v.x.toFixed(6)}, ${v.y.toFixed(6)}, ${v.z.toFixed(6)})`;
+};
+const keyDir = slopeDir(slopes[0]);
+const bounceDir = slopeDir(slopes[1]);
+
+const roomOriginGlsl = `vec3(${origin.x.toFixed(6)}, ${origin.y.toFixed(6)}, ${origin.z.toFixed(6)})`;
+const roomSpanGlsl = `vec3(${span.x.toFixed(6)}, ${span.y.toFixed(6)}, ${span.z.toFixed(6)})`;
+const roomSpanXZGlsl = `vec2(${span.x.toFixed(6)}, ${span.z.toFixed(6)})`;
+const slopeGlsl = slopes.map((s) => `vec2(${s.x.toFixed(6)}, ${s.y.toFixed(6)})`);
 
 export const roomUniforms = {
-  roomOrigin: { value: origin },
-  roomSpan: { value: span },
   roomVolume: { value: null as THREE.Data3DTexture | null },
   roomDepth: { value: null as THREE.DepthTexture | null },
-  roomSlopes: { value: slopes },
 };
 
 // Keep electric light and window light separate so the overhead dimmer needn't rebuild the volume.
@@ -88,7 +96,7 @@ export function bakeRoomLight(renderer: THREE.CubeCameraRenderer & Pick<THREE.We
   world.updateMatrixWorld(true);
   const casters = new THREE.Scene();
   const material = new THREE.ShaderMaterial({
-    uniforms: { ...roomUniforms, roomSkew: { value: slopes[0] } },
+    uniforms: { roomOrigin: { value: origin }, roomSpan: { value: span }, roomSkew: { value: slopes[0] } },
     side: THREE.DoubleSide,
     colorWrite: false,
     vertexShader: /* glsl */ `
@@ -101,9 +109,22 @@ export function bakeRoomLight(renderer: THREE.CubeCameraRenderer & Pick<THREE.We
       }`,
     fragmentShader: 'void main() { gl_FragColor = vec4(0.0); }',
   });
+  const instMatrix = new THREE.Matrix4();
   world.traverseVisible((node) => {
-    if (!(node instanceof THREE.Mesh) || node.matrixAutoUpdate || node.parent?.matrixAutoUpdate || node instanceof THREE.InstancedMesh) return;
+    if (!(node instanceof THREE.Mesh) || node.matrixAutoUpdate || node.parent?.matrixAutoUpdate) return;
     if (!(node.material instanceof THREE.MeshToonMaterial) || node.material.transparent || node.material.userData.wallContact) return;
+    if (node instanceof THREE.InstancedMesh) {
+      if (!node.userData.staticCaster) return;
+      for (let i = 0; i < node.count; i++) {
+        node.getMatrixAt(i, instMatrix);
+        const proxy = new THREE.Mesh(node.geometry, material);
+        proxy.matrix.multiplyMatrices(node.matrixWorld, instMatrix);
+        proxy.matrixAutoUpdate = false;
+        proxy.frustumCulled = false;
+        casters.add(proxy);
+      }
+      return;
+    }
     const proxy = new THREE.Mesh(node.geometry, material);
     proxy.matrix.copy(node.matrixWorld);
     proxy.matrixAutoUpdate = false;
@@ -135,15 +156,12 @@ export function bakeRoomLight(renderer: THREE.CubeCameraRenderer & Pick<THREE.We
 
 export const ROOM_PARS = /* glsl */ `
 #if defined(TOON) && defined(USE_FOG)
-uniform vec3 roomOrigin, roomSpan;
-uniform vec2 roomSlopes[4];
 uniform highp sampler3D roomVolume;
 uniform highp sampler2DShadow roomDepth;
-float roomShadow(vec3 p, vec2 slope, vec2 tile) {
-  vec2 uv = (p.xz + slope * p.y) / roomSpan.xz;
+float roomShadow(vec3 p, vec2 slope, vec2 tile, float z) {
+  vec2 uv = (p.xz + slope * p.y) / ${roomSpanXZGlsl};
   vec2 edge = min(uv, 1.0 - uv);
   if (min(edge.x, edge.y) < 0.002) return 1.0;
-  float z = 1.0 - (p.y + 0.015) / ${clipHeight.toFixed(3)};
   vec3 coord = vec3((uv + tile) * 0.5, z);
   vec3 d = vec3(0.54 / ${2 * shadowSize.x}.0, 0.32 / ${2 * shadowSize.y}.0, 0.0);
   return 0.5 * (texture(roomDepth, coord + d) + texture(roomDepth, coord - d));
@@ -151,22 +169,23 @@ float roomShadow(vec3 p, vec2 slope, vec2 tile) {
 vec4 roomVisibility(vec3 p, vec3 n) {
   if (p.y > ${clipHeight.toFixed(3)}) return vec4(1.0);
   p += n * 0.033;
-  return vec4(roomShadow(p,roomSlopes[0],vec2(0.0)), roomShadow(p,roomSlopes[1],vec2(1.0,0.0)),
-              roomShadow(p,roomSlopes[2],vec2(0.0,1.0)), roomShadow(p,roomSlopes[3],vec2(1.0)));
+  float z = 1.0 - (p.y + 0.015) / ${clipHeight.toFixed(3)};
+  return vec4(roomShadow(p,${slopeGlsl[0]},vec2(0.0),z), roomShadow(p,${slopeGlsl[1]},vec2(1.0,0.0),z),
+              roomShadow(p,${slopeGlsl[2]},vec2(0.0,1.0),z), roomShadow(p,${slopeGlsl[3]},vec2(1.0),z));
 }
 #endif
 `;
 export const ROOM_LIGHT = /* glsl */ `
 #if defined(TOON) && defined(USE_FOG)
 if (skyIndoor > 0.0) {
-  vec3 local = vSkyWorld - roomOrigin;
-  vec4 field = texture(roomVolume, local / roomSpan);
+  vec3 local = vSkyWorld - ${roomOriginGlsl};
+  vec4 field = texture(roomVolume, local / ${roomSpanGlsl});
   vec3 flux = (field.rba * 255.0 - 128.0) / 127.0;
   float incidence = max(0.0, dot(skyN, flux));
   vec4 visibility = roomVisibility(local, skyN);
   float openness = dot(visibility, vec4(0.25));
-  float key = max(0.0, dot(skyN, normalize(vec3(-roomSlopes[0].x, 1.0, -roomSlopes[0].y))));
-  float bounce = max(0.0, dot(skyN, normalize(vec3(-roomSlopes[1].x, 1.0, -roomSlopes[1].y))));
+  float key = max(0.0, dot(skyN, ${keyDir}));
+  float bounce = max(0.0, dot(skyN, ${bounceDir}));
   vec3 pool = vec3(1.76, 1.10, 0.62) * (0.12 * length(flux) + 0.88 * incidence) * openness;
   vec3 windowLight = vec3(0.44, 0.99, 1.95) * field.g * (0.5 + 0.5 * skyN.y) * visibility.x;
   vec3 keyLight = vec3(0.77, 0.60, 0.43) * key * visibility.x;

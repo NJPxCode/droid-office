@@ -639,6 +639,7 @@ const shadersReady = propsReady
     });
     // Room lighting selects casters by matrixAutoUpdate during warmup. Only then fix the
     // two stationary roots so they stop forcing a world update through every frozen child.
+    office.freezePostWarmup();
     scene.matrixAutoUpdate = false;
     office.group.matrixAutoUpdate = false;
     skipHiddenMatrixWorld(office.group);

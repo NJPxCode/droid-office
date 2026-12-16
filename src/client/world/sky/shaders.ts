@@ -13,22 +13,62 @@ export const HAZE_MAX = 300;
 const HAZE_CLEAR = 6;
 const HAZE_ABOVE = 17.5;
 export const BUILDING_BOUNDS = { minX: FLOOR.minX - WALL_T, maxX: FLOOR.maxX + WALL_T, minZ: FLOOR.minZ - WALL_T, maxZ: FLOOR.maxZ + WALL_T } as const;
+const slotArrays = new WeakMap<Float32Array, Slots>();
 export class Slots {
   readonly data: Float32Array;
+  version = 1;
   constructor(
     count: number,
     private readonly size: number,
   ) {
     this.data = new Float32Array(count * size);
+    slotArrays.set(this.data, this);
   }
   set(i: number, x: number, y: number, z: number, w = 0): void {
+    const d = this.data;
     const o = i * this.size;
-    void ((this.data[o] = x), (this.data[o + 1] = y), (this.data[o + 2] = z));
-    if (this.size === 4) this.data[o + 3] = w;
+    const p0 = d[o];
+    const p1 = d[o + 1];
+    const p2 = d[o + 2];
+    const p3 = this.size === 4 ? d[o + 3] : 0;
+    void ((d[o] = x), (d[o + 1] = y), (d[o + 2] = z));
+    if (this.size === 4) d[o + 3] = w;
+    if (d[o] !== p0 || d[o + 1] !== p1 || d[o + 2] !== p2 || (this.size === 4 && d[o + 3] !== p3)) this.version++;
   }
   setColor(i: number, c: THREE.Color, scale: number): void {
     this.set(i, c.r * scale, c.g * scale, c.b * scale);
   }
+}
+// Three.js PureArrayUniform does not cache array uniforms, re-uploading unchanged
+// lamp/screen Float32Arrays on every material draw. Skip identical (location, version) uploads.
+export function cacheSlotUniforms(gl: WebGL2RenderingContext): void {
+  const uploaded = new WeakMap<WebGLUniformLocation, number>();
+  const orig3 = gl.uniform3fv.bind(gl);
+  const orig4 = gl.uniform4fv.bind(gl);
+  gl.uniform3fv = (location: WebGLUniformLocation | null, data: Float32List, srcOffset?: number, srcLength?: number) => {
+    if (location !== null && srcOffset === undefined && srcLength === undefined && data instanceof Float32Array) {
+      const slot = slotArrays.get(data);
+      if (slot) {
+        if (uploaded.get(location) === slot.version) return;
+        uploaded.set(location, slot.version);
+      }
+    }
+    if (srcOffset === undefined) orig3(location, data);
+    else if (srcLength === undefined) orig3(location, data, srcOffset);
+    else orig3(location, data, srcOffset, srcLength);
+  };
+  gl.uniform4fv = (location: WebGLUniformLocation | null, data: Float32List, srcOffset?: number, srcLength?: number) => {
+    if (location !== null && srcOffset === undefined && srcLength === undefined && data instanceof Float32Array) {
+      const slot = slotArrays.get(data);
+      if (slot) {
+        if (uploaded.get(location) === slot.version) return;
+        uploaded.set(location, slot.version);
+      }
+    }
+    if (srcOffset === undefined) orig4(location, data);
+    else if (srcLength === undefined) orig4(location, data, srcOffset);
+    else orig4(location, data, srcOffset, srcLength);
+  };
 }
 export const lampSlots = new Slots(MAX_LAMPS, 4);
 export const lampColorSlots = new Slots(MAX_LAMPS, 3);

@@ -28,7 +28,7 @@ export function buildGong(): Gong {
   const plaque = textPlane('MERGE GONG', { bg: '#0a0a0a', color: '#eeeeee', border: '#2f2f2f', size: 48 });
   void (plaque.scale.multiplyScalar(0.5), plaque.position.set(0, height - 0.08, 0.1), group.add(plaque));
   const pivot = new THREE.Group();
-  void ((pivot.position.y = height - 0.34), group.add(pivot));
+  void ((pivot.position.y = height - 0.34), (pivot.userData.dynamicSubtree = true), group.add(pivot));
   const R = 0.62;
   const drop = 1.02;
   let brass = toonUnique(BRASS, 'metal');
@@ -49,7 +49,7 @@ export function buildGong(): Gong {
   void (mallet.add(mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.05, 6), toon(ACCENT), 0, 0.8, 0)), mallet.position.set(half + 0.18, 0, 0.12), (mallet.rotation.z = 0.22), group.add(mallet));
   const waveMat = new THREE.MeshBasicMaterial({ color: '#ef6f2e', transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
   const wave = new THREE.Mesh(new THREE.RingGeometry(R * 0.95, R * 1.08, 40), waveMat);
-  void (wave.position.set(0, pivot.position.y - drop, 0.08), (wave.visible = false), group.add(wave));
+  void (wave.position.set(0, pivot.position.y - drop, 0.08), (wave.visible = false), (wave.userData.dynamicSubtree = true), group.add(wave));
   const colliders: Collider[] = [{ minX: x - half - 0.12, maxX: x + half + 0.3, minZ: z - 0.3, maxZ: z + 0.3, top: height + 0.1 }];
   const interactable: Interactable = { kind: 'gong', x, z: z + 1.3, radius: 1.5 };
   group.userData.interact = interactable;

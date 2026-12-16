@@ -43,11 +43,28 @@ export function mountOfficeAutomation(host: OfficeAutomationHost) {
     const { roof, upTop } = navigation;
     const root = upTop && roof ? roof.group : office.group;
     let found: THREE.Object3D | null = null;
+    const box = new THREE.Box3();
+    const partBox = new THREE.Box3();
+    const instMat = new THREE.Matrix4();
+    const worldMat = new THREE.Matrix4();
     root.traverse((o) => {
       if (!found && o.userData.interact === spot) found = o;
+      if (o instanceof THREE.InstancedMesh && Array.isArray(o.userData.instanceInteract)) {
+        const list = o.userData.instanceInteract as (Interactable | undefined)[];
+        if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+        const geoBox = o.geometry.boundingBox;
+        if (!geoBox) return;
+        for (let i = 0; i < list.length; i++) {
+          if (list[i] !== spot) continue;
+          o.getMatrixAt(i, instMat);
+          worldMat.multiplyMatrices(o.matrixWorld, instMat);
+          box.union(partBox.copy(geoBox).applyMatrix4(worldMat));
+        }
+      }
     });
-    if (!found) return null;
-    const c = new THREE.Box3().setFromObject(found).getCenter(new THREE.Vector3());
+    if (found) box.union(partBox.setFromObject(found));
+    if (box.isEmpty()) return null;
+    const c = box.getCenter(new THREE.Vector3());
     return { x: c.x, y: c.y, z: c.z };
   }
   function missionAgentsNow(): WorkerInfo[] {

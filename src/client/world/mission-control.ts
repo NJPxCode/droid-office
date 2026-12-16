@@ -28,7 +28,7 @@ export class MissionRoom {
     for (const face of [mounts.board, mounts.roster]) if (face.parent) finishDisplay(face.parent);
     void ((mounts.board.userData.interact = this.orchestratorSpot), interactables.push(this.orchestratorSpot));
     const ring = mesh(new THREE.TorusGeometry(MISSION_HEAD.radius - 0.015, 0.016, 6, 40).rotateX(Math.PI / 2), this.ringMat, MISSION_HEAD.x, MISSION_HEAD.height, MISSION_HEAD.z);
-    void ((ring.name = 'mission-ring'), this.group.add(ring), this.paintRing());
+    void ((ring.name = 'mission-ring'), ring.updateMatrix(), (ring.matrixAutoUpdate = false), this.group.add(ring), this.paintRing());
   }
   get orchestrator(): MissionAgentView | undefined {
     return this.views.get(ORCHESTRATOR_ID);

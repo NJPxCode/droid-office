@@ -71,7 +71,7 @@ export function aimedAt(raycaster: THREE.Raycaster, host: Pick<WorldInteractionH
     raycaster.far = prevFar;
   }
   if (!hit) return null;
-  let it: Interactable | undefined;
+  let it: Interactable | undefined = hit.instanceId !== undefined ? (hit.object.userData.instanceInteract as (Interactable | undefined)[] | undefined)?.[hit.instanceId] : undefined;
   let shown = true;
   for (let o: THREE.Object3D | null = hit.object; o; o = o.parent) {
     if (!o.visible) shown = false;

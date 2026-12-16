@@ -45,5 +45,6 @@ export type Office = {
   setLevel(index: number, count: number): void;
   night: NightParts;
   freezeStatics(extraDynamicSubtrees?: readonly THREE.Object3D[]): void;
+  freezePostWarmup(): void;
   update(t: number, dt: number, people: Iterable<{ x: number; y: number; z: number }>): void;
 };

@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import type { Hands } from '../world/hands';
+import { cacheSlotUniforms } from '../world/sky/shaders';
 export function createScenePresentation(canvas: HTMLCanvasElement) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  cacheSlotUniforms(renderer.getContext() as WebGL2RenderingContext);
   void (renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2)), (renderer.outputColorSpace = THREE.SRGBColorSpace));
   renderer.info.autoReset = false;
   const hiddenMatrixHooked = new WeakSet<THREE.Object3D>();

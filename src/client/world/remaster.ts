@@ -4,7 +4,7 @@ import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { FLOOR, WALL_HEIGHT } from '../../shared/layout';
 import { BAKE_BUDGET_MAX_MS, probeCount, type RenderParams, type ToneMap, whiteBalance } from '../remaster-settings';
 import { HdrPresenter } from './hdr-present';
-import { axisProbeTexture, axisProbeUniforms } from './probe-axis';
+import { axisProbeTexture, axisProbeUniforms, toHalfProbeAtlas } from './probe-axis';
 import { CLEAR_NIGHT, remasterUniforms, withBaselineOfficeFill } from './sky';
 import { surfaceUniforms } from './surface';
 export type RemasterLights = { sun: THREE.DirectionalLight; hemi: THREE.HemisphereLight; ambient: THREE.AmbientLight };
@@ -166,6 +166,7 @@ export class ProbeGI {
   private ticket = 0;
   private restoring: SavedBake | null = null;
   private axis: THREE.Data3DTexture | null = null;
+  private halfAtlas: THREE.Data3DTexture | null = null;
   constructor(
     private readonly scene: THREE.Scene,
     private readonly store: BakeStore | null,
@@ -250,13 +251,13 @@ export class ProbeGI {
       void ((surfaceUniforms.rmSurface.value = surface), hide.forEach((o, i) => void (o.visible = was[i])));
     }
   }
-  private restore(renderer: THREE.WebGLRenderer, grid: LightProbeGridWebGL, saved: SavedBake): boolean {
-    if (!grid.texture?.isRenderTargetTexture && !allocateAtlas(renderer, grid)) this.hidden(() => grid.bake(renderer, this.scene, { start: 0, count: 1, ...CAPTURE }));
-    const atlas = grid.texture;
-    const { width, height, depth } = atlas?.image ?? {};
-    if (!atlas || width !== saved.width || height !== saved.height || depth !== saved.depth || saved.data.length !== width * height * depth * 4) return false;
-    const src = new THREE.Data3DTexture(saved.data, width, height, depth);
-    return (src.format = THREE.RGBAFormat), (src.type = THREE.FloatType), renderer.copyTextureToTexture(src, atlas), src.dispose(), this.prepareAxis(saved), true;
+  private restore(_renderer: THREE.WebGLRenderer, grid: LightProbeGridWebGL, saved: SavedBake): boolean {
+    const expectedW = grid.resolution.x;
+    const expectedH = grid.resolution.y;
+    const expectedD = 7 * (grid.resolution.z + 2);
+    if (saved.width !== expectedW || saved.height !== expectedH || saved.depth !== expectedD || saved.data.length !== expectedW * expectedH * expectedD * 4) return false;
+    void (grid.updateBoundingBox(), this.prepareAxis(grid, saved));
+    return true;
   }
   private save(renderer: THREE.WebGLRenderer, grid: LightProbeGridWebGL) {
     const atlas = grid.texture;
@@ -273,14 +274,21 @@ export class ProbeGI {
       void (renderer.setRenderTarget(was), copy.dispose());
     }
     const saved = { key: this.key, width, height, depth, data };
-    this.prepareAxis(saved);
+    this.prepareAxis(grid, saved);
     if (this.store && this.key) void this.store.save(saved).catch(() => {});
   }
-  private prepareAxis(saved: SavedBake) {
-    void (this.dropAxis(), (this.axis = axisProbeTexture(saved)), (axisProbeUniforms.rmAxisSH.value = this.axis), (axisProbeUniforms.rmAxisReady.value = 1));
+  private prepareAxis(grid: LightProbeGridWebGL, saved: SavedBake) {
+    this.dropAxis();
+    this.halfAtlas = toHalfProbeAtlas(saved);
+    grid.texture = this.halfAtlas;
+    void ((this.axis = axisProbeTexture(saved)), (axisProbeUniforms.rmAxisSH.value = this.axis), (axisProbeUniforms.rmAxisReady.value = 1));
   }
   private dropAxis() {
-    void ((axisProbeUniforms.rmAxisReady.value = 0), (axisProbeUniforms.rmAxisSH.value = null), this.axis?.dispose(), (this.axis = null));
+    if (this.grid && this.halfAtlas && this.grid.texture === this.halfAtlas) {
+      const internal = this.grid as LightProbeGridWebGL & { _renderTarget?: THREE.WebGL3DRenderTarget | null };
+      this.grid.texture = internal._renderTarget?.texture ?? null;
+    }
+    void ((axisProbeUniforms.rmAxisReady.value = 0), (axisProbeUniforms.rmAxisSH.value = null), this.axis?.dispose(), (this.axis = null), this.halfAtlas?.dispose(), (this.halfAtlas = null));
   }
   private drop() {
     this.dropAxis();
