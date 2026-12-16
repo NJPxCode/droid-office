@@ -66,6 +66,8 @@ Cloud workers are excluded, and the window and the guide say so:
 
 ### The window
 
+The companion toolbar and Board pane reuse the owner’s unread count for each board snapshot. A local read creates a new snapshot before the server acknowledges it, so the count follows that read even when the revision number stays the same.
+
 - A `.full` window, opened on the grid from the wall, the **☰** menu (`whiteboard`, with a count of cards changed since you looked), `office.open('whiteboard')` and the companion's Whiteboard button. Links to a specific card still open that card.
 - **Grid:** cards newest-first, with their thumbnail, format badge (**MD**, **VIDEO**, **IMG**, **HTML**, **CANVAS**), title, author, an "updated 2m ago" time and a changed dot. A live search bar (**/**) and filter chips (**All**, **Changed**, **Open comments**, **Markdown**, **Video**, **HTML**, **Images**, **Canvas**) narrow the grid; dropping or pasting `.md`, video, image or `.html` files onto the grid adds cards directly. Actions: **New canvas**, **Add card** (Markdown editor or `.md` file, Video or Image with optional poster, surface mood and caption, pasted HTML with a **Load Factory starter** template, `.html` file, or folder package), **Ping a worker**, and **Select**.
   - **Select** (or ⌘/Ctrl- or Shift-clicking a card) puts the grid in selection mode: a click ticks or unticks a card instead of opening it, the header counts the selection and has **Select all** / **Select none**, **Cancel** (or **Esc**) and **Delete N**. One confirm lists the cards, and they go in one batch of `card.rm`, so workers see a single change. A card a worker deletes meanwhile drops out of the selection.

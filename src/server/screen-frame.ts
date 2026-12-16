@@ -1,4 +1,5 @@
 import { decodeTerminalPlaceholder, isKittyPlaceholderCell, kittyImageSignature, type DecodedPlaceholder } from '../shared/kitty.js';
+import { BLANK_CELL } from '../shared/office-ghostty/index.js';
 import {
   DECORATIONS,
   FLAG_BOLD,
@@ -163,6 +164,8 @@ function extractKittyRow(cols: number, getCell: (col: number) => ServerCellData)
   return { runs: row.finish(), spans };
 }
 function extractRow(cols: number, getCell: (col: number) => ServerCellData): { runs: Run[]; spans: readonly RowSpan[] } {
+  // Ghostty shares this cell only for unstyled empty space. Keep painted blanks intact.
+  while (cols > 0 && getCell(cols - 1) === BLANK_CELL) cols--;
   if (cols <= 0) return { runs: [], spans: EMPTY_SPANS };
   const row = new RowRuns();
   for (let x = 0; x < cols; x++) {
@@ -176,6 +179,8 @@ function extractRow(cols: number, getCell: (col: number) => ServerCellData): { r
   return { runs: row.finish(), spans: EMPTY_SPANS };
 }
 type MergedSpan = RowSpan & { y: number; rows: number };
+type PreviewRow = { id: number | null | undefined; key: string; spans: readonly RowSpan[] };
+const previewRows = new WeakMap<ServerTerminal, PreviewRow[]>();
 const deliveredImages = new WeakMap<string[], Map<number, string>>();
 export function snapshotScreen(term: ServerTerminal, last: string[]): ScreenFrame | null {
   const core = term.core;
@@ -213,12 +218,25 @@ export function snapshotScreen(term: ServerTerminal, last: string[]): ScreenFram
     const { runs, spans } = extractRow(len, (col) => core.getScrollbackCell(offset, col));
     void (above.push(runs), pushRowSpans(i - aboveCount, spans));
   }
+  const cached = previewRows.get(term) ?? [];
   for (let y = 0; y < rows; y++) {
+    // A clean row may have moved, or another reader may have taken a full snapshot.
+    const id = core.getRowId?.(y);
+    const prev = cached[y];
+    if (!full && id != null && prev?.id === id && last[y] === prev.key && !core.isDirtyRow(y)) {
+      pushRowSpans(y, prev.spans);
+      continue;
+    }
     const { runs, spans } = extractRow(cols, (col) => core.getCell(y, col));
     pushRowSpans(y, spans);
     const key = JSON.stringify(runs);
     if (full || last[y] !== key) void ((lines[y] = runs), (last[y] = key), (changed = true));
+    cached[y] = { id, key: last[y], spans };
   }
+  cached.length = rows;
+  previewRows.set(term, cached);
+  // Let Ghostty reuse decoded rows on the next write, even if this frame sends no delta.
+  core.clearDirty();
   const aboveKey = JSON.stringify(above);
   const aboveChanged = full || last[rows] !== aboveKey;
   last[rows] = aboveKey;

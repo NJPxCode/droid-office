@@ -1,7 +1,7 @@
 import './term-engine/warm';
 import './scrollbars';
 import type { ClientMsg } from '../shared/protocol';
-import { cardsNewestFirst, cardChanged, OWNER } from '../shared/whiteboard';
+import { changedCount } from './ui/whiteboard-view';
 import { repoChoices } from '../shared/floors';
 import { DESK_BY_ID } from '../shared/layout';
 import { CLOUD_HIRE_CONFIRM_MS } from '../shared/factory-cloud';
@@ -298,8 +298,7 @@ function paintNow() {
   if (!abilities.roster) gitPill.hidden = true;
   void ((allWorkersCount.textContent = String(buildingRows.length)), allWorkersBtn.setAttribute('aria-label', `All workers, ${buildingRows.length}`));
   if (showingWorkers) buildingView.update({ rows: buildingRows, labelsOn: abilities.owner && store.workerLabels.settings.on, live: up, canHire: !!here, mission, work: abilities.work, busy });
-  const b = store.floor && store.whiteboard.board(store.floor);
-  const unread = b ? cardsNewestFirst(b).filter((c) => cardChanged(b, OWNER, c.id)).length : 0;
+  const unread = store.floor ? changedCount(store.whiteboard.board(store.floor)) : 0;
   void ((boardCount.textContent = String(unread)), boardCount.classList.toggle('hidden', !unread), board.setAttribute('aria-label', unread ? `Whiteboard, ${unread} unread` : 'Whiteboard'), workspace.sync());
   void (sidebar.paintSide(), paintWorkspace());
   const { ws } = workspace;

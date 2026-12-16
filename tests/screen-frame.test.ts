@@ -92,6 +92,21 @@ test('compact frames retain terminal widths and SGR without leaking concealed te
     term.dispose();
   }
 });
+test('a full preview between writes cannot consume a pending screen delta', (t) => {
+  const { term, write } = terminal(20, 3);
+  t.after(() => term.dispose());
+  const last: string[] = [];
+  write('top\r\ncenter\r\nbottom');
+  snapshotScreen(term, last);
+  write('\x1b[2;1H\x1b[2Knew');
+  assert.deepEqual(snapshotScreen(term, [])?.lines[1], [['new', -1, -1, 0]]);
+  write('\x1b[3;1H\x1b[2Kend');
+  assert.deepEqual(snapshotScreen(term, last)?.lines, { 1: [['new', -1, -1, 0]], 2: [['end', -1, -1, 0]] });
+  write('\x1b[?1049h\x1b[Htemporary');
+  assert.deepEqual(snapshotScreen(term, [])?.lines[0], [['temporary', -1, -1, 0]]);
+  write('\x1b[?1049l');
+  assert.equal(snapshotScreen(term, last), null);
+});
 test('a terminal wider than a laptop sends the scrollback rows just above its screen', (t) => {
   const { term, write } = terminal(150, 30);
   void (t.after(() => term.dispose()), write(numbered(0, 80)));

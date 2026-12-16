@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { WhiteboardSync } from '../src/client/whiteboard-sync.js';
+import { changedCount } from '../src/client/ui/whiteboard-view.js';
 import type { ClientMsg, ServerMsg, WorkerInfo } from '../src/shared/protocol.js';
 import { OWNER_AUTHOR, applyOps, emptyBoard, findCard, type Board, type BoardPatch, type Op } from '../src/shared/whiteboard.js';
 import { pingEligibility } from '../src/shared/whiteboard-ping.js';
@@ -59,6 +60,24 @@ test('a batch shows at once, is committed once, and the window lands on the serv
   const before = server.sent.length;
   const bad = await sync.apply('f1', [{ op: 'card.title', card: 'nope', title: 'x' }]);
   void (assert.equal(bad.ok, false), assert.equal(server.sent.length, before), assert.equal(sync.cardUrl('f1', 'c1', 'n'), undefined, 'a canvas has no page'));
+});
+test('the unread badge follows an optimistic read before the board revision advances', async () => {
+  const { server, sync } = setup();
+  const created = applyOps(emptyBoard(), [create('c1'), create('c2')], { kind: 'worker', id: 'a1b2c3d4e5f6', name: 'Pixel', color: '#ff8800' }, 1, 1000);
+  assert.ok(created.ok);
+  server.board = created.board;
+  server.welcome();
+  const before = sync.board('f1')!;
+  assert.equal(changedCount(before), 2);
+  sync.status(false);
+  const read = sync.apply('f1', [{ op: 'read', cards: ['c1'], rev: before.rev }]);
+  const pending = sync.board('f1')!;
+  assert.equal(pending.rev, before.rev);
+  assert.equal(changedCount(pending), 1);
+  assert.equal(changedCount(before), 2);
+  server.welcome();
+  assert.ok((await read).ok);
+  assert.equal(changedCount(sync.board('f1')), 1);
 });
 test('offline, batches wait and show; on reconnect they go once, and one committed before the outage is not applied twice', async () => {
   const { server, sync } = setup();

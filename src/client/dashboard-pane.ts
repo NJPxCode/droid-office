@@ -1,7 +1,7 @@
 import type { WorkerInfo } from '../shared/protocol';
 import { ORCHESTRATOR_ID, missionAgent } from '../shared/mission-control';
 import { needsOwnerInput } from '../shared/status';
-import { OWNER, cardChanged, cardsNewestFirst } from '../shared/whiteboard';
+import { changedCount } from './ui/whiteboard-view';
 import { WHITEBOARD_PANE_ID } from './dashboard-workspace';
 import { botLine, orchestratorBlocked, orchestratorLine } from './mission';
 import { orchestratorAwake } from './mission-office';
@@ -80,8 +80,8 @@ export function createPane(host: PaneHost, index: number): Pane {
     const mode = content.mode();
     const isBoard = !!s.whiteboard;
     const b = isBoard && host.floor() ? store.whiteboard.board(host.floor()) : null;
-    const boardCards = b ? cardsNewestFirst(b).length : -1;
-    const boardUnread = b && works ? cardsNewestFirst(b).filter((c) => cardChanged(b, OWNER, c.id)).length : 0;
+    const boardCards = b?.cards.length ?? -1;
+    const boardUnread = works ? changedCount(b) : 0;
     const local = !!w && !w.cloud && !w.ssh && !w.remote;
     const threaded = mode === 'thread';
     const bot = w?.remote ? missionAgent(host.mission(), w.id) : undefined;

@@ -121,8 +121,8 @@ export function createHttpHandler(ctx: HttpContext) {
         return send(res, 400, { error: 'Bad request' });
       }
       if (p.startsWith('/assets/')) return servePublic(res, req, p, true);
-      if (p.startsWith('/props/') || p.startsWith('/themes/') || p === '/terminal/ghostty-vt.wasm') return servePublic(res, req, p, 'revalidate');
-      if (PUBLIC_NO_CACHE.has(p) || p.startsWith('/icons/') || p.startsWith('/fonts/')) return servePublic(res, req, p, false);
+      if (p.startsWith('/props/') || p.startsWith('/themes/') || p.startsWith('/fonts/') || p === '/terminal/ghostty-vt.wasm') return servePublic(res, req, p, 'revalidate');
+      if (PUBLIC_NO_CACHE.has(p) || p.startsWith('/icons/')) return servePublic(res, req, p, false);
       if (url.pathname.startsWith(CARD_ROUTE)) return await serveCard(req, res, url.pathname.slice(CARD_ROUTE.length));
       if (p === '/open' || p.startsWith(DEEP_LINK_OPEN_PREFIX)) return serveDeepLinkBounce(req, res, req.url ?? p, cfg.tls || !isLocalRequest(req) ? 'https' : 'http', deepLinkBase());
       if (p === '/dashboard' || p === '/dashboard/' || p === '/dashboard.html') {

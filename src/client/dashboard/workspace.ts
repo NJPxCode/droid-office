@@ -96,8 +96,8 @@ export function createWorkspace(connection: DashboardConnection, paint: () => vo
   }
   let previewFrame = 0;
   let previewAt = 0;
-  function schedulePreviews() {
-    if (document.hidden || previewFrame || !panes.some((p) => p?.mode() === 'info')) return;
+  function schedulePreviews(changedId?: string) {
+    if (document.hidden || previewFrame || !panes.some((p) => p?.mode() === 'info' && (!changedId || p.workerId() === changedId))) return;
     const wait = Math.max(0, 250 - (performance.now() - previewAt));
     previewFrame = window.setTimeout(() => {
       void ((previewFrame = 0), (previewAt = performance.now()));

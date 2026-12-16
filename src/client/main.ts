@@ -637,6 +637,10 @@ const shadersReady = propsReady
       extras,
       pulse: () => loading.stillGoing(),
     });
+    // Room lighting selects casters by matrixAutoUpdate during warmup. Only then fix the
+    // two stationary roots so they stop forcing a world update through every frozen child.
+    scene.matrixAutoUpdate = false;
+    office.group.matrixAutoUpdate = false;
     skipHiddenMatrixWorld(office.group);
     if (navigation.roof) skipHiddenMatrixWorld(navigation.roof.group);
     void (skipHiddenMatrixWorld(me.root), skipHiddenMatrixWorld(confetti.mesh), skipHiddenMatrixWorld(teamLines.group));

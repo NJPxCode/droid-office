@@ -1,4 +1,4 @@
-import { CANONICAL_WIDTH, OWNER, cardChanged, cardFormat, cardsNewestFirst, changesFor, readPoint, type Author, type Board, type Box, type Card, type CardFormat, type CardView, type Op, type Point } from '../../shared/whiteboard';
+import { CANONICAL_WIDTH, OWNER, cardChanged, cardFormat, cardsNewestFirst, readPoint, type Author, type Board, type Box, type Card, type CardFormat, type CardView, type Op, type Point } from '../../shared/whiteboard';
 export const ZOOM_MIN = 0.25;
 export const ZOOM_MAX = 4;
 const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1, 1.25, 1.5, 2, 3, 4] as const;
@@ -71,7 +71,16 @@ function roundView(v: CardView): CardView {
 }
 export const authorName = (a: Author): string => (a.kind === 'owner' ? 'You' : a.name);
 export const authorColor = (a: Author): string => (a.kind === 'owner' ? '#eeeeee' : a.color);
-export const changedCount = (board: Board | null): number => (!board ? 0 : board.cards.filter((c) => changesFor(board, OWNER, c.id).changed).length);
+// Optimistic reads produce a different board with the same committed revision.
+const unreadCounts = new WeakMap<Board, number>();
+export function changedCount(board: Board | null): number {
+  if (!board) return 0;
+  const cached = unreadCounts.get(board);
+  if (cached !== undefined) return cached;
+  const count = board.cards.filter((c) => cardChanged(board, OWNER, c.id)).length;
+  unreadCounts.set(board, count);
+  return count;
+}
 export const ownerReadPoint = (board: Board, cardId: string): number => readPoint(board, OWNER, cardId);
 export const selectedOnBoard = (board: Board, ids: ReadonlySet<string>): string[] => cardsNewestFirst(board).flatMap((c) => (ids.has(c.id) ? [c.id] : []));
 export const deleteOps = (ids: readonly string[]): Op[] => ids.map((card) => ({ op: 'card.rm', card }));
