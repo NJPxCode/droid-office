@@ -33,8 +33,8 @@ export function createDashboardSidebar({ connection, workspace, busy, nativeComp
   const { openBesideHere, openBoardPane } = workspace;
   const sideTitle = h('h2.dash-side-title');
   const sideSub = h('p.dash-side-sub');
-  const agentBtn = h('button.btn.accent.dash-hire.dash-hire-primary', { type: 'button', title: 'Hire a Droid on this floor (⌘ N)', onclick: () => hire() }, icon('plus', 14), h('span', {}, 'Hire Droid'));
-  const boardBtn = h('button.btn.dash-hire.dash-hire-board', { type: 'button', title: 'Open the floor’s Whiteboard in a pane', onclick: () => openBoardPane() }, icon('board', 14), h('span', {}, 'Board'));
+  const agentBtn = h('button.btn.accent.dash-hire.dash-hire-primary', { type: 'button', 'data-tel': 'worker.hire.open', title: 'Hire a Droid on this floor (⌘ N)', onclick: () => hire() }, icon('plus', 14), h('span', {}, 'Hire Droid'));
+  const boardBtn = h('button.btn.dash-hire.dash-hire-board', { type: 'button', 'data-tel': 'whiteboard.pane', title: 'Open the floor’s Whiteboard in a pane', onclick: () => openBoardPane() }, icon('board', 14), h('span', {}, 'Board'));
   const workerList = h('nav.dash-workers', { 'aria-label': 'Workers' });
   const missionList = h('nav.dash-mission', { 'aria-label': 'Mission Control', hidden: true });
   const missionRoster = createMissionRoster(missionList, { open: (id) => openHere(id, true), split: (id) => openBesideHere(id), member: (m) => openAcross(m.id, m.floor), settings: showOrchestratorSettings });

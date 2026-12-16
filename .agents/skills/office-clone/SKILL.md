@@ -27,6 +27,8 @@ Source resolution order: `--office DIR`, `$DROID_OFFICE_HOME`, `officeDir` in `~
 
 Other floors retain their office state without a Git checkout. Use a checked-out floor for repository or worker tests. Home does not count toward the three.
 
+Clones omit `telemetry.json` and `telemetry/`. Enable recording in the clone's Settings → Office & floors or set `DROID_OFFICE_TELEMETRY=on` for that run.
+
 **Excluded or disarmed so starting the clone cannot resume live sessions or mutate real issues:** `workers.json`, `cloud-workers.json`, `guests.json`, the entire `/orchestrator/` session directory, `remote-workers.json`, `remote-mcp.json`, `tailnet-https.json`, `guest-funnel.json` (the owner's public Funnel mapping), PTY/hook sockets (`pty.sock`, `pty-host.*`, `hook-port`, `shell.*`), `scrollback/`, `worktrees/`, `drops/`, `images/` and `wiki-run*`.
 
 **No installed office (`--fresh`):** mutually exclusive with `--office`; creates a local clone of this checkout plus a test `Verifier` profile (`DROID_OFFICE_BROWSERS_PATH` overrides the browser cache). Prefer a real owner clone whenever one exists.

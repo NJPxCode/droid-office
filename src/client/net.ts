@@ -1,9 +1,9 @@
 import type { ClientMsg, ServerMsg } from '../shared/protocol';
 import { lastFloor, spotParams, store, type Profile, type Spot } from './state';
-import { lanToken } from './token';
+import { startTelemetry, type TelemetrySources } from './telemetry';
+import { guestTokenOn, lanToken } from './token';
 type Handler = (msg: ServerMsg) => void;
-export type NetOptions = {
-  client?: 'dashboard';
+export type NetOptions = TelemetrySources & {
   device?: () => string;
   floor?: () => string | null;
   authorize?: (signal: AbortSignal) => Promise<boolean>;
@@ -23,6 +23,8 @@ export class Net {
   private authorizing?: AbortController;
   private generation = 0;
   private requests = new Map<string, (result: Extract<ServerMsg, { t: 'action.result' }>) => void>();
+  private connectedBefore = false;
+  capture?: ReturnType<typeof startTelemetry>;
   up = false;
   constructor(
     private profile: () => Profile,
@@ -37,6 +39,7 @@ export class Net {
   }
   async connect() {
     if (this.connecting !== undefined || (this.ws && this.ws.readyState <= WebSocket.OPEN)) return;
+    this.stopCapture();
     void (clearTimeout(this.timer), (this.closedByUs = false));
     const generation = this.generation;
     this.connecting = generation;
@@ -69,12 +72,15 @@ export class Net {
       if (t) q.set('t', t);
     }
     if (this.options.client) q.set('client', this.options.client);
+    if (typeof window !== 'undefined' && ('droidOfficeNative' in window || /Electron\//.test(navigator.userAgent))) q.set('mac', '1');
+    if (this.connectedBefore) q.set('reconnect', '1');
     const protocols = this.options.protocols?.();
     const url = `${proto}://${location.host}/ws?${q}`;
     const ws = protocols ? new WebSocket(url, protocols) : new WebSocket(url);
     void ((this.ws = ws),
     (ws.onopen = () => {
       if (this.ws !== ws || generation !== this.generation) return;
+      this.connectedBefore = true;
       void ((this.retry = 0), (this.up = true), this.statusHandlers.forEach((h) => h(true)));
     }));
     ws.onmessage = (ev) => {
@@ -85,17 +91,30 @@ export class Net {
       } catch {
         return;
       }
+      if (msg.t === 'telemetry') {
+        if (!msg.state.on || guestTokenOn() || ws.readyState !== WebSocket.OPEN) this.stopCapture();
+        else
+          this.capture ??= startTelemetry(this.options, device || lanToken(), (events) => {
+            // Never run a batch back through send() or forward it to a replacement socket.
+            if (this.ws === ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'telemetry.batch', events } satisfies ClientMsg));
+          });
+      }
       if (msg.t === 'action.result') this.requests.get(msg.requestId)?.(msg);
       for (const h of this.handlers) h(msg);
     };
     ws.onclose = (event) => {
       if (this.ws !== ws) return;
+      this.stopCapture();
       void ((this.up = false), (this.ws = null), this.uncertain(), this.statusHandlers.forEach((h) => h(false)));
       if (this.closedByUs) return;
       if (this.options.closed?.(event.code, event.reason)) return this.close();
       if (event.code === 4401 || event.code === 4403) return this.unauthorized();
       this.schedule();
     };
+  }
+  private stopCapture() {
+    this.capture?.stop();
+    this.capture = undefined;
   }
   private schedule() {
     if (this.closedByUs) return;
@@ -110,6 +129,7 @@ export class Net {
     for (const [requestId, done] of this.requests) done({ t: 'action.result', requestId, ok: false, error: 'The office did not confirm this action. Check its current state before trying again; it was not replayed.' });
   }
   close() {
+    this.stopCapture();
     void ((this.closedByUs = true), this.generation++, this.authorizing?.abort(), (this.authorizing = undefined), (this.connecting = undefined), clearTimeout(this.timer));
     const ws = this.ws;
     void ((this.ws = null), ws?.close(), (this.up = false), this.uncertain(), this.statusHandlers.forEach((h) => h(false)));
@@ -128,9 +148,13 @@ export class Net {
     this.restartExpected = true;
   }
   debugDrop() {
+    this.stopCapture();
     this.ws?.close();
   }
   send(msg: ClientMsg): boolean {
-    return !this.ws || this.ws.readyState !== WebSocket.OPEN ? false : (this.ws.send(JSON.stringify(msg)), true);
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+    const aid = this.capture?.beforeSend();
+    this.ws.send(JSON.stringify(aid && !msg.aid ? { ...msg, aid } : msg));
+    return true;
   }
 }

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import type { ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import * as nodeModule from 'node:module';
 import { test } from 'node:test';
 import type { BrowserWindowConstructorOptions, MenuItemConstructorOptions, MessageBoxOptions } from 'electron';
 import { type CompanionBounds, parseCompanionBounds } from '../src/desktop/companion-bounds.js';
 import type { CompanionWindowOptions } from '../src/desktop/companion.js';
+import { forwardDesktopErrors } from '../src/desktop/office.js';
 const primary = { id: 1, workArea: { x: 0, y: 24, width: 1440, height: 876 } };
 const secondary = { id: 2, workArea: { x: -1280, y: -40, width: 1280, height: 960 } };
 const office = 'http://localhost:4677/';
@@ -191,6 +193,25 @@ test('renderer crashes reload once, then prompt once, and Reload restarts the cr
   void ((badUrlWin.webContents.url = 'about:blank'), badUrlWin.webContents.emit('render-process-gone', {}, { reason: 'crashed' }), assert.deepEqual(badUrlWin.webContents.loads, []), (page.url = dashboard), gone(), gone());
   void (assert.equal(pending.length, start + 1), assert.equal(pending.at(-1)?.window, win), assert.deepEqual(pending.at(-1)?.options.buttons, ['Reload', 'Quit']), pending.at(-1)?.respond(0), await Promise.resolve());
   void (assert.equal(page.reloads, 1), gone(), assert.equal(page.reloads, 2), gone(), pending.at(-1)?.respond(1), await Promise.resolve(), assert.equal(quitCount, 1));
+});
+test('the companion reports each crash once, including the automatic reload, and recovers even when IPC fails', { skip }, async (t) => {
+  const messages: unknown[] = [];
+  const child = Object.assign(new EventEmitter(), { connected: true, send: (message: unknown) => messages.push(message) });
+  forwardDesktopErrors(child as unknown as ChildProcess);
+  t.after(() => void child.emit('disconnect'));
+  let quitting = true;
+  const win = await create({ officeUrl: () => office, isQuitting: () => quitting });
+  const gone = (reason: string, exitCode: number) => win.webContents.emit('render-process-gone', {}, { reason, exitCode });
+  void (gone('killed', 9), (quitting = false), gone('clean-exit', 0), gone('oom', 9), gone('crashed', 11));
+  assert.deepEqual(messages, [
+    { t: 'desktop.error', surface: 'mac-companion', kind: 'renderer-crashed', reason: 'oom (exit 9)' },
+    { t: 'desktop.error', surface: 'mac-companion', kind: 'renderer-crashed', reason: 'crashed (exit 11)' },
+  ]);
+  void (pending.at(-1)?.respond(0), await Promise.resolve());
+  child.send = () => {
+    throw new Error('channel closed');
+  };
+  void (gone('crashed', 11), assert.equal(win.webContents.reloads, 3));
 });
 test('hung renderers can wait or force recovery, with stale dialogs dismissed on recovery or close', { skip }, async () => {
   const win = await create();

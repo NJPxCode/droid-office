@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { app, dialog } from 'electron';
+import { reportDesktopError } from './office.js';
 import { checkRequirements, type Machine } from './requirements.js';
 import { formatStartupFailure, nativeModuleFailure, type StartupFailure } from './startup-failure.js';
 const require = createRequire(import.meta.url);
@@ -31,6 +32,7 @@ export function logStartupFailure(failure: StartupFailure): void {
 }
 export function failStartup(failure: StartupFailure): never {
   const text = formatStartupFailure(failure);
+  reportDesktopError('mac', failure.kind, text, failure.cause);
   logStartupFailure(failure);
   if (isStartupCheck()) process.stderr.write(`startup failure [${failure.kind}]: ${text}\n`);
   else dialog.showMessageBoxSync({ type: 'error', message: failure.title, detail: failure.detail, buttons: ['Quit'], defaultId: 0 });

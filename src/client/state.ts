@@ -20,6 +20,7 @@ import type {
   ServerMsg,
   SkyState,
   SubagentsState,
+  TelemetryState,
   UpgradeState,
   WorkerInfo,
   ClientMsg,
@@ -67,6 +68,7 @@ export type Topic =
   | 'leaveOnMerge'
   | 'freshMain'
   | 'shellIntegration'
+  | 'telemetry'
   | 'subagents'
   | 'bundledSkills'
   | 'hiddenModels'
@@ -231,6 +233,7 @@ export class Store {
   leaveOnMerge: LeaveOnMergeState = { on: false };
   freshMain: FreshMainState = { on: true };
   shellIntegration: ShellIntegrationState = { on: true };
+  telemetry?: TelemetryState;
   subagents: SubagentsState = { ...SUBAGENT_DEFAULTS };
   bundledSkills: BundledSkillsState = { on: true, disabled: [], skills: [] };
   hiddenModels: string[] = [];
@@ -532,6 +535,10 @@ export class Store {
       case 'shellIntegration':
         this.shellIntegration = msg.state;
         this.emit('shellIntegration');
+        break;
+      case 'telemetry':
+        this.telemetry = msg.state;
+        this.emit('telemetry');
         break;
       case 'models.hidden':
         this.hiddenModels = msg.ids;

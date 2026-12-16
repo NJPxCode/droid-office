@@ -208,7 +208,7 @@ export function createFloorNavigation({ connection, nativeCompanion, goFloor, sh
         const status = quietRowStatus(item);
         return h(
           'button.dash-quiet-row',
-          { type: 'button', role: 'option', 'data-floor': item.floor.id, 'aria-selected': String(i === quietCursor), disabled: !up, onclick: () => void (showQuiet(false), goFloor(item.floor.id)) },
+          { type: 'button', role: 'option', 'data-tel': 'floor.go', 'data-floor': item.floor.id, 'aria-selected': String(i === quietCursor), disabled: !up, onclick: () => void (showQuiet(false), goFloor(item.floor.id)) },
           badge,
           h('span.dash-quiet-main', {}, h('span.dash-quiet-repo', {}, item.floor.name), item.metaLabel ? h('span.dash-quiet-branch', {}, item.metaLabel) : null),
           h('span.dash-quiet-right', {}, status, item.chord ? h('span.key.dash-quiet-chord', { 'aria-hidden': 'true' }, item.chord.replace(/\s+/g, '')) : null),
@@ -273,6 +273,7 @@ export function createFloorNavigation({ connection, nativeCompanion, goFloor, sh
             'button.dash-floor-chip',
             {
               type: 'button',
+              'data-tel': 'floor.go',
               'data-floor': item.floor.id,
               'data-triage': item.triage,
               title: [`F${item.number} ${item.floor.name}`, item.floor.repo ?? (item.floor.plain ? 'plain folder' : 'git'), item.branch ? `⎇ ${item.branch}` : '', waitingSummary, item.chord ? `(${item.chord})` : '']

@@ -41,10 +41,10 @@ export function dashboardChat(net: Net, workspace: HTMLElement, guest: boolean) 
   const typing = h('div.fc-typing', { role: 'status' });
   const identity = h('span.fc-identity');
   const error = h('div.fc-error', { role: 'alert' });
-  const input = h('textarea', { rows: 2, maxlength: CHAT_TEXT_MAX, placeholder: 'Message the floor…', 'aria-label': 'Message the floor' });
+  const input = h('textarea', { 'data-tel': 'chat.prompt', rows: 2, maxlength: CHAT_TEXT_MAX, placeholder: 'Message the floor…', 'aria-label': 'Message the floor' });
   const pick = h('input', { type: 'file', multiple: true, hidden: true, 'aria-label': 'Floor chat attachment' });
-  const attach = h('button.btn.sm.icon.ghost', { type: 'button', 'aria-label': 'Attach files to floor chat', title: CHAT_LIMITS_TEXT, onclick: () => pick.click() }, icon('paperclip', 15));
-  const send = h('button.btn.sm.icon.accent', { type: 'submit', 'aria-label': 'Send to floor chat', title: 'Send to floor chat' }, icon('arrowUp', 15));
+  const attach = h('button.btn.sm.icon.ghost', { type: 'button', 'data-tel': 'chat.attach', 'aria-label': 'Attach files to floor chat', title: CHAT_LIMITS_TEXT, onclick: () => pick.click() }, icon('paperclip', 15));
+  const send = h('button.btn.sm.icon.accent', { type: 'submit', 'data-tel': 'chat.send', 'aria-label': 'Send to floor chat', title: 'Send to floor chat' }, icon('arrowUp', 15));
   const preview = h('div.fc-draft');
   const progress = h('div.fc-progress', { role: 'status' });
   const form = h('form.fc-compose', {}, pick, preview, input, progress, h('div.fc-tools', {}, attach, identity, send));
@@ -56,7 +56,7 @@ export function dashboardChat(net: Net, workspace: HTMLElement, guest: boolean) 
   const views = h('div.seg', { role: 'group', 'aria-label': 'Floor chat view' }, messagesBtn, invitesBtn);
   const toggle = h(
     'button.btn.sm.ghost.dash-top-btn.fc-toggle',
-    { type: 'button', hidden: true, 'aria-label': 'Floor chat', 'aria-controls': 'floor-chat', onclick: () => togglePanel() },
+    { type: 'button', 'data-tel': 'chat.toggle', hidden: true, 'aria-label': 'Floor chat', 'aria-controls': 'floor-chat', onclick: () => togglePanel() },
     icon('message', 14),
     h('span.fc-toggle-label', {}, 'Chat'),
     count,

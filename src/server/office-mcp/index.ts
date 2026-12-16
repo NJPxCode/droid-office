@@ -9,6 +9,7 @@ import {
   isLegacyRequest,
   localhostAllowedHostnames,
   type McpHttpHandler,
+  readRequestBody,
   Server,
   type Tool,
   type ToolAnnotations,
@@ -18,6 +19,7 @@ import { z } from 'zod';
 import type { SubagentSettings, WorkerInfo } from '../../shared/protocol.js';
 import { ORCHESTRATOR_ID } from '../../shared/mission-control.js';
 import type { Team, TeamViews } from '../team.js';
+import type { Telemetry } from '../telemetry.js';
 import type { Answers } from '../answers.js';
 import type { Visits } from '../visits.js';
 import type { WhiteboardStore } from '../whiteboard.js';
@@ -52,6 +54,7 @@ export type OfficeMcpFloor = {
   whiteboard: WhiteboardStore;
 };
 export type OfficeMcpDeps = {
+  telemetry?: Pick<Telemetry, 'enabled' | 'record' | 'run'>;
   remote?: RemoteOffice;
   owner?: OwnerOffice;
   orchestrator?: { authenticate(id: string, token: string): WorkerInfo | undefined; cwd: string };
@@ -67,7 +70,7 @@ export type OfficeMcpDeps = {
   present?: WhiteboardPresenter['present'];
   queuePresent?: WhiteboardPresenter['queuePending'];
 };
-export type OfficeMcpCaller = { worker: WorkerInfo; floor?: OfficeMcpFloor; building: boolean; settings: SubagentSettings; cwd?: string; remoteOrigin?: string };
+export type OfficeMcpCaller = { worker: WorkerInfo; sessionId?: string; floor?: OfficeMcpFloor; building: boolean; settings: SubagentSettings; cwd?: string; remoteOrigin?: string };
 export function ownFloor(c: OfficeMcpCaller): OfficeMcpFloor {
   if (!c.floor) throw new Error(`${c.worker.name} is a building agent, with no floor of its own`);
   return c.floor;
@@ -155,7 +158,53 @@ export class OfficeMcpServer {
   }
   readonly handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const controller = new AbortController();
-    void (res.once('close', () => controller.abort()), await sendResponse(res, await this.fetch(webRequest(req, controller.signal))));
+    res.once('close', () => controller.abort());
+    const request = webRequest(req, controller.signal);
+    const { telemetry, remoteTransport } = this.deps;
+    const started = telemetry?.enabled ? performance.now() : undefined;
+    const target = remoteTransport ? this.authorizeRemote(request) : this.localTarget(request);
+    if (target instanceof URL) return sendResponse(res, await relay(request, target));
+
+    // Keep the SDK's body limit even on rejected requests. Never wait for an upload to send a refusal, or tee an SSE response.
+    const payload = started === undefined ? undefined : readRequestBody(target instanceof Response ? request : request.clone()).catch(() => undefined);
+    const response = target instanceof Response ? target : await this.serve(request, target.caller);
+    const caller = target instanceof Response ? undefined : target.caller;
+    const failure =
+      payload && !response.ok && response.headers.get('content-type')?.includes('application/json')
+        ? response
+            .clone()
+            .json()
+            .catch(() => undefined)
+        : undefined;
+    await sendResponse(res, remoteTransport && caller ? withHeader(response, OFFICE_MCP_WORKER_HEADER, caller.worker.id) : response);
+    if (started !== undefined && telemetry?.enabled) {
+      const durationMs = performance.now() - started;
+      const raw = await payload;
+      let body: unknown;
+      if (raw && !raw.tooLarge && raw.text) {
+        try {
+          body = JSON.parse(raw.text);
+        } catch {
+          body = raw.text;
+        }
+      }
+      const method = record(body) && typeof body.method === 'string' ? body.method : request.method;
+      const error = await failure;
+      const code = record(error) ? (error.code ?? (record(error.error) ? error.error.code : undefined)) : undefined;
+      const tool = method === 'tools/call' && record(body) && record(body.params) && typeof body.params.name === 'string' ? body.params.name : undefined;
+      const sessionId = caller?.sessionId;
+      // Even a truncated local request can contain Droid input before we know its method or caller.
+      const omitBody = sessionId || (!caller && !remoteTransport);
+      telemetry.record({
+        src: 'mcp',
+        surface: 'agent',
+        type: 'mcp.request',
+        worker: caller?.worker.id,
+        floor: caller?.floor?.id,
+        sessionId,
+        d: { method, tool, status: response.status, code, ...(omitBody ? {} : { body }), durationMs, remote: !!remoteTransport },
+      });
+    }
   };
   authorizeRemote(request: Request): Response | { caller: OfficeMcpCaller; remoteOrigin: string } {
     const remote = this.deps.remoteTransport;
@@ -177,18 +226,11 @@ export class OfficeMcpServer {
     const remoteOrigin = `https://${hostname}${resolvedPort && resolvedPort !== 443 ? `:${resolvedPort}` : ''}`;
     return { caller: { ...who.caller, remoteOrigin }, remoteOrigin };
   }
-  private async fetch(request: Request): Promise<Response> {
-    if (this.deps.remoteTransport) {
-      const auth = this.authorizeRemote(request);
-      return auth instanceof Response ? auth : withHeader(await this.serve(request, auth.caller), OFFICE_MCP_WORKER_HEADER, auth.caller.worker.id);
-    }
+  private localTarget(request: Request): URL | Response | { caller: OfficeMcpCaller } {
     const badHost = hostHeaderValidationResponse(request, localhostAllowedHostnames());
     if (badHost) return badHost;
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: { Allow: 'POST, GET, DELETE, OPTIONS', [PROBE_HEADER]: '1' } });
-    const peer = this.peer(request);
-    if (peer) return relay(request, peer);
-    const who = this.caller(request);
-    return !who ? this.unauthorized(request, UNAUTHORIZED) : this.serve(request, who.caller);
+    return this.peer(request) ?? this.caller(request) ?? this.unauthorized(request, UNAUTHORIZED);
   }
   private unauthorized(request: Request, error: string): Response {
     const id = request.headers.get(OFFICE_MCP_WORKER_HEADER)?.trim();
@@ -252,24 +294,61 @@ export class OfficeMcpServer {
     const server = new Server({ name: 'droid-office', version: '1.0.0' }, { capabilities: { tools: {} }, instructions });
     server.setRequestHandler('tools/list', () => ({ tools: caller ? [...this.tools.values()].filter((t) => t.access(caller) === undefined).map((t) => t.listed) : [] }));
     server.setRequestHandler('tools/call', async ({ params }, ctx) => {
-      const tool = this.tools.get(params.name);
-      if (!tool) return officeError(`No office tool called ${params.name}`, 'unknown_tool', 'Read tools/list to find the available office tools.');
-      if (!caller) return officeError('Your office identity is no longer active or Office MCP is off. Ask the owner to check Settings.', 'unknown_worker_id');
-      const why = tool.access(caller);
-      if (why) return officeError(why, 'permission_denied');
-      const args = tool.schema.safeParse(params.arguments ?? {});
-      if (!args.success) return officeError(`Invalid arguments for ${params.name}:\n${z.prettifyError(args.error)}`);
-      const token = ctx.mcpReq._meta?.progressToken;
-      const progress: OfficeProgress = (value, message) => {
-        if (token === undefined) return;
-        ctx.mcpReq.notify({ method: 'notifications/progress', params: { progressToken: token, progress: value, ...(message ? { message } : {}) } }).catch(() => {});
+      const { telemetry } = this.deps;
+      const started = telemetry?.enabled ? performance.now() : undefined;
+      const signal = disconnected ? AbortSignal.any([ctx.mcpReq.signal, disconnected]) : ctx.mcpReq.signal;
+      let invalid: z.ZodError | undefined;
+      const invoke = () => {
+        const tool = this.tools.get(params.name);
+        if (!tool) return officeError(`No office tool called ${params.name}`, 'unknown_tool', 'Read tools/list to find the available office tools.');
+        if (!caller) return officeError('Your office identity is no longer active or Office MCP is off. Ask the owner to check Settings.', 'unknown_worker_id');
+        const why = tool.access(caller);
+        if (why) return officeError(why, 'permission_denied');
+        const args = tool.schema.safeParse(params.arguments ?? {});
+        if (!args.success) {
+          invalid = args.error;
+          return officeError(`Invalid arguments for ${params.name}:\n${z.prettifyError(invalid)}`);
+        }
+        const token = ctx.mcpReq._meta?.progressToken;
+        const progress: OfficeProgress = (value, message) => {
+          if (token === undefined) return;
+          ctx.mcpReq.notify({ method: 'notifications/progress', params: { progressToken: token, progress: value, ...(message ? { message } : {}) } }).catch(() => {});
+        };
+        return tool.run(args.data, caller, signal, progress);
       };
+      let result: CallToolResult;
+      let thrown: Error | undefined;
+      const sessionId = caller?.sessionId;
       try {
-        return await tool.run(args.data, caller, disconnected ? AbortSignal.any([ctx.mcpReq.signal, disconnected]) : ctx.mcpReq.signal, progress);
+        result = await (telemetry && started !== undefined ? telemetry.run({ by: 'mcp', worker: caller?.worker.id, floor: caller?.floor?.id, sessionId }, invoke) : invoke());
       } catch (err) {
-        console.error(`Office MCP tool ${params.name} failed for ${caller.worker.name}:`, err);
-        return officeError('The office could not finish this tool call. Read the current state before retrying a change.', 'internal_error');
+        console.error(`Office MCP tool ${params.name} failed for ${caller?.worker.name}:`, err);
+        if (started !== undefined) thrown = err instanceof Error ? err : new Error(String(err));
+        result = officeError('The office could not finish this tool call. Read the current state before retrying a change.', 'internal_error');
       }
+      if (started !== undefined && telemetry?.enabled) {
+        const worker = caller?.worker;
+        const kind = caller?.building ? (worker?.remote ? 'bot' : 'orchestrator') : worker?.lead ? 'subagent' : 'worker';
+        const identity = worker && { id: worker.id, name: worker.name, kind, ...(worker.lead ? { lead: worker.lead } : {}) };
+        const errorCode = result.isError && record(result.structuredContent) ? result.structuredContent.code : undefined;
+        const refused = errorCode === 'unknown_tool' || errorCode === 'unknown_worker_id' || errorCode === 'permission_denied';
+        const outcome = signal.aborted ? 'cancelled' : invalid ? 'invalid' : refused ? 'refused' : result.isError ? 'error' : 'ok';
+        const issues = invalid?.issues.map(({ path, code, message }) => ({ path, code, message }));
+        const error = thrown && { name: thrown.name, ...(sessionId ? {} : { message: thrown.message, stack: thrown.stack }) };
+        // JSON-RPC request IDs and progress tokens are not Factory tool-use IDs.
+        const toolUseId = ctx.mcpReq._meta?.tool_use_id;
+        const details = sessionId ? (typeof toolUseId === 'string' ? { toolUseId } : {}) : { args: params.arguments ?? {}, result };
+        telemetry.record({
+          src: 'mcp',
+          surface: 'agent',
+          type: 'mcp.tool_call',
+          worker: worker?.id,
+          floor: caller?.floor?.id,
+          sessionId,
+          d: { tool: params.name, caller: identity, ...details, durationMs: performance.now() - started, outcome, errorCode, issues, error },
+        });
+      }
+      return result;
     });
     return server;
   }
@@ -296,14 +375,14 @@ export class OfficeMcpServer {
     const orchestrator = id === ORCHESTRATOR_ID ? this.deps.orchestrator : undefined;
     if (orchestrator) {
       const worker = orchestrator.authenticate(id, token);
-      return worker ? { caller: { worker, building: true, settings, cwd: orchestrator.cwd } } : undefined;
+      return worker ? { caller: { worker, sessionId: worker.sessionId, building: true, settings, cwd: orchestrator.cwd } } : undefined;
     }
     const floor = this.deps.floor(id);
     const worker = floor?.workers.authenticate(id, token);
     if (!floor || !worker || worker.kind !== 'agent' || worker.cloud || worker.remote) return undefined;
     const relative = worker.ssh ? undefined : workspaceOf(worker);
     const cwd = worker.ssh ? worker.ssh.cwd : relative ? path.join(floor.dir, relative) : floor.dir;
-    return { caller: { worker, floor, building: false, settings, cwd } };
+    return { caller: { worker, sessionId: worker.sessionId, floor, building: false, settings, cwd } };
   }
 }
 export function createOfficeMcp(deps: OfficeMcpDeps): OfficeMcpServer {

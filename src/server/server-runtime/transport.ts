@@ -8,7 +8,7 @@ import type { Client } from './client.js';
 import { guestWorld } from './guest-gate.js';
 const SLOW_CLIENT_BYTES = 8 * 1024 * 1024;
 const DROP_BYTES = 4 * 1024 * 1024;
-export function createClientTransport({ clients, floors }: { clients: Map<string, Client>; floors: Map<string, Floor> }) {
+export function createClientTransport({ clients, floors, sent }: { clients: Map<string, Client>; floors: Map<string, Floor>; sent?(client: Client, message: ServerMsg): void }) {
   const world = guestWorld(floors);
   const frameFor = (c: Client, msg: ServerMsg, ctx: Omit<GuestSendContext, 'here'>, shared: () => string): string | undefined => {
     if (!c.guest) return shared();
@@ -19,7 +19,7 @@ export function createClientTransport({ clients, floors }: { clients: Map<string
   const sendTo = (c: Client, msg: ServerMsg) => {
     if (c.ws.readyState !== WebSocket.OPEN) return;
     const json = frameFor(c, msg, { via: 'direct' }, () => JSON.stringify(msg));
-    if (json) sendFrame(c, json);
+    if (json) void (sendFrame(c, json), sent?.(c, msg));
   };
   const fanout = (msg: ServerMsg, match: (c: Client) => boolean, ctx: Omit<GuestSendContext, 'here'>, droppable: boolean): boolean => {
     let json: string | undefined;
@@ -32,7 +32,7 @@ export function createClientTransport({ clients, floors }: { clients: Map<string
         continue;
       }
       const frame = frameFor(c, msg, ctx, shared);
-      if (frame) sendFrame(c, frame);
+      if (frame) void (sendFrame(c, frame), sent?.(c, msg));
     }
     return dropped;
   };

@@ -57,6 +57,7 @@ import { Subagents, removeBundledSkills } from '../subagents.js';
 import { mountSubscriptions } from '../subscriptions/index.js';
 import { TailnetHttps } from '../tailnet-https.js';
 import { TailscaleWatch, useTailscaleBinary } from '../tailscale.js';
+import { Telemetry } from '../telemetry.js';
 import { ThreadLiveTracker } from '../thread-live.js';
 import { ThreadWatchHub } from '../thread-watch.js';
 import { Upgrader } from '../upgrade.js';
@@ -219,8 +220,20 @@ export async function startServer(cfg: Config) {
   const clients = new Map<string, Client>();
   const floors = new Map<string, Floor>();
   let closed = false;
-  const transport = createClientTransport({ clients, floors });
+  const transport = createClientTransport({ clients, floors, sent: (c, msg) => telemetry.out(c, msg) });
   const { sendTo, broadcast, toFloor, termData, termGeometry, clearOffFloorThrottle, broadcastOffFloorScreen } = transport;
+  const upgrader = new Upgrader(
+    (state) => broadcast({ t: 'upgrade', state }),
+    () => process.kill(process.pid, 'SIGTERM'),
+  );
+  const telemetry = await Telemetry.start({
+    dataDir: cfg.dataDir,
+    override: cfg.telemetry,
+    version: upgrader.version,
+    changed: (state) => broadcast({ t: 'telemetry', state }),
+    clients: () => clients.size,
+    workers: () => allWorkers(),
+  });
   const guestLinks = new GuestLinks({
     dataDir: cfg.dataDir,
     names: ({ floorId, workerId }) => {
@@ -354,6 +367,7 @@ export async function startServer(cfg: Config) {
           ? { why: 'Office tools (the Office MCP) are off. Turn them on in ⚙️ Settings → Subagents & visits → Office MCP.', pane: 'subagents' }
           : undefined,
     changed: () => {
+      telemetry.worker(undefined, orchestrator.info ?? ORCHESTRATOR_ID);
       answers.changed(ORCHESTRATOR_ID, orchestrator.info?.status);
       if (orchestrator.info) threadWatches?.notifyWorker(ORCHESTRATOR_ID);
       else threadWatches?.unwatchWorker(ORCHESTRATOR_ID);
@@ -413,6 +427,7 @@ export async function startServer(cfg: Config) {
   });
   setOfficeMcp(
     createOfficeMcp({
+      telemetry,
       wakeFilter,
       hookUrl,
       deepLinkBase,
@@ -622,6 +637,7 @@ export async function startServer(cfg: Config) {
       }
     },
     workerChanged: (floor, w, about) => {
+      telemetry.worker(floor.id, w);
       const wid = typeof w === 'string' ? w : w.id;
       answers.changed(wid, typeof w === 'string' ? undefined : w.status);
       if (typeof w === 'string') {
@@ -705,8 +721,10 @@ export async function startServer(cfg: Config) {
     if (!existsSync(def.dir)) return console.error(`droid-office: the ${def.name} floor's checkout is gone (${def.dir}) — it stays closed until it's back`), undefined;
     try {
       const floor = new Floor(def, floorContext);
+      floor.workers.onSetup = (w, phase, failures) => telemetry.record({ src: 'server', surface: 'agent', type: 'worker.lifecycle', worker: w.id, floor: floor.id, sessionId: w.sessionId, d: { event: 'setup', phase, failures } });
       void (floors.set(def.id, floor), syncDroidSettings(), remoteOffice.syncWatches());
       for (const w of floor.everyone()) {
+        telemetry.worker(floor.id, w);
         broadcast({ t: 'building.worker', floor: floor.id, worker: w });
         if (w.status === 'needs_input') broadcastOffFloorScreen(floor, w.id);
       }
@@ -728,7 +746,7 @@ export async function startServer(cfg: Config) {
   void (await Promise.all([...floors.values()].map((f) => f.ready)), await orchestrator.start());
   let remoteMcp: RemoteMcp | undefined;
   if (cfg.remoteMcp) {
-    remoteMcp = new RemoteMcp({ dataDir: cfg.dataDir, office: remoteOffice, mcp: { deepLinkBase, answers, images: remoteOffice.images, owner: ownerBridge, settings: () => subagents.settings, floor: officeMcpFloor } });
+    remoteMcp = new RemoteMcp({ dataDir: cfg.dataDir, office: remoteOffice, mcp: { telemetry, deepLinkBase, answers, images: remoteOffice.images, owner: ownerBridge, settings: () => subagents.settings, floor: officeMcpFloor } });
     void remoteMcp.start();
   }
   const floorView = (floor: Floor | undefined): FloorView => ({
@@ -808,10 +826,6 @@ export async function startServer(cfg: Config) {
     void (floors.delete(floor.id), floorActivity.forget(floor.id), whiteboardPresent.dropFloor(floor.id), remoteOffice.syncWatches(), floor.shutdown(), floorsChanged(), missionChanged());
   };
   const images = new ImageProxy();
-  const upgrader = new Upgrader(
-    (state) => broadcast({ t: 'upgrade', state }),
-    () => process.kill(process.pid, 'SIGTERM'),
-  );
   const staticFiles = createStaticFiles(hotReload);
   const access = (req: http.IncomingMessage, url: URL): { ok: boolean; device?: PairedDevice; header?: boolean; unpaired?: boolean; rebound?: boolean } => {
     if (isGuestRequest(req)) return { ok: false };
@@ -1032,7 +1046,7 @@ export async function startServer(cfg: Config) {
       floorsChanged();
     }
   };
-  const onConnection = (ws: WebSocket, url: URL, device?: PairedDevice, guest?: GuestGrant) => {
+  const onConnection = (ws: WebSocket, url: URL, localPage: boolean, device?: PairedDevice, guest?: GuestGrant) => {
     const id = randomBytes(5).toString('hex');
     const wanted = url.searchParams.get('floor');
     const landing = guest ? { onRoof: false, floorId: guestLanding(guest, wanted)?.id, back: false, gone: false } : returnLanding(wanted, [...floors.keys()], ROOF);
@@ -1046,9 +1060,14 @@ export async function startServer(cfg: Config) {
       ...(landing.gone ? { removed: true } : {}),
     };
     const colorParam = url.searchParams.get('color') ?? '';
+    const dashboard = !!guest || url.searchParams.get('client') === 'dashboard' || device?.kind === 'browser';
+    const mac = url.searchParams.get('mac') === '1';
     const client: Client = {
       id,
       ws,
+      localPage,
+      openedAt: Date.now(),
+      surface: guest ? 'guest' : device && device.kind !== 'browser' ? 'android' : mac ? (dashboard ? 'mac-companion' : 'mac') : dashboard ? 'dashboard' : 'office',
       floor: landing.onRoof ? ROOF : (floor?.id ?? null),
       attached: new Set(),
       stale: new Set(),
@@ -1056,12 +1075,13 @@ export async function startServer(cfg: Config) {
       isAlive: true,
       peer: { name: guest ? guestName(guest) : str(url.searchParams.get('name'), 24).trim() || `Guest ${id.slice(0, 3)}`, color: COLOR_RE.test(colorParam) ? colorParam : '#4f86f7' },
       ...(device ? { device: device.id, ...(device.kind !== 'browser' ? { phoneSizes: new PhoneSizes() } : {}) } : {}),
-      dashboard: !!guest || url.searchParams.get('client') === 'dashboard' || device?.kind === 'browser',
+      dashboard,
       requests: new Set(),
       boards: new Map(),
       ...(guest ? { guest } : {}),
     };
     void (clients.set(id, client), ws.on('pong', () => (client.isAlive = true)));
+    telemetry.session(client, url.searchParams.get('reconnect') === '1' ? 'reconnect' : 'open');
     const unregisterGuest = guest
       ? guestLinks.register(
           guest,
@@ -1071,6 +1091,7 @@ export async function startServer(cfg: Config) {
       : undefined;
     if (floor && !guest) floorActivity.visited(floor.id);
     void (sendWelcome(client, floor, landing.onRoof, arrival), screensOf(client, floor));
+    if (!guest) sendTo(client, { t: 'telemetry', state: telemetry.state });
     if (floor) void (whiteboard.sendBoard(client, floor), sendTo(client, { t: 'visits', visits: floor.visits.list() }), joinChat(client, floor));
     floorsChanged();
     if (floor) {
@@ -1085,9 +1106,10 @@ export async function startServer(cfg: Config) {
       } catch {
         return;
       }
-      if (msg && typeof msg === 'object') handleMessage(client, msg);
+      if (msg && typeof msg === 'object') telemetry.action(client, msg, (finish) => handleMessage(client, msg, finish));
     });
-    ws.on('close', () => {
+    ws.on('close', (code, reason) => {
+      telemetry.session(client, 'close', code, reason.toString());
       void (clients.delete(id), floorOf(client)?.chat.leave(client), unregisterGuest?.());
       for (const r of client.phoneSizes?.restores((wid) => workersOf(wid)?.targetSize(wid)) ?? []) workersOf(r.workerId)?.resize(r.workerId, r.size.cols, r.size.rows);
       void (orchestrator.workers.detachAll(id), automation.disconnect(id));
@@ -1113,7 +1135,7 @@ export async function startServer(cfg: Config) {
     if (url.pathname !== '/ws') return refuseUpgrade(socket);
     if (isGuestRequest(req)) {
       const verdict = guestLinks.authenticate(req, url);
-      return verdict.ok ? wss.handleUpgrade(req, socket, head, (ws) => onConnection(ws, url, undefined, verdict.grant)) : refuseUpgrade(socket);
+      return verdict.ok ? wss.handleUpgrade(req, socket, head, (ws) => onConnection(ws, url, false, undefined, verdict.grant)) : refuseUpgrade(socket);
     }
     if (
       String(req.headers['sec-websocket-protocol'] ?? '')
@@ -1126,14 +1148,15 @@ export async function startServer(cfg: Config) {
     if (!gate.ok || (!(gate.device && gate.header) && !sameOrigin(req, cfg))) return refuseUpgrade(socket);
     if (!companion.on && (gate.device?.kind === 'browser' || url.searchParams.get('client') === 'dashboard')) return refuseUpgrade(socket);
     if (gate.device) devices.seen(gate.device.id);
-    wss.handleUpgrade(req, socket, head, (ws) => onConnection(ws, url, gate.device));
+    wss.handleUpgrade(req, socket, head, (ws) => onConnection(ws, url, ownPage(req), gate.device));
   });
-  const handleMessage = (c: Client, msg: ClientMsg) => {
+  const handleMessage = (c: Client, msg: ClientMsg, finish?: (error?: string, worker?: string) => void) => {
+    if (finish) c.lastWarning = undefined;
     let settleGuest: ((error: string | undefined) => void) | undefined;
     if (c.guest) {
       const guest = c as Client & { guest: GuestGrant };
       const admitted = guestGate.admit(guest, msg);
-      if (!admitted) return;
+      if (!admitted) return finish?.('Guest access denied');
       let settled = false;
       void ((c.lastWarning = undefined),
       (settleGuest = (error) => {
@@ -1149,9 +1172,9 @@ export async function startServer(cfg: Config) {
     let finished = false;
     let pending = false;
     let auditHeld = false;
-    const auditOutcome = () => ((auditHeld = true), (error?: string) => settleGuest?.(error));
+    const auditOutcome = () => ((auditHeld = true), (error?: string) => void (settleGuest?.(error), finish?.(error)));
     const done = (error?: string, workerId?: string, note?: string) => {
-      if (!auditHeld) settleGuest?.(error);
+      if (!auditHeld) void (settleGuest?.(error), finish?.(error, workerId));
       if (!requestId || finished) return;
       void ((finished = true), sendTo(c, { t: 'action.result', requestId, ok: !error, ...(error ? { error } : {}), ...(workerId ? { workerId } : {}), ...(note ? { note } : {}) }));
     };
@@ -1163,6 +1186,7 @@ export async function startServer(cfg: Config) {
     const defer = () => void (pending = true);
     const unanswered = () => {
       if (pending || finished) return;
+      if (!requestId && !auditHeld) finish?.(c.lastWarning);
       if (!auditHeld) settleGuest?.(c.lastWarning);
       if (c.owner && !c.owner.refused) c.owner.unconfirmed = true;
       done(c.owner ? c.owner.refused : 'This action was not confirmed. Check the office before trying again; it was not replayed.');
@@ -1869,7 +1893,7 @@ export async function startServer(cfg: Config) {
       case 'pipelines.rerun':
       case 'pipelines.cancel':
       case 'pipelines.run':
-        handleBoardCommand(c, msg, here, auditOutcome());
+        handleBoardCommand(c, msg, here, auditOutcome(), finish);
         break;
       case 'jira.connect':
         void jira.connect(str(msg.site, 300), str(msg.email, 254), str(msg.token, 2000), who).then((error) => {
@@ -1950,6 +1974,19 @@ export async function startServer(cfg: Config) {
         void (freshMain.set(on, who), toastAll(on ? `🌿 ${who} set fresh workers to start from the latest main` : `🌿 ${who} set fresh workers to start from the branch the checkout is on`));
         break;
       }
+      case 'telemetry.batch':
+        telemetry.batch(c, msg.events);
+        break;
+      case 'telemetry.set':
+      case 'telemetry.open':
+      case 'telemetry.delete':
+        if (!c.localPage || c.dashboard || c.device) return stop('Manage local telemetry from the office on this computer.');
+        defer();
+        void telemetry.control(msg, who).then(
+          () => done(),
+          (err: Error) => done(err.message),
+        );
+        break;
       case 'shellIntegration.set':
         if (typeof msg.on !== 'boolean') return stop('Shell prompt integration must be on or off.');
         if (msg.on !== shellIntegration.on) shellIntegration.set(msg.on, who);
@@ -2024,7 +2061,7 @@ export async function startServer(cfg: Config) {
         break;
       }
       case 'prompts.set': {
-        if (!isPromptId(msg.id) || (msg.text !== null && typeof msg.text !== 'string')) return;
+        if (!isPromptId(msg.id) || (msg.text !== null && typeof msg.text !== 'string')) return finish?.('Invalid prompt');
         const was = !!prompts.state().custom[msg.id];
         const err = prompts.setPrompt(msg.id, msg.text === null ? null : str(msg.text, PROMPT_MAX + 1), who);
         if (err) return stop(err);
@@ -2036,7 +2073,7 @@ export async function startServer(cfg: Config) {
       }
       case 'prompts.agent': {
         const ch = msg.choice;
-        if (ch !== null && (!ch || typeof ch !== 'object')) return;
+        if (ch !== null && (!ch || typeof ch !== 'object')) return finish?.('Invalid agent choice');
         const choice = ch && { model: ch.model === undefined || ch.model === '' ? undefined : str(ch.model, DROID_MODEL_MAX + 1), effort: ch.effort === undefined ? undefined : ch.effort };
         const err = prompts.setAgent(choice, who);
         if (err) return stop(err);
@@ -2053,7 +2090,7 @@ export async function startServer(cfg: Config) {
         if (!floor) break;
         if (!floor.project.branch) return stop("This floor's project isn't a git checkout, so its workers have no worktrees to set up");
         const s = msg.setup;
-        if (s !== null && (!s || typeof s !== 'object' || typeof s.setup !== 'string' || !Array.isArray(s.copy))) return;
+        if (s !== null && (!s || typeof s !== 'object' || typeof s.setup !== 'string' || !Array.isArray(s.copy))) return finish?.('Invalid worktree setup');
         const setupCfg = s && {
           setup: str(s.setup, 2000).trim(),
           copy: s.copy
@@ -2300,7 +2337,7 @@ export async function startServer(cfg: Config) {
     void (clearTimeout(missionTimer), clearTimeout(wakeTelemetryTimer), void renderer?.close());
     for (const c of clients.values()) c.ws.close();
     void (server.close(), hookServer.close(), remoteOffice.stop(), remoteMcp?.stop(), httpsGateway.stop(), clearTimeout(guestLinksTimer), guestLinks.stop(), guestAudit.stop());
-    return Promise.all([labelsStopped, guestFunnel.stop()]).then(() => undefined);
+    return Promise.all([labelsStopped, guestFunnel.stop(), telemetry.stop()]).then(() => undefined);
   };
   return {
     server,

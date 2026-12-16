@@ -79,6 +79,7 @@ export class WorkerManager {
   allowTools?: { matcher: string; reason: string };
   asleep?: (info: WorkerInfo) => boolean;
   beforeLaunch?: () => void;
+  onSetup?: (info: WorkerInfo, phase: 'start' | 'done', failures: number) => void;
   private get forge(): Forge {
     return this.pulls.forge ?? 'github';
   }
@@ -157,7 +158,11 @@ export class WorkerManager {
       persist: () => this.persist(),
       update: (w) => this.emitUpdate(w),
       setStatus: (w, status) => this.turns.setStatus(w, status),
-      setup: (w, report) => this.turns.setupHook(w, report),
+      setup: (w, report) => {
+        if (!this.turns.setupHook(w, report)) return false;
+        this.onSetup?.(w.info, report.phase === 'start' ? 'start' : 'done', Array.isArray(report.failed) ? report.failed.length : 0);
+        return true;
+      },
       refreshModel: (w) => this.turns.refreshDroidModel(w),
       syncBranch: (w) => this.workspace.syncBranch(w),
       tool: (id, refresh) => this.events.tool?.(id, refresh),

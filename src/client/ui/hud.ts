@@ -48,7 +48,7 @@ export function renderWorkers(onOpen: (id: string) => void) {
     ul.append(
       h(
         'li',
-        { onclick: () => openWorkerHandler(w.id), title, class: roleClass || undefined, style: leadColor ? `--lead:${leadColor}` : undefined },
+        { 'data-tel': 'worker.open', onclick: () => openWorkerHandler(w.id), title, class: roleClass || undefined, style: leadColor ? `--lead:${leadColor}` : undefined },
         h('span.dot', { style: `background:${w.color}` }),
         h('span.name', {}, w.name, sub ? h('span.sub', {}, model ? modelLogo({ id: model, name: droidDisplayName(model) }) : null, withoutGlyph(sub)) : null),
         w.lost ? h('span.pill.lost', { title: 'Its worktree was deleted outside droid-office: open it to fix it' }, 'worktree deleted') : h('span.pill', { class: w.status }, STATUS_LABEL[w.status] ?? w.status),

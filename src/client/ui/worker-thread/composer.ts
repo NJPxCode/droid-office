@@ -46,7 +46,7 @@ export function mountThreadComposer(deps: ComposerDeps): ComposerController {
   let sending = false;
   let stopping = false;
   const typeKeys = (data: string) => net.send({ t: 'term.input', workerId: ctx.worker().id, data });
-  const input = h('textarea.wt-input', { rows: 1, maxlength: 20000, placeholder: `Reply to ${ctx.worker().name}…`, 'aria-label': `Message to ${ctx.worker().name}` });
+  const input = h('textarea.wt-input', { 'data-tel': 'worker.prompt', rows: 1, maxlength: 20000, placeholder: `Reply to ${ctx.worker().name}…`, 'aria-label': `Message to ${ctx.worker().name}` });
   input.value = ctx.opts.draft;
   let recallAt = -1;
   let recallDraft = '';
@@ -83,17 +83,22 @@ export function mountThreadComposer(deps: ComposerDeps): ComposerController {
   const images = promptImages(input, ctx.worker().id);
   const file = h('input.hidden', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp', multiple: true, 'aria-label': 'Choose pictures' });
   file.addEventListener('change', () => void (images.add([...(file.files ?? [])]), (file.value = '')));
-  const attach = h('button.btn.icon.sm.ghost.wt-attach', { type: 'button', 'aria-label': 'Add files and images', title: 'Add files and images', onclick: () => file.click() }, icon('plus', 15));
+  const attach = h('button.btn.icon.sm.ghost.wt-attach', { type: 'button', 'data-tel': 'worker.attach', 'aria-label': 'Add files and images', title: 'Add files and images', onclick: () => file.click() }, icon('plus', 15));
   const settingsUi = mountThreadSettings();
   const paintSettings = () => {
     const worker = ctx.worker();
     const agent = worker.kind === 'agent';
     settingsUi.paint(ctx.liveView()?.settings, agent ? (worker.activeModel ?? worker.model) : undefined, agent ? (worker.activeEffort ?? worker.effort) : undefined);
   };
-  const queue = h('button.btn.sm.wt-queue', { type: 'button', title: 'Send once this turn is over', onclick: () => void submit(true) }, 'Queue');
+  const queue = h('button.btn.sm.wt-queue', { type: 'button', 'data-tel': 'worker.queue', title: 'Send once this turn is over', onclick: () => void submit(true) }, 'Queue');
   const sendLabel = h('span', {}, 'Send');
-  const send = h('button.btn.sm.accent.wt-send', { type: 'submit' }, sendLabel, icon('arrowUp', 15));
-  const stop = h('button.btn.sm.wt-stop', { type: 'button', 'aria-label': 'Stop turn', title: 'Cancel  Esc', onclick: () => stopTurn() }, h('span.wt-stop-symbol', { 'aria-hidden': true }), h('span.wt-stop-label', {}, 'Stop'));
+  const send = h('button.btn.sm.accent.wt-send', { type: 'submit', 'data-tel': 'worker.send' }, sendLabel, icon('arrowUp', 15));
+  const stop = h(
+    'button.btn.sm.wt-stop',
+    { type: 'button', 'data-tel': 'worker.stop', 'aria-label': 'Stop turn', title: 'Cancel  Esc', onclick: () => stopTurn() },
+    h('span.wt-stop-symbol', { 'aria-hidden': true }),
+    h('span.wt-stop-label', {}, 'Stop'),
+  );
   const hint = h('span.wt-send-hint');
   const box = h('div.wt-compose-box', {}, images.element, pasteChips, input, h('div.wt-compose-bar', {}, attach, ...settingsUi.chips, hint, h('div.wt-send-buttons', {}, stop, queue, send)));
   box.addEventListener('click', (event) => {

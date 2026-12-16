@@ -24,6 +24,7 @@ import { workerLeft } from '../src/server/floor.js';
 import type { BuildingAgents } from '../src/server/building-agent.js';
 import { SUBAGENT_DEFAULTS, type WorkerInfo } from '../src/shared/protocol.js';
 import { DESKS } from '../src/shared/layout.js';
+import { mcpTelemetry } from './helpers/mcp-telemetry.js';
 type Cleanup = { after(fn: () => void | Promise<void>): void };
 const proxyFetch: typeof fetch = async (input, init) => {
   const req = new Request(input, init);
@@ -435,7 +436,8 @@ test('a bot that sends only its key gets its worker id from the office, and any 
 test('Accept: application/json gets one plain JSON-RPC body; clients that also accept SSE get SSE as before', async (t) => {
   const r = rig(t);
   const hostname = 'office.example.ts.net';
-  const server = remoteMcpListener({ answers: new Answers(), remote: r.office, remoteTransport: { hostname: () => hostname, owner: () => undefined }, floor: r.floor, settings: () => r.settings });
+  const { telemetry, events } = mcpTelemetry();
+  const server = remoteMcpListener({ telemetry, answers: new Answers(), remote: r.office, remoteTransport: { hostname: () => hostname, owner: () => undefined }, floor: r.floor, settings: () => r.settings });
   const url = new URL('/office/mcp', await listening(t, server));
   const auth = { host: `${hostname}:8443`, Authorization: `Bearer ${r.remote.token}`, 'Content-Type': 'application/json' };
   const post = (accept: string | undefined, body: unknown, version = true) =>
@@ -457,6 +459,29 @@ test('Accept: application/json gets one plain JSON-RPC body; clients that also a
   assert.equal(stale.status, 400);
   const diagnosed = (await stale.json()) as { code: string; hint: string; error: unknown };
   void (assert.equal(diagnosed.code, 'bad_protocol_version', 'plain JSON clients get the same diagnostics as streamed ones'), assert.ok(diagnosed.hint && diagnosed.error));
+  const denied = await proxyFetch(url, { method: 'POST', headers: { ...auth, Authorization: 'Bearer wrong-key' }, body: JSON.stringify(init) });
+  assert.equal(denied.status, 401);
+  const requests = events.filter((e) => e.type === 'mcp.request');
+  assert.ok(requests.every((e) => e.d.remote));
+  assert.deepEqual(
+    requests.map((e) => [e.d.method, e.d.status]),
+    [
+      ['initialize', 200],
+      ['tools/list', 200],
+      ['tools/call', 200],
+      ['tools/list', 200],
+      ['tools/list', 406],
+      ['tools/list', 400],
+      ['initialize', 401],
+    ],
+  );
+  assert.deepEqual([requests[5].d.code, requests[6].d.code, requests[6].d.body], ['bad_protocol_version', 'bad_token', init]);
+  const calls = events.filter((e) => e.type === 'mcp.tool_call');
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].d.caller, { id: r.remote.worker.id, name: r.remote.worker.name, kind: 'bot' });
+  assert.deepEqual([calls[0].worker, calls[0].floor, calls[0].d.args, calls[0].d.result], [r.remote.worker.id, undefined, {}, call.result]);
+  assert.ok(!JSON.stringify(events).includes(r.remote.token));
+  assert.doesNotMatch(JSON.stringify(events), /wrong-key|authorization|x-droid-office-worker-id/i);
   assert.equal(acceptsOnlyJson(new Request('http://x/', { method: 'POST', headers: { Accept: 'application/json;q=0.9' } })), true);
   assert.equal(acceptsOnlyJson(new Request('http://x/', { method: 'POST', headers: { Accept: '*/*' } })), true);
   assert.equal(acceptsOnlyJson(new Request('http://x/', { method: 'POST', headers: { Accept: 'text/event-stream' } })), false);

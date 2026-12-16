@@ -34,7 +34,7 @@ const guestTab = () => {
   }
 };
 export type Gate = 'connecting' | 'unreachable' | 'access' | 'revoked' | 'off' | 'ended';
-export function createDashboardConnection(paint: () => void, scopeChanged: () => void, followLink: () => void) {
+export function createDashboardConnection(paint: () => void, scopeChanged: () => void, followLink: () => void, pane: () => string) {
   const guestToken = guestTokenAtBoot(location.hash, guestTab());
   if (guestToken) {
     history.replaceState(null, '', `${location.pathname}${hashWithoutGuestToken(location.hash)}`);
@@ -73,6 +73,7 @@ export function createDashboardConnection(paint: () => void, scopeChanged: () =>
     () => null,
     {
       client: 'dashboard',
+      pane,
       device: () => credential?.token ?? '',
       floor: () => {
         const remembered = store.floor ?? read(DASHBOARD_FLOOR_KEY);

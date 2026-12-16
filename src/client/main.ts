@@ -118,7 +118,9 @@ const renderTv = mountFactoryTv(store, office, () => void (renderWorkers(openWor
 void loadFonts().then(() => void (wallBoards.repaint(), renderTv(), redrawText()));
 const bossLaptop = new Laptop();
 office.bossLaptopAnchor.add(bossLaptop.root);
-const net = new Net(() => store.profile, whereNow);
+const net = new Net(() => store.profile, whereNow, {
+  pacing: (since) => frameStats.pacing({ since, fpsCap: settings.graphics.fpsCap, refreshMs: renderLoop.refreshMs }),
+});
 bindFactory(net);
 const me = new Person(store.profile.name, store.profile.color, store.profile.look);
 me.showLabel(false);
@@ -367,13 +369,15 @@ function showJukebox() {
   openJukebox(net, () => showSettings('sound'));
 }
 const DESK_KEYS = { KeyE: 'E', KeyP: 'P', KeyR: 'R', KeyX: 'X', KeyB: 'B', KeyC: 'C', KeyO: 'O' } as const;
-window.addEventListener('keydown', (e) => floorShortcut(e, store.floors, (floor) => switchFloor(floor, true)), true);
+// These two shortcuts stop immediate propagation before the optional capture listener.
+window.addEventListener('keydown', (e) => floorShortcut(e, store.floors, (floor) => void (net.capture?.key(e), switchFloor(floor, true))), true);
 window.addEventListener(
   'keydown',
   (e) => {
     if (!store.floor || navigation.upTop || floorTravel.trip || climber.active || hanger.active) return;
     if (modalOpen() ? !terminalOnTop() : isTyping(e)) return;
     terminalShortcut(e, (direction) => {
+      net.capture?.key(e);
       const o = orchestratorAwake(store.missionControl);
       const id = nextTerminal(o ? [...store.workers.values(), o] : store.workers.values(), openTerminalFor(), direction);
       if (id === OFFICE_SHELL_ID) openOfficeShell(net);

@@ -120,22 +120,26 @@ export function createWhiteboardRuntime({
     }
   };
   const applyBoard = (c: Client, floorId: string, raw: unknown, settle: (error?: string) => void = () => {}) => {
+    const reject = (error: string) => void (settle(error), warn(c, error));
     const floor = floors.get(floorId);
-    if (!floor) return warn(c, 'That floor is no longer in the building');
+    if (!floor) return reject('That floor is no longer in the building');
     const env = parseEnvelope(raw);
-    if (typeof env === 'string') return warn(c, `The Whiteboard change was malformed: ${env}`);
+    if (typeof env === 'string') return reject(`The Whiteboard change was malformed: ${env}`);
     const presses = freshPresses(floor.whiteboard.board, env.ops);
     let out: ReturnType<typeof floor.whiteboard.apply>;
     try {
       out = floor.whiteboard.apply(env, OWNER_AUTHOR, 'window');
     } catch (err) {
-      return console.error(`droid-office: the ${floor.def.name} Whiteboard couldn't be saved: ${(err as Error).message}`), warn(c, `The Whiteboard couldn't be saved: ${(err as Error).message}`);
+      return console.error(`droid-office: the ${floor.def.name} Whiteboard couldn't be saved:`, err), reject(`The Whiteboard couldn't be saved: ${(err as Error).message}`);
     }
     const head = { epoch: env.epoch, seq: env.seq };
     if (out.kind === 'ack') {
       void (settle(out.duplicate ? 'Already applied' : undefined), sendTo(c, { t: 'whiteboard', floor: floor.id, update: { kind: 'ack', ...head, rev: out.rev } }));
       if (!out.duplicate) pressButtons(c, floor, presses);
-    } else sendTo(c, { t: 'whiteboard', floor: floor.id, update: out.reason === 'expired' ? { kind: 'rejected', ...head, reason: 'expired' } : { kind: 'rejected', ...head, reason: 'invalid', error: out.error } });
+    } else {
+      settle(out.reason === 'expired' ? 'Expired' : out.error.message);
+      sendTo(c, { t: 'whiteboard', floor: floor.id, update: out.reason === 'expired' ? { kind: 'rejected', ...head, reason: 'expired' } : { kind: 'rejected', ...head, reason: 'invalid', error: out.error } });
+    }
   };
   const pingWorker = (c: Client, msg: Extract<ClientMsg, { t: 'whiteboard.ping' }>, settle: (error?: string) => void = () => {}) => {
     const id = str(msg.worker, 32);

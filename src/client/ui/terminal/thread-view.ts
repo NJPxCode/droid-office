@@ -19,8 +19,8 @@ export function createDeskThreadController(canThread: boolean): DeskThreadContro
   let thread: WorkerThread | undefined;
   let threadView: boolean | undefined;
   let switchFn = (_next: 'thread' | 'raw', _focus = true) => {};
-  const threadButton = canThread ? h('button.btn.sm', { type: 'button', onclick: () => switchFn('thread') }, 'Thread') : null;
-  const rawButton = canThread ? h('button.btn.sm', { type: 'button', onclick: () => switchFn('raw') }, 'Raw TTY') : null;
+  const threadButton = canThread ? h('button.btn.sm', { type: 'button', 'data-tel': 'worker.thread', onclick: () => switchFn('thread') }, 'Thread') : null;
+  const rawButton = canThread ? h('button.btn.sm', { type: 'button', 'data-tel': 'worker.terminal', onclick: () => switchFn('raw') }, 'Raw TTY') : null;
   const viewSwitch = canThread ? h('span.seg.term-view', { role: 'group', 'aria-label': 'Worker view' }, threadButton, rawButton) : null;
   const threadHost = canThread ? h('div.term-thread-host', { hidden: true }) : null;
   return {

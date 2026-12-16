@@ -4,7 +4,7 @@ import path from 'node:path';
 import { isAgentEffort, type AgentEffort } from '../shared/protocol.js';
 import { isValidDroidModel } from './agents.js';
 export const DROID_SESSIONS_DIR = path.join(homedir(), '.factory', 'sessions');
-const SESSION_ID = /^[a-zA-Z0-9-]{1,160}$/;
+export const SESSION_ID = /^[a-zA-Z0-9-]{1,160}$/;
 const MAX_BYTES = 1024 * 1024;
 export type DroidSessionModel = { model: string; effort?: AgentEffort };
 export function sessionModel(text: string): DroidSessionModel | undefined {

@@ -13,7 +13,7 @@ export function createBuildingView(host: { open(row: BuildingWorkerRow): void; d
   const nodes = new Map<string, { button: HTMLButtonElement; dismiss: HTMLButtonElement; item: HTMLElement; key: string }>();
   const heading = h('h1', { id: 'all-workers-heading', tabindex: '-1' }, 'Crew deck');
   const back = h('button.btn.ghost.sm', { type: 'button', onclick: host.workspace }, icon('back', 14), 'Workspace');
-  const hire = h('button.btn.primary', { type: 'button', onclick: host.hire }, icon('plus', 14), 'Hire Droid');
+  const hire = h('button.btn.primary', { type: 'button', 'data-tel': 'worker.hire.open', onclick: host.hire }, icon('plus', 14), 'Hire Droid');
   const result = h('p.dash-building-result', { role: 'status', 'aria-atomic': 'true' });
   const tally = h('span.dash-building-tally');
   const list = h('div.dash-building-list', { role: 'list', 'aria-label': 'All workers' });
@@ -51,6 +51,7 @@ export function createBuildingView(host: { open(row: BuildingWorkerRow): void; d
       if (!node) {
         const button = h('button.dash-building-worker', {
           type: 'button',
+          'data-tel': 'worker.open',
           'data-worker': w.id,
           onclick: () => {
             const current = state.rows.find((r) => r.worker.id === w.id);

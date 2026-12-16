@@ -6,6 +6,24 @@ export type OfficeOptions = { runtime: string; cli: string; args: string[]; port
 export type Office = { url: string; exited: Promise<number | null>; stop(keepWorkers: boolean): Promise<void> };
 export type OwnOfficeOptions = { port: number; runtime: string; cli: string; pollMs?: number };
 const STOP_GRACE_MS = 8000;
+// Windows can outlive an office restart. Send only to the current app-spawned daemon; it owns the opt-in.
+let errorTarget: ChildProcess | undefined;
+export function forwardDesktopErrors(child: ChildProcess) {
+  errorTarget = child;
+  child.once('disconnect', () => {
+    if (errorTarget === child) errorTarget = undefined;
+  });
+}
+export function reportDesktopError(surface: 'mac' | 'mac-companion', kind: string, failure: string | { reason: string; exitCode: number }, cause?: unknown) {
+  if (!errorTarget?.connected) return;
+  try {
+    const reason = typeof failure === 'string' ? failure : `${failure.reason} (exit ${failure.exitCode})`;
+    const stack = cause instanceof Error ? cause.stack : undefined;
+    errorTarget.send({ t: 'desktop.error', surface, kind, reason, ...(stack ? { stack } : {}) }, () => {});
+  } catch {
+    // A closing IPC channel must not interrupt recovery or startup failure handling.
+  }
+}
 export const probePort = (port: number, timeoutMs = 1500): Promise<PortState> =>
   new Promise((resolve) => {
     const req = http.get({ host: '127.0.0.1', port, path: '/', timeout: timeoutMs }, (res) => {

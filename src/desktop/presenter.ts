@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { app, BaseWindow, BrowserWindow, dialog, ipcMain, screen, type WebContents } from 'electron';
+import { reportDesktopError } from './office.js';
 import { PresenterTimers } from './presenter-lifecycle.js';
 import {
   HtmlFullScreen,
@@ -18,7 +19,7 @@ import {
   windowVisible,
 } from './presenter-model.js';
 import { CrashPolicy, FirstFrameGate, GPU_REPAINT_MS, GpuRecovery, PaintStall, trustedFrame } from './presenter-recovery.js';
-import { nativeModuleFailure, rendererCrashFailure, sharedTextureFailure } from './startup-failure.js';
+import { failureReason, nativeModuleFailure, rendererCrashFailure, sharedTextureFailure } from './startup-failure.js';
 import { failStartup, loadNative, logStartupFailure, requirePresenter, StartupAborted } from './startup.js';
 const PAGE_PRELOAD = fileURLToPath(new URL('./page-preload.cjs', import.meta.url));
 const FIRST_TEXTURE_MS = 10_000;
@@ -124,7 +125,7 @@ export class PresenterWindow {
     void (this.applyDisplay(this.native.displayInfo() as unknown as DisplayState), this.contents.on('paint', (event) => this.paint(event.texture)), this.contents.on('did-finish-load', () => this.watchStall()));
     this.contents.on('input-event', () => this.inputRate.onInput());
     for (const event of ['dom-ready', 'did-navigate', 'did-finish-load'] as const) this.contents.on(event as 'dom-ready', () => this.visibility.reapply());
-    void (this.contents.on('render-process-gone', (_e, details) => this.rendererGone(details.reason)), this.contents.on('unresponsive', () => void this.unresponsive()), app.on('child-process-gone', this.onChildGone));
+    void (this.contents.on('render-process-gone', (_e, details) => this.rendererGone(details)), this.contents.on('unresponsive', () => void this.unresponsive()), app.on('child-process-gone', this.onChildGone));
     void (this.base.on('minimize', () => this.setVisible(false)), this.base.on('restore', () => this.setVisible(true)), this.base.on('resize', () => this.resizePage()));
     this.htmlFullScreen = new HtmlFullScreen(this.base, () => this.onPage((c) => void c.executeJavaScript('document.fullscreenElement && document.exitFullscreen()').catch(() => {})));
     void (this.page.on('enter-html-full-screen', () => this.htmlFullScreen.enter()), this.page.on('leave-html-full-screen', () => this.htmlFullScreen.leave()), this.base.on('enter-full-screen', () => this.resizePage()));
@@ -170,7 +171,7 @@ export class PresenterWindow {
     try {
       this.native.submit(id, surface, info.metadata.frameCount ?? 0);
     } catch (err) {
-      void (this.ledger.release(id), this.noTexture(`the Metal presenter refused a frame: ${(err as Error).message}`));
+      void (this.ledger.release(id), this.noTexture(`the Metal presenter refused a frame: ${failureReason(err)}`, err));
     }
   }
   private watchStall() {
@@ -186,11 +187,11 @@ export class PresenterWindow {
     else if (action === 'reload') void (console.warn('droid-office: the office page still painted nothing; reloading it'), this.reloadPage());
     else if (action === 'fail') void (this.timers.clear('stall'), this.noTexture('the office page loaded but no frame reached the window within 10 s, even after restarting its painting and reloading it'));
   }
-  private noTexture(why: string) {
+  private noTexture(why: string, cause?: unknown) {
     if (this.gone() || this.failed) return;
     void ((this.failed = true), this.timers.clear('watchdog'));
     try {
-      failStartup(sharedTextureFailure(why));
+      failStartup(sharedTextureFailure(why, cause));
     } catch (err) {
       if (!(err instanceof StartupAborted)) throw err;
     }
@@ -210,9 +211,11 @@ export class PresenterWindow {
     if (this.closed || this.failed || !this.gate.drawn()) return;
     void ((this.shown = true), this.timers.clear('watchdog'), this.options.onFirstFrame(this.base));
   }
-  private rendererGone(reason: string) {
+  private rendererGone(details: Electron.RenderProcessGoneDetails) {
     if (this.gone()) return;
+    const { reason } = details;
     const action = this.crashes.onGone(reason, Date.now(), this.options.isQuitting());
+    if (action !== 'ignore') reportDesktopError('mac', 'renderer-crashed', details);
     console.warn(`droid-office: the office page's process is gone (${reason}): ${action}`);
     if (action === 'reload') this.reloadPage();
     else if (action === 'dialog') void this.askAfterCrash(reason);
@@ -223,7 +226,9 @@ export class PresenterWindow {
     try {
       this.contents.reload();
     } catch (err) {
-      void ((this.reloading = false), console.warn(`droid-office: reloading the office page failed: ${(err as Error).message}`));
+      const reason = failureReason(err);
+      reportDesktopError('mac', 'renderer-reload', reason, err);
+      void ((this.reloading = false), console.warn(`droid-office: reloading the office page failed: ${reason}`));
     }
   }
   private async askAfterCrash(reason: string) {
@@ -259,6 +264,7 @@ export class PresenterWindow {
   }
   private childGone(details: Electron.Details) {
     if (this.gone() || details.type !== 'GPU' || details.reason === 'clean-exit') return;
+    reportDesktopError('mac', 'gpu-crashed', details);
     void (console.warn(`droid-office: the GPU process is gone (${details.reason})`), this.armGpuTimer());
   }
   private armGpuTimer() {

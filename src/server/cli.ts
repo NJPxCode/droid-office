@@ -13,6 +13,10 @@ if (argv[0] === 'browser') {
   const { browserCommand } = await import('./whiteboard-browser.js');
   process.exit(await browserCommand(argv.slice(1)));
 }
+if (argv[0] === 'telemetry') {
+  const { telemetryCommand } = await import('./telemetry-cli.js');
+  process.exit(await telemetryCommand(argv.slice(1)));
+}
 const [{ renderUnicodeCompact }, { loadConfig, ensureSelfSigned }, { startServer }, { tildify }, { FACTORY_SKILLS_DIR }, { COMPANION_PATH }, { enforcedAgentArgs }, { onStopSignals }] = await Promise.all([
   import('uqr'),
   import('./config.js'),

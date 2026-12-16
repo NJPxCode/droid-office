@@ -13,6 +13,7 @@ export type Config = {
   remoteMcp?: boolean;
   tailnetHttps?: boolean;
   guestSharing?: boolean;
+  telemetry?: boolean;
   tailscaleBin?: string;
   renders?: boolean;
   projects?: string;
@@ -35,6 +36,7 @@ Usage:
   droid-office setup [--projects <dir>] [--project <repo>]...
   droid-office prune [dir] [--dry-run] [--force]
   droid-office browser <install|status|path|apparmor-profile>
+  droid-office telemetry <status|tail|around|trace|mcp|clicks|errors> [options]
 
 Runs the office. Every project is a floor of the building: ride the elevator and
 pick one of the git checkouts you already have in your workspace folder. The
@@ -50,6 +52,9 @@ started in a project where an office already ran), it keeps its data in
 (it can be taken off in the elevator like any other).
 
 Commands:
+  telemetry               Read local usage and diagnostics (see telemetry --help).
+                          Off unless enabled in Settings → Office & floors.
+                          DROID_OFFICE_TELEMETRY=on or off overrides Settings.
   setup                   Pick the folder your projects are in and which of them
                           are floors: a walkthrough in a terminal, or just
                           --projects / --project for scripts (see setup --help)
@@ -108,6 +113,15 @@ function splitArgs(s: string): string[] {
   return out;
 }
 export const officeHome = (): string => path.resolve(process.env.DROID_OFFICE_HOME || path.join(os.homedir(), 'droid-office'));
+export function telemetryOverride(): boolean | undefined {
+  const value = process.env.DROID_OFFICE_TELEMETRY?.trim().toLowerCase();
+  return value === 'on' || value === '1' ? true : value === 'off' || value === '0' ? false : undefined;
+}
+export function telemetryDataDir(project?: string, home?: string): string {
+  const cwd = process.cwd();
+  const local = !home && !process.env.DROID_OFFICE_HOME && existsSync(path.join(cwd, '.droid-office', 'config.json'));
+  return path.resolve(project || home || (local ? cwd : officeHome()), '.droid-office');
+}
 const CODE_FOLDERS = ['Workspace', 'workspace', 'Developer', 'code', 'Code', 'projects', 'Projects', 'repos', 'src', 'dev', 'git', 'GitHub', 'github'];
 export function suggestedFolder(fallback: string, home = os.homedir()): string {
   let names: string[] = [];
@@ -258,6 +272,7 @@ export function loadConfig(argv: string[]): Config {
   return {
     dir,
     dataDir,
+    telemetry: telemetryOverride(),
     projectsDir,
     projects: projects || undefined,
     project: project || undefined,

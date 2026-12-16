@@ -81,7 +81,12 @@ export const sendHint = (pictures: boolean): HTMLElement =>
   h('span.grow.send-hint', {}, h('span.key', {}, 'Enter'), 'send', h('span.key', {}, '⇧ Enter'), 'new line', pictures ? h('span.send-hint-more', {}, '· paste or drop pictures') : null);
 export const pictureHint = (): HTMLElement => h('p.field-hint', {}, 'Paste or drop pictures to attach them.');
 export function openPrompt(opts: PromptOptions) {
-  const ta = h('textarea.input', { rows: opts.modelOption ? 5 : 4, placeholder: opts.placeholder ?? 'What should the worker work on?', 'aria-label': 'Prompt' }) as HTMLTextAreaElement;
+  const ta = h('textarea.input', {
+    'data-tel': opts.library ? 'worker.resume.prompt' : opts.modelOption ? 'worker.hire.prompt' : 'worker.prompt',
+    rows: opts.modelOption ? 5 : 4,
+    placeholder: opts.placeholder ?? 'What should the worker work on?',
+    'aria-label': 'Prompt',
+  }) as HTMLTextAreaElement;
   ta.value = opts.initial ?? '';
   const failed = h('p.note.bad.hidden', { role: 'alert' });
   let isCloud = Boolean(opts.runsOn?.choice());
@@ -101,7 +106,7 @@ export function openPrompt(opts: PromptOptions) {
   ta.addEventListener('input', syncInput);
   const file = images ? h('input.hidden', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp', multiple: true, 'aria-label': 'Choose pictures' }) : null;
   file?.addEventListener('change', () => void (images?.add([...(file.files ?? [])]), (file.value = '')));
-  const add = images ? h('button.btn.sm', { type: 'button', onclick: () => file?.click() }, 'Attach pictures') : null;
+  const add = images ? h('button.btn.sm', { type: 'button', 'data-tel': 'worker.attach', onclick: () => file?.click() }, 'Attach pictures') : null;
   if (opts.hireFloor) add?.prepend(icon('paperclip', 14));
   if (opts.library && add) {
     add.replaceChildren(icon('paperclip', 15));
@@ -110,7 +115,7 @@ export function openPrompt(opts: PromptOptions) {
     add.title = 'Attach pictures';
   }
   const attachRow = images ? h('div.prompt-attach', {}, opts.hireFloor ? h('span.field-hint', {}, 'or paste or drop') : pictureHint(), add) : null;
-  const queue = opts.queueOption ? h('button.btn', { type: 'button', title: 'Send once the current turn is over', onclick: () => send(true) }, 'Queue') : null;
+  const queue = opts.queueOption ? h('button.btn', { type: 'button', 'data-tel': 'worker.queue', title: 'Send once the current turn is over', onclick: () => send(true) }, 'Queue') : null;
   const extras = opts.recall === false ? null : promptExtras(ta, { onRecall: syncInput });
   const wt = worktreeRow(opts.library ? 'resume-worktree' : 'wt-toggle', opts.worktreeChecked ?? worktreePref());
   const wtBox = wt.box;
@@ -118,7 +123,11 @@ export function openPrompt(opts: PromptOptions) {
   const project = opts.hireFloor ?? opts.library?.floor;
   const repos = project ? hireRepos(project, opts.worktreeOption ? opts.repoOptions : undefined, wtBox) : repoPicker(opts.worktreeOption ? opts.repoOptions : undefined, wtBox);
   const models: AgentFields | null = opts.modelOption ? agentPicker('hire-models', opts.deskId ? `desk:${opts.deskId}` : 'hire') : null;
-  const submit = h(opts.modelOption || opts.library ? 'button.btn.accent' : 'button.btn.primary', { type: 'submit' }, opts.submitLabel ?? 'Send');
+  const submit = h(
+    opts.modelOption || opts.library ? 'button.btn.accent' : 'button.btn.primary',
+    { type: 'submit', 'data-tel': opts.library ? 'worker.resume' : opts.modelOption ? 'worker.hire' : 'worker.send' },
+    opts.submitLabel ?? 'Send',
+  );
   const cancel = h('button.btn.ghost', { type: 'button' }, 'Cancel');
   const floor = opts.hireFloor;
   const history =
@@ -178,7 +187,7 @@ export function openPrompt(opts: PromptOptions) {
     });
   const form = h(
     bench ? 'form.modal.prompt-box.hire-workbench' : library ? 'form.modal.prompt-box.hire-library' : 'form.modal.prompt-box',
-    { role: 'dialog', 'aria-label': library ? 'Resume a worker' : opts.title },
+    { role: 'dialog', 'data-tel': library ? 'resume' : opts.modelOption ? 'hire' : 'prompt', 'aria-label': library ? 'Resume a worker' : opts.title },
     bench?.header ?? windowHeader(opts.icon ? h('span.modal-title-icon', {}, opts.icon, opts.title) : opts.title, library ? 'Browse every conversation, read where it stopped, then continue it.' : opts.subtitle, ...(opts.actions ?? [])),
     library?.body ?? bench?.body ?? h('div.body.stack', {}, warning, composer, options, failed),
     library?.footer ?? h('footer', {}, sendHint(false), cancel, queue, submit),

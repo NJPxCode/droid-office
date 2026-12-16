@@ -2,9 +2,13 @@ import type { WebSocket } from 'ws';
 import type { ServerMsg } from '../../shared/protocol.js';
 import type { PhoneSizes } from '../phone-sizes.js';
 import type { GuestGrant } from '../guest-links.js';
+import type { Surface } from '../telemetry/store.js';
 export type ToastLevel = Extract<ServerMsg, { t: 'toast' }>['level'];
 export type Client = {
   id: string;
+  surface?: Surface;
+  openedAt?: number;
+  localPage?: boolean;
   ws: Pick<WebSocket, 'readyState' | 'bufferedAmount' | 'send' | 'close' | 'ping' | 'terminate'>;
   floor: string | null;
   peer: { name: string; color: string };

@@ -1,19 +1,22 @@
 import './helpers/neutral-shell.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { spawn } from 'node:child_process';
+import { type ChildProcess, spawn } from 'node:child_process';
 import http from 'node:http';
+import * as nodeModule from 'node:module';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { glBackend, gpuReport } from '../src/desktop/gpu.ts';
 import { companionEditMenu } from '../src/desktop/edit-menu.js';
 import { companionNavigation, companionWindowOpenAction, linkAction } from '../src/desktop/links.ts';
-import { isOwnOffice, logTail, ownOffice, probePort, startOffice } from '../src/desktop/office.ts';
+import { forwardDesktopErrors, isOwnOffice, logTail, ownOffice, probePort, startOffice } from '../src/desktop/office.js';
 import { officeRuntime } from '../src/desktop/runtime.ts';
 import { DEFAULT_PORT, defaultOfficeDir, isolatedPortOk, loadSettings, officeArgs, saveSettings, startedInProject } from '../src/desktop/settings.ts';
 import { desktopEnv, fencedEnv, loginShellEnv, mergeEnv } from '../src/desktop/shell-path.ts';
+import { formatStartupFailure, nativeModuleFailure, sharedTextureFailure } from '../src/desktop/startup-failure.js';
 import { briefError, type UpdatePhase, updateBusy, updateView } from '../src/desktop/update-view.ts';
 import { runAsNode } from '../src/server/workers.ts';
 function tmp(t: { after: (fn: () => void) => void }): string {
@@ -100,6 +103,7 @@ function fakeCli(dir: string, behaviour: 'serve' | 'fail'): string {
       : `import http from 'node:http';
 const port = Number(process.argv[process.argv.indexOf('--port') + 1]);
 console.log('args ' + process.argv.slice(2).join(' ') + ' node-mode ' + process.env.ELECTRON_RUN_AS_NODE);
+if (process.send) process.on('message', (message) => process.send(message));
 const server = http.createServer((_q, r) => r.end('<title>Droid Office</title>')).listen(port, '127.0.0.1');
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { console.log('stopped by ' + sig); server.close(); process.exit(0); });
 `,
@@ -160,6 +164,46 @@ test('a failed control-channel setup stops the spawned office instead of leaking
     /Control setup failed/,
   );
   void (assert.ok(spawned?.killed), assert.equal(await probePort(port), 'free'));
+});
+export const app = { exit: (_code: number) => {}, getPath: () => '' };
+export const dialog = { showMessageBoxSync: () => {} };
+test('presenter failures send the full reason and original stack over the office IPC without changing the startup log or exit', { skip: !nodeModule.registerHooks }, async (t) => {
+  const dir = tmp(t);
+  t.mock.method(app, 'getPath', () => dir);
+  const exit = t.mock.method(app, 'exit');
+  const hooks = nodeModule.registerHooks({
+    resolve(specifier, context, next) {
+      return specifier === 'electron' ? { url: import.meta.url, shortCircuit: true } : next(specifier, context);
+    },
+  });
+  const { failStartup, StartupAborted } = await import('../src/desktop/startup.js').finally(() => hooks.deregister());
+  const port = await freePort();
+  let child!: ChildProcess;
+  const office = await startOffice({
+    runtime: process.execPath,
+    cli: fakeCli(dir, 'serve'),
+    args: ['--port', String(port)],
+    port,
+    env: process.env,
+    log: path.join(dir, 'office.log'),
+    onSpawn: (c) => void ((child = c), forwardDesktopErrors(c)),
+  });
+  t.after(() => office.stop(true));
+  const error = new Error(`Metal refused a frame\n${'x'.repeat(1024)}`);
+  for (const failure of [nativeModuleFailure(error), sharedTextureFailure(`submit: ${error.message}`, error)]) {
+    const reply = once(child, 'message', { signal: AbortSignal.timeout(5000) });
+    assert.throws(() => failStartup(failure), StartupAborted);
+    const [message] = await reply;
+    assert.deepEqual(message, { t: 'desktop.error', surface: 'mac', kind: failure.kind, reason: formatStartupFailure(failure), stack: error.stack });
+    assert.ok(message.reason.includes(error.message));
+  }
+  assert.doesNotMatch(readFileSync(path.join(dir, 'startup.log'), 'utf8'), /\n +at /);
+  await office.stop(true);
+  assert.throws(() => failStartup(sharedTextureFailure('no texture')), StartupAborted);
+  assert.deepEqual(
+    exit.mock.calls.map((c) => c.arguments),
+    [[1], [1], [1]],
+  );
 });
 test('the Mac app runs its office on the helper binary, which has no Dock icon, and falls back to Electron itself', () => {
   const main = '/Applications/Droid Office.app/Contents/MacOS/Droid Office';

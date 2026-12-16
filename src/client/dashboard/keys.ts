@@ -64,6 +64,8 @@ export function bindDashboardKeys({ nativeCompanion, connection, workspace, floo
       workspaceShortcut(
         e,
         (command) => {
+          // workspaceShortcut stops immediate propagation before the capture listener.
+          connection.net.capture?.key(e);
           if (connection.abilities.worker && (command.action === 'layout' || command.action === 'auto' || command.action === 'pane' || command.action === 'worker')) return;
           switch (command.action) {
             case 'floors':

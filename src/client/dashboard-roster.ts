@@ -74,12 +74,16 @@ export function createWorkerRoster(el: HTMLElement, open: (id: string) => void, 
       seen.add(w.id);
       let r = rows.get(w.id);
       if (!r) {
-        const button = h('button.dash-row-open', { type: 'button', 'data-worker': w.id, draggable: 'true', onclick: () => open(w.id) }) as HTMLButtonElement;
+        const button = h('button.dash-row-open', { type: 'button', 'data-tel': 'worker.open', 'data-worker': w.id, draggable: 'true', onclick: () => open(w.id) }) as HTMLButtonElement;
         button.addEventListener('dragstart', (e) => {
           e.dataTransfer?.setData(WORKER_MIME, w.id);
           if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copyMove';
         });
-        const beside = h('button.btn.icon.sm.ghost.dash-row-split', { type: 'button', title: 'Open in a new pane', 'aria-label': `Open ${w.name} in a new pane`, onclick: () => split(w.id) }, icon('paneAdd', 13)) as HTMLButtonElement;
+        const beside = h(
+          'button.btn.icon.sm.ghost.dash-row-split',
+          { type: 'button', 'data-tel': 'worker.split', title: 'Open in a new pane', 'aria-label': `Open ${w.name} in a new pane`, onclick: () => split(w.id) },
+          icon('paneAdd', 13),
+        ) as HTMLButtonElement;
         r = { wrap: h('div.dash-row', {}, button, beside), open: button, split: beside, key: '' };
         if (context) {
           void (button.setAttribute('aria-haspopup', 'menu'), r.wrap.addEventListener('contextmenu', (event) => context(w.id, event, button)));

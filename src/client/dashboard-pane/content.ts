@@ -233,6 +233,7 @@ export function createPaneContent({ host, works, owns, pinned, tty, slot, worker
       h(
         'div.dash-empty',
         {
+          'data-tel': works ? 'worker.hire.open' : undefined,
           'data-live': String(host.live()),
           onclick: (e) => {
             if (works && host.live() && e.target instanceof Element && !e.target.closest('button')) host.hire(slot());
@@ -252,7 +253,7 @@ export function createPaneContent({ host, works, owns, pinned, tty, slot, worker
               : 'Workers appear here when the owner hires them.',
         ),
         chips.length ? h('div.dash-picks', {}, ...chips) : null,
-        works ? h(s.anyone ? 'button.btn' : 'button.btn.accent', { type: 'button', disabled: !host.live(), onclick: () => host.hire(slot()) }, icon('plus', 14), 'Hire Droid here') : null,
+        works ? h(s.anyone ? 'button.btn' : 'button.btn.accent', { type: 'button', 'data-tel': 'worker.hire.open', disabled: !host.live(), onclick: () => host.hire(slot()) }, icon('plus', 14), 'Hire Droid here') : null,
       ),
     );
   }

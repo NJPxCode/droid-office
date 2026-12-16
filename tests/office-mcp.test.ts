@@ -27,6 +27,7 @@ import { Visits } from '../src/server/visits.js';
 import { WhiteboardStore } from '../src/server/whiteboard.js';
 import { Subagents } from '../src/server/subagents.js';
 import { SUBAGENT_DEFAULTS, type WorkerInfo } from '../src/shared/protocol.js';
+import { mcpTelemetry } from './helpers/mcp-telemetry.js';
 const worker = (id: string, extra: Partial<WorkerInfo> = {}): WorkerInfo => ({
   id,
   name: id,
@@ -46,7 +47,7 @@ function temporary(t: { after(fn: () => void): void }) {
   const dir = mkdtempSync(path.join(tmpdir(), 'office-mcp-'));
   return t.after(() => rmSync(dir, { recursive: true, force: true })), dir;
 }
-async function rig(t: { after(fn: () => void | Promise<void>): void }, probes = true, orchestrator?: OfficeMcpDeps['orchestrator']) {
+async function rig(t: { after(fn: () => void | Promise<void>): void }, probes = true, deps: Pick<OfficeMcpDeps, 'orchestrator' | 'telemetry'> = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), 'office-mcp-'));
   const settings = { ...SUBAGENT_DEFAULTS };
   const people = new Map([
@@ -80,7 +81,7 @@ async function rig(t: { after(fn: () => void | Promise<void>): void }, probes = 
   });
   void (http.listen(0, '127.0.0.1'), await once(http, 'listening'));
   const origin = `http://127.0.0.1:${(http.address() as AddressInfo).port}`;
-  office = createOfficeMcp({ answers: new Answers(), hookUrl: origin, settings: () => settings, floor: (id) => (people.has(id) ? floor : undefined), orchestrator });
+  office = createOfficeMcp({ answers: new Answers(), hookUrl: origin, settings: () => settings, floor: (id) => (people.has(id) ? floor : undefined), ...deps });
   if (probes) {
     for (const [name, access] of Object.entries({ test_hire: officeAccess.mayHire, test_team: officeAccess.team, test_report: officeAccess.subagent, test_visit: officeAccess.visits }))
       office.tool({ name, description: 'Permission probe', inputSchema: z.object({}) }, access, () => officeResult('allowed'));
@@ -144,20 +145,29 @@ test('the HTTP MCP refuses missing, mismatched and non-agent identities', async 
 });
 test('a floor token cannot impersonate the reserved Orchestrator id, even if its floor claims that id', async (t) => {
   const agent = worker('orchestrator', { name: 'Orchestrator', deskId: '' });
-  const r = await rig(t, false, { cwd: '/office/orchestrator', authenticate: (id, token) => (id === agent.id && token === 'orchestrator-own-hook-token' ? agent : undefined) });
+  const { telemetry, events } = mcpTelemetry();
+  const r = await rig(t, false, { telemetry, orchestrator: { cwd: '/office/orchestrator', authenticate: (id, token) => (id === agent.id && token === 'orchestrator-own-hook-token' ? agent : undefined) } });
   void (r.people.set('orchestrator', worker('orchestrator')), r.tokens.set('orchestrator', 'floor-own-hook-token'), await assert.rejects(r.connect('orchestrator'), /Office MCP requires/));
   await assert.rejects(r.connect('orchestrator', 'test-token-lead'), /Office MCP requires/);
   const client = await r.connect('orchestrator', 'orchestrator-own-hook-token');
   const identity = await client.callTool({ name: 'office_whoami', arguments: {} });
   void (assert.equal(identity.structuredContent?.floor, null), assert.equal(identity.structuredContent?.cwd, '/office/orchestrator'), assert.equal(identity.structuredContent?.room, 'Mission Control'));
   assert.ok(!(await client.listTools()).tools.some((tool) => tool.name === 'office_status'));
+  const call = events.find((e) => e.type === 'mcp.tool_call')!;
+  assert.deepEqual(call.d.caller, { id: agent.id, name: agent.name, kind: 'orchestrator' });
+  assert.equal(call.floor, undefined);
 });
 test("a worker reaching another local office's endpoint is routed to its own office", async (t) => {
-  const [here, there] = await Promise.all([rig(t), rig(t)]);
+  const relay = mcpTelemetry();
+  const destination = mcpTelemetry();
+  const [here, there] = await Promise.all([rig(t, true, { telemetry: relay.telemetry }), rig(t, true, { telemetry: destination.telemetry })]);
   there.tokens.set('lead', 'token-of-the-other-office');
   const routed = await here.connect('lead', 'token-of-the-other-office', here.url, { [OFFICE_MCP_OFFICE_HEADER]: there.origin });
   const identity = await routed.callTool({ name: 'office_whoami', arguments: {} });
   assert.equal(identity.structuredContent?.cwd, there.dir, "served by the worker's own office");
+  assert.deepEqual(relay.events, []);
+  assert.equal(destination.events.filter((e) => e.type === 'mcp.request' && e.d.method === 'tools/call').length, 1);
+  assert.equal(destination.events.filter((e) => e.type === 'mcp.tool_call').length, 1);
   await assert.rejects(here.connect('lead', 'token-of-the-other-office'), /Office MCP requires/, 'without its office, the token is foreign here');
   const local = await here.connect('lead', undefined, here.url, { [OFFICE_MCP_OFFICE_HEADER]: here.origin });
   assert.equal((await local.callTool({ name: 'office_whoami', arguments: {} })).structuredContent?.cwd, here.dir);
@@ -185,6 +195,96 @@ test('a local worker client that accepts only JSON gets one JSON body, and an SS
   void (assert.equal(body.id, 1), assert.equal(body.result.structuredContent.cwd, r.dir));
   const streamed = await post('application/json, text/event-stream', 2);
   void (assert.match(streamed.headers.get('content-type')!, /^text\/event-stream/), assert.match(await streamed.text(), /^data: .*"id":2/m));
+});
+test('MCP telemetry keeps bodies only without a Factory session, even when the session changes during a call', async (t) => {
+  const { telemetry, events, context } = mcpTelemetry();
+  telemetry.enabled = false;
+  const r = await rig(t, false, { telemetry });
+  const scopes: unknown[] = [];
+  const worker = r.people.get('sub')!;
+  r.office.tool({ name: 'test_echo', description: 'Echo', inputSchema: z.object({ text: z.string().trim() }) }, officeAccess.worker, async ({ text }) => {
+    await Promise.resolve();
+    scopes.push(context.getStore());
+    if (worker.sessionId) worker.sessionId = 'successor';
+    return officeResult(`Received ${text}`, { echo: { text } });
+  });
+  const sub = await r.connect('sub', undefined, r.url, { 'x-private': 'header-only-secret' });
+  const args = { text: '  Hello  ', extra: { unparsed: [1, 2] } };
+  const call = () => sub.callTool({ name: 'test_echo', arguments: args });
+  const off = await call();
+  assert.deepEqual(events, []);
+  telemetry.enabled = true;
+  const result = await call();
+  assert.deepEqual(result, off);
+  assert.deepEqual(scopes, [undefined, { by: 'mcp', worker: 'sub', floor: 'floor', sessionId: undefined }]);
+  assert.equal(events.length, 2);
+  for (const event of events) {
+    assert.deepEqual([event.src, event.surface, event.worker, event.floor], ['mcp', 'agent', 'sub', 'floor']);
+    assert.ok(typeof event.d.durationMs === 'number' && event.d.durationMs >= 0);
+  }
+  const tool = events.find((e) => e.type === 'mcp.tool_call')!.d;
+  assert.deepEqual([tool.tool, tool.outcome, tool.args, tool.result], ['test_echo', 'ok', args, result]);
+  assert.deepEqual(tool.caller, { id: 'sub', name: 'sub', kind: 'subagent', lead: 'lead' });
+  const rpc = events.find((e) => e.type === 'mcp.request')!.d;
+  assert.deepEqual([rpc.method, rpc.status, rpc.remote], ['tools/call', 200, false]);
+  assert.deepEqual((rpc.body as { params: { arguments: unknown } }).params.arguments, args);
+  assert.doesNotMatch(JSON.stringify(events), /test-token-sub|header-only-secret|authorization|x-droid-office-worker-id/i);
+
+  events.length = 0;
+  worker.sessionId = 'original';
+  const local = await sub.callTool({ name: 'test_echo', arguments: args, _meta: { tool_use_id: 'use-123' } });
+  assert.deepEqual(local, off);
+  assert.deepEqual(scopes.at(-1), { by: 'mcp', worker: 'sub', floor: 'floor', sessionId: 'original' });
+  assert.equal((await sub.callTool({ name: 'test_echo', arguments: { text: 42 } })).isError, true);
+  assert.equal((await sub.callTool({ name: 'no_such_tool', arguments: args })).isError, true);
+  const calls = events.filter((e) => e.type === 'mcp.tool_call');
+  assert.deepEqual(
+    calls.map((e) => [e.sessionId, e.d.toolUseId, e.d.outcome, e.d.errorCode]),
+    [
+      ['original', 'use-123', 'ok', undefined],
+      ['successor', undefined, 'invalid', 'bad_argument'],
+      ['successor', undefined, 'refused', 'unknown_tool'],
+    ],
+  );
+  assert.deepEqual(
+    events.filter((e) => e.type === 'mcp.request').map((e) => [e.sessionId, e.d.tool, e.d.status]),
+    [
+      ['original', 'test_echo', 200],
+      ['successor', 'test_echo', 200],
+      ['successor', 'no_such_tool', 200],
+    ],
+  );
+  for (const { d } of events) {
+    assert.ok(typeof d.durationMs === 'number' && d.durationMs >= 0);
+    assert.ok(!('args' in d || 'result' in d || 'body' in d));
+  }
+  assert.doesNotMatch(JSON.stringify(events), /Hello|Received|unparsed/);
+});
+test('an SSE wait streams immediately and records a disconnect as a cancelled call, not a validation failure', { timeout: 5000 }, async (t) => {
+  const { telemetry, events } = mcpTelemetry();
+  const r = await rig(t, false, { telemetry });
+  r.settings.wakeLead = false;
+  const completed = new Promise<void>((resolve) => {
+    const record = telemetry.record;
+    telemetry.record = (event) => {
+      record(event);
+      if (event.type === 'mcp.tool_call') resolve();
+    };
+  });
+  const response = await fetch(r.url, {
+    method: 'POST',
+    headers: { [OFFICE_MCP_WORKER_HEADER]: 'lead', Authorization: 'Bearer test-token-lead', Accept: 'application/json, text/event-stream', 'Content-Type': 'application/json', 'MCP-Protocol-Version': '2025-06-18' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'team_wait', arguments: { until: ['report'], timeoutSec: 30 } } }),
+  });
+  assert.match(response.headers.get('content-type')!, /^text\/event-stream/);
+  assert.equal(r.team.watchers(), 1);
+  await response.body!.cancel();
+  await completed;
+  assert.equal(r.team.watchers(), 0);
+  const calls = events.filter((e) => e.type === 'mcp.tool_call');
+  assert.equal(calls.length, 1);
+  assert.deepEqual([calls[0].d.tool, calls[0].d.outcome], ['team_wait', 'cancelled']);
+  assert.match(JSON.stringify(calls[0].d.result), /Wait cancelled/);
 });
 test('the server registers office tools without test probes', async (t) => {
   const r = await rig(t, false);
@@ -237,7 +337,8 @@ test('discovery and direct calls apply the same permissions per caller, includin
   await assert.rejects(lead.callTool({ name: 'office_whoami', arguments: {} }), /Office MCP requires/);
 });
 test('tool failures return useful errors without internal diagnostics', async (t) => {
-  const r = await rig(t);
+  const { telemetry, events } = mcpTelemetry();
+  const r = await rig(t, true, { telemetry });
   const client = await r.connect('lead');
   const result = await client.callTool({ name: 'test_error', arguments: {} });
   void (assert.equal(result.isError, true), assert.match(JSON.stringify(result.content), /Read the current state/), assert.doesNotMatch(JSON.stringify(result), /private diagnostic|Error:|at /));
@@ -248,6 +349,38 @@ test('tool failures return useful errors without internal diagnostics', async (t
   void (assert.equal(unknown.isError, true), assert.equal(unknown.structuredContent?.code, 'unknown_tool'), assert.equal(invalid.structuredContent?.code, 'bad_argument'));
   assert.equal(result.structuredContent?.code, 'internal_error');
   assert.throws(() => r.office.tool({ name: 'test_error', description: 'Duplicate', inputSchema: z.object({}) }, officeAccess.worker, () => officeResult('no')), /Duplicate/);
+  const hidden = await client.callTool({ name: 'test_report', arguments: {} });
+  const missing = await client.callTool({ name: 'team_status', arguments: { worker: 'missing' } });
+  const calls = events.filter((e) => e.type === 'mcp.tool_call').map((e) => e.d);
+  assert.deepEqual(
+    calls.map((d) => [d.tool, d.outcome, d.errorCode, d.result]),
+    [
+      ['test_error', 'error', 'internal_error', result],
+      ['test_count', 'invalid', 'bad_argument', invalid],
+      ['no_such_tool', 'refused', 'unknown_tool', unknown],
+      ['test_report', 'refused', 'permission_denied', hidden],
+      ['team_status', 'error', 'unknown_worker', missing],
+    ],
+  );
+  assert.deepEqual(calls[0].caller, { id: 'lead', name: 'lead', kind: 'worker' });
+  const error = calls[0].error as Error;
+  assert.equal(error.name, 'Error');
+  assert.equal(error.message, 'private diagnostic stack must not reach the model');
+  assert.match(error.stack!, /Error: private diagnostic stack[\s\S]+at /);
+  assert.deepEqual(calls[1].args, { count: 'three' });
+  const issues = calls[1].issues as z.ZodIssue[];
+  assert.deepEqual(
+    issues.map(({ path, code }) => [path, code]),
+    [[['count'], 'invalid_type']],
+  );
+  assert.match(issues[0].message, /number/);
+
+  r.people.get('lead')!.sessionId = 'bound';
+  events.length = 0;
+  assert.deepEqual(await client.callTool({ name: 'test_error', arguments: {} }), result);
+  const failure = events.find((e) => e.type === 'mcp.tool_call')!;
+  assert.deepEqual([failure.sessionId, failure.d.outcome, failure.d.errorCode, failure.d.error], ['bound', 'error', 'internal_error', { name: 'Error' }]);
+  assert.doesNotMatch(JSON.stringify(events), /private diagnostic|Read the current state/);
 });
 test('split team tools have strict action-specific schemas and retain the deprecated alias', async (t) => {
   const r = await rig(t);
@@ -403,27 +536,49 @@ test('reports preserve structured pushed SHA and PR URL alongside prose', async 
   void (assert.equal(news[0].pushedSha, pushedSha), assert.equal(news[0].prUrl, prUrl));
 });
 test('HTTP authentication and SDK argument errors carry code and hint without changing status', async (t) => {
-  const r = await rig(t);
+  const { telemetry, events } = mcpTelemetry();
+  const r = await rig(t, true, { telemetry });
   const base = { [OFFICE_MCP_WORKER_HEADER]: 'lead', Authorization: 'Bearer test-token-lead' };
+  const rpc = { jsonrpc: '2.0', id: 1, method: 'tools/list' };
   for (const [headers, code] of [
     [{}, 'missing_token'],
     [{ Authorization: base.Authorization }, 'missing_worker_id'],
     [{ ...base, [OFFICE_MCP_WORKER_HEADER]: 'missing' }, 'unknown_worker_id'],
     [{ ...base, Authorization: 'Bearer wrong' }, 'bad_token'],
   ] as const) {
-    const response = await fetch(r.url, { method: 'POST', headers });
+    const response = await fetch(r.url, { method: 'POST', headers, body: JSON.stringify(rpc) });
     assert.equal(response.status, 401);
     const body = await response.json();
     void (assert.equal(body.code, code), assert.ok(body.hint));
+    const event = events.at(-1)!;
+    assert.deepEqual([event.type, event.worker, event.d.method, event.d.status, event.d.code, event.d.body], ['mcp.request', undefined, 'tools/list', 401, code, undefined]);
   }
   const response = await fetch(r.url, {
     method: 'POST',
     headers: { ...base, Accept: 'application/json, text/event-stream', 'Content-Type': 'application/json', 'MCP-Protocol-Version': '1999-01-01' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    body: JSON.stringify(rpc),
   });
   assert.equal(response.status, 400);
   const body = await response.json();
   void (assert.equal(body.code, 'bad_protocol_version'), assert.ok(body.hint), assert.ok(body.error, 'SDK JSON-RPC error remains'));
+  assert.equal(events.length, 5);
+  const event = events.at(-1)!;
+  assert.deepEqual([event.type, event.worker, event.d.method, event.d.status, event.d.code, event.d.body], ['mcp.request', 'lead', 'tools/list', 400, 'bad_protocol_version', rpc]);
+  const refused = await fetch(r.url, {
+    method: 'POST',
+    headers: { ...base, Authorization: 'Bearer wrong' },
+    body: JSON.stringify({ ...rpc, method: 'tools/call', params: { name: 'team_report', arguments: { text: 'private report' } } }),
+  });
+  assert.equal(refused.status, 401);
+  await refused.text();
+  const denied = events.at(-1)!;
+  assert.deepEqual([denied.type, denied.worker, denied.d.tool, denied.d.status, denied.d.code, denied.d.body], ['mcp.request', undefined, 'team_report', 401, 'bad_token', undefined]);
+  const truncated = await fetch(r.url, { method: 'POST', headers: { ...base, Authorization: 'Bearer wrong' }, body: '{"method":"tools/call","params":{"arguments":{"text":"private report' });
+  assert.equal(truncated.status, 401);
+  await truncated.text();
+  const malformed = events.at(-1)!;
+  assert.deepEqual([malformed.d.method, malformed.d.status, malformed.d.code, malformed.d.body], ['POST', 401, 'bad_token', undefined]);
+  assert.doesNotMatch(JSON.stringify(events), /private report|wrong|test-token|authorization|x-droid-office-worker-id/i);
 });
 test('rewritten SDK errors discard stale body framing while retaining protocol headers and JSON-RPC errors', async (t) => {
   const r = await rig(t);

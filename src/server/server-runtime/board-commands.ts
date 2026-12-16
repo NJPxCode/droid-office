@@ -11,7 +11,7 @@ const posInt = (v: unknown) => {
 };
 export const createBoardCommands =
   ({ floorOf, sendTo, toastFloor }: { floorOf(c: Client): Floor | undefined; sendTo: SendTo; toastFloor(floor: Floor | undefined, text: string, level?: ToastLevel): void }) =>
-  (c: Client, msg: BoardCommand, here: () => Floor | undefined, settle: (error?: string) => void = () => {}) => {
+  (c: Client, msg: BoardCommand, here: () => Floor | undefined, settle: (error?: string) => void = () => {}, finishReadOrRefusal?: (error?: string) => void) => {
     const who = c.peer.name;
     const itemLabel = (floor: Floor, kind: 'issue' | 'pull', n: number) => {
       const w = forgeWords(floor.board.forge);
@@ -19,13 +19,17 @@ export const createBoardCommands =
     };
     switch (msg.t) {
       case 'gh.refresh':
-        void floorOf(c)?.board.refresh();
+      case 'pipelines.refresh': {
+        const floor = msg.t === 'gh.refresh' ? floorOf(c) : here();
+        if (!floor) return finishReadOrRefusal?.('No active floor');
+        void (msg.t === 'gh.refresh' ? floor.board : floor.pipelines).refresh().then(() => finishReadOrRefusal?.());
         break;
+      }
       case 'gh.merge': {
         const floor = here();
         const n = posInt(msg.number);
         const method = (['squash', 'merge', 'rebase'] as const).find((m) => m === msg.method);
-        if (!floor || !n || !method) break;
+        if (!floor || !n || !method) return finishReadOrRefusal?.('Invalid merge target or method');
         void floor.board.merge(n, method, msg.deleteBranch === true, msg.auto === true).then((error) => {
           void (sendTo(c, { t: 'gh.merged', number: n, error }), settle(error));
           if (error) return;
@@ -38,10 +42,10 @@ export const createBoardCommands =
         const floor = here();
         const n = posInt(msg.number);
         const kind = msg.kind === 'pull' ? 'pull' : 'issue';
-        if (!floor || !n) break;
+        if (!floor || !n) return finishReadOrRefusal?.('Invalid comment target');
         const body = typeof msg.body === 'string' ? msg.body : '';
         const invalid = !body.trim() ? 'The comment is empty' : body.length > GH_COMMENT_MAX ? `${forgeWords(floor.board.forge).site} takes comments of up to ${GH_COMMENT_MAX} characters` : '';
-        if (invalid) return sendTo(c, { t: 'gh.commented', kind, number: n, error: invalid });
+        if (invalid) return finishReadOrRefusal?.(invalid), sendTo(c, { t: 'gh.commented', kind, number: n, error: invalid });
         void floor.board.comment(kind, n, body).then((r) => {
           void (sendTo(c, { t: 'gh.commented', kind, number: n, ...r }), settle(r.comment ? undefined : (r.error ?? 'Not commented')));
           if (r.comment) toastFloor(floor, `💬 ${who} commented on ${itemLabel(floor, kind, n)}`);
@@ -52,7 +56,7 @@ export const createBoardCommands =
         const floor = here();
         const n = posInt(msg.number);
         const kind = msg.kind === 'issue' || msg.kind === 'pull' ? msg.kind : undefined;
-        if (!floor || !n || !kind) break;
+        if (!floor || !n || !kind) return finishReadOrRefusal?.('Invalid close target');
         const reason = msg.reason === 'not planned' ? 'not planned' : 'completed';
         void floor.board.close(kind, n, { comment: str(msg.comment, 20000).trim() || undefined, reason, deleteBranch: msg.deleteBranch === true }).then((error) => {
           void (sendTo(c, { t: 'gh.closed', kind, number: n, error }), settle(error));
@@ -65,27 +69,24 @@ export const createBoardCommands =
         const floor = here();
         const n = posInt(msg.number);
         const kind = msg.kind === 'issue' || msg.kind === 'pull' ? msg.kind : undefined;
-        if (!floor || !n || !kind) break;
+        if (!floor || !n || !kind) return finishReadOrRefusal?.('Invalid label target');
         const names = (v: unknown) => [...new Set((Array.isArray(v) ? v : []).map((l) => str(l, GH_LABEL_MAX + 1)).filter((l) => l && l.length <= GH_LABEL_MAX))].slice(0, 100);
         const add = names(msg.add);
         const remove = names(msg.remove).filter((l) => !add.includes(l));
-        if (!add.length && !remove.length) return sendTo(c, { t: 'gh.labeled', kind, number: n, error: 'No labels to change' });
+        if (!add.length && !remove.length) return finishReadOrRefusal?.('No labels to change'), sendTo(c, { t: 'gh.labeled', kind, number: n, error: 'No labels to change' });
         void floor.board.setLabels(kind, n, add, remove).then((r) => {
           void (sendTo(c, { t: 'gh.labeled', kind, number: n, ...r }), settle(r.labels ? undefined : (r.error ?? 'No labels changed')));
           if (r.labels) toastFloor(floor, `${who} labeled ${itemLabel(floor, kind, n)}: ${[...add.map((l) => `+${l}`), ...remove.map((l) => `−${l}`)].join(' ')}`);
         });
         break;
       }
-      case 'pipelines.refresh':
-        void here()?.pipelines.refresh();
-        break;
       case 'pipelines.detail': {
         const floor = here();
         const id = posInt(msg.id);
-        if (!floor || !id) break;
+        if (!floor || !id) return finishReadOrRefusal?.('Invalid run');
         void floor.pipelines.detail(id).then(
-          (detail) => sendTo(c, { t: 'pipelines.detail', id, detail }),
-          (err: Error) => sendTo(c, { t: 'pipelines.detail', id, error: err.message }),
+          (detail) => (finishReadOrRefusal?.(), sendTo(c, { t: 'pipelines.detail', id, detail })),
+          (err: Error) => (finishReadOrRefusal?.(err.message), sendTo(c, { t: 'pipelines.detail', id, error: err.message })),
         );
         break;
       }
@@ -93,7 +94,7 @@ export const createBoardCommands =
       case 'pipelines.cancel': {
         const floor = here();
         const id = posInt(msg.id);
-        if (!floor || !id) break;
+        if (!floor || !id) return finishReadOrRefusal?.('Invalid run');
         const run = floor.pipelines.state.runs.find((r) => r.id === id);
         const action = msg.t === 'pipelines.rerun' ? 'rerun' : 'cancel';
         const failed = msg.t === 'pipelines.rerun' && 'failed' in msg && msg.failed === true;
@@ -107,7 +108,7 @@ export const createBoardCommands =
       }
       case 'pipelines.run': {
         const floor = here();
-        if (!floor) break;
+        if (!floor) return finishReadOrRefusal?.('No active floor');
         const workflow = str(msg.workflow, 200);
         const ref = str(msg.ref, 255);
         const inputs: Record<string, string> = {};

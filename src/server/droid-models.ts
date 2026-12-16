@@ -138,6 +138,8 @@ export function createDroidModelCatalogue(options: DroidCatalogueOptions = {}): 
   let cached: { catalogue: DroidModelCatalogue; expiresAt: number } | undefined;
   let pending: Promise<DroidModelCatalogue> | undefined;
   const load = async (): Promise<DroidModelCatalogue> => {
+    // A same-size rewrite can share the previous mtime. Bound stale settings by the catalogue TTL too.
+    settingsCache.delete(settingsPath);
     const settings = readDroidModels(settingsPath);
     let listed: DroidModelOption[] = [];
     let disabled: DroidModelOption[] = [];

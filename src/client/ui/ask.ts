@@ -47,7 +47,7 @@ export function askFromBoard(title: string, text: Pick<AskOptions, 'initial' | '
 }
 export function openAsk(opts: AskOptions) {
   let to: string | null = opts.newDesk ? null : (opts.workers[0]?.id ?? null);
-  const ta = h('textarea.input', { id: 'ask-prompt', rows: opts.initial ? 9 : 5, placeholder: opts.placeholder ?? 'What should the worker do?', 'aria-label': 'Prompt' }) as HTMLTextAreaElement;
+  const ta = h('textarea.input', { id: 'ask-prompt', 'data-tel': 'worker.prompt', rows: opts.initial ? 9 : 5, placeholder: opts.placeholder ?? 'What should the worker do?', 'aria-label': 'Prompt' }) as HTMLTextAreaElement;
   ta.value = opts.initial ?? '';
   const refusedNote = h('p.note.bad.hidden', { role: 'alert' });
   const targetWorker = () => (to ? opts.workers.find((w) => w.id === to) : undefined);
@@ -92,6 +92,7 @@ export function openAsk(opts: AskOptions) {
     const ssh = Boolean(targetWorker()?.ssh);
     void (picHint.classList.toggle('hidden', ssh), images.element.classList.toggle('hidden', ssh), images.setEnabled(!ssh));
     if (ssh && (images.ids().length || images.busy())) images.discard();
+    submit.dataset.tel = id ? 'worker.send' : 'worker.hire';
     void ((submit.textContent = id ? 'Send' : 'Hire & start'), submit.classList.toggle('accent', !id), submit.classList.toggle('primary', !!id), refusedNote.classList.add('hidden'), assist.syncScope());
   };
   if (opts.newDesk) choices.append(h('button.btn', { type: 'button', 'data-to': '', onclick: () => pick(null) }, `New worker · ${opts.newDesk}`));

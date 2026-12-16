@@ -279,8 +279,14 @@ export type SearchResults = { q: string; terminals: TerminalHit[]; more: boolean
 export type GongWhy = 'hit' | 'merged';
 export const PRESENT_PLACEMENTS = ['opened', 'already_visible', 'notice', 'deferred', 'unknown'] as const;
 export type PresentPlacement = (typeof PRESENT_PLACEMENTS)[number];
-export type ClientMsg = ClientMessage & { requestId?: string; requestFloor?: string };
+export type TelemetryState = { on: boolean; path: string; bytes: number; oldest?: string; locked?: boolean; error?: string };
+export type TelemetryClientEvent = { type: 'ui.click' | 'ui.key' | 'ui.view' | 'ui.error' | 'perf.sample'; aid?: string; worker?: string; d: Record<string, unknown> };
+export type ClientMsg = ClientMessage & { requestId?: string; requestFloor?: string; aid?: string };
 type ClientMessage =
+  | { t: 'telemetry.batch'; events: TelemetryClientEvent[] }
+  | { t: 'telemetry.set'; on: boolean }
+  | { t: 'telemetry.open' }
+  | { t: 'telemetry.delete' }
   | { t: 'profile'; name: string; color: string; look: Look }
   | { t: 'chat.send'; floor: string; text: string; attachment?: string }
   | { t: 'chat.typing'; floor: string; typing: boolean }
@@ -411,6 +417,7 @@ type ClientMessage =
   | { t: 'ping'; at: number };
 export type Arrival = { floor: string | null; at?: { x: number; y: number; z: number; rotY: number }; via: 'saved' | 'requested' | 'elevator' | 'roof' | 'lobby'; removed?: boolean };
 export type ServerMsg =
+  | { t: 'telemetry'; state: TelemetryState }
   | { t: 'chat.snapshot'; floor: string; you: ChatPerson; messages: ChatMessage[] }
   | { t: 'chat.owner'; floor: string; profile: ChatOwnerProfile }
   | { t: 'chat.message'; floor: string; message: ChatMessage }

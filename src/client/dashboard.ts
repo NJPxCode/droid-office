@@ -33,7 +33,7 @@ import { read, remember } from './dashboard/storage';
 import { createWorkspace, ordered } from './dashboard/workspace';
 store.decodeBitmaps = false;
 const nativeCompanion = /Macintosh/.test(navigator.userAgent) && /Electron\//.test(navigator.userAgent);
-const connection = createDashboardConnection(paint, () => workspace.scopeChanged(), followLink);
+const connection = createDashboardConnection(paint, () => workspace.scopeChanged(), followLink, currentPane);
 const { net, live, status, navigation, guestToken } = connection;
 let showingWorkers = false;
 let markPresentedLeft: ((card: string) => void) | undefined;
@@ -84,18 +84,24 @@ const boardCount = h('span.dash-count.hidden');
 const allWorkersCount = h('span.dash-building-nav-count');
 const allWorkersBtn = h(
   'button.btn.sm.ghost.dash-top-btn.dash-all-workers',
-  { type: 'button', title: 'All building workers', 'aria-controls': 'all-workers', 'aria-pressed': 'false', onclick: () => showWorkers(!showingWorkers) },
+  { type: 'button', 'data-tel': 'workers.all', title: 'All building workers', 'aria-controls': 'all-workers', 'aria-pressed': 'false', onclick: () => showWorkers(!showingWorkers) },
   icon('bot', 14),
   h('span.dash-all-label', {}, 'All'),
   allWorkersCount,
 );
-const board = h('button.btn.sm.ghost.dash-top-btn.dash-board', { type: 'button', title: 'The floor’s Whiteboard (⌘ B)', onclick: () => void openBoard() }, icon('board', 14), boardCount);
+const board = h('button.btn.sm.ghost.dash-top-btn.dash-board', { type: 'button', 'data-tel': 'whiteboard.open', title: 'The floor’s Whiteboard (⌘ B)', onclick: () => void openBoard() }, icon('board', 14), boardCount);
 const subscriptions = h(
   'button.btn.icon.sm.ghost.dash-top-btn',
-  { type: 'button', 'aria-label': 'Usage and subscriptions', title: 'Usage and subscriptions', onclick: () => void import('./ui/subscriptions-status').then(({ openSubscriptionsStatus }) => openSubscriptionsStatus()) },
+  {
+    type: 'button',
+    'data-tel': 'subscriptions.open',
+    'aria-label': 'Usage and subscriptions',
+    title: 'Usage and subscriptions',
+    onclick: () => void import('./ui/subscriptions-status').then(({ openSubscriptionsStatus }) => openSubscriptionsStatus()),
+  },
   icon('usage', 14),
 );
-const settingsBtn = h('button.btn.icon.sm.ghost.dash-top-btn', { type: 'button', 'aria-label': 'Settings', title: 'Settings (⌘ ,)', onclick: () => void showSettings() }, icon('settings', 14));
+const settingsBtn = h('button.btn.icon.sm.ghost.dash-top-btn', { type: 'button', 'data-tel': 'settings.open', 'aria-label': 'Settings', title: 'Settings (⌘ ,)', onclick: () => void showSettings() }, icon('settings', 14));
 const guestBadgeEl = h('span.dash-guest-badge', { hidden: true });
 const shortcuts = boardShortcuts(connection, (kind) => dialogs.showBoard(kind, (id) => openHere(id, true)));
 const tools = h('div.dash-tools', {}, shortcuts.el, board, subscriptions, settingsBtn);
@@ -301,8 +307,15 @@ function paintNow() {
   const unread = store.floor ? changedCount(store.whiteboard.board(store.floor)) : 0;
   void ((boardCount.textContent = String(unread)), boardCount.classList.toggle('hidden', !unread), board.setAttribute('aria-label', unread ? `Whiteboard, ${unread} unread` : 'Whiteboard'), workspace.sync());
   void (sidebar.paintSide(), paintWorkspace());
+  net.capture?.updateView();
   const { ws } = workspace;
   setBackdropCovered(showingWorkers || ws.layout !== 'single' || Boolean(ws.slots[0] && (ws.slots[0] === WHITEBOARD_PANE_ID || workerOf(ws.slots[0]))));
+}
+function currentPane(): string {
+  if (showingWorkers) return 'all-workers';
+  const slot = workspace.ws.focused;
+  const pane = panes[slot];
+  return [slot + 1, pane?.mode() ?? 'empty', pane?.workerId()].filter(Boolean).join(':');
 }
 function paintWorkspace() {
   if (workspace.floor !== status.floor) return;

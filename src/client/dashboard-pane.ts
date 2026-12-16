@@ -39,8 +39,8 @@ export function createPane(host: PaneHost, index: number): Pane {
   const findLabel = `Find in terminal (${findShortcut})`;
   const findBtn = h('button.btn.icon.sm.ghost.dash-pane-find', { type: 'button', title: findLabel, 'aria-label': findLabel, 'aria-pressed': 'false', onclick: () => content.toggleFind() }, icon('search', 14));
   const setFindOpen = (open: boolean) => void (findBtn.classList.toggle('on', open), findBtn.setAttribute('aria-pressed', String(open)));
-  const maxBtn = h('button.btn.icon.sm.ghost', { type: 'button', onclick: () => host.toggleMax(index) });
-  const closeBtn = h('button.btn.icon.sm.ghost.dash-pane-close', { type: 'button', 'aria-label': 'Close pane', title: 'Close pane', onclick: () => host.close(index) }, icon('x', 14));
+  const maxBtn = h('button.btn.icon.sm.ghost', { type: 'button', 'data-tel': 'pane.maximize', onclick: () => host.toggleMax(index) });
+  const closeBtn = h('button.btn.icon.sm.ghost.dash-pane-close', { type: 'button', 'data-tel': 'pane.close', 'aria-label': 'Close pane', title: 'Close pane', onclick: () => host.close(index) }, icon('x', 14));
   const teamNav = h('nav.dash-team-nav', { 'aria-label': 'Worker team', hidden: true });
   const head = h('header.dash-pane-head', {}, badge, who, h('span.dash-pane-titles', {}, name, task, model), state, views, flip, actions, maxBtn, closeBtn);
   const question = h('section.dash-question', { 'aria-label': 'Question requiring input', hidden: true });
@@ -126,12 +126,19 @@ export function createPane(host: PaneHost, index: number): Pane {
       ...(['thread', 'terminal'] as const).map((value) =>
         h(
           'button',
-          { type: 'button', class: `btn sm ${(threaded ? 'thread' : 'terminal') === value ? 'on' : ''}`, 'aria-pressed': String((threaded ? 'thread' : 'terminal') === value), onclick: () => host.setView(w.id, value) },
+          {
+            type: 'button',
+            'data-tel': `worker.${value}`,
+            class: `btn sm ${(threaded ? 'thread' : 'terminal') === value ? 'on' : ''}`,
+            'aria-pressed': String((threaded ? 'thread' : 'terminal') === value),
+            onclick: () => host.setView(w.id, value),
+          },
           value === 'thread' ? 'Thread' : 'TTY',
         ),
       ),
     );
     void (flip.replaceChildren(icon(threaded ? 'terminal' : 'message', 14)), flip.setAttribute('aria-label', threaded ? 'Show raw terminal' : 'Show thread'), (flip.title = flip.getAttribute('aria-label') ?? ''));
+    flip.dataset.tel = threaded ? 'worker.terminal' : 'worker.thread';
     flip.onclick = () => host.setView(w.id, threaded ? 'terminal' : 'thread');
   }
   const pane: Pane = {

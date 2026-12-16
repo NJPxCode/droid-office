@@ -2,6 +2,7 @@ import { app, BrowserWindow, clipboard, dialog, type Input, Menu, type MenuItemC
 import { COMPANION_MIN_HEIGHT, COMPANION_MIN_WIDTH, type CompanionBounds, type ResolvedCompanionBounds, resolveCompanionBounds } from './companion-bounds.js';
 import { contextMenu } from './edit-menu.js';
 import { companionNavigation, companionWindowOpenAction } from './links.js';
+import { reportDesktopError } from './office.js';
 import { CrashPolicy } from './presenter-recovery.js';
 import { rendererCrashFailure } from './startup-failure.js';
 import { logStartupFailure, requirePresenter } from './startup.js';
@@ -294,9 +295,11 @@ function recoverCompanion(win: BrowserWindow, { officeUrl, isQuitting = () => fa
     }
     if (!current.controller.signal.aborted && canRecover()) handle(response);
   }
-  contents.on('render-process-gone', (_e, { reason }) => {
+  contents.on('render-process-gone', (_e, details) => {
+    const { reason } = details;
     const action = crashes.onGone(reason, Date.now(), isQuitting());
     if (action === 'ignore' || !canRecover() || prompt?.kind === 'crash') return;
+    reportDesktopError('mac-companion', 'renderer-crashed', details);
     void (dismissPrompt(), resetRetries());
     if (action === 'reload') return reload();
     const failure = rendererCrashFailure(`companion reason: ${reason}`);

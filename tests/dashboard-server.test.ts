@@ -15,6 +15,7 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import { loadConfig } from '../src/server/config.js';
 import { Store } from '../src/client/state.js';
 import { leaveFloorTerminals, startServer } from '../src/server/server.js';
+import { readTelemetry, type TelemetryEvent } from '../src/server/telemetry/store.js';
 import { HOOK_VERSION } from '../src/server/workers.js';
 import { DevicesStore } from '../src/server/devices.js';
 import { OFFICE_MCP_PATH, OFFICE_MCP_WORKER_HEADER } from '../src/server/office-mcp/index.js';
@@ -32,7 +33,8 @@ async function office(t: TestContext, home?: string, agent?: string) {
     if (stopped || !server) return;
     stopped = true;
     const closing = once(server.server, 'close');
-    void (server.shutdown(keep), server.server.closeAllConnections(), await closing);
+    const stoppedOffice = server.shutdown(keep);
+    void (server.server.closeAllConnections(), await closing, await stoppedOffice);
   };
   if (!home)
     void (t.after(async () => {
@@ -271,6 +273,137 @@ async function ownerWindow(t: TestContext, base: string) {
   if (welcome.missionControl?.orchestrator.blocked) void (owner.send({ t: 'setup.check' }), await owner.wait('missionControl', (m) => !m.state.orchestrator.blocked));
   return owner;
 }
+test('local telemetry follows the owner switch across boots and joins Droid actions and MCP without copying session content', async (t) => {
+  const o = await missionOffice(t);
+  const owner = await ownerWindow(t, o.base);
+  const off = (await owner.wait('telemetry')).state;
+  const dataDir = path.dirname(off.path);
+  assert.equal(off.on, false);
+  owner.send({ t: 'worker.spawn', deskId: 'auto', requestId: 'before' });
+  const workerId = (await owner.wait('action.result', (m) => m.requestId === 'before')).workerId!;
+  const launch = await o.launched(workerId);
+  const call = await o.mcp(launch);
+  assert.equal((await call('team_status')).error, false);
+  assert.equal(existsSync(off.path), false);
+  const dash = socket(t, o.base, 'client=dashboard');
+  await dash.wait('telemetry');
+  owner.send({ t: 'telemetry.set', on: true, requestId: 'enable' });
+  await dash.wait('telemetry', (m) => m.state.on);
+  dash.send({ t: 'telemetry.delete', requestId: 'deny' });
+  assert.equal((await dash.wait('action.result')).ok, false);
+  dash.send({ t: 'chat.send', floor: o.server.floors()[0].id, text: 'Keep office chat', requestId: 'chat' });
+  assert.equal((await dash.wait('action.result', (m) => m.requestId === 'chat')).ok, true);
+  const sessionId = `session-${workerId}`;
+  await o.hook(launch, 'SessionStart');
+  const aid = 'click-1';
+  const prompt = 'Droid-only request 🌿';
+  dash.send({ t: 'telemetry.batch', events: [{ type: 'ui.click', worker: workerId, aid, d: { el: 'send' } }] });
+  dash.send({ t: 'worker.prompt', workerId, prompt, aid, requestId: 'send' });
+  assert.equal((await dash.wait('action.result', (m) => m.requestId === 'send')).ok, true);
+  await o.hook(launch, 'UserPromptSubmit', { prompt });
+  await o.hook(launch, 'PostToolUse', { tool_name: 'Execute', tool_input: { command: 'Droid-only command' }, tool_response: { stdout: 'Droid-only output' } });
+  assert.equal((await call('team_status')).error, false);
+  assert.equal((await call('team_hire', { title: 'Droid-only argument', worktree: 42 })).error, true);
+  dash.send({ t: 'worker.attach', workerId, stream: false });
+  dash.send({ t: 'term.input', workerId, data: 'Droid-only ' });
+  dash.send({ t: 'term.input', workerId, data: 'input\r' });
+  dash.send({ t: 'worker.prompt', workerId, prompt, requestId: 'wrong', requestFloor: 'gone' });
+  const failed = await dash.wait('action.result', (m) => m.requestId === 'wrong');
+  assert.equal(failed.ok, false);
+  await o.hook(launch, 'SessionStart', { session_id: 'new-session', source: 'compact' });
+  dash.send({ t: 'term.input', workerId, data: 'Droid-only' });
+  dash.send({ t: 'term.input', workerId, data: 'Droid-only next', requestId: 'next', aid: 'key' });
+  assert.equal((await dash.wait('action.result', (m) => m.requestId === 'next')).ok, true);
+  await o.hook(launch, 'Stop', { session_id: 'new-session', last_assistant_message: 'Droid-only reply' });
+  await o.restart();
+  const next = socket(t, o.base, 'name=Owner&reconnect=1');
+  assert.equal((await next.wait('telemetry')).state.on, true);
+  next.send({ t: 'telemetry.set', on: false, requestId: 'disable' });
+  await next.wait('telemetry', (m) => !m.state.on);
+  const events: TelemetryEvent[] = [];
+  for await (const e of readTelemetry(dataDir)) events.push(e);
+  const chat = events.find((e) => e.type === 'ws.action' && e.rid === 'chat')!;
+  assert.equal((chat.d.message as { text: string }).text, 'Keep office chat');
+  const click = events.find((e) => e.type === 'ui.click')!;
+  const action = events.find((e) => e.type === 'ws.action' && e.rid === 'send')!;
+  assert.deepEqual([click.worker, click.sessionId], [workerId, sessionId]);
+  assert.ok(click.cid && click.cid === action.cid && action.aid === aid && action.worker === workerId && action.ms >= click.ms);
+  assert.equal(action.surface, 'dashboard');
+  assert.deepEqual([action.sessionId, action.d.length, action.d.message], [sessionId, prompt.length, undefined]);
+  assert.equal(events.find((e) => e.type === 'ws.action' && e.rid === 'wrong')?.d.error, failed.error);
+  assert.ok(events.some((e) => e.type === 'ws.out' && e.aid === aid && e.sessionId === sessionId && e.d.t === 'action.result'));
+  assert.ok(events.some((e) => e.type === 'worker.lifecycle' && e.worker === workerId && e.sessionId === sessionId && e.d.to === 'working'));
+  assert.ok(events.some((e) => e.type === 'worker.lifecycle' && e.sessionId === 'new-session' && e.d.event === 'session'));
+  const inputs = events.filter((e) => e.type === 'ws.input');
+  assert.deepEqual(
+    inputs.map((e) => [e.sessionId, e.aid, e.rid, e.d.length, e.d.count, e.d.data]),
+    [
+      [sessionId, undefined, undefined, 17, 2, undefined],
+      ['new-session', undefined, undefined, 10, 1, undefined],
+      ['new-session', 'key', 'next', 15, 1, undefined],
+    ],
+  );
+  const calls = events.filter((e) => e.type === 'mcp.tool_call');
+  assert.deepEqual(
+    calls.map((e) => [e.sessionId, e.d.tool, e.d.outcome, e.d.errorCode]),
+    [
+      [sessionId, 'team_status', 'ok', undefined],
+      [sessionId, 'team_hire', 'invalid', 'bad_argument'],
+    ],
+  );
+  assert.ok((calls[1].d.issues as { path: string[]; code: string }[]).some((issue) => issue.path[0] === 'worktree' && issue.code === 'invalid_type'));
+  assert.doesNotMatch(JSON.stringify(events), /Droid-only|worker\.update|turn_done|"(?:model|effort|prompt|payload|args|result|body)":/);
+  assert.ok(!JSON.stringify(events).includes(launch.hookToken));
+  assert.equal(new Set(events.map((e) => e.boot)).size, 2);
+  assert.ok(events.some((e) => e.type === 'ws.session' && e.d.event === 'reconnect'));
+  assert.equal(events.at(-1)?.d.event, 'off');
+  next.send({ t: 'telemetry.delete', requestId: 'clear' });
+  assert.equal((await next.wait('action.result', (m) => m.requestId === 'clear')).ok, true);
+  assert.deepEqual(readdirSync(off.path), []);
+});
+test('only Shell terminals retain input and commands; unbound, refused and queued Droid sends stay metadata-only', async (t) => {
+  const o = await missionOffice(t);
+  const owner = await ownerWindow(t, o.base);
+  const dataDir = path.dirname((await owner.wait('telemetry')).state.path);
+  const act = async (msg: ClientMsg) => {
+    owner.send({ ...msg, requestId: msg.t });
+    return owner.wait('action.result', (m) => m.requestId === msg.t);
+  };
+  assert.ok((await act({ t: 'telemetry.set', on: true })).ok);
+  const { workerId } = await act({ t: 'worker.spawn', deskId: 'auto', kind: 'shell' });
+  assert.ok(workerId);
+  owner.send({ t: 'worker.attach', workerId });
+  owner.send({ t: 'term.input', workerId, data: 'ec' });
+  owner.send({ t: 'term.input', workerId, data: 'ho hi\r' });
+  assert.ok((await act({ t: 'worker.prompt', workerId, prompt: 'echo shell-command' })).ok);
+  owner.send({ t: 'shell.attach' });
+  owner.send({ t: 'shell.input', data: 'echo office-shell\r' });
+  owner.send({ t: 'worker.spawn', deskId: 'auto', prompt: 'private-hire', requestId: 'hire' });
+  const agent = (await owner.wait('action.result', (m) => m.requestId === 'hire')).workerId!;
+  assert.ok(agent);
+  owner.send({ t: 'term.input', workerId: agent, data: 'private-before-start' });
+  owner.send({ t: 'worker.prompt', workerId: 'missing', prompt: 'private-missing' });
+  owner.send({ t: 'worker.fork', workerId: 'missing', prompt: 'private-fork' });
+  owner.send({ t: 'worker.answer', workerId: 'missing', menu: { choices: [], question: 'private-menu', freeText: true }, text: 'private-answer' });
+  owner.send({ t: 'worker.queue', workerId: 'missing', action: 'delete', text: 'private-queue' });
+  owner.send({ t: 'worker.setting', workerId: 'missing', setting: 'model', value: 'private-model', effort: 'high' });
+  owner.send({ t: 'orchestrator.prompt', requestFloor: 'gone', prompt: 'private-orchestrator' });
+  owner.send({ t: 'automation.result', id: 'state', ok: true, value: { workers: [{ prompt: 'private-snapshot' }] } });
+  await o.hook(await o.launched(agent), 'SessionStart');
+  owner.send({ t: 'telemetry.set', on: false, requestId: 'disable' });
+  await owner.wait('action.result', (m) => m.requestId === 'disable');
+  const events: TelemetryEvent[] = [];
+  for await (const event of readTelemetry(dataDir)) events.push(event);
+  const input = events.filter((e) => e.type === 'ws.input');
+  assert.deepEqual(input.find((e) => e.worker === workerId)?.d.data, 'echo hi\r');
+  assert.equal(input.find((e) => e.d.t === 'shell.input')?.d.data, 'echo office-shell\r');
+  assert.equal(input.find((e) => e.worker === agent)?.d.length, 20);
+  const command = events.find((e) => e.type === 'ws.action' && e.worker === workerId && e.d.t === 'worker.prompt')!;
+  assert.equal((command.d.message as { prompt: string }).prompt, 'echo shell-command');
+  assert.ok(events.some((e) => e.rid === 'hire' && e.worker === agent && e.d.length === 12));
+  assert.ok(events.some((e) => e.worker === agent && e.sessionId === `session-${agent}`));
+  assert.doesNotMatch(JSON.stringify(events), /private-/);
+});
 test('Mac Quick Send reports refusals and sends a building-wide prompt only once', { skip: process.platform !== 'darwin' }, async (t) => {
   const o = await missionOffice(t);
   const owner = await ownerWindow(t, o.base);

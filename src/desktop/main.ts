@@ -9,7 +9,7 @@ import { companionEditMenu, contextMenu, editMenu } from './edit-menu.js';
 import { gpuReport } from './gpu.js';
 import type { NativeEvent } from './input-events.js';
 import { linkAction, windowOpenAction } from './links.js';
-import { fetchStatus, type Office, ownOffice, probePort, startOffice } from './office.js';
+import { fetchStatus, forwardDesktopErrors, type Office, ownOffice, probePort, startOffice } from './office.js';
 import { type InputNative, PresenterInput } from './presenter-input.js';
 import { DISABLED_CHROMIUM_FEATURES } from './presenter-model.js';
 import { PresenterWindow, presenterModule } from './presenter.js';
@@ -312,7 +312,7 @@ async function openOffice() {
           port,
           env: officeEnv,
           log: officeLog,
-          onSpawn: (child) => serveHostUpdates(child, (command) => updates.controller.remote(command)),
+          onSpawn: (child) => void (serveHostUpdates(child, (command) => updates.controller.remote(command)), forwardDesktopErrors(child)),
         }),
       );
     }

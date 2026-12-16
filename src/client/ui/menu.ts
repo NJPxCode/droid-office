@@ -37,7 +37,7 @@ export function mountHud(actions: HudAction[], settings: Settings, save: () => v
   let menu: Modal | null = null;
   const menuBtn = h(
     'button.btn.dock-btn.dock-menu',
-    { type: 'button', 'aria-label': 'Menu', 'aria-haspopup': 'menu', 'aria-expanded': 'false', title: 'Menu: everything else, and what shows on screen (Tab)' },
+    { type: 'button', 'data-tel': 'menu.open', 'aria-label': 'Menu', 'aria-haspopup': 'menu', 'aria-expanded': 'false', title: 'Menu: everything else, and what shows on screen (Tab)' },
     h('span.burger', { 'aria-hidden': 'true' }, h('i'), h('i'), h('i')),
   );
   menuBtn.addEventListener('click', () => toggleMenu());
@@ -56,7 +56,7 @@ export function mountHud(actions: HudAction[], settings: Settings, save: () => v
     const blocked = a.blocked?.();
     return h(
       'button.btn.dock-btn',
-      { type: 'button', class: classOf(a, blocked), 'aria-label': labelOf(a), title: blocked ?? a.title?.() ?? `${labelOf(a)}${a.key ? ` (${a.key})` : ''}`, onclick: () => a.run() },
+      { type: 'button', 'data-tel': `${a.id}.open`, class: classOf(a, blocked), 'aria-label': labelOf(a), title: blocked ?? a.title?.() ?? `${labelOf(a)}${a.key ? ` (${a.key})` : ''}`, onclick: () => a.run() },
       iconOf(a),
       chip ? h('span.lbl', {}, chip) : null,
       badge(a.count?.()),
@@ -99,7 +99,7 @@ export function mountHud(actions: HudAction[], settings: Settings, save: () => v
       const blocked = a.blocked?.();
       const item = h(
         'button.menu-item',
-        { type: 'button', role: 'menuitem', class: classOf(a, blocked), title: blocked ?? a.title?.(), onclick: () => void (menu?.close(), a.run()) },
+        { type: 'button', 'data-tel': `${a.id}.open`, role: 'menuitem', class: classOf(a, blocked), title: blocked ?? a.title?.(), onclick: () => void (menu?.close(), a.run()) },
         h('span.mi-icon', {}, iconOf(a)),
         h('span.mi-label', {}, labelOf(a)),
         badge(a.count?.()),

@@ -175,6 +175,22 @@ test('the owner can save and clear an office-wide chat profile, but a guest cann
   void (assert.equal(res.statusCode, 404), res.resume(), assert.deepEqual((await r.api('GET', CHAT_PROFILE_PATH)).body, saved));
   void (assert.deepEqual((await r.api('PUT', CHAT_PROFILE_PATH, { name: '' })).body, { name: 'Owner' }), assert.deepEqual(new ChatProfile(r.dataDir).get(), { name: 'Owner' }));
 });
+test('an edit-office guest cannot receive, control or inject local telemetry', async (t) => {
+  const r = await rig(t);
+  const host = watch(t, new WebSocket(`${r.base.replace('http:', 'ws:')}/ws`, { origin: r.base }));
+  await host.wait('welcome');
+  const guest = r.guest((await r.link('Guest', 'edit-office')).token);
+  await guest.wait('welcome');
+  assert.equal((await host.act({ t: 'telemetry.set', on: true })).ok, true);
+  for (const msg of [{ t: 'telemetry.set', on: false }, { t: 'telemetry.batch', events: [] }, { t: 'telemetry.open' }, { t: 'telemetry.delete' }] satisfies ClientMsg[]) {
+    assert.equal((await guest.act(msg)).ok, false);
+  }
+  assert.equal(
+    guest.messages.some((m) => m.t === 'telemetry'),
+    false,
+  );
+  assert.equal((await host.act({ t: 'telemetry.delete' })).ok, true);
+});
 test('an edit-office guest cannot read or change the office-wide shell integration switch', async (t) => {
   const r = await rig(t);
   const guest = r.guest((await r.link('Guest', 'edit-office')).token);
