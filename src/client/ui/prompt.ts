@@ -158,7 +158,7 @@ export function openPrompt(opts: PromptOptions) {
     floor && opts.savedSessions !== false
       ? hireHistory(floor, (initial) => {
           if (waiting) return;
-          modal.backdrop.classList.add('hidden');
+          modal.backdrop.classList.add('hidden', 'hire-switch');
           openPrompt({
             title: DESK_BY_ID.has(opts.deskId ?? '') ? `✨ Hire at ${DESK_BY_ID.get(opts.deskId ?? '')?.label}` : opts.title,
             floor: floor.id,
@@ -233,6 +233,7 @@ export function openPrompt(opts: PromptOptions) {
       void (releaseEsc?.(), offFactory?.(), assist?.dispose(), extras?.dispose());
     },
   });
+  if (library) modal.backdrop.classList.add('hire-switch');
   void (images?.dropZone(modal.backdrop, modal.el), cancel.addEventListener('click', () => modal.close()));
   const send = (queueSend = false, fork = false) => {
     if (waiting || !form.isConnected) return;

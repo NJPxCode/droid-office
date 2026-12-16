@@ -1,3 +1,5 @@
+/* Switching views must not replay either entrance fade and expose the office. */
+.backdrop.hire-switch, .hire-switch > .modal { animation: none; }
 .modal.hire-library { width: min(1160px, 100%); height: min(780px, calc(100vh - 48px)); background: #0e0e0e; border-radius: 10px; --lib-muted: #939393; }
 .hire-library > header { padding-block: var(--space-4); background: none; }
 .hire-library > footer { background: #0b0b0b; flex-wrap: wrap; }
