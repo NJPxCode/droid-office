@@ -396,7 +396,7 @@ Record a review verdict (approve, request_changes or comment) and concrete notes
 
 ### `team_dismiss`
 
-Dismiss a reviewed subagent, keeping its worktree and branch by default. pruneWorktree: true removes its worktree once the worker finishes, and only a clean worktree the office made; the main checkout always stays. keepBranch: false, with pruneWorktree, asks Git for a safe local branch deletion, which Git may refuse. Git is never forced.
+Dismiss a reviewed subagent, keeping its worktree and branch by default. pruneWorktree: true stops the worker, even mid-turn, then removes its worktree, and only a clean worktree the office made; the main checkout always stays. keepBranch: false, with pruneWorktree, asks Git for a safe local branch deletion, which Git may refuse. Git is never forced.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |

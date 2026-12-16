@@ -111,12 +111,15 @@ test('a worktree worker that makes its own branch is followed there: O finds the
   assert.match((await workers.dismissTeam(lead.id, true, false)).error!, /main checkout/);
   const named = workers.spawn('desk-2', 'test', 'inspect', true, 'agent', undefined, undefined, [], lead.id, undefined, 'main', 'feat/structured-task');
   if (typeof named === 'string') throw new Error(named);
-  void (assert.equal(named.worktree!.branch, 'feat/structured-task'), assert.match((await workers.dismissTeam(named.id, true, true)).error!, /finish/), (named.status = 'done'));
+  void (assert.equal(named.worktree!.branch, 'feat/structured-task'), (named.status = 'working'));
   const namedCwd = path.join(f.root, named.worktree!.path);
   void (writeFileSync(path.join(namedCwd, 'a.txt'), 'uncommitted'), assert.match((await workers.dismissTeam(named.id, true, true)).error!, /dirty/), assert.ok(workers.get(named.id), 'dirty preflight does not dismiss'));
   writeFileSync(path.join(namedCwd, 'a.txt'), 'a');
   const removed = await workers.dismissTeam(named.id, true, true);
-  void (assert.equal(removed.error, undefined), assert.equal(existsSync(namedCwd), false), assert.ok(git(f.root, 'branch', '--list', 'feat/structured-task'), 'keeps branch by default'));
+  void (assert.equal(removed.error, undefined),
+  assert.equal(workers.get(named.id), undefined, 'a busy worker is sent home'),
+  assert.equal(existsSync(namedCwd), false),
+  assert.ok(git(f.root, 'branch', '--list', 'feat/structured-task'), 'keeps branch by default'));
   const kept = workers.spawn('desk-2', 'test', 'read', true);
   if (typeof kept === 'string') throw new Error(kept);
   void (assert.equal((await workers.dismissTeam(kept.id, false, true)).error, undefined), assert.equal(existsSync(path.join(f.root, kept.worktree!.path)), true), assert.equal(workers.get(kept.id), undefined));

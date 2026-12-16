@@ -156,7 +156,6 @@ export function createLifecycle(ctx: LifecycleDependencies) {
     if (!w) return { error: 'Worker is no longer on this floor' };
     if (!pruneWorktree) return kill(id, 'keep');
     if (!w.info.worktree) return { error: 'Refusing to prune the main checkout; this worker has no worktree' };
-    if (w.info.status === 'working' || w.info.status === 'starting' || w.info.status === 'needs_input') return { error: 'Wait for the worker to finish before pruning its worktree' };
     const trees = ctx.treesOf(w.info);
     for (const t of trees) {
       const abs = t.ref.path && path.resolve(t.dir, t.ref.path);
@@ -164,7 +163,8 @@ export function createLifecycle(ctx: LifecycleDependencies) {
       const state = await t.trees.inspect(t.ref);
       if (!state.exists || state.error || state.dirty) return { error: 'Refusing to prune an unavailable or dirty worktree; commit changes or keep it' };
     }
-    if (ctx.workers.get(id) !== w || ['working', 'starting', 'needs_input'].includes(w.info.status)) return { error: 'Worker changed during cleanup checks; read status before retrying' };
+    if (ctx.workers.get(id) !== w) return { error: 'Worker changed during cleanup checks; read status before retrying' };
+    // A busy worker is stopped first; removeClean re-checks after it stops, and git refuses to remove a worktree it changed meanwhile.
     await kill(id, 'keep');
     const results = [];
     for (const t of trees) results.push(await t.trees.removeClean(t.ref, keepBranch, ctx.dir, w.worktreeOwnership?.[t.dir]));
