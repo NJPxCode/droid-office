@@ -71,10 +71,10 @@ export function hireRepos(floor: FloorInfo, options: PromptOptions['repoOptions'
   return { element, value: () => [...selected] };
 }
 
-export function workbench(opts: PromptOptions, history: ReturnType<typeof hireHistory>, composer: HTMLElement, settings: HTMLElement | null, warning: HTMLElement | null, failed: HTMLElement) {
-  const header = windowHeader(opts.title.replace(/^✨ /, ''), opts.subtitle, history.modes);
+export function workbench(opts: PromptOptions, history: ReturnType<typeof hireHistory> | null, composer: HTMLElement, settings: HTMLElement | null, warning: HTMLElement | null, failed: HTMLElement) {
+  const header = windowHeader(opts.title.replace(/^✨ /, ''), opts.subtitle, history?.modes);
   header.prepend(h('img.hire-glyph', { src: '/factory-glyph.svg', alt: '' }));
-  const editor = h('div.hire-editor.stack', {}, warning, h('div.hire-task.row.between', {}, h('b', {}, 'First task'), opts.allowEmpty ? h('small', {}, 'Optional') : null), composer, failed, history.recent);
+  const editor = h('div.hire-editor.stack', {}, warning, h('div.hire-task.row.between', {}, h('b', {}, 'First task'), opts.allowEmpty ? h('small', {}, 'Optional') : null), composer, failed, history?.recent);
   const sidebar = h('aside.hire-settings', {}, h('div.eyebrow', {}, icon('settings', 14), 'Worker settings'), settings);
   return { header, body: h('div.body.flush', {}, h('div.hire-columns', {}, editor, sidebar)) };
 }

@@ -18,7 +18,7 @@ The owner walks to a free desk and hires a worker there: a Droid with a task and
 
 - Stand at a free desk and press B (Shell), E (hire a Droid) or P (hire with a task).
 - At a Shell's desk, press P to run a command, E to open its terminal, X to send it home.
-- In the web companion, the **Shell** and **Hire Droid** buttons in the sidebar, and each worker's row.
+- In the web companion, the **Shell** and **Hire Droid** buttons in the sidebar, and each worker's row. **Hire Droid** opens the same `form.hire-workbench` (and Library) as the 3D office; a guest gets it without `.hire-resume` or `.hire-recent`.
 - On Android, the hire screen (see [Android Workers list](./android-workers.md)).
 
 ## Driving it with drive.sh and window.office

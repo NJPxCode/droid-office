@@ -33,6 +33,7 @@ export type PromptOptions = {
   recall?: boolean;
   deskId?: string;
   hireFloor?: FloorInfo;
+  savedSessions?: boolean;
   repoOptions?: { id: string; name: string }[];
   queueOption?: boolean;
   actions?: (HTMLElement | null)[];
@@ -131,34 +132,35 @@ export function openPrompt(opts: PromptOptions) {
   const cancel = h('button.btn.ghost', { type: 'button' }, 'Cancel');
   const floor = opts.hireFloor;
   const history =
-    floor &&
-    hireHistory(floor, (initial) => {
-      if (waiting) return;
-      modal.backdrop.classList.add('hidden');
-      openPrompt({
-        title: `✨ Hire at ${DESK_BY_ID.get(opts.deskId ?? '')?.label ?? 'this desk'}`,
-        floor: floor.id,
-        allowEmpty: true,
-        imagesOption: true,
-        worktreeOption: opts.worktreeOption,
-        worktreeChecked: wtBox.checked,
-        repoOptions: opts.repoOptions,
-        library: {
-          floor,
-          initial,
-          back() {
-            modal.backdrop.classList.remove('hidden');
-            ta.focus();
-          },
-        },
-        onSubmit: async (text, choices) => {
-          const result = await opts.onSubmit(text, choices);
-          if (result === false) return 'Disconnected. Nothing was sent.';
-          if (typeof result === 'string') return result;
-          modal.close();
-        },
-      });
-    });
+    floor && opts.savedSessions !== false
+      ? hireHistory(floor, (initial) => {
+          if (waiting) return;
+          modal.backdrop.classList.add('hidden');
+          openPrompt({
+            title: DESK_BY_ID.has(opts.deskId ?? '') ? `✨ Hire at ${DESK_BY_ID.get(opts.deskId ?? '')?.label}` : opts.title,
+            floor: floor.id,
+            allowEmpty: true,
+            imagesOption: true,
+            worktreeOption: opts.worktreeOption,
+            worktreeChecked: wtBox.checked,
+            repoOptions: opts.repoOptions,
+            library: {
+              floor,
+              initial,
+              back() {
+                modal.backdrop.classList.remove('hidden');
+                ta.focus();
+              },
+            },
+            onSubmit: async (text, choices) => {
+              const result = await opts.onSubmit(text, choices);
+              if (result === false) return 'Disconnected. Nothing was sent.';
+              if (typeof result === 'string') return result;
+              modal.close();
+            },
+          });
+        })
+      : null;
   opts.runsOn?.onChange((cloud, ssh) => {
     isCloud = cloud;
     const noPictures = cloud && ssh;
@@ -167,13 +169,13 @@ export function openPrompt(opts: PromptOptions) {
     if (noPictures && images && (images.ids().length || images.busy())) images.discard();
     assist?.syncScope();
   });
-  const workspace = history ? [repos.element, wtRow] : [wtRow, repos.element];
+  const workspace = floor ? [repos.element, wtRow] : [wtRow, repos.element];
   const rows = [models ? h('div.group-row.block', {}, models.element) : null, ...(opts.runsOn?.rows ?? []), ...workspace].filter((r): r is HTMLElement => !!r);
   const promptInput = h('div.prompt-input', {}, assist?.pasteChips ?? null, extras?.element ?? ta, attachRow, file, images?.element ?? null);
   const composer = assist ? h('div.prompt-composer', {}, promptInput, assist.mentionMenu, assist.slashMenu) : promptInput;
   const warning = opts.warning ? h('p.note.bad', { role: 'alert' }, opts.warning) : null;
   const options = rows.length ? h('div.group.prompt-opts', { role: 'group', 'aria-label': 'Options' }, ...rows) : null;
-  const bench = history && workbench(opts, history, composer, options, warning, failed);
+  const bench = floor && workbench(opts, history, composer, options, warning, failed);
   const library =
     opts.library &&
     sessionLibrary(opts.library, {

@@ -8,6 +8,7 @@ import { CLOUD_HIRE_CONFIRM_MS } from '../shared/factory-cloud';
 import { draftKey } from './browser-session';
 import { VisiblePaint } from './visible-paint';
 import { store } from './state';
+import { pressureNote } from './world/machine';
 import { dashboardChat } from './dashboard-chat';
 import { $, closeAllModals, h, onModalChange, toast } from './ui/dom';
 import { icon } from './ui/icons';
@@ -374,9 +375,13 @@ function hire(deskId = 'auto', targetPane?: number) {
     dialogs.promptUi = loadedPrompt;
     if (!live() || status.floor !== intended || !store.currentFloor()) return;
     loadedPrompt.openPrompt({
-      title: 'Hire Droid',
-      subtitle: [store.currentFloor()?.name, desk].filter(Boolean).join(' · '),
-      submitLabel: 'Hire Droid',
+      title: desk ? `✨ Hire a worker at ${desk}` : '✨ Hire a worker',
+      subtitle: 'Start now or send the first task later.',
+      hireFloor: store.currentFloor(),
+      savedSessions: connection.abilities.owner,
+      warning: pressureNote(store.machine),
+      placeholder: 'Optional first task…',
+      submitLabel: 'Hire & start',
       allowEmpty: true,
       initial: read(key),
       onDraft: (v) => remember(key, v),
@@ -395,7 +400,7 @@ function hire(deskId = 'auto', targetPane?: number) {
       },
       onSubmit: async (text, opts) => {
         const error = await action({ t: 'worker.spawn', deskId, kind: 'agent', prompt: text, ...opts }, '', intended, 'Droid hired.', targetPane);
-        if (!error) remember(key, '');
+        if (!error && !opts.resumeSessionId && !opts.forkSessionId) remember(key, '');
         return error;
       },
     });
