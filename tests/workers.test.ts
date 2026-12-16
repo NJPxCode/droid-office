@@ -13,6 +13,7 @@ import { PROMPTS } from '../src/shared/prompts.js';
 import { HOOK_VERSION } from '../src/server/worker-runtime/hook-transport.js';
 import type { AgentChoice, AgentEffort, WorkerInfo } from '../src/shared/protocol.js';
 import { nextFreeSeat } from '../src/shared/layout.js';
+import { splitImages } from '../src/shared/drops.js';
 import {
   carryOnFixture,
   events,
@@ -153,6 +154,54 @@ test('Droid workers launch with their own hook overlay and resume the correct se
     )
   )[2];
   assert.deepEqual(third.args.slice(-2), ['--resume', 'droid-1']);
+});
+test('a saved-session hire runs fresh worktree setup once and sends its follow-up only to that conversation', async (t) => {
+  const f = carryOnFixture(t);
+  forkRepository(f);
+  writeFileSync(path.join(f.root, '.env'), 'LOCAL=floor');
+  const workers = manager(f, []);
+  workers.sessionProvisioner = { provisionSession: async () => assert.fail('resuming must not provision a fresh session') };
+  const bytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jY5QAAAAASUVORK5CYII=', 'base64');
+  const picture = workers.stageImage('screen.png', bytes);
+  assert.ok(picture);
+  const session = '8a36e758-b79a-41ed-91c2-5611017d3bfb';
+  const worker = workers.spawn('desk-1', 'owner', 'Check this', true, 'agent', 'claude-haiku-5-5', 'high', [], undefined, [picture], undefined, undefined, undefined, session);
+  assert.ok(typeof worker !== 'string', String(worker));
+  assert.equal(worker.sessionId, session);
+  const cwd = path.join(f.root, worker.worktree!.path);
+  const first = (await waitFor(() => launchesOf(f)[0], Boolean, setupLaunchTimeout))!;
+  assert.deepEqual(first.args.slice(-4), ['--cwd', cwd, '--resume', session]);
+  assert.equal(first.cwd, realpathSync(cwd));
+  assert.equal(first.env.workerId, worker.id);
+  assert.equal(readFileSync(path.join(cwd, '.env'), 'utf8'), 'LOCAL=floor');
+  const { sessionDefaultSettings } = JSON.parse(readFileSync(first.args[first.args.indexOf('--settings') + 1], 'utf8'));
+  assert.equal(sessionDefaultSettings.model, worker.model);
+  assert.equal(sessionDefaultSettings.reasoningEffort, worker.effort);
+  const start = (id: string) => workers.hookReply(worker.id, first.env.hookToken!, 'SessionStart', { session_id: id, hook_event_name: 'SessionStart', source: 'resume' }, HOOK_VERSION);
+  assert.equal(start('unrelated'), undefined);
+  assert.equal(worker.sessionId, session);
+  await showIdle(workers, worker.id);
+  workers.reconcile(Date.now() + 60_000);
+  assert.deepEqual(pastedInto(f, first), []);
+  assert.ok(start(session)?.includes(worker.name));
+  start(session);
+  const [followUp] = await waitFor(
+    () => pastedInto(f, first),
+    (typed) => typed.length === 1,
+  );
+  const parsed = splitImages(followUp);
+  assert.ok(parsed, followUp);
+  assert.equal(parsed.text, 'Check this');
+  assert.deepEqual(readFileSync(parsed.paths[0]), bytes);
+  writeFileSync(path.join(cwd, '.env'), 'LOCAL=edited');
+  workers.shutdown(true);
+  const restored = manager(f, []);
+  assert.equal(restored.resume(worker.id), undefined);
+  const second = (await waitFor(() => launchesOf(f)[1], Boolean))!;
+  assert.deepEqual(second.args.slice(-4), ['--cwd', cwd, '--resume', session]);
+  assert.equal(readFileSync(path.join(cwd, '.env'), 'utf8'), 'LOCAL=edited');
+  assert.notEqual(second.env.hookToken, first.env.hookToken);
+  assert.equal(await startedWith(f, restored, second, session), undefined);
 });
 test('the office’s hires treat a desk and name held as taken', (t) => {
   const f = fixture();

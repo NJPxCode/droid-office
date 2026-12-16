@@ -23,7 +23,7 @@ export class WorkerStateStore {
     if (state.closing && !state.onShutdown) return;
     const saved = [...workers]
       .filter((w) => !w.info.remote)
-      .map(({ info, hookToken, pty, bootBlocked, stopAt, interrupted, worktreeOwnership, launchPrompt, pendingFork, outbox }) => ({
+      .map(({ info, hookToken, pty, bootBlocked, stopAt, interrupted, worktreeOwnership, launchPrompt, hiredSession, pendingFork, outbox }) => ({
         id: info.id,
         kind: info.kind,
         model: info.model,
@@ -40,6 +40,7 @@ export class WorkerStateStore {
         repos: info.repos,
         title: info.title,
         sessionId: info.sessionId,
+        hiredSession,
         forkedFrom: info.forkedFrom,
         pendingFork,
         activity: info.activity,
@@ -69,6 +70,7 @@ export class WorkerStateStore {
         pty?: any;
         midTurn?: unknown;
         worktreeOwnership?: Record<string, WorktreeOwnership>;
+        hiredSession?: boolean;
         pendingFork?: Worker['pendingFork'];
         lastInput?: unknown;
       })[];
@@ -110,6 +112,7 @@ export class WorkerStateStore {
         };
         const w = newWorker(info, typeof s.hookToken === 'string' && s.hookToken ? s.hookToken : undefined);
         w.worktreeOwnership = s.worktreeOwnership;
+        if (info.sessionId && s.hiredSession === true) w.hiredSession = true;
         if (!info.sessionId && typeof s.pendingFork?.sessionId === 'string') w.pendingFork = { sessionId: s.pendingFork.sessionId, prompt: typeof s.pendingFork.prompt === 'string' ? s.pendingFork.prompt : undefined };
         w.screenDirty = false;
         if (typeof s.pty?.id === 'string') {

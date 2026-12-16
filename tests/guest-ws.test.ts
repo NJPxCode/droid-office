@@ -13,6 +13,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { WebSocket } from 'ws';
 import { loadConfig } from '../src/server/config.js';
 import { ChatProfile } from '../src/server/chat-profile.js';
+import { HireSessions, hireSessions } from '../src/server/hire-sessions.js';
 import { startServer } from '../src/server/server.js';
 import { readMenu } from '../src/shared/asks.js';
 import { CHAT_ATTACHMENT_PATH, CHAT_PROFILE_PATH, type ChatAttachment, type ChatOwnerProfile } from '../src/shared/floor-chat.js';
@@ -212,6 +213,49 @@ test('a worker across repositories comes and goes without a frame to a floor lin
     [],
     'no frame names it',
   ));
+});
+test('only the owner can hire a local session, once across all floors, without consuming its history', async (t) => {
+  const r = await rig(t, { commits: true });
+  const { owner, alphaId, betaId } = r;
+  const root = path.join(r.root, 'home', '.factory', 'sessions');
+  const sessions = new HireSessions(root);
+  const lookup = t.mock.method(hireSessions, 'resolve', (id: string) => sessions.resolve(id));
+  const id = '9ae5fe2b-a9a2-40ae-8887-97c79ccdf750';
+  const cwd = path.join(r.root, 'other-project');
+  const dir = path.join(root, cwd.replace(/[^a-zA-Z0-9-]/g, '-'));
+  const transcript = path.join(dir, `${id}.jsonl`);
+  mkdirSync(dir, { recursive: true });
+  const history = [JSON.stringify({ type: 'session_start', id, cwd, title: 'Previous project' }), JSON.stringify({ type: 'message', message: { role: 'user', content: [{ type: 'text', text: 'An old request' }] } }), ''].join('\n');
+  writeFileSync(transcript, history);
+  writeFileSync(path.join(dir, `${id}.settings.json`), JSON.stringify({ model: 'claude-haiku-5-5', reasoningEffort: 'medium' }));
+  const hire = { t: 'worker.spawn', deskId: 'auto', resumeSessionId: id, cwd: r.root, effort: 'max' } as const;
+  const guest = r.guest((await r.link('Editor', 'edit-office')).token);
+  await guest.wait('welcome');
+  assert.match((await guest.act(hire)).error ?? '', /owner/);
+  for (const options of [{ kind: 'shell' }, { kind: 'cloud' }, { cloud: {} }, { ssh: {} }] as const) assert.match((await owner.act({ ...hire, ...options })).error ?? '', /local Droid/);
+  assert.equal(lookup.mock.callCount(), 0);
+  for (const resumeSessionId of ['', '../file', '--last', id.replace('9ae5', '1ae5')]) assert.equal((await owner.act({ ...hire, resumeSessionId })).ok, false);
+  const second = watch(t, new WebSocket(`${r.base.replace('http:', 'ws:')}/ws?client=dashboard&name=Owner`, { origin: r.base }));
+  await second.wait('welcome');
+  second.send({ t: 'floor.go', floor: betaId });
+  await second.wait('floor.enter', (m) => m.floor === betaId);
+  const replies = await Promise.all([owner.act(hire), second.act(hire)]);
+  assert.equal(replies.filter((reply) => reply.ok).length, 1, JSON.stringify(replies));
+  assert.match(replies.find((reply) => !reply.ok)?.error ?? '', /already uses/);
+  const workerId = replies.find((reply) => reply.ok)!.workerId!;
+  const floor = r.office.floors().find((f) => f.id === (replies[0].ok ? alphaId : betaId))!;
+  const worker = floor.workers.get(workerId)!;
+  assert.equal(worker.sessionId, id);
+  assert.equal(worker.model, 'claude-haiku-5-5');
+  assert.equal(worker.effort, 'medium');
+  assert.equal(worker.prompt, undefined);
+  assert.equal(floor.workers.agentFolder(workerId), floor.dir);
+  const [winner, other] = replies[0].ok ? [owner, second] : [second, owner];
+  assert.ok(floor.workers.halt(workerId));
+  assert.equal((await other.act(hire)).ok, false, 'an exited worker still owns its session');
+  assert.ok((await winner.act({ t: 'worker.kill', workerId, deleteSession: true })).ok);
+  assert.equal(readFileSync(transcript, 'utf8'), history);
+  assert.ok((await other.act(hire)).ok, 'the session can be hired again after dismissal');
 });
 test('guests read workers through their Thread: no terminal stream, no resizing, and no shells', { timeout: 60_000 }, async (t) => {
   const r = await rig(t, { commits: true });

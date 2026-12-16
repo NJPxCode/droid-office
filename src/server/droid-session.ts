@@ -7,6 +7,11 @@ export const DROID_SESSIONS_DIR = path.join(homedir(), '.factory', 'sessions');
 const SESSION_ID = /^[a-zA-Z0-9-]{1,160}$/;
 const MAX_BYTES = 1024 * 1024;
 export type DroidSessionModel = { model: string; effort?: AgentEffort };
+export function sessionModel(text: string): DroidSessionModel | undefined {
+  if (text.length > MAX_BYTES) return undefined;
+  const raw = JSON.parse(text) as Record<string, unknown> | null;
+  return !raw || typeof raw !== 'object' || !isValidDroidModel(raw.model) ? undefined : { model: raw.model, ...(isAgentEffort(raw.reasoningEffort) ? { effort: raw.reasoningEffort } : {}) };
+}
 const exists = (file: string) =>
   access(file).then(
     () => true,
@@ -20,10 +25,7 @@ export class DroidSessionReader {
     const file = (await this.beside(sessionId, transcript)) ?? (await this.find(sessionId, cwd));
     if (!file) return undefined;
     try {
-      const text = await readFile(file, 'utf8');
-      if (text.length > MAX_BYTES) return undefined;
-      const raw = JSON.parse(text) as Record<string, unknown> | null;
-      return !raw || typeof raw !== 'object' || !isValidDroidModel(raw.model) ? undefined : { model: raw.model, ...(isAgentEffort(raw.reasoningEffort) ? { effort: raw.reasoningEffort } : {}) };
+      return sessionModel(await readFile(file, 'utf8'));
     } catch {
       return undefined;
     }

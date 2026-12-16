@@ -75,7 +75,8 @@ export function createWorkerTurns(ctx: WorkerTurnsDependencies) {
   function reconcile(now = Date.now()) {
     for (const w of ctx.workers.values()) {
       const { info } = w;
-      if (w.launchPrompt && w.pty && w.term && now - w.launchPrompt.at >= LAUNCH_PROMPT_FALLBACK_MS && droidScreen(w) === 'idle') ctx.delivery.sendLaunchPrompt(w);
+      // An idle screen cannot confirm that Droid opened the selected conversation.
+      if (w.launchPrompt && !w.hiredSession && w.pty && w.term && now - w.launchPrompt.at >= LAUNCH_PROMPT_FALLBACK_MS && droidScreen(w) === 'idle') ctx.delivery.sendLaunchPrompt(w);
       if (info.kind !== 'agent' || !w.pty || !w.term || w.bootBlocked || !info.sessionId || info.status === 'starting') {
         w.screenSeen = undefined;
         continue;

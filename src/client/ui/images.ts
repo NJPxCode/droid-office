@@ -10,6 +10,7 @@ export type PromptImages = {
   settled(): Promise<void>;
   take(): string[];
   discard(): void;
+  restage(): void;
   setEnabled(enabled: boolean): void;
   dropZone(zone: HTMLElement, mark?: HTMLElement): void;
 };
@@ -111,6 +112,11 @@ export function promptImages(textarea: HTMLTextAreaElement, worker?: string): Pr
         if (item.id) forget(item.id);
       }
       release();
+    },
+    restage() {
+      const files = items.map((item) => item.file);
+      this.discard();
+      add(files);
     },
     setEnabled(next) {
       enabled = next;

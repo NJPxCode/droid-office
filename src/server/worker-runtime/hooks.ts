@@ -47,6 +47,7 @@ export class WorkerHooks {
     if (!HOOK_EVENTS.includes(event)) return undefined;
     const session = report.session_id;
     const caller = typeof report.calling_session_id === 'string' && report.calling_session_id ? report.calling_session_id : undefined;
+    if (w.hiredSession && (w.info.status === 'starting' || w.bootBlocked) && session !== w.info.sessionId) return undefined;
     if (event === 'SessionStart' && caller) {
       w.info.sessionId ??= caller;
       if (caller !== w.info.sessionId && !w.subSessions.has(caller)) return undefined;
@@ -111,8 +112,11 @@ export class WorkerHooks {
       if (w.info.status === 'working') w.info.activity = truncate(`${name} finished${typeof report.task_error === 'string' && report.task_error ? ' with an error' : ''}`, 80);
     } else if (event === 'PreCompact') w.info.activity = COMPACTING;
     if (event === 'SessionStart' && replies) {
+      const notes: string[] = [];
+      if (w.hiredSession) notes.push(`You are now ${w.info.name}, a standalone worker. Use your current working directory and Office identity, not any previous worker, team or checkout from this conversation.`);
       const note = this.context.sessionStart?.(w.info);
-      if (note) reply = this.hookContext('SessionStart', [note]);
+      if (note) notes.push(note);
+      reply = this.hookContext('SessionStart', notes);
     }
     if (event === 'SessionStart' || event === 'UserPromptSubmit' || event === 'Stop') this.context.refreshModel(w);
     return reply;

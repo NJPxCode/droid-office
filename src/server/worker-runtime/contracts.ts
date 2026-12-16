@@ -35,7 +35,7 @@ export const NAMES = [
   'Zippy',
 ];
 export const COLORS = ['#ff8a5b', '#5bc0eb', '#9bc53d', '#fde74c', '#c3423f', '#b388eb', '#f7aef8', '#72ddf7', '#ffb400', '#00a6a6'];
-export const MAX_REPOS = 8;
+export { MAX_REPOS } from '../../shared/protocol.js';
 export const CARRY_ON_PROMPT = 'Droid Office notice: restart recovery\nYour turn was interrupted by an office restart. Continue your existing task. If waiting on an answer or permission, ask again.';
 export type HookEnv = { url: string; token: string };
 export type RepoSource = { floor: string; name: string; repo?: string; dir: string };

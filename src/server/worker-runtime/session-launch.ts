@@ -75,9 +75,10 @@ export function createSessionLaunch(ctx: SessionLaunchDependencies) {
         ctx.startFailed(w, (err as Error).message);
         return;
       }
-      if (!provisionFresh)
-        if (resumeSessionId) args.push('--resume', resumeSessionId);
-        else if (w.pendingFork && !info.ssh) args.push('--cwd', ctx.cwd(info), '--fork', w.pendingFork.sessionId);
+      if (resumeSessionId) {
+        if (w.hiredSession) args.push('--cwd', ctx.cwd(info));
+        args.push('--resume', resumeSessionId);
+      } else if (w.pendingFork && !info.ssh) args.push('--cwd', ctx.cwd(info), '--fork', w.pendingFork.sessionId);
     }
     const first = w.pendingFork?.prompt ?? prompt;
     void ((w.launchPrompt = !isShell && first ? { text: first, at: Date.now() } : undefined), (w.hookToken = randomBytes(16).toString('hex')), w.subSessions.clear(), w.lastTool.clear(), (w.currentTool = undefined));
@@ -95,8 +96,7 @@ export function createSessionLaunch(ctx: SessionLaunchDependencies) {
       startSsh(w, args, { cwd, env, prelude }, system);
       return;
     }
-    const plan = resumeSessionId ? undefined : w.setupPlan;
-    if (resumeSessionId) w.setupPlan = undefined;
+    const plan = w.setupPlan;
     if (provisionFresh) {
       startProvisioned(w, { cwd, env, prelude, shell, command, commandPath, settingsPath: settingsPath!, systemPrompt: systemText, plan });
       return;

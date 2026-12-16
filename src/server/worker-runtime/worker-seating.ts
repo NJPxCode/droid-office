@@ -68,8 +68,10 @@ export function createSeating(ctx: SeatingDependencies) {
     from?: string,
     branch?: string,
     ssh?: SshWorker,
+    resumeSessionId?: string,
   ): WorkerInfo | string {
     if (ctx.closing()) return 'The office is closing';
+    if (resumeSessionId !== undefined && (!resumeSessionId || kind !== 'agent' || ssh || lead !== undefined)) return 'Only a local standalone Droid can resume a saved session';
     if (ssh && (kind !== 'agent' || worktree || repos.length || lead !== undefined || from !== undefined || branch !== undefined)) return 'An SSH worker uses one existing remote folder, without worktrees or subagents';
     if (ssh && images?.length) return 'Pictures are not available to SSH workers yet: send text, or paste the picture on the remote computer';
     if (ctx.selectingBranch()) return 'Wait for the floor branch switch to finish before hiring';
@@ -140,6 +142,7 @@ export function createSeating(ctx: SeatingDependencies) {
       createdBy: by,
       createdAt: Date.now(),
       prompt: kind === 'shell' ? undefined : shown,
+      ...(resumeSessionId ? { sessionId: resumeSessionId } : {}),
       worktree: wt,
       repos: others,
       ...(ssh ? { ssh } : {}),
@@ -151,12 +154,13 @@ export function createSeating(ctx: SeatingDependencies) {
       ...(team ? { team: memberBadge(team) } : {}),
     };
     const w = newWorker(info);
+    if (resumeSessionId) w.hiredSession = true;
     ctx.notePrompt(w, shown ?? '');
     if (info.worktree)
       w.worktreeOwnership =
         primaryOwnership && !others?.length ? { [ctx.dir]: primaryOwnership } : Object.fromEntries(ctx.treesOf(info).map((t) => [t.dir, t.dir === ctx.dir && primaryOwnership ? primaryOwnership : t.trees.ownership(t.ref.branch)]));
     if (wt) w.setupPlan = ctx.planSetup(id, wt, others);
-    return ctx.workers.set(id, w), ctx.launch(w, briefed(w, kind === 'shell' ? undefined : text || undefined), undefined), ctx.persist(), info;
+    return ctx.workers.set(id, w), ctx.launch(w, briefed(w, kind === 'shell' ? undefined : text || undefined), resumeSessionId), ctx.persist(), info;
   }
   function formTeam(leadId: string): TeamBadge | undefined {
     const lead = ctx.workers.get(leadId);

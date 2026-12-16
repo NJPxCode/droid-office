@@ -58,6 +58,7 @@ export type Worker = {
   sshPreparing?: boolean;
   provisioning?: boolean;
   provisionAttempt?: number;
+  hiredSession?: boolean;
   pendingFork?: { sessionId: string; prompt?: string };
   rewind?: { entryId: string; since: number };
   rewindFork?: { from: string; until: number };

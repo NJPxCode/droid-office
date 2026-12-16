@@ -71,8 +71,9 @@ export function createWorkerActions(host: WorkerActionsHost) {
     const m = store.machine;
     return !officeFull(m) ? false : (toast(`🚫 The office is at its limit of ${m.limit} worker${m.limit === 1 ? '' : 's'} — send one home before hiring another`, 'warn'), true);
   }
-  function hire(deskId: string, prompt?: string, worktree = false, model?: string, effort?: AgentEffort, issue?: number, repos?: string[], images?: string[]) {
-    const sent = net.send({ t: 'worker.spawn', deskId, prompt, worktree, model, effort, issue, repos: repos?.length ? repos : undefined, images: images?.length ? images : undefined });
+  function hire(deskId: string, prompt?: string, worktree = false, model?: string, effort?: AgentEffort, issue?: number, repos?: string[], images?: string[], resumeSessionId?: string) {
+    const msg = { t: 'worker.spawn' as const, deskId, prompt, worktree, model, effort, issue, repos: repos?.length ? repos : undefined, images: images?.length ? images : undefined, resumeSessionId };
+    const sent = resumeSessionId ? net.request(msg).then((result) => (result.ok ? undefined : (result.error ?? 'Could not resume the session.'))) : net.send(msg);
     if (settings.notify && notifyPermission() === 'default' && !askedToNotify) void ((askedToNotify = true), void askNotifyPermission());
     return sent;
   }
@@ -85,25 +86,8 @@ export function createWorkerActions(host: WorkerActionsHost) {
   }
   function promptAtDesk(deskId: string) {
     const w = store.workerAtDesk(deskId);
-    const desk = DESK_BY_ID.get(deskId)!;
-    if (!w) {
-      if (officeIsFull()) return;
-      openPrompt({
-        title: `✨ New task at ${desk.label}`,
-        subtitle: 'A fresh worker will sit down and start on this right away. Pick its model below.',
-        warning: pressureNote(store.machine),
-        submitLabel: 'Hire & start',
-        modelOption: true,
-        worktreeOption: !store.currentFloor()?.home && !!store.project?.branch,
-        floor: store.floor ?? undefined,
-        imagesOption: true,
-        deskId,
-        repoOptions: repoChoices(),
-        runsOn: runsOnPicker(),
-        onCloud: (text, o) => hireCloud(net, deskId, text, o),
-        onSubmit: (text, o) => hire(deskId, text, o.worktree, o.model, o.effort, undefined, o.repos, o.images),
-      });
-    } else if (w.cloud) openCloudWindow(net, w.id);
+    if (!w) openHire(deskId, true);
+    else if (w.cloud) openCloudWindow(net, w.id);
     else if (w.lost) fixLostWorktree(w);
     else if (isAsleep(w.status)) toast(`${w.name} is asleep — press R to resume first`, 'warn');
     else if (w.kind === 'shell') openPrompt({ title: `🐚 Run in ${w.name}`, placeholder: 'npm run dev', submitLabel: 'Run ▶', recall: false, onSubmit: (text) => net.send({ t: 'worker.prompt', workerId: w.id, prompt: text }) });
@@ -119,15 +103,19 @@ export function createWorkerActions(host: WorkerActionsHost) {
     }
   }
   function hireAtDesk(deskId: string) {
+    openHire(deskId, false);
+  }
+  function openHire(deskId: string, taskRequired: boolean) {
     const desk = DESK_BY_ID.get(deskId)!;
     if (officeIsFull()) return;
     openPrompt({
-      title: `✨ Hire a worker at ${desk.label}`,
-      subtitle: 'Pick its model. You can start with an empty prompt and send work later.',
+      title: taskRequired ? `✨ New task at ${desk.label}` : `✨ Hire a worker at ${desk.label}`,
+      subtitle: taskRequired ? 'Give the worker a task or resume an existing session.' : 'Start now or send the first task later.',
+      hireFloor: store.currentFloor(),
       warning: pressureNote(store.machine),
-      placeholder: 'Optional first task…',
+      placeholder: taskRequired ? 'What should the worker work on?' : 'Optional first task…',
       submitLabel: 'Hire & start',
-      allowEmpty: true,
+      allowEmpty: !taskRequired,
       modelOption: true,
       worktreeOption: !store.currentFloor()?.home && !!store.project?.branch,
       floor: store.floor ?? undefined,
@@ -136,7 +124,7 @@ export function createWorkerActions(host: WorkerActionsHost) {
       repoOptions: repoChoices(),
       runsOn: runsOnPicker(),
       onCloud: (text, o) => hireCloud(net, deskId, text, o),
-      onSubmit: (text, o) => hire(deskId, text || undefined, o.worktree, o.model, o.effort, undefined, o.repos, o.images),
+      onSubmit: (text, o) => hire(deskId, text || undefined, o.worktree, o.model, o.effort, undefined, o.repos, o.images, o.resumeSessionId),
     });
   }
   function hireForWorktreeSetup() {

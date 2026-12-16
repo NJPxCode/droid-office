@@ -33,6 +33,7 @@ import { GuestFunnel } from '../guest-funnel.js';
 import { GuestLinks, type GuestGrant } from '../guest-links.js';
 import { TrackpadHaptics } from '../haptics.js';
 import { HiddenModels } from '../hidden-models.js';
+import { resolveHireSession } from '../hire-sessions.js';
 import { HostUpdates } from '../host-updates.js';
 import { HotReload, sourceAppDir } from '../hot-reload.js';
 import { JiraOffice } from '../jira.js';
@@ -1381,9 +1382,16 @@ export async function startServer(cfg: Config) {
         const images = imageIds(msg.images);
         const floor = here();
         if (!floor) break;
+        const { resumeSessionId } = msg;
+        const rejectHire = (error: string) => void (floor.workers.unstage(images), refuse(error));
+        if (resumeSessionId !== undefined) {
+          if (c.guest || c.owner) return refuse('Only the office owner can hire from a saved session');
+          if ((msg.kind !== undefined && msg.kind !== 'agent') || msg.cloud !== undefined || msg.ssh !== undefined) return rejectHire('Only a local Droid can resume a saved session');
+          if (typeof resumeSessionId !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9-]{0,159}$/.test(resumeSessionId)) return rejectHire('Invalid Droid session ID');
+        }
         const kind = msg.kind === 'shell' ? 'shell' : 'agent';
-        const model = msg.model === undefined ? undefined : str(msg.model, DROID_MODEL_MAX + 1);
-        const effort = isAgentEffort(msg.effort) ? msg.effort : undefined;
+        let model = msg.model === undefined ? undefined : str(msg.model, DROID_MODEL_MAX + 1);
+        let effort = isAgentEffort(msg.effort) ? msg.effort : undefined;
         const ssh = msg.ssh && typeof msg.ssh === 'object' ? msg.ssh : undefined;
         if (ssh) {
           if (kind === 'shell') return refuse('A shell runs on this machine: only a Droid can work on a Factory computer');
@@ -1443,10 +1451,12 @@ export async function startServer(cfg: Config) {
         }
         const hire = () => {
           if (c.floor !== floor.id) return floor.workers.unstage(images), done('The active floor changed before hiring. No worker was hired.');
+          // The check and seating must be synchronous: another floor may have hired it during lookup or fetch.
+          if (resumeSessionId && allWorkers().some((w) => w.sessionId === resumeSessionId)) return rejectHire('A worker in this office already uses that session');
           const wanted = str(msg.deskId, 32);
           const deskId = wanted === AUTO_DESK ? floor.workers.pickSeat(nextFreeSeat)?.id : wanted;
           if (!deskId) return floor.workers.unstage(images), refuse('Every desk and bean bag on this floor is taken');
-          const r = floor.workers.spawn(deskId, who, str(msg.prompt, 20000) || undefined, msg.worktree === true, kind, model, effort, repos, undefined, images);
+          const r = floor.workers.spawn(deskId, who, str(msg.prompt, 20000) || undefined, msg.worktree === true, kind, model, effort, repos, undefined, images, undefined, undefined, undefined, resumeSessionId);
           floor.workers.unstage(images);
           if (typeof r === 'string') return refuse(r);
           const issue = kind === 'agent' ? issueNumber(msg.issue) : undefined;
@@ -1455,9 +1465,25 @@ export async function startServer(cfg: Config) {
           if (issue) takeIssue(c, floor, issue);
         };
         const abortHire = () => void (floor.workers.unstage(images), done('The office could not confirm the hire. Check the floor before trying again; it was not replayed.'));
-        if (msg.worktree === true) void (defer(), withFreshBase(c, [floor, ...repos.map((x) => floors.get(x.floor)!)], hire, false, abortHire));
-        else if (kind === 'agent') void (defer(), withFreshBase(c, floor, hire, true, abortHire));
-        else hire();
+        const prepare = () => {
+          if (msg.worktree === true) void (defer(), withFreshBase(c, [floor, ...repos.map((x) => floors.get(x.floor)!)], hire, false, abortHire));
+          else if (kind === 'agent') void (defer(), withFreshBase(c, floor, hire, true, abortHire));
+          else hire();
+        };
+        if (resumeSessionId) {
+          defer();
+          void resolveHireSession(resumeSessionId).then(
+            (session) => {
+              if (session?.id !== resumeSessionId) return rejectHire('That Droid session is no longer available');
+              // On resume the CLI uses the persisted choice, not sessionDefaultSettings.
+              model = session.model;
+              effort = session.effort;
+              if (c.ws.readyState !== WebSocket.OPEN || c.floor !== floor.id || floors.get(floor.id) !== floor || repos.some((r) => floors.get(r.floor)?.dir !== r.dir)) return abortHire();
+              prepare();
+            },
+            () => rejectHire('Could not read that Droid session'),
+          );
+        } else prepare();
         break;
       }
       case 'worker.fork': {

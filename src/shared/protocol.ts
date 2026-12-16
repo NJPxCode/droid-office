@@ -265,6 +265,7 @@ export type SubagentSettings = {
 };
 export const SUBAGENT_DEFAULTS: SubagentSettings = { officeMcp: true, on: true, worktree: true, maxPerLead: 4, wakeLead: true, visits: true, denyTask: true, appCardBuilds: true, presentCards: true };
 export const SUBAGENT_MAX_PER_LEAD = 8;
+export const MAX_REPOS = 8;
 export const SUBAGENT_MODELS_MAX = 100;
 export const SUBAGENT_MODEL_NOTE_MAX = 200;
 export type SubagentsState = SubagentSettings & { by?: string; at?: number };
@@ -283,7 +284,21 @@ type ClientMessage =
   | { t: 'profile'; name: string; color: string; look: Look }
   | { t: 'chat.send'; floor: string; text: string; attachment?: string }
   | { t: 'chat.typing'; floor: string; typing: boolean }
-  | { t: 'worker.spawn'; deskId: string; prompt?: string; worktree?: boolean; kind?: WorkerKind; model?: string; effort?: AgentEffort; issue?: number; repos?: string[]; images?: string[]; cloud?: CloudHire; ssh?: CloudHire }
+  | {
+      t: 'worker.spawn';
+      deskId: string;
+      prompt?: string;
+      worktree?: boolean;
+      kind?: WorkerKind;
+      model?: string;
+      effort?: AgentEffort;
+      issue?: number;
+      repos?: string[];
+      images?: string[];
+      cloud?: CloudHire;
+      ssh?: CloudHire;
+      resumeSessionId?: string;
+    }
   | { t: 'worker.resume'; workerId: string }
   | { t: 'worker.interrupt'; workerId: string }
   | { t: 'worker.fork'; workerId: string; prompt?: string }
