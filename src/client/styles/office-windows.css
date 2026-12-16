@@ -1,4 +1,23 @@
 .modal.term { width: min(1200px, 100%); height: min(820px, calc(100vh - 32px)); background: #000000; }
+.modal.term.thread-open {
+  --thread-box: min(var(--thread-width, 1200px), 100vw - 2 * var(--space-4));
+  --wt-extra-width: max(0px, var(--thread-box) - 1200px);
+  width: var(--thread-box); min-width: min(760px, 100vw - 2 * var(--space-4));
+  height: var(--thread-height, 820px); min-height: min(400px, 100vh - 2 * var(--space-4));
+}
+.modal.term.thread-open.thread-maximized { --thread-box: 100vw; position: fixed; inset: 0; height: 100vh; max-height: none; border: 0; border-radius: 0; }
+.term:not(.thread-open) .term-maximize, .term:not(.thread-open) > .thread-resize, .thread-maximized > .thread-resize { display: none; }
+.thread-resize { position: absolute; z-index: 5; touch-action: none; user-select: none; }
+.thread-resize:is(.n, .s) { inset-inline: var(--space-4); height: 6px; cursor: ns-resize; }
+.thread-resize:is(.w, .e) { inset-block: var(--space-4); width: 6px; cursor: ew-resize; }
+.thread-resize:is(.nw, .se, .ne, .sw) { width: var(--space-4); height: var(--space-4); cursor: nwse-resize; }
+.thread-resize:is(.ne, .sw) { cursor: nesw-resize; }
+.thread-resize:is(.n, .nw, .ne) { top: 0; }
+.thread-resize:is(.s, .sw, .se) { bottom: 0; }
+.thread-resize:is(.w, .nw, .sw) { left: 0; }
+.thread-resize:is(.e, .ne, .se) { right: 0; }
+.thread-resize.se { color: var(--text-tertiary); background: linear-gradient(135deg, transparent 35%, currentColor 35% 42%, transparent 42% 54%, currentColor 54% 61%, transparent 61%); }
+.thread-resize.se:hover { color: var(--accent); }
 .modal.term.inline { width: 100%; height: 100%; max-height: none; flex: 1; min-height: 0; border: 0; border-radius: 0; box-shadow: none; animation: none; } .modal.term header { background: var(--surface); }
 .modal.term .term-host { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; background: #000000; } .office-wterm.wterm { height: round(nearest, 100%, 1px) !important; }
 .modal.term .office-wterm { --office-fit-bottom: 4px; } .changes-log .office-wterm { --office-fit-bottom: 0px; }

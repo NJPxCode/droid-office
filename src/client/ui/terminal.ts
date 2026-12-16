@@ -32,6 +32,8 @@ import {
   type InlineTerminalHandle,
 } from './terminal/state';
 import { createDeskThreadController } from './terminal/thread-view';
+import { wireThreadWindow } from './terminal/thread-window';
+import { onThreadViewPrefs, setThreadViewPrefs, THREAD_TEXT_SIZES, threadViewPrefs } from './thread-view-prefs';
 export type { TerminalFind } from '../term-engine/types';
 export type { InlineTerminal, InlineTerminalHandle };
 export { closeTerminal, onOpenTeammate, openOfficeShell, openTerminalFor, openTerminalStreams, routeTerminalMessage, terminalOnTop };
@@ -179,10 +181,14 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
   const unsub = () => void (offWorkers(), offMission());
   const unsubCredits = store.on('factory', refresh);
   const { requestFit, setFontSize, requestedFontSize } = followTerminalFit(term, () => sizer.markBoxChanged(), sizer.sendSize, readOnly ? null : workspace);
+  const paintZoom = () => header?.zoom(deskThread.isThreadView() ? threadViewPrefs().textSize : termFontSize());
   zoomBy = (dir) => {
+    if (deskThread.isThreadView()) {
+      const index = THREAD_TEXT_SIZES.indexOf(threadViewPrefs().textSize);
+      return setThreadViewPrefs({ textSize: THREAD_TEXT_SIZES[index + dir] });
+    }
     setTermFontSize(stepTermFont(requestedFontSize() ?? termFontSize(), dir));
-    if (deskThread.isThreadView()) deskThread.setThreadView('raw');
-    else term.focus();
+    term.focus();
   };
   const offStatus = net.onStatus((up) => {
     void (header?.refresh(store.worker(workerId) ?? info), deskThread.update(store.worker(workerId) ?? info, up));
@@ -190,6 +196,7 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
     void (mirror.disconnect(), disconnected.classList.remove('hidden'));
   });
   const onClose = () => {
+    offThreadPrefs?.();
     void (document.removeEventListener('visibilitychange', visibility), deskThread.dispose(), offMsg(), unsub(), unsubCredits(), offStatus(), unbind(), offFont(), offTheme(), net.send({ t: 'worker.detach', workerId }));
     void (term.dispose(), (alive = false), clearCurrentTerminal(modal));
   };
@@ -219,6 +226,7 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
         else pendingFind = f;
       },
     });
+  if (header?.maximize) wireThreadWindow(el, header.maximize);
   deskThread.mount({
     net,
     workerId,
@@ -230,10 +238,11 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
       if (opened) net.send({ t: 'worker.attach', workerId });
       if (focus) setTimeout(() => alive && term.focus(), 0);
     },
-    onAfterSwitch: refresh,
+    onAfterSwitch: () => void (el.classList.toggle('thread-open', deskThread.isThreadView()), paintZoom(), refresh()),
   });
-  header?.zoom(termFontSize());
-  const offFont = onTermFontSize((px) => void (setFontSize(px), header?.zoom(px)));
+  if (!canThread) paintZoom();
+  const offThreadPrefs = canThread ? onThreadViewPrefs(paintZoom) : undefined;
+  const offFont = onTermFontSize((px) => void (setFontSize(px), paintZoom()));
   const offTheme = onTermTheme(() => (term.options.theme = termTheme()));
   attachTerminalDrops({
     el,

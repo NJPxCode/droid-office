@@ -38,6 +38,6 @@ export const threadViewVars = (prefs: ThreadViewPrefs): Record<string, string> =
   '--wt-prose-font': FONT[prefs.font],
   '--wt-entry-gap': GAP[prefs.spacing],
   '--wt-prose-leading': LEADING[prefs.spacing],
-  '--wt-measure': MEASURE[prefs.width],
+  '--wt-measure': `calc(${MEASURE[prefs.width]} + var(--wt-extra-width, 0px))`,
 });
 export const threadViewRowKey = (prefs: ThreadViewPrefs): string => `${prefs.work}:${prefs.steps}:${prefs.tools}:${prefs.thinking}`;
