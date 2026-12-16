@@ -10,14 +10,15 @@ The owner can record office activity on the host and investigate an incident wit
 
 ## How to get to it (user POV)
 
-- Open **Settings → Office & floors → Local telemetry** in the local 3D office.
+- On the host, open **Settings → Office & floors → Local telemetry** in Companion or the 3D Office. A paired browser shows status only.
 - Run the [telemetry CLI](../../../../docs/telemetry.md) against the office folder shown on the card.
 
 ## Driving it with drive.sh and the CLI
 
 Preconditions: `doctor.sh "$RUN"` passes. Use a disposable clone without `DROID_OFFICE_TELEMETRY`. Clones start without the owner's logs or preference.
 
-- **Toggle.** `await open('settings')`, then click `#settings-tab-office`. Check Off and zero bytes. Click `[data-tel="telemetry.toggle"] + .track`. Check the card shows On and a growing size. Compare window click, submit, keydown, error and unhandledrejection listener counts in DevTools before, during and after opt-in. Each should gain one and return to baseline. Turn it back on.
+- **Settings.** Run `await open('settings')` in the 3D Office and click `[data-tel="settings.open"]` in a second page at `/dashboard`. Compare the ordered `.settings-tab` IDs. In both windows, enter `telemetry` in `.settings-search` and click the single `.settings-hit`. Check that `#settings-tab-office` is selected and the card shows Off and zero bytes.
+- **Toggle.** Click `[data-tel="telemetry.toggle"] + .track` in Companion. Check that both windows show On and a growing size. Turn it off in the 3D Office and verify that Companion updates without reloading. Compare window click, submit, keydown, error and unhandledrejection listener counts in DevTools before, during and after opt-in. Each should gain one and return to baseline. Turn it back on.
 - **Trace.** Follow [Hire a worker](./hire-worker.md) to run a Shell command that writes a receipt in `$RUN` and exits with a distinct nonzero code. Click the Run button. Verify the file, then use `trace --aid` to join `worker.send` to `worker.prompt` with the full command. Use `around` with `--worker` to find the exit.
 - **Companion.** In `/dashboard`, click `button.dash-row-open[data-worker="<worker id>"]`. Check `ui.click` for `d.el=worker.open` and the matching top-level `worker`, without label, text or a Shell session ID. Throw a named error inside `setTimeout` on that page, wait for a minute sample and close it. Check `ui.error` for the named stack, `perf.sample` for browser and server rows and the matching `ws.session` pair for lifetime. Send the Shell home.
 - **Droid.** Send a distinctive prompt to a worker with a Factory session. Check its length and `sessionId` in `ws.action`. Run `trace --session "$sessionId"` as the clone user (`HOME="$RUN/home"`) against the office shown on the card. Verify `transcript` points to the matching JSONL. Search all segments for the prompt and verify it never appears.

@@ -1,18 +1,17 @@
 import type { ClientMsg, ServerMsg, WorkerInfo } from '../../shared/protocol';
 import { sshSendHomeCopy } from '../../shared/factory-cloud';
-import { resolveSettingsPane, type SettingsPane } from '../../shared/settings-nav';
+import type { SettingsPane } from '../../shared/settings-nav';
 import { forgeVars } from '../../shared/prompts';
 import { INCLUDE_FILE, SETUP_FILE, describeSetup } from '../../shared/worktree-setup';
 import { store } from '../state';
 import { modalOpen, toast } from '../ui/dom';
-import { OPEN_SETTINGS_EVENT } from '../ui/model-picker';
+import { bindSettingsNavigation } from '../ui/settings/navigation';
 import { officePrompt } from '../ui/prompts';
 import type { DashboardConnection } from './connection';
 import type { OfficeBoard } from './boards';
 export type WorkerAction = (msg: ClientMsg, id?: string, intendedFloor?: string, done?: string, targetPane?: number) => Promise<string | undefined>;
 type DialogOptions = {
   connection: DashboardConnection;
-  nativeCompanion: boolean;
   action: WorkerAction;
   canDismiss(id: string, floor: string): boolean;
   goFloor(id: string): void;
@@ -22,7 +21,7 @@ type DialogOptions = {
 export function warn(error: string | undefined) {
   if (error) toast(error, 'warn');
 }
-export function createDashboardDialogs({ connection, nativeCompanion, action, canDismiss, goFloor, openBesideHere, onCardOpened }: DialogOptions) {
+export function createDashboardDialogs({ connection, action, canDismiss, goFloor, openBesideHere, onCardOpened }: DialogOptions) {
   const { net, live, status } = connection;
   let terminal: typeof import('../ui/terminal') | undefined;
   let whiteboard: typeof import('../ui/whiteboard') | undefined;
@@ -109,14 +108,9 @@ export function createDashboardDialogs({ connection, nativeCompanion, action, ca
     }
     [settingsUi, folderUi] = await Promise.all([settingsUi ?? import('../ui/settings'), folderUi ?? import('../ui/folder-browser')]);
     if (!live()) return;
-    settingsUi.openSettings(net, { surface: nativeCompanion ? 'mac-companion' : 'companion', first: pane, hireForSetup: hireForWorktreeSetup });
+    settingsUi.openSettings(net, { first: pane, hireForSetup: hireForWorktreeSetup });
   }
-  window.addEventListener(OPEN_SETTINGS_EVENT, (e) => {
-    const pane = resolveSettingsPane((e as CustomEvent<{ pane?: string }>).detail?.pane);
-    const tab = pane && document.getElementById(`settings-tab-${pane}`);
-    if (tab) tab.click();
-    else void showSettings(pane);
-  });
+  bindSettingsNavigation(net, showSettings);
   function hireForWorktreeSetup() {
     if (!live() || !store.currentFloor() || !connection.abilities.owner) return;
     const intended = status.floor;

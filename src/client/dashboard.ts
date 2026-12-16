@@ -47,7 +47,7 @@ const workspace = createWorkspace(
 const { panes, workerOf, workerAbsent, floorClosed, openBesideHere, inMission } = workspace;
 const busy = new Set<string>();
 let clearTurnedAway: ((card: string) => void) | undefined;
-const dialogs = createDashboardDialogs({ connection, nativeCompanion, action, canDismiss, goFloor, openBesideHere, onCardOpened: (card) => clearTurnedAway?.(card) });
+const dialogs = createDashboardDialogs({ connection, action, canDismiss, goFloor, openBesideHere, onCardOpened: (card) => clearTurnedAway?.(card) });
 const { loadWhiteboard, loadTerminal, toBoard, showChanges, sendHome, showSettings, openBoard } = dialogs;
 const presenter = createDashboardPresenter({ connection, workspace, showingWorkers: () => showingWorkers, openBoardWindow: (card) => void openBoard(card) });
 markPresentedLeft = presenter.markTurnedAway;

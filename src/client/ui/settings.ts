@@ -1,41 +1,49 @@
-import { SETTINGS_PANES, initialSettingsPane, searchSettings, settingsCards, settingsPaneAfter, settingsPanes, type SettingsPane, type SettingsSurface } from '../../shared/settings-nav';
+import { SETTINGS_CARDS, SETTINGS_PANES, searchSettings, settingsPaneAfter, type SettingsPane } from '../../shared/settings-nav';
 import type { Net } from '../net';
+import { store } from '../state';
 import { appearanceSettings } from './appearance-settings';
 import { claimEscape, h, openModal } from './dom';
 import { orchestratorIcon } from './icons';
 import { connectionsRows } from './settings/connections';
-import { card, group, type OfficeSettings, type SettingsOptions } from './settings/helpers';
+import { card, desc, group, setting, type OfficeSettings, type SettingsOptions } from './settings/helpers';
 import { officeDisplayRows, officeFloorsRows } from './settings/office-display';
 import { phoneRows, sharingRows } from './settings/sharing-phone';
 import { terminalRows, threadRows } from './settings/thread-terminal';
 import { modelsRows, orchestratorRows, subagentsRows, workersRows } from './settings/workers-models';
 export type { OfficeSettings, SettingsOptions, SettingsPane };
-const lastPanes: Partial<Record<SettingsSurface, SettingsPane>> = {};
+let lastPane: SettingsPane = 'office';
+function viewPreferences(pane: 'you' | 'sound' | 'graphics' | 'appearance') {
+  const companion = pane === 'appearance';
+  const view = companion ? 'Office Companion' : '3D Office';
+  const native = 'droidOfficeNative' in window || /Electron\//.test(navigator.userAgent);
+  const label = SETTINGS_PANES.find((p) => p.id === pane)!.label;
+  const link = !native && store.localOwner ? h('a.btn', { href: `${companion ? '/dashboard' : '/'}#settings=${pane}`, target: '_blank', rel: 'noopener' }, `Open ${view} ↗`) : null;
+  const how = native ? `Choose Office → Switch to ${view}, then open Settings → ${label}.` : `Open Settings → ${label} in ${view} to preview and change these preferences.`;
+  return [group(null, setting(`Edit in ${view}`, { desc: desc(how), control: link }))];
+}
 export function openSettings(net: Net, opts: SettingsOptions) {
-  const { surface, first, hireForSetup } = opts;
-  const only = opts.surface === 'office' ? officeDisplayRows(opts.office) : undefined;
-  const appearance = surface === 'office' ? undefined : appearanceSettings();
+  const { first, hireForSetup, office } = opts;
+  const display = office && officeDisplayRows(office);
+  const appearance = office ? undefined : appearanceSettings();
   const threadPane = threadRows();
   const terminalPane = terminalRows(net);
-  const shown = settingsPanes(surface);
-  let closeModal: (() => void) | undefined;
-  const workersPane = workersRows(net, hireForSetup ? () => void (closeModal?.(), hireForSetup()) : undefined);
-  const modelsPane = modelsRows(net, opts.office);
+  const workersPane = workersRows(net, () => void (modal.close(), hireForSetup()));
+  const modelsPane = modelsRows(net);
   const subagentsPane = subagentsRows(net);
   const orchestratorPane = orchestratorRows(net);
-  const connectionsPane = connectionsRows(net, surface === 'office');
-  const officePane = officeFloorsRows(net, only);
-  const panes: Partial<Record<SettingsPane, Node[]>> = {
-    ...(only ? { you: only.you, sound: only.sound, graphics: only.graphics } : {}),
-    ...(appearance
-      ? {
-          appearance: [
-            group(null, card('Theme', appearance.theme)),
-            group('Backdrop', card('Wallpaper', appearance.wallpaper), card('Glass', appearance.glass), card('Motion', appearance.motion)),
-            group(null, card('Restore Appearance defaults', appearance.restore)),
-          ],
-        }
-      : {}),
+  const connectionsPane = connectionsRows(net);
+  const officePane = officeFloorsRows(net);
+  const panes: Record<SettingsPane, Node[]> = {
+    you: display?.you ?? viewPreferences('you'),
+    sound: display?.sound ?? viewPreferences('sound'),
+    graphics: display?.graphics ?? viewPreferences('graphics'),
+    appearance: appearance
+      ? [
+          group(null, card('Theme', appearance.theme)),
+          group('Backdrop', card('Wallpaper', appearance.wallpaper), card('Glass', appearance.glass), card('Motion', appearance.motion)),
+          group(null, card('Restore Appearance defaults', appearance.restore)),
+        ]
+      : viewPreferences('appearance'),
     thread: threadPane.groups,
     terminal: terminalPane.groups,
     workers: workersPane.groups,
@@ -44,7 +52,7 @@ export function openSettings(net: Net, opts: SettingsOptions) {
     orchestrator: orchestratorPane.groups,
     connections: connectionsPane.groups,
     office: officePane.groups,
-    ...(shown.some((p) => p.id === 'phone') ? { phone: phoneRows(surface) } : {}),
+    phone: store.localOwner ? phoneRows() : [h('p.note.info', {}, 'Pair devices and manage remote access in Settings on the computer running the office.')],
     sharing: sharingRows(net),
   };
   const searchInput = h('input.input.settings-search', { type: 'search', placeholder: 'Search settings…', 'aria-label': 'Search settings' }) as HTMLInputElement;
@@ -54,7 +62,7 @@ export function openSettings(net: Net, opts: SettingsOptions) {
   const tabs = new Map<SettingsPane, HTMLButtonElement>();
   const bodies = new Map<SettingsPane, HTMLElement>();
   let navSection = '';
-  for (const p of shown) {
+  for (const p of SETTINGS_PANES) {
     if (p.section !== navSection) void ((navSection = p.section), nav.append(h('div.settings-nav-section', { 'aria-hidden': 'true' }, p.section)));
     const tab = h(
       'button.settings-tab',
@@ -74,13 +82,13 @@ export function openSettings(net: Net, opts: SettingsOptions) {
           h('div.settings-head-row', {}, h('h3', {}, h('span.icon', { 'aria-hidden': 'true' }, p.id === 'orchestrator' ? orchestratorIcon(15, { animated: false }) : p.icon), p.label), h('span.pill', {}, p.scope)),
           h('p', {}, p.blurb),
         ),
-        ...(panes[p.id] ?? []),
+        ...panes[p.id],
       ),
     );
   }
   const rowByTitle = new Map<string, { pane: SettingsPane; row: HTMLElement }>();
   {
-    const known = new Set<string>(settingsCards(surface).map((c) => c.title));
+    const known = new Set<string>(SETTINGS_CARDS.map((c) => c.title));
     for (const [pane, body] of bodies)
       for (const row of body.querySelectorAll<HTMLElement>('.group-row')) {
         const title = row.querySelector(':scope > .group-label > b')?.textContent ?? '';
@@ -102,10 +110,8 @@ export function openSettings(net: Net, opts: SettingsOptions) {
     for (const el of bodies.get(hit.pane)?.querySelectorAll('.group-row.flash') ?? []) el.classList.remove('flash');
     void (row.classList.add('flash'), row.scrollIntoView({ block: 'center' }), (flashTimer = setTimeout(() => row.classList.remove('flash'), 2000)));
   };
-  const remembered = lastPanes[surface];
-  let lastPane = remembered && shown.some((p) => p.id === remembered) ? remembered : shown[0].id;
   const show = (id: SettingsPane) => {
-    void ((lastPane = lastPanes[surface] = id), (searchInput.value = ''), results.classList.add('hidden'));
+    void ((lastPane = id), (searchInput.value = ''), results.classList.add('hidden'));
     for (const [t, tab] of tabs) void (tab.classList.toggle('on', t === id), tab.setAttribute('aria-selected', String(t === id)), (tab.tabIndex = t === id ? 0 : -1));
     for (const [t, body] of bodies) body.classList.toggle('hidden', t !== id);
     const pane = bodies.get(id)!;
@@ -114,20 +120,14 @@ export function openSettings(net: Net, opts: SettingsOptions) {
   const paintSearch = () => {
     const query = searchInput.value.trim();
     if (!query) return show(lastPane);
-    const hits = searchSettings(query, surface).filter((hit) => rowByTitle.has(hit.title));
+    const hits = searchSettings(query);
     const paneLabel = new Map(SETTINGS_PANES.map((p) => [p.id, p]));
     results.replaceChildren(
       h(
         'div.settings-head',
         {},
         h('h3', {}, 'Search results'),
-        h(
-          'p',
-          {},
-          hits.length
-            ? `${hits.length} setting${hits.length === 1 ? ' matches' : 's match'} “${query}”. Pick one to jump to it.`
-            : `No settings match “${query}”. Try a setting's name, like ${surface === 'office' ? '“Jira”, “models” or “volume”' : '“models”, “worktree” or “Factory”'}.`,
-        ),
+        h('p', {}, hits.length ? `${hits.length} setting${hits.length === 1 ? ' matches' : 's match'} “${query}”. Pick one to jump to it.` : `No settings match “${query}”. Try a setting’s name, like “Jira”, “models” or “telemetry”.`),
       ),
       ...(hits.length
         ? [
@@ -154,7 +154,8 @@ export function openSettings(net: Net, opts: SettingsOptions) {
   searchInput.addEventListener('input', paintSearch);
   const offSearchEscape = claimEscape(searchInput, () => (!searchInput.value ? false : ((searchInput.value = ''), show(lastPane), true)));
   nav.addEventListener('keydown', (e) => {
-    const next = settingsPaneAfter(lastPane, e.key, surface);
+    if (e.target === searchInput) return;
+    const next = settingsPaneAfter(lastPane, e.key);
     if (!next) return;
     void (e.preventDefault(), show(next), tabs.get(next)!.focus());
   });
@@ -166,10 +167,10 @@ export function openSettings(net: Net, opts: SettingsOptions) {
   const modal = openModal(el, {
     doing: '⚙️ in settings',
     onClose: () => {
-      void (offSearchEscape(), clearTimeout(flashTimer), wide.removeEventListener('change', orient), only?.dispose(), appearance?.dispose(), threadPane.dispose(), terminalPane.dispose(), workersPane.dispose());
+      void (offSearchEscape(), clearTimeout(flashTimer), wide.removeEventListener('change', orient), display?.dispose(), appearance?.dispose(), threadPane.dispose(), terminalPane.dispose(), workersPane.dispose());
       void (modelsPane.dispose(), subagentsPane.dispose(), orchestratorPane.dispose(), connectionsPane.dispose(), officePane.dispose());
     },
   });
-  void ((closeModal = () => modal.close()), show(initialSettingsPane({ surface, first, remembered })), close.addEventListener('click', () => modal.close()));
-  only?.character.addEventListener('click', () => void (modal.close(), opts.office?.onCharacter()));
+  void (show(first ?? lastPane), close.addEventListener('click', () => modal.close()));
+  display?.character.addEventListener('click', () => void (modal.close(), office?.onCharacter()));
 }

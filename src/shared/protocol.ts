@@ -444,6 +444,7 @@ export type ServerMsg =
   | ({
       t: 'welcome';
       connection: string;
+      localOwner: boolean;
       arrival: Arrival;
       floors: FloorInfo[];
       projectsDir: ProjectsDirState;

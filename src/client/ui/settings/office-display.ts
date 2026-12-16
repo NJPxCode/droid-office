@@ -1,4 +1,4 @@
-import type { ClientMsg } from '../../../shared/protocol';
+import type { ClientMsg, SkyState, Weather } from '../../../shared/protocol';
 import { humanBytes } from '../../../shared/whiteboard/artifact-shared';
 import { FPS_CAPS, LOOK_SENSITIVITY_MAX, LOOK_SENSITIVITY_MIN, LOOK_SENSITIVITY_STEP, OVERHEAD_STEP, normalizeLookSensitivity, normalizeOverhead, type FpsCap, type GraphicsSettings } from '../../graphics';
 import type { Net } from '../../net';
@@ -14,13 +14,9 @@ const SIDEARMS: [Sidearm, string, string][] = [
   ['wand', '🪄 Droid wand', 'Flick a spell at a worker to open its terminal; five spells on 1–5. A fully charged spell sends it home.'],
   ['magnum', '🔫 .44 Magnum', 'Fire at a worker to open its terminal. Hold for a charged shot that sends it home and deletes its worktree and branch.'],
 ];
-const outsideNow = (now: string) => {
-  const icon = now.match(/^\p{Extended_Pictographic}\uFE0F?/u)?.[0] ?? '';
-  return h('span.outside-now', {}, icon ? h('span.outside-icon', { 'aria-hidden': 'true' }, icon) : null, h('span', {}, now.slice(icon.length)));
-};
 export function officeDisplayRows(office: OfficeSettings) {
   let settings = office.settings;
-  const { onChange, previewSound, previewAlerts, notifier, outside, renderer } = office;
+  const { onChange, previewSound, previewAlerts, notifier, renderer } = office;
   const character = h('button.btn', { type: 'button' }, 'Change look & name');
   const sidearmNote = desc();
   const sidearm = radios<Sidearm>(
@@ -185,7 +181,6 @@ export function officeDisplayRows(office: OfficeSettings) {
   }
   const onHdrStatus = () => paintHdr();
   void (window.addEventListener('office:hdr', onHdrStatus), paintGraphics(), paintHdr());
-  const sourceReload = hotReloadSettings();
   return {
     character,
     you: [
@@ -214,12 +209,18 @@ export function officeDisplayRows(office: OfficeSettings) {
       ),
       group('Lighting', card('Overhead lights', { desc: desc('How bright the ceiling lights are. At 0% the moon, the screens and the bounce light are all that light the room.'), control: overheadRow })),
     ],
-    outside: outside
-      ? card('Outside', { desc: desc(outside.live ? 'The office’s clock, and the live weather where it is.' : 'The office’s clock, and made-up weather. Start the office with --city for a real forecast.'), control: outsideNow(outside.now) })
-      : null,
-    hotReload: card('Source hot reload', { desc: sourceReload.note, below: [sourceReload.element] }),
-    dispose: () => void (sourceReload.dispose(), window.removeEventListener('office:hdr', onHdrStatus)),
+    dispose: () => window.removeEventListener('office:hdr', onHdrStatus),
   };
+}
+const WEATHER: Record<Weather, [string, string]> = { clear: ['🌙', 'Clear'], cloudy: ['☁️', 'Cloudy'], rain: ['🌧️', 'Rain'], storm: ['⛈️', 'Thunderstorm'], snow: ['🌨️', 'Snow'], fog: ['🌫️', 'Fog'] };
+function outsideCard(sky: SkyState) {
+  const [icon, label] = WEATHER[sky.weather];
+  const time = new Date(Date.now() + sky.utcOffset * 60_000).toLocaleTimeString([], { timeZone: 'UTC', hour: 'numeric', minute: '2-digit' });
+  const where = sky.city ? ` · ${sky.city}${sky.temp !== undefined ? `, ${sky.temp} °C` : ''}` : '';
+  return card('Outside', {
+    desc: desc(sky.city ? 'The office’s clock, and the live weather where it is.' : 'The office’s clock, and made-up weather. Start the office with --city for a real forecast.'),
+    control: h('span.outside-now', {}, h('span.outside-icon', { 'aria-hidden': 'true' }, icon), h('span', {}, `${label} · ${time} office time${where}`)),
+  });
 }
 function telemetryCard(net: Net) {
   let busy = false;
@@ -255,7 +256,7 @@ function telemetryCard(net: Net) {
   }
   function paint() {
     const state = store.telemetry;
-    const unavailable = busy || !net.up || !state;
+    const unavailable = !store.localOwner || busy || !net.up || !state;
     toggleOn.paint();
     toggleOn.el.input.disabled = unavailable || !!state?.locked;
     open.disabled = unavailable || !state?.bytes;
@@ -275,12 +276,12 @@ function telemetryCard(net: Net) {
     row: card('Local telemetry', {
       desc: desc('Record clicks, chat, Shell input, tool calls and errors locally for up to 21 days or 512 MB. Droid prompts stay in Factory sessions. Calls without a session include arguments and results.'),
       control: toggleOn.el,
-      below: [h('div.stack.tight', {}, status, path), h('div.row.wrap', {}, open, remove), note],
+      below: [h('div.stack.tight', {}, status, path), store.localOwner ? h('div.row.wrap', {}, open, remove) : desc('Manage recording and files on the computer running the office.'), note],
     }),
     dispose: () => void (off(), connection()),
   };
 }
-export function officeFloorsRows(net: Net, only?: { outside: Node | null; hotReload: Node }) {
+export function officeFloorsRows(net: Net) {
   const dirInput = h('input.input', { type: 'text', placeholder: '~/Workspace', 'aria-label': 'Workspace folder', spellcheck: 'false', autocomplete: 'off' }) as HTMLInputElement;
   const dirSave = h('button.btn', { type: 'button' }, 'Save');
   const dirDefault = h('button.btn.ghost', { type: 'button' }, 'Use the default');
@@ -303,17 +304,18 @@ export function officeFloorsRows(net: Net, only?: { outside: Node | null; hotRel
   }));
   dirDefault.addEventListener('click', () => net.send({ t: 'floor.projectsDir', dir: '' }));
   const offDir = store.on('projectsDir', paintDir);
-  const telemetry = only && telemetryCard(net);
+  const telemetry = telemetryCard(net);
+  const reload = store.localOwner ? hotReloadSettings() : undefined;
   return {
     groups: [
-      group(null, card('Workspace folder', { desc: dirNote, below: [dirRow] }), ...(only?.outside ? [only.outside] : [])),
+      group(null, card('Workspace folder', { desc: dirNote, below: [dirRow] }), ...(store.sky ? [outsideCard(store.sky)] : [])),
       group(
         'App',
         card('Host desktop app', { desc: desc('Check for a signed update to the Mac app. Workers keep running while it restarts.'), control: h('button.btn', { type: 'button', onclick: openHostUpdate }, 'Check for updates…') }),
-        ...(only ? [only.hotReload] : []),
-        ...(telemetry ? [telemetry.row] : []),
+        telemetry.row,
+        card('Source hot reload', reload ? { desc: reload.note, below: [reload.element] } : { desc: desc('Manage source builds on the computer running the office.') }),
       ),
     ],
-    dispose: () => void (offDir(), telemetry?.dispose()),
+    dispose: () => void (offDir(), telemetry.dispose(), reload?.dispose()),
   };
 }

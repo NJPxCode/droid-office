@@ -1,6 +1,8 @@
 # Local telemetry
 
-**Settings → Office & floors → Local telemetry** in the 3D office starts recording immediately across all floors. It defaults to off. The card shows the host folder, recording state, bytes and oldest retained event. **Open folder** opens it on the host. Turning recording off flushes pending server events and leaves the logs readable. **Delete all…** stops recording and deletes the event files after confirmation. Neither action changes transcripts, sessions or guest audit history.
+On the computer running the office, open **Settings → Office & floors → Local telemetry** in Companion or the 3D Office. The switch defaults to off. Turning it on starts recording immediately across all floors. Both views show the same recording state, host folder, size and oldest retained event. Paired browsers can see the status but can’t manage recording or files.
+
+**Open folder** opens it on the host. Turning recording off flushes pending server events and leaves the logs readable. **Delete all…** stops recording and deletes the event files after confirmation. Neither action changes transcripts, sessions or guest audit history.
 
 The recorder keeps **office events and a Factory session ID**. Droid sends include lengths and timings. Look up prompt text, hook data, tool inputs and results, assistant output, turn outcomes and usage in Factory's own files. Plain Shell terminals have no Factory session, so the office keeps their input. Chat, errors and calls from sessionless MCP clients such as Grok Bot can also contain full text.
 

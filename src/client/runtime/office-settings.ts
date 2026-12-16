@@ -1,17 +1,13 @@
 import type { Net } from '../net';
-import { type store, saveSettings, type Profile } from '../state';
-import { describeSky } from '../world/sky';
+import { saveSettings, type Profile, type Settings } from '../state';
 import { setGunSkin } from '../world/gun-finish';
 import type { OfficeSound } from '../sound';
 import type { DesktopNotifier } from '../notify';
 import { openCharacter } from '../ui/character';
 import { openSettings, type SettingsPane } from '../ui/settings';
-import { OPEN_SETTINGS_EVENT } from '../ui/model-picker';
-import { resolveSettingsPane } from '../../shared/settings-nav';
-import type { Settings } from '../state';
+import { bindSettingsNavigation } from '../ui/settings/navigation';
 export type OfficeSettingsHost = {
   net: Net;
-  store: typeof store;
   settings: Settings;
   sound: OfficeSound;
   notifier: DesktopNotifier;
@@ -22,18 +18,11 @@ export type OfficeSettingsHost = {
   invalidateHint(): void;
 };
 export function createOfficeSettings(host: OfficeSettingsHost) {
-  const { net, store, settings, sound, notifier, hireForWorktreeSetup, showMyProfile, applyGraphics, invalidateHint } = host;
+  const { net, settings, sound, notifier, hireForWorktreeSetup, showMyProfile, applyGraphics, invalidateHint } = host;
   setGunSkin(settings.gunSkin);
-  window.addEventListener(OPEN_SETTINGS_EVENT, (e) => {
-    const want = (e as CustomEvent<{ pane?: string }>).detail?.pane;
-    const pane = resolveSettingsPane(want);
-    const tab = pane && document.getElementById(`settings-tab-${pane}`);
-    if (tab) tab.click();
-    else showSettings(pane);
-  });
+  bindSettingsNavigation(net, showSettings);
   function showSettings(pane?: SettingsPane) {
     openSettings(net, {
-      surface: 'office',
       first: pane,
       hireForSetup: hireForWorktreeSetup,
       office: {
@@ -46,7 +35,6 @@ export function createOfficeSettings(host: OfficeSettingsHost) {
         previewSound: () => sound.floorChime(),
         previewAlerts: () => sound.previewAlerts(),
         notifier,
-        outside: store.sky ? { now: describeSky(store.sky), live: !!store.sky.city } : undefined,
         renderer: host.rendererSettings,
       },
     });

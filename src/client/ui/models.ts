@@ -4,7 +4,7 @@ import type { AgentChoice, AgentEffort } from '../../shared/protocol';
 import { isLabelEffort, type LabelEffort } from '../../shared/worker-labels';
 import { AGENT_EFFORTS } from '../../shared/protocol';
 import { withoutGlyph } from '../world/glyph';
-import { loadSettings, store } from '../state';
+import { rememberDeskModels, store } from '../state';
 import { withToken } from '../token';
 import { h } from './dom';
 import { effortDial } from './svg/dom';
@@ -182,7 +182,7 @@ function rememberedAllowed(id: string): boolean {
   return !isModelHidden({ id, custom }, store.hiddenModels, store.hideNativeModels);
 }
 function rememberedModel(key: string): string | undefined {
-  if (key.startsWith('desk:') && !loadSettings().rememberDeskModels) return undefined;
+  if (key.startsWith('desk:') && !rememberDeskModels()) return undefined;
   try {
     const saved = localStorage.getItem(choiceKey('model', key));
     if (saved && !/[\s\p{Cc}\p{Cf}]/u.test(saved) && rememberedAllowed(saved)) return saved;
@@ -192,7 +192,7 @@ function rememberedModel(key: string): string | undefined {
   return undefined;
 }
 function rememberedEffort(key: string): AgentEffort | undefined {
-  if (key.startsWith('desk:') && !loadSettings().rememberDeskModels) return undefined;
+  if (key.startsWith('desk:') && !rememberDeskModels()) return undefined;
   try {
     const saved = localStorage.getItem(choiceKey('effort', key));
     if (saved && (AGENT_EFFORTS as readonly string[]).includes(saved)) return saved as AgentEffort;
@@ -220,7 +220,7 @@ function buildFields(id: string, key: string | undefined, initialModel: string |
   const selectedEffort = () => effort.value();
   const remember = (kind: 'model' | 'effort', value: string) => {
     if (key === undefined) return;
-    if (key.startsWith('desk:') && !loadSettings().rememberDeskModels) return;
+    if (key.startsWith('desk:') && !rememberDeskModels()) return;
     try {
       if (value) localStorage.setItem(choiceKey(kind, key), value);
       else localStorage.removeItem(choiceKey(kind, key));

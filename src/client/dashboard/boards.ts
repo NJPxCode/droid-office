@@ -6,7 +6,6 @@ import { askFromBoard } from '../ui/ask';
 import { openBoard } from '../ui/boards';
 import { closeAllModals, toast } from '../ui/dom';
 import { openCiWindow } from '../ui/factory-ci';
-import { routeJiraMessage } from '../ui/jira';
 import { openPipelines, routePipelinesMessage } from '../ui/pipelines';
 import { routePullMessage } from '../ui/pull';
 import type { DashboardConnection } from './connection';
@@ -15,7 +14,7 @@ import { warn, type WorkerAction } from './dialogs';
 export type OfficeBoard = 'ci' | 'issues' | 'pulls' | 'pipelines' | 'jira';
 
 export function routeBoardMessage(msg: ServerMsg) {
-  void (routePullMessage(msg), routePipelinesMessage(msg), routeJiraMessage(msg));
+  void (routePullMessage(msg), routePipelinesMessage(msg));
 }
 
 export function openOfficeBoard(kind: OfficeBoard, connection: DashboardConnection, action: WorkerAction, openWorker: (id: string) => void) {

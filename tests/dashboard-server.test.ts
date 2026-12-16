@@ -286,11 +286,12 @@ test('local telemetry follows the owner switch across boots and joins Droid acti
   assert.equal((await call('team_status')).error, false);
   assert.equal(existsSync(off.path), false);
   const dash = socket(t, o.base, 'client=dashboard');
+  assert.equal((await dash.wait('welcome')).localOwner, true);
   await dash.wait('telemetry');
-  owner.send({ t: 'telemetry.set', on: true, requestId: 'enable' });
+  dash.send({ t: 'telemetry.set', on: true, requestId: 'enable' });
+  assert.equal((await dash.wait('action.result', (m) => m.requestId === 'enable')).ok, true);
+  await owner.wait('telemetry', (m) => m.state.on);
   await dash.wait('telemetry', (m) => m.state.on);
-  dash.send({ t: 'telemetry.delete', requestId: 'deny' });
-  assert.equal((await dash.wait('action.result')).ok, false);
   dash.send({ t: 'chat.send', floor: o.server.floors()[0].id, text: 'Keep office chat', requestId: 'chat' });
   assert.equal((await dash.wait('action.result', (m) => m.requestId === 'chat')).ok, true);
   const sessionId = `session-${workerId}`;
@@ -316,7 +317,7 @@ test('local telemetry follows the owner switch across boots and joins Droid acti
   assert.equal((await dash.wait('action.result', (m) => m.requestId === 'next')).ok, true);
   await o.hook(launch, 'Stop', { session_id: 'new-session', last_assistant_message: 'Droid-only reply' });
   await o.restart();
-  const next = socket(t, o.base, 'name=Owner&reconnect=1');
+  const next = socket(t, o.base, 'client=dashboard&mac=1&reconnect=1');
   assert.equal((await next.wait('telemetry')).state.on, true);
   next.send({ t: 'telemetry.set', on: false, requestId: 'disable' });
   await next.wait('telemetry', (m) => !m.state.on);
@@ -750,7 +751,11 @@ test('browser pairing preserves phone flow, refuses foreign origins and local ma
   void (assert.equal(pair.device.kind, 'browser'), assert.equal(pair.device.name, 'Desktop'));
   const query = `d=${pair.token}&client=dashboard`;
   const browser = socket(t, base, query);
-  await browser.wait('welcome');
+  assert.equal((await browser.wait('welcome')).localOwner, false);
+  for (const type of ['telemetry.set', 'telemetry.open', 'telemetry.delete'] as const) {
+    browser.send({ t: type, on: true, requestId: type });
+    assert.equal((await browser.wait('action.result', (m) => m.requestId === type)).ok, false);
+  }
   const hello = await fetch(`${base}/api/mobile/hello?d=${pair.token}`);
   void (assert.equal(hello.status, 200), assert.equal((await fetch(`${base}/api/mobile/pairing?d=${pair.token}`, { headers: { 'sec-fetch-site': 'same-origin' } })).status, 403));
   assert.equal((await fetch(`${base}/api/mobile/devices/${pair.device.id}?d=${pair.token}`, { method: 'DELETE', headers })).status, 403);

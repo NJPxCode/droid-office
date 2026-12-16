@@ -10,7 +10,6 @@ import { runCommand } from '../automation';
 import { openTerminalFor, openTerminalStreams, routeTerminalMessage } from '../ui/terminal';
 import { changesLogFor, openChangesFor, routeChangesMessage } from '../ui/changes';
 import { routeWorktreeMessage } from '../ui/prompt';
-import { routeJiraMessage } from '../ui/jira';
 import { routePullMessage } from '../ui/pull';
 import { routePipelinesMessage } from '../ui/pipelines';
 import { restarting, showRestarting, showUpgraded } from '../ui/upgrade';
@@ -98,7 +97,7 @@ export function mountOfficeConnection(host: OfficeConnectionHost) {
     const wasOn = msg.t === 'welcome' ? (store.floor ?? lastFloor()) : null;
     if (msg.t === 'welcome' || msg.t === 'floor.enter') void (departures.clear(), casualties.clear(), visitors.clear());
     if (msg.t === 'worker.remove') (msg.shot ? shotWorkers : sentHome).add(msg.workerId);
-    void (store.apply(msg), sentHome.clear(), shotWorkers.clear(), routeTerminalMessage(msg), routeChangesMessage(msg), routePullMessage(msg), routePipelinesMessage(msg), routeJiraMessage(msg), routeElevatorMessage(msg));
+    void (store.apply(msg), sentHome.clear(), shotWorkers.clear(), routeTerminalMessage(msg), routeChangesMessage(msg), routePullMessage(msg), routePipelinesMessage(msg), routeElevatorMessage(msg));
     void (routeFolderMessage(msg), routeFloorMenuMessage(msg), routeWhiteboardMessage(msg));
     switch (msg.t) {
       case 'worker.open':

@@ -31,19 +31,15 @@ function ways(state: PairingState): Way[] {
     ),
   ];
 }
-export function openCompanion(onChange?: (state: PairingState) => void, { companion = false } = {}) {
+export function openCompanion(onChange?: (state: PairingState) => void) {
+  const companion = document.body.classList.contains('dashboard');
   const toggleEl = toggle({
     label: 'Web companion',
     bare: true,
     onChange: (on) => {
       if (on || !companion) return void setOn(on);
       toggleEl.input.checked = true;
-      confirmDialog(
-        'Turn off the web companion?',
-        'This window disconnects too, and every paired browser with it. To turn it back on, switch to the 3D office from the menu bar icon or the Office menu, then open Settings → Phone & web.',
-        'Turn off',
-        () => void setOn(false),
-      );
+      confirmDialog('Turn off the web companion?', 'This window and every paired browser will disconnect. To turn it back on, open Settings → Phone & web in the 3D Office on this computer.', 'Turn off', () => void setOn(false));
     },
   });
   const statePill = h('span.pill');

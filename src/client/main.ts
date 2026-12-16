@@ -467,7 +467,6 @@ const hud = createHudDock({
   ride,
 });
 const officeSettings = createOfficeSettings({
-  store,
   net,
   settings,
   sound,

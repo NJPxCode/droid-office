@@ -3,7 +3,7 @@ import { SUBAGENT_MAX_PER_LEAD, type AgentChoice, type SubagentSettings } from '
 import { INCLUDE_FILE, SETUP_FILE, describeSetup, parsePatterns } from '../../../shared/worktree-setup';
 import { ORCHESTRATOR_MODEL_CHANGE, orchestratorStarted } from '../../mission';
 import type { Net } from '../../net';
-import { store } from '../../state';
+import { loadSettings, rememberDeskModels, saveSettings, SETTINGS_KEY, store } from '../../state';
 import { h } from '../dom';
 import { hiddenModelSettings } from '../hidden-models';
 import { disclosure, field, toggle as kitToggle } from '../kit';
@@ -13,8 +13,8 @@ import { restartOrchestrator } from '../orchestrator';
 import { openPromptEditor } from '../prompts';
 import { subagentModelPicker } from '../subagent-models';
 import { workerLabelSettings } from '../worker-labels';
-import { card, choiceLabel, desc, group, nest, radios, subagentSettings, toggle, type OfficeSettings } from './helpers';
-export function workersRows(net: Net, onHireForSetup?: () => void) {
+import { card, choiceLabel, desc, group, nest, radios, subagentSettings, toggle } from './helpers';
+export function workersRows(net: Net, onHireForSetup: () => void) {
   const freshNote = desc();
   const fresh = radios(
     'Where fresh workers start',
@@ -108,7 +108,7 @@ export function workersRows(net: Net, onHireForSetup?: () => void) {
   const paintSetup = () => {
     const st = store.worktreeSetup;
     const git = !!st?.git;
-    void (setupMode.paint(), setupMode.row.classList.toggle('hidden', !git), setupActions.classList.toggle('hidden', !git || !onHireForSetup));
+    void (setupMode.paint(), setupMode.row.classList.toggle('hidden', !git), setupActions.classList.toggle('hidden', !git));
     const own = !!st?.override;
     void (setupForm.classList.toggle('hidden', !git || !(setupDraft || own)), setupCancel.classList.toggle('hidden', !setupDraft || own));
     const repoError = st?.repo && 'error' in st.repo ? st.repo.error : undefined;
@@ -133,7 +133,7 @@ export function workersRows(net: Net, onHireForSetup?: () => void) {
     setupNote.textContent = `On this floor, a new worktree ${describeSetup(r, (c) => `“${c}”`)}. ${from} The agent starts once it’s done, even if it fails.`;
   };
   void (paintSetup(), setupSave.addEventListener('click', () => void ((setupDraft = false), net.send({ t: 'worktreeSetup.set', setup: { setup: setupCmd.value.trim(), copy: parsePatterns(setupCopy.value) } }))));
-  void (setupCancel.addEventListener('click', () => void ((setupDraft = false), paintSetup())), setupHire.addEventListener('click', () => onHireForSetup?.()), net.send({ t: 'worktreeSetup.get' }));
+  void (setupCancel.addEventListener('click', () => void ((setupDraft = false), paintSetup())), setupHire.addEventListener('click', onHireForSetup), net.send({ t: 'worktreeSetup.get' }));
   const promptsOpen = h('button.btn.sm', { type: 'button', onclick: () => openPromptEditor(net) }, 'View prompts…');
   const promptsNote = desc();
   const paintPrompts = () => void (promptsNote.textContent = 'What the office tells workers for you: handoffs, reviews, subagent briefs, visits and the sign writer.');
@@ -254,7 +254,7 @@ export function workersRows(net: Net, onHireForSetup?: () => void) {
     },
   };
 }
-export function modelsRows(net: Net, office?: OfficeSettings) {
+export function modelsRows(net: Net) {
   const agent = agentFields('office-agent', officeChoice());
   let agentTouched = false;
   void (agent.element.addEventListener('change', () => (agentTouched = true)), agent.element.addEventListener('input', () => (agentTouched = true)));
@@ -269,14 +269,12 @@ export function modelsRows(net: Net, office?: OfficeSettings) {
     agentNote.textContent = `What a new worker runs when nobody picks a model.${picked ? '' : ' Now it’s the agent the office started with, on its own default model.'}`;
   };
   paintAgent();
-  const rememberDesks = office
-    ? toggle(
-        'Remember models at desks',
-        () => office.settings.rememberDeskModels,
-        (on) => office.onChange({ ...office.settings, rememberDeskModels: on }),
-      )
-    : undefined;
-  void (rememberDesks?.paint(), agentSave.addEventListener('click', () => void ((agentTouched = false), net.send({ t: 'prompts.agent', choice: agent.choice() }))));
+  const rememberDesks = toggle('Remember models at desks', rememberDeskModels, (on) => saveSettings(loadSettings(), on));
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === SETTINGS_KEY || event.key === null) rememberDesks.paint();
+  };
+  window.addEventListener('storage', onStorage);
+  void (rememberDesks.paint(), agentSave.addEventListener('click', () => void ((agentTouched = false), net.send({ t: 'prompts.agent', choice: agent.choice() }))));
   agentBack.addEventListener('click', () => void ((agentTouched = false), net.send({ t: 'prompts.agent', choice: null })));
   const hideNativeError = h('p.field-error', { hidden: true });
   const hideNative = toggle(
@@ -308,9 +306,7 @@ export function modelsRows(net: Net, office?: OfficeSettings) {
       group(
         null,
         card('Default worker', { desc: agentNote, below: [agent.element, agentActions] }),
-        ...(rememberDesks
-          ? [card('Remember models at desks', { desc: desc('Remember each desk’s model and effort in this browser. When off, new hires use the default worker. Saved choices return if you turn it back on.'), control: rememberDesks.el })]
-          : []),
+        card('Remember models at desks', { desc: desc('Remember each desk’s model and effort in this browser. When off, new hires use the default worker. Saved choices return if you turn it back on.'), control: rememberDesks.el }),
         card('Hide native Factory models', {
           desc: h('span.stack.tight', {}, desc('Automatically hide Factory’s built-in models so menus and pickers only show DroidProxy and your other custom models. Running workers and saved defaults stay as they are.'), hideNativeError),
           control: hideNative.el,
@@ -320,6 +316,7 @@ export function modelsRows(net: Net, office?: OfficeSettings) {
     ],
     dispose: () => {
       for (const off of offs) off();
+      window.removeEventListener('storage', onStorage);
       modelVisibility.dispose();
     },
   };

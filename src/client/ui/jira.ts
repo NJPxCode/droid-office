@@ -1,5 +1,4 @@
 import { ticketColumns, ticketPrompt, type JiraComment, type JiraTicket, type JiraTicketDetail } from '../../shared/jira';
-import type { ServerMsg } from '../../shared/protocol';
 import { store } from '../state';
 import { withToken } from '../token';
 import { h, openModal, timeAgo } from './dom';
@@ -7,12 +6,6 @@ import { markdown } from './markdown';
 import { card } from './boards';
 import { emptyState } from './kit';
 export type JiraActions = { assign(prompt: string, title: string): void };
-type SetupMsg = Extract<ServerMsg, { t: 'jira.setup' }>;
-const setupWaiters = new Set<(msg: SetupMsg) => void>();
-export function routeJiraMessage(msg: ServerMsg) {
-  if (msg.t === 'jira.setup') for (const fn of setupWaiters) fn(msg);
-}
-export const onJiraSetup = (fn: (msg: SetupMsg) => void): (() => void) => (setupWaiters.add(fn), () => setupWaiters.delete(fn));
 async function ticketDetail(key: string): Promise<JiraTicketDetail> {
   const floor = store.floor ? `&floor=${encodeURIComponent(store.floor)}` : '';
   const r = await fetch(withToken(`/api/jira/ticket?key=${encodeURIComponent(key)}${floor}`), { credentials: 'same-origin' });

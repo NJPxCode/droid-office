@@ -45,7 +45,7 @@ type HttpContext = {
   refuseHttp(res: http.ServerResponse, api: boolean, unpaired?: boolean): void;
   serveFile(res: http.ServerResponse, file: string, cache: boolean | 'revalidate', req?: http.IncomingMessage): void;
   publicFile(p: string): string | undefined;
-  serveIndex(res: http.ServerResponse, token: string | null, req?: http.IncomingMessage): void;
+  serveIndex(res: http.ServerResponse, token: string | null, req: http.IncomingMessage, page: 'index.html' | 'dashboard.html'): void;
   cfg: Config;
   lanToken: string;
   devices: DevicesStore;
@@ -133,7 +133,8 @@ export function createHttpHandler(ctx: HttpContext) {
       if (p === '/open' || p.startsWith(DEEP_LINK_OPEN_PREFIX)) return serveDeepLinkBounce(req, res, req.url ?? p, cfg.tls || !isLocalRequest(req) ? 'https' : 'http', deepLinkBase());
       if (p === '/dashboard' || p === '/dashboard/' || p === '/dashboard.html') {
         const file = publicFile('/dashboard.html');
-        return file ? serveFile(res, file, false, req) : send(res, 503, { error: 'Companion bundle missing. Rebuild or update Droid Office.' });
+        if (!file) return send(res, 503, { error: 'Companion bundle missing. Rebuild or update Droid Office.' });
+        return isLocalRequest(req) && !reboundLoopback(req) ? serveIndex(res, null, req, 'dashboard.html') : serveFile(res, file, false, req);
       }
       if (p === '/api/mobile/pair' && req.method === 'POST') {
         if (reboundLoopback(req) && !lanTokenOk(url.searchParams.get('t'), lanToken)) return send(res, 403, { error: 'Forbidden' });
@@ -361,7 +362,7 @@ export function createHttpHandler(ctx: HttpContext) {
         return 'error' in r ? send(res, r.status, { error: r.error }) : sendSandboxed(res, r.type, r.body, 'private, max-age=3600');
       }
       if (isFloorHttpPath(p, req.method)) return await floorRequest(req, res, p, url, ownRequest, () => !gate.device && ownPage(req), true);
-      if (p === '/' || p === '/index.html') return serveIndex(res, url.searchParams.get('t'), req);
+      if (p === '/' || p === '/index.html') return serveIndex(res, url.searchParams.get('t'), req, 'index.html');
       const file = publicFile(p);
       if (file) return serveFile(res, file, false, req);
       res.writeHead(404, { 'content-type': 'text/plain' }).end('Not found');

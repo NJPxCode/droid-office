@@ -176,8 +176,8 @@ function createStaticFiles(hotReload: HotReload) {
       .pipe(res));
   };
   const publicFile = (p: string) => hotReload.file(p);
-  const serveIndex = (res: http.ServerResponse, token: string | null, req?: http.IncomingMessage) => {
-    let html = readFileSync(path.join(hotReload.publicDir, 'index.html'), 'utf8')
+  const serveIndex = (res: http.ServerResponse, token: string | null, req: http.IncomingMessage, page: 'index.html' | 'dashboard.html') => {
+    let html = readFileSync(path.join(hotReload.publicDir, page), 'utf8')
       .replace(/<meta\b[^>]*name=["']office-revision["'][^>]*>/gi, '')
       .replace(/<script\b[^>]*src=["']\/api\/hot-reload\/client\.js["'][^>]*>\s*<\/script>/gi, '');
     const recovery = `<meta name="office-revision" content="${hotReload.state().revision}"><script src="/api/hot-reload/client.js${token ? `?t=${encodeURIComponent(token)}` : ''}" defer></script>`;
@@ -990,6 +990,7 @@ export async function startServer(cfg: Config) {
     sendTo(client, {
       t: 'welcome',
       connection: client.id,
+      localOwner: !!client.localOwner,
       arrival,
       floors: floorInfos(),
       projectsDir: building.projectsDirState(),
@@ -1065,7 +1066,7 @@ export async function startServer(cfg: Config) {
     const client: Client = {
       id,
       ws,
-      localPage,
+      localOwner: localPage && !device && !guest,
       openedAt: Date.now(),
       surface: guest ? 'guest' : device && device.kind !== 'browser' ? 'android' : mac ? (dashboard ? 'mac-companion' : 'mac') : dashboard ? 'dashboard' : 'office',
       floor: landing.onRoof ? ROOF : (floor?.id ?? null),
@@ -1980,7 +1981,7 @@ export async function startServer(cfg: Config) {
       case 'telemetry.set':
       case 'telemetry.open':
       case 'telemetry.delete':
-        if (!c.localPage || c.dashboard || c.device) return stop('Manage local telemetry from the office on this computer.');
+        if (!c.localOwner) return stop('Manage local telemetry on the computer running the office.');
         defer();
         void telemetry.control(msg, who).then(
           () => done(),

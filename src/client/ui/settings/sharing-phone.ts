@@ -1,5 +1,4 @@
 import type { PairedDevice, PairingState } from '../../../shared/devices';
-import type { SettingsSurface } from '../../../shared/settings-nav';
 import type { Net } from '../../net';
 import { chatProfileForm } from '../chat-profile';
 import { companionState, openCompanion } from '../companion';
@@ -20,7 +19,7 @@ export function sharingRows(net: Net): Node[] {
   });
   return [group(null, share, card('Chat profile', { desc: desc('Your display name and picture in floor chat. Guests in the chat can see both.'), below: [chatProfileForm()] }))];
 }
-export function phoneRows(surface: SettingsSurface): Node[] {
+export function phoneRows(): Node[] {
   const phoneOpen = h('button.btn.primary', { type: 'button' }, 'Pair a phone…');
   const phoneStatus = h('span.setting-meta', {}, 'Checking for paired phones…');
   const paintPhones = (list: PairedDevice[] | string) => {
@@ -38,7 +37,7 @@ export function phoneRows(surface: SettingsSurface): Node[] {
       webStatus.textContent = `${s.companion ? 'On' : 'Off'} · ${n ? `${n} browser${n === 1 ? '' : 's'} paired` : 'no browsers paired'} · ${s.local.replace(/^https?:\/\//, '')}/dashboard`;
     }
   };
-  void (void companionState().then(paintWeb), webOpen.addEventListener('click', () => openCompanion(paintWeb, { companion: surface === 'mac-companion' })));
+  void (void companionState().then(paintWeb), webOpen.addEventListener('click', () => openCompanion(paintWeb)));
   const remoteMcp = remoteMcpSettings();
   return [
     group(

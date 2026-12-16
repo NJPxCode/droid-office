@@ -108,7 +108,6 @@ export function saveProfile(p: Profile) {
 export type HudPanel = 'workers' | 'floor';
 export const HUD_DEFAULTS: Record<HudPanel, boolean> = { workers: true, floor: false };
 export type Settings = {
-  rememberDeskModels: boolean;
   volume: number;
   muted: boolean;
   music: number;
@@ -122,7 +121,7 @@ export type Settings = {
   graphics: GraphicsSettings;
 };
 export type { Sidearm };
-const SETTINGS_KEY = 'droid-office.settings';
+export const SETTINGS_KEY = 'droid-office.settings';
 const FLOOR_KEY = 'droid-office.floor';
 export function lastFloor(): string | null {
   try {
@@ -161,7 +160,6 @@ export const spotParams = (floor: string | null, at: Spot | null): { x: string; 
   !floor || at?.floor !== floor ? null : { x: at.x.toFixed(2), y: at.y.toFixed(2), z: at.z.toFixed(2), rotY: at.facing.toFixed(3) };
 export function loadSettings(): Settings {
   const s: Settings = {
-    rememberDeskModels: true,
     volume: 0.7,
     muted: false,
     music: 0.5,
@@ -176,7 +174,6 @@ export function loadSettings(): Settings {
   };
   try {
     const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? 'null');
-    if (typeof saved?.rememberDeskModels === 'boolean') s.rememberDeskModels = saved.rememberDeskModels;
     if (typeof saved?.volume === 'number' && Number.isFinite(saved.volume)) s.volume = Math.max(0, Math.min(1, saved.volume));
     if (typeof saved?.muted === 'boolean') s.muted = saved.muted;
     if (typeof saved?.music === 'number' && Number.isFinite(saved.music)) s.music = Math.max(0, Math.min(1, saved.music));
@@ -193,9 +190,17 @@ export function loadSettings(): Settings {
   }
   return s;
 }
-export function saveSettings(s: Settings) {
+// Desk hires in either window can change this while the 3D scene holds its own settings in memory.
+export function rememberDeskModels(): boolean {
   try {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(s));
+    return JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? 'null')?.rememberDeskModels !== false;
+  } catch {
+    return true;
+  }
+}
+export function saveSettings(s: Settings, remember = rememberDeskModels()) {
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...s, rememberDeskModels: remember }));
   } catch {
     // storage blocked
   }
@@ -209,6 +214,7 @@ export const connectWhiteboard = (send: (msg: ClientMsg) => boolean) => void (wh
 const EMPTY_RUNS: Run[] = [];
 export class Store {
   connection = '';
+  localOwner = false;
   arrival: Arrival | null = null;
   profile: Profile = { name: 'Guest', color: '#161616', look: randomLook() };
   workers = new Map<string, WorkerInfo>();
@@ -308,6 +314,7 @@ export class Store {
     switch (msg.t) {
       case 'welcome':
         this.connection = msg.connection;
+        this.localOwner = msg.localOwner;
         this.arrival = msg.arrival;
         this.floors = msg.floors;
         this.projectsDir = msg.projectsDir ?? { dir: '', custom: false };

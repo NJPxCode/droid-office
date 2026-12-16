@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import type { SkyState, Weather } from '../../../shared/protocol';
 import type { NightParts } from '../outside';
 import { BUILDING_BOUNDS, skyUniforms } from './shaders';
 export const DEG = Math.PI / 180;
@@ -7,14 +6,6 @@ export const lerp = THREE.MathUtils.lerp;
 export const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 export const rand = (a: number, b: number) => a + Math.random() * (b - a);
 export const ease = (x: number, to: number, dt: number, secs: number) => x + (to - x) * (1 - Math.exp(-dt / secs));
-const LABEL: Record<Weather, string> = { clear: 'Clear', cloudy: 'Cloudy', rain: 'Rain', storm: 'Thunderstorm', snow: 'Snow', fog: 'Fog' };
-const ICON: Record<Weather, string> = { clear: '☀️', cloudy: '☁️', rain: '🌧️', storm: '⛈️', snow: '🌨️', fog: '🌫️' };
-export function describeSky(s: SkyState, now = Date.now()): string {
-  const icon = s.weather === 'clear' ? '🌙' : ICON[s.weather];
-  const time = new Date(now + s.utcOffset * 60_000).toLocaleTimeString([], { timeZone: 'UTC', hour: 'numeric', minute: '2-digit' });
-  const where = s.city ? ` · ${s.city}${s.temp !== undefined ? `, ${s.temp} °C` : ''}` : '';
-  return `${icon} ${LABEL[s.weather]} · ${time} office time${where}`;
-}
 export const SKY_COLORS = {
   dusk: new THREE.Color('#ffb48c'),
   night: new THREE.Color('#493e59'),

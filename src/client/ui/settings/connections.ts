@@ -5,7 +5,6 @@ import { h } from '../dom';
 import { droidSettings } from '../droid-settings';
 import { factoryKeySettings } from '../factory-settings';
 import { geminiSettings } from '../gemini-settings';
-import { onJiraSetup } from '../jira';
 import { field } from '../kit';
 import { subscriptionsSettings } from '../subscriptions-settings';
 import { card, desc, group } from './helpers';
@@ -47,7 +46,8 @@ function jiraSection(net: Net) {
       ? `This floor’s issue board has a Jira tab for ${epic.key}${epic.summary ? ` (“${epic.summary}”)` : ''}, in To Do, In Progress and Done.`
       : 'Give this floor an epic and its issue board gets a Jira tab with the epic’s tickets.';
   };
-  const offSetup = onJiraSetup((msg) => {
+  const offSetup = net.onMessage((msg) => {
+    if (msg.t !== 'jira.setup') return;
     if (msg.step === 'connect') {
       void ((jiraBusy = ''), (jiraError = msg.error ?? ''));
       if (msg.ok) void ((editingJira = false), (jiraToken.value = ''));
@@ -83,7 +83,7 @@ function jiraSection(net: Net) {
   const offJira = store.on('jira', paintJira);
   return { element: group('Jira', card('Jira', { desc: jiraNote, below: [jiraForm, jiraFail, jiraActions] }), epicCard), dispose: () => void (offJira(), offSetup()) };
 }
-export function connectionsRows(net: Net, includeIssueTrackers: boolean) {
+export function connectionsRows(net: Net) {
   const droid = droidSettings(net);
   const factoryKey = factoryKeySettings(net);
   const gemini = geminiSettings(net);
@@ -93,9 +93,9 @@ export function connectionsRows(net: Net, includeIssueTrackers: boolean) {
   const geminiGroup = group('Google AI', card('Gemini Decisions API', gemini.card));
   const benchmarks = benchmarksSettings(net);
   const benchmarksGroup = group('Model benchmarks', card('Artificial Analysis', benchmarks.card));
-  const jira = includeIssueTrackers ? jiraSection(net) : undefined;
+  const jira = jiraSection(net);
   return {
-    groups: [group('Factory', card('Droid', droid.parts), card('Factory API key', factoryKey.key)), subscriptions.unsupported, subscriptionGroup, benchmarksGroup, geminiGroup, ...(jira ? [jira.element] : [])],
-    dispose: () => void void (factoryKey.dispose(), gemini.dispose(), benchmarks.dispose(), subscriptions.dispose(), droid.dispose(), jira?.dispose()),
+    groups: [group('Factory', card('Droid', droid.parts), card('Factory API key', factoryKey.key)), subscriptions.unsupported, subscriptionGroup, benchmarksGroup, geminiGroup, jira.element],
+    dispose: () => void (factoryKey.dispose(), gemini.dispose(), benchmarks.dispose(), subscriptions.dispose(), droid.dispose(), jira.dispose()),
   };
 }
