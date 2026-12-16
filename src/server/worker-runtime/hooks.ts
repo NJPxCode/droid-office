@@ -47,7 +47,9 @@ export class WorkerHooks {
     if (!HOOK_EVENTS.includes(event)) return undefined;
     const session = report.session_id;
     const caller = typeof report.calling_session_id === 'string' && report.calling_session_id ? report.calling_session_id : undefined;
-    if (w.hiredSession && (w.info.status === 'starting' || w.bootBlocked) && session !== w.info.sessionId) return undefined;
+    if (w.hiredSession && w.pendingFork) {
+      if (event !== 'SessionStart' || caller || report.source === 'compact' || session === w.pendingFork.sessionId) return undefined;
+    } else if (w.hiredSession && (w.info.status === 'starting' || w.bootBlocked) && session !== w.info.sessionId) return undefined;
     if (event === 'SessionStart' && caller) {
       w.info.sessionId ??= caller;
       if (caller !== w.info.sessionId && !w.subSessions.has(caller)) return undefined;

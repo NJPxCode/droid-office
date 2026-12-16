@@ -1,207 +1,305 @@
 import type { HireSession } from '../../shared/hire-session';
+import { DESK_BY_ID } from '../../shared/layout';
+import { SEARCH_MAX } from '../../shared/search';
 import type { FloorInfo } from '../../shared/protocol';
+import { store } from '../state';
 import { withToken } from '../token';
-import { h, openModal, timeAgo } from './dom';
+import { clip, h, openModal, timeAgo, type Child } from './dom';
 import { apiJson, btn, listRow, windowHeader } from './kit';
+import { modelLogo } from './model-logo';
+import { droidDisplayName, modelBadge } from './models';
 import { icon } from './svg/dom';
 
-type Page = { sessions: HireSession[]; more: boolean };
-
-function history(floor: string, all: boolean, q: string, offset: number, limit: number, signal: AbortSignal, cwd?: string): Promise<Page> {
-  const params = new URLSearchParams({ floor, scope: all ? 'all' : 'floor', q, offset: String(offset), limit: String(limit) });
-  if (all && cwd) params.set('cwd', cwd);
-  return apiJson<Page>(withToken(`/api/hire/sessions?${params}`), { cache: 'no-store', signal });
-}
+type Folder = { cwd: string; count: number; onFloor?: boolean };
+type Page = { sessions: HireSession[]; more: boolean; folders: Folder[]; allCount: number; aliases: Record<string, string> };
+export type LibraryOptions = { floor: FloorInfo; initial?: HireSession; back(): void };
+type Controls = {
+  composer: HTMLElement;
+  ta: HTMLTextAreaElement;
+  submit: HTMLButtonElement;
+  cancel: HTMLButtonElement;
+  failed: HTMLElement;
+  workspace: HTMLElement | null;
+  fork(): void;
+};
 
 const stamp = (s: HireSession) => h('time', { title: new Date(s.updatedAt).toLocaleString() }, timeAgo(s.updatedAt));
-const excerpt = (s: HireSession) => s.reply || s.request;
+const excerpt = (s: HireSession) => s.summary || s.reply || s.request;
+const key = (text: string) => h('span.key', {}, text);
+const label = (text: string) => h('div.lib-label', {}, text);
+const basename = (dir: string) => dir.split('/').pop() || dir;
+const folderName = (cwd: string) => store.floors.find((f) => f.dir === cwd)?.name || basename(cwd);
 
-function browse(floor: FloorInfo, selected: HireSession | undefined, choose: (s: HireSession) => void) {
-  let all = !!selected && !selected.onFloor && selected.cwd !== floor.dir;
-  let active: HireSession | undefined;
-  let controller: AbortController | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let offset = 0;
-  const input = h('input.input', { type: 'search', placeholder: 'Search titles, messages or folders…', 'aria-label': 'Find a session' });
-  const local = btn('This floor', () => scope(false), '', { title: floor.dir });
-  const global = btn('All sessions', () => scope(true), '', { title: 'Across this machine' });
-  const scopeButtons = h('div.seg', { role: 'group', 'aria-label': 'Session scope' }, local, global);
-  const folders = h('select.select.hire-folders', { 'aria-label': 'Started in', onchange: () => refresh(0) }, h('option', { value: '' }, 'All folders'));
-  const known = new Set<string>();
-  function includeFolder(cwd: string) {
-    if (known.has(cwd)) return;
-    known.add(cwd);
-    folders.append(h('option', { value: cwd, title: cwd }, cwd.split('/').pop() || cwd));
-  }
-  if (selected) includeFolder(selected.cwd);
-  const list = h('div.list.hire-matches', { 'aria-label': 'Sessions' });
-  const note = h('div.hire-note', { role: 'status' });
-  const more = btn('Load more', () => void load(), 'sm hidden');
-  const preview = h('div.hire-preview');
-  const use = btn(
-    'Use session',
-    () => {
-      if (!active) return;
-      modal.close();
-      choose(active);
-    },
-    'primary',
-    { disabled: true },
-  );
-  const dialog = h(
-    'div.modal.hire-browser',
-    { role: 'dialog', 'aria-label': 'Resume a session' },
-    windowHeader('Resume a session', 'Choose a conversation to continue on this floor.'),
-    h('div.body.flush', {}, h('div.hire-filters', {}, input, scopeButtons, folders), h('div.hire-columns', {}, h('div.hire-scroll', {}, list, note, more), preview)),
-    h(
-      'footer',
-      {},
-      h('span.grow.hire-destination', { title: floor.dir }, `Continue in ${floor.name}`),
-      btn('Cancel', () => modal.close(), 'ghost'),
-      use,
-    ),
-  );
-  const modal = openModal(dialog, {
-    size: 'xl',
-    onClose: () => {
-      controller?.abort();
-      clearTimeout(timer);
-    },
-  });
-  function select(s: HireSession, row: HTMLElement) {
-    list.querySelector('.on')?.classList.remove('on');
-    row.classList.add('on');
-    active = s;
-    use.disabled = false;
-    preview.replaceChildren(
-      h('div.hire-path', { title: s.cwd }, icon('folder'), h('span', {}, s.cwd)),
-      h('h3', {}, s.title),
-      s.request ? h('div.eyebrow', {}, 'You') : '',
-      h('p', {}, s.request),
-      s.reply ? h('div.eyebrow', {}, 'Last reply') : '',
-      h('p', {}, s.reply),
-    );
-    preview.scrollTop = 0;
-  }
-  function add(s: HireSession) {
-    includeFolder(s.cwd);
-    const row = listRow({
-      tag: 'button',
-      title: s.title,
-      titleAttrs: { title: s.title },
-      meta: excerpt(s),
-      metaAttrs: { title: excerpt(s) },
-      attrs: { type: 'button', onclick: () => select(s, row) },
-    });
-    row.querySelector('.list-main')?.append(h('span.hire-meta', { title: s.cwd }, all ? h('span', {}, s.cwd) : null, stamp(s)));
-    list.append(row);
-    if (!active || (offset === 0 && s.id === selected?.id)) select(s, row);
-  }
-  async function load() {
-    const request = new AbortController();
-    controller = request;
-    more.classList.add('hidden');
-    note.textContent = 'Loading sessions…';
-    try {
-      const page = await history(floor.id, all, input.value.trim(), offset, 30, request.signal, folders.value);
-      if (request.signal.aborted) return;
-      for (const s of page.sessions) add(s);
-      offset += page.sessions.length;
-      note.textContent = offset ? '' : input.value.trim() ? 'No matching sessions.' : all ? 'No saved sessions on this machine.' : 'No sessions here yet. Try All sessions.';
-      if (page.more) {
-        more.textContent = 'Load more';
-        more.classList.remove('hidden');
-      }
-    } catch {
-      if (request.signal.aborted) return;
-      note.textContent = 'Could not load session history.';
-      more.textContent = 'Retry';
-      more.classList.remove('hidden');
-    }
-  }
-  function refresh(delay: number) {
-    controller?.abort();
-    clearTimeout(timer);
-    active = undefined;
-    use.disabled = true;
-    offset = 0;
-    list.replaceChildren();
-    preview.replaceChildren();
-    note.textContent = 'Loading sessions…';
-    more.classList.add('hidden');
-    timer = setTimeout(() => void load(), delay);
-  }
-  function scope(value: boolean) {
-    all = value;
-    folders.classList.toggle('hidden', !all);
-    folders.value = '';
-    for (const button of [local, global]) {
-      const on = (button === global) === all;
-      button.classList.toggle('on', on);
-      button.setAttribute('aria-pressed', String(on));
-    }
-    refresh(0);
-  }
-  input.addEventListener('input', () => refresh(180));
-  dialog.addEventListener('keydown', (event) => {
-    if (event.isComposing || !active || event.target === folders) return;
-    if (event.key === 'Enter' && event.target === input) {
-      event.preventDefault();
-      use.click();
-    }
-    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-    event.preventDefault();
-    const row = list.querySelector('.on');
-    const next = event.key === 'ArrowDown' ? row?.nextElementSibling : row?.previousElementSibling;
-    if (next instanceof HTMLButtonElement) {
-      next.click();
-      next.scrollIntoView({ block: 'nearest' });
-    }
-  });
-  scope(all);
-  input.focus();
+function dayLabel(time: number) {
+  const date = new Date(time);
+  const today = new Date();
+  if (date.toDateString() === today.toDateString()) return 'Today';
+  today.setDate(today.getDate() - 1);
+  if (date.toDateString() === today.toDateString()) return 'Yesterday';
+  return date.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: date.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
 }
 
-export function hireHistory(floor: FloorInfo, onSelect: (selected?: HireSession) => void) {
-  let selected: HireSession | undefined;
-  const controller = new AbortController();
-  const open = () => browse(floor, selected, pick);
-  const fresh = h('button.btn.on', { type: 'button', 'aria-pressed': 'true', onclick: () => pick() }, icon('plus'), 'New session');
-  const resume = h('button.btn.hire-resume', { type: 'button', 'aria-pressed': 'false', onclick: open }, icon('clock'), 'Resume');
-  const modes = h('div.seg', { role: 'group', 'aria-label': 'Session' }, fresh, resume);
-  const summary = h('div.hire-summary.hidden');
-  const items = h('div.list', {}, h('div.hire-note', {}, 'Loading sessions…'));
-  const recent = h('div.hire-recent', {}, h('div.row.between', {}, h('div.eyebrow', {}, icon('clock', 14), 'Recent on this floor'), btn('Browse all →', open, 'ghost sm')), items);
-  function pick(s?: HireSession) {
-    selected = s;
-    fresh.classList.toggle('on', !s);
-    resume.classList.toggle('on', !!s);
-    fresh.setAttribute('aria-pressed', String(!s));
-    resume.setAttribute('aria-pressed', String(!!s));
-    recent.classList.toggle('hidden', !!s);
-    summary.classList.toggle('hidden', !s);
-    if (s) {
-      summary.replaceChildren(
-        h('div.row.between', {}, h('span.eyebrow', {}, icon('clock', 14), 'Resuming', stamp(s)), btn('Change', open, 'ghost sm')),
-        h('b.hire-title', { title: s.title }, s.title),
-        h('div.list-meta', { title: excerpt(s) }, excerpt(s)),
-        h('div.hire-path', { title: s.cwd }, icon('folder', 14), h('span', {}, s.cwd), !s.onFloor && s.cwd !== floor.dir ? h('strong', { title: floor.dir }, `→ ${floor.name}`) : null),
+function highlighter(query: string) {
+  const tokens = query
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const pattern = tokens.length ? new RegExp(`(${tokens.join('|')})`, 'gi') : null;
+  return (text: string) => (pattern ? text.split(pattern).map((part, i) => (i % 2 ? h('mark', {}, part) : part)) : [text]);
+}
+
+function logo(s: HireSession) {
+  return modelLogo({ id: s.model ?? '', name: s.model && droidDisplayName(s.model) });
+}
+
+function preview(s: HireSession, floor: FloorInfo, hi: ReturnType<typeof highlighter>) {
+  const away = !s.onFloor && s.cwd !== floor.dir;
+  const length = [];
+  if (s.messages) length.push(`${s.messages} message${s.messages === 1 ? '' : 's'}`);
+  if (s.startedAt && s.updatedAt >= s.startedAt) {
+    const minutes = Math.floor((s.updatedAt - s.startedAt) / 60000);
+    length.push(minutes < 1 ? '<1 min' : minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`);
+  }
+  const fact = (name: string, title: string, ...children: Child[]) => h('div', {}, h('dt.lib-label', {}, name), h('dd', { title }, ...children));
+  const model = modelBadge(s.model, s.effort) ?? 'Session defaults';
+  const lede = s.summary || (s.title !== s.request && !s.tail?.some((turn) => turn.text === s.request) ? s.request : '');
+  const owner = [...store.building.values()].flatMap((r) => r.workers).find((w) => w.sessionId === s.id);
+  const outcome = owner ? `Assigned to ${owner.name} · ${DESK_BY_ID.get(owner.deskId)?.label ?? owner.deskId}` : s.outcome || 'Saved';
+  const tail = s.tail ?? [];
+  return [
+    h('div.row.between', {}, h('span.lib-outcome', { 'data-outcome': owner ? 'assigned' : s.outcome, title: outcome }, h('i'), h('span', {}, outcome)), h('small', { title: s.cwd }, away ? folderName(s.cwd) : floor.name)),
+    h('h3', { title: s.title }, ...hi(s.title)),
+    lede && h('p.lib-lede', {}, ...hi(clip(lede, 240))),
+    h(
+      'dl.lib-facts',
+      {},
+      fact('Model', model, logo(s), h('span', {}, model)),
+      fact('Ran in', s.cwd, h('span.lib-dir', {}, ...hi(s.cwd.split('/').slice(-2).join('/')))),
+      fact('Length', length.join(' over '), length.join(' over ') || 'Unknown'),
+      fact('Last active', new Date(s.updatedAt).toLocaleString(), stamp(s)),
+    ),
+    away || s.cwdExists === false ? h('p.lib-lede', { title: floor.dir }, s.cwdExists === false ? 'Original folder unavailable. ' : '', `Continues on ${floor.name}.`) : '',
+    label('Where it stopped'),
+    tail.length
+      ? h('ol.lib-turns', {}, ...tail.map(({ role, text }) => h('li', { class: role }, h('span.lib-label', {}, role === 'user' ? 'You' : 'Droid'), h('p', {}, ...hi(clip(text, role === 'user' ? 220 : 320))))))
+      : h('p.lib-lede', {}, ...hi(s.reply || s.lastRequest || 'No recent messages available.')),
+  ];
+}
+
+export function sessionLibrary(opts: LibraryOptions, controls: Controls) {
+  const { floor } = opts;
+  const { composer, ta, submit, cancel, failed, workspace } = controls;
+  let place = 'floor';
+  let controller: AbortController | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const rows: { session: HireSession; row: HTMLElement }[] = [];
+  let index = -1;
+  const selected = () => rows[index]?.session;
+  const search = h('input', { 'aria-label': 'Search sessions', autocomplete: 'off', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'lib-results', maxlength: SEARCH_MAX });
+  const crew = h('input', { type: 'checkbox' });
+  const counts = h('p');
+  const scopes = h('div.lib-scopes');
+  const side = h('nav.lib-side', { 'aria-label': 'Where' }, scopes, h('div.lib-bottom', {}, h('label', {}, crew, 'Subagents & reviews'), counts));
+  const list = h('div.lib-rows', { role: 'listbox', id: 'lib-results', 'aria-label': 'Saved sessions' });
+  const status = h('div.lib-status', { role: 'status' });
+  const scroll = h('div.lib-scroll', {}, list, status);
+  const middle = h('div.lib-list', {}, h('label.lib-search', {}, icon('search', 16), search), scroll);
+  const detail = h('section.lib-detail', { 'aria-label': 'Session preview' });
+  const body = h('div.body.flush.lib', {}, side, middle, detail);
+  const fork = btn('Fork', controls.fork, '', { title: 'Start a copy without changing the original' });
+  const settings =
+    workspace &&
+    btn(
+      icon('branch', 16),
+      () => {
+        const done = btn('Done', () => modal.close(), 'primary');
+        const modal = openModal(h('div.modal', { role: 'dialog', 'aria-label': 'Resume workspace' }, windowHeader('Resume workspace'), h('div.body', {}, workspace), h('footer', {}, done)), { size: 'sm', onClose: () => search.focus() });
+        done.focus();
+      },
+      'ghost icon',
+      { 'aria-label': 'Resume workspace', title: `Branch and repositories on ${floor.name}` },
+    );
+  cancel.textContent = 'New task instead';
+  ta.rows = 2;
+  ta.setAttribute('aria-label', 'Follow-up');
+  const footer = h('footer', {}, h('span.grow', {}, key('↑↓'), ' browse  ', key('↵'), ' resume  ', key('⌥↵'), ' fork'), settings, cancel, fork, submit);
+  function actionLabels() {
+    submit.textContent = ta.value.trim() ? 'Resume & send' : 'Resume here';
+    fork.textContent = ta.value.trim() ? 'Fork & send' : 'Fork';
+  }
+  function pick(next: number) {
+    rows[index]?.row.setAttribute('aria-selected', 'false');
+    index = next;
+    const item = rows[index];
+    submit.disabled = fork.disabled = !item;
+    failed.classList.add('hidden');
+    actionLabels();
+    if (!item) {
+      search.removeAttribute('aria-activedescendant');
+      detail.replaceChildren(h('div.lib-status', {}, 'Pick a session to read it.'));
+      return;
+    }
+    item.row.setAttribute('aria-selected', 'true');
+    search.setAttribute('aria-activedescendant', item.row.id);
+    item.row.scrollIntoView({ block: 'nearest' });
+    ta.placeholder = `Add a follow-up for “${clip(item.session.title, 60)}” (optional)`;
+    detail.replaceChildren(...preview(item.session, floor, highlighter(search.value)), composer, failed);
+    detail.scrollTop = 0;
+  }
+  function navigation({ folders, allCount, aliases }: Page) {
+    function scope(id: string, name: string, count: number | undefined, title: string) {
+      return h(
+        'button',
+        {
+          type: 'button',
+          'aria-pressed': String(id === place),
+          title,
+          disabled: count === 0 && id !== 'floor' && id !== 'all',
+          onclick: () => {
+            place = id;
+            reset();
+            search.focus();
+          },
+        },
+        h('span.grow', {}, name),
+        h('span', {}, count === undefined ? '…' : count.toLocaleString()),
       );
     }
-    onSelect(s);
+    const local = (f: Folder) => f.onFloor || f.cwd === floor.dir;
+    const here = folders.filter(local).reduce((sum, f) => sum + f.count, 0);
+    const other = new Map<string, number>();
+    for (const folder of folders) {
+      if (local(folder)) continue;
+      const dir = aliases[folder.cwd] ?? folder.cwd;
+      other.set(dir, (other.get(dir) ?? 0) + folder.count);
+    }
+    const choices = [];
+    for (const f of store.floors) {
+      if (f.id === floor.id || folders.some((item) => item.cwd === f.dir && local(item))) continue;
+      choices.push(scope(f.dir, f.name, other.get(f.dir) ?? 0, f.dir));
+      other.delete(f.dir);
+    }
+    const names = new Set(store.floors.map((f) => f.name));
+    for (const [cwd, count] of other) {
+      const name = basename(cwd);
+      choices.push(scope(cwd, names.has(name) ? cwd : name, count, cwd));
+      names.add(name);
+    }
+    scopes.replaceChildren(label('Scope'), scope('floor', 'This floor', here, floor.dir), scope('all', 'Everywhere', allCount, 'All local sessions'), label('Floors & folders'), ...choices);
+    counts.textContent = `${allCount.toLocaleString()} local session${allCount === 1 ? '' : 's'} across all folders. Counts cover all time.`;
   }
-  void history(floor.id, false, '', 0, 2, controller.signal)
+  function reset(debounce = false, keep?: string) {
+    controller?.abort();
+    clearTimeout(timer);
+    rows.length = 0;
+    list.replaceChildren();
+    scroll.scrollTop = 0;
+    search.placeholder = place === 'all' ? 'Search everything' : `Search ${place === 'floor' ? floor.name : folderName(place)}`;
+    status.textContent = 'Searching…';
+    pick(-1);
+    timer = setTimeout(() => load(keep), debounce ? 180 : 0);
+  }
+  async function load(keep?: string) {
+    controller?.abort();
+    const { signal } = (controller = new AbortController());
+    status.textContent = 'Searching…';
+    const q = search.value.trim();
+    const params = new URLSearchParams({ floor: floor.id, scope: place === 'floor' ? 'floor' : 'all', library: '1', q, offset: String(rows.length), limit: '40' });
+    if (place !== 'all' && place !== 'floor') params.set('cwd', place);
+    if (crew.checked) params.set('crew', '1');
+    try {
+      const page = await apiJson<Page>(withToken(`/api/hire/sessions?${params}`), { cache: 'no-store', signal });
+      if (signal.aborted) return;
+      navigation(page);
+      const hi = highlighter(q);
+      for (const s of page.sessions) {
+        const previous = rows.at(-1)?.session;
+        if (!previous || new Date(s.updatedAt).toDateString() !== new Date(previous.updatedAt).toDateString()) list.append(label(dayLabel(s.updatedAt)));
+        const n = rows.length;
+        const row = h(
+          'div.lib-row',
+          {
+            role: 'option',
+            id: `lib-${n}`,
+            'aria-selected': 'false',
+            onclick: () => {
+              pick(n);
+              search.focus();
+            },
+            ondblclick: () => submit.click(),
+          },
+          logo(s),
+          h('span.grow', {}, h('b', { title: s.title }, ...hi(s.title)), h('small', { title: excerpt(s) }, place === 'all' ? `${folderName(s.cwd)} · ` : '', ...hi(excerpt(s)))),
+          stamp(s),
+        );
+        rows.push({ session: s, row });
+        list.append(row);
+      }
+      status.replaceChildren();
+      if (page.more) status.append(btn('Load more', () => load(), 'ghost sm'));
+      if (!rows.length) status.textContent = q ? `Nothing here for “${q}”.` : 'Nothing here. Try Everywhere.';
+      if (!selected() && rows.length)
+        pick(
+          Math.max(
+            0,
+            rows.findIndex((r) => r.session.id === keep),
+          ),
+        );
+    } catch {
+      if (!signal.aborted)
+        status.replaceChildren(
+          'Sessions unavailable. ',
+          btn('Retry', () => load(keep), 'ghost sm'),
+        );
+    }
+  }
+  ta.addEventListener('input', actionLabels);
+  crew.addEventListener('change', () => reset(false, selected()?.id));
+  search.addEventListener('input', () => reset(true));
+  search.addEventListener('keydown', (e) => {
+    if (e.isComposing || e.shiftKey) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (rows.length) pick(Math.max(0, Math.min(rows.length - 1, index + (e.key === 'ArrowDown' ? 1 : -1))));
+    } else if (e.key === 'Enter') {
+      if (e.altKey) fork.click();
+      else submit.click();
+    } else return;
+    e.preventDefault();
+  });
+  reset(false, opts.initial?.id);
+  return {
+    body,
+    footer,
+    search,
+    selected,
+    dispose() {
+      clearTimeout(timer);
+      controller?.abort();
+      opts.back();
+    },
+  };
+}
+
+export function hireHistory(floor: FloorInfo, show: (initial?: HireSession) => void) {
+  const controller = new AbortController();
+  const open = () => show();
+  const modes = h('button.btn.hire-resume', { type: 'button', onclick: open }, icon('clock'), 'Resume a worker');
+  const items = h('div.list', {}, h('div.hire-note', {}, 'Loading sessions…'));
+  const recent = h('div.hire-recent', {}, h('div.row.between', {}, h('div.eyebrow', {}, icon('clock', 14), 'Recent on this floor'), btn('Browse all →', open, 'ghost sm')), items);
+  const params = new URLSearchParams({ floor: floor.id, scope: 'floor', limit: '2' });
+  void apiJson<{ sessions: HireSession[] }>(withToken(`/api/hire/sessions?${params}`), { cache: 'no-store', signal: controller.signal })
     .then(({ sessions }) => {
       if (!sessions.length) {
         items.replaceChildren(h('div.hire-note', {}, 'No sessions here yet. Browse all to look in other projects.'));
         return;
       }
       items.replaceChildren(
-        ...sessions.map((s) => listRow({ tag: 'button', title: s.title, titleAttrs: { title: s.title }, meta: excerpt(s), metaAttrs: { title: excerpt(s) }, end: [stamp(s)], attrs: { type: 'button', onclick: () => pick(s) } })),
+        ...sessions.map((s) => listRow({ tag: 'button', title: s.title, titleAttrs: { title: s.title }, meta: excerpt(s), metaAttrs: { title: excerpt(s) }, end: [stamp(s)], attrs: { type: 'button', onclick: () => show(s) } })),
       );
     })
     .catch(() => {
       if (!controller.signal.aborted) items.replaceChildren(h('div.hire-note', {}, 'Recent sessions unavailable. Browse all to retry.'));
     });
-  return { modes, summary, recent, session: () => selected, dispose: () => controller.abort() };
+  return { modes, recent, dispose: () => controller.abort() };
 }

@@ -203,6 +203,49 @@ test('a saved-session hire runs fresh worktree setup once and sends its follow-u
   assert.notEqual(second.env.hookToken, first.env.hookToken);
   assert.equal(await startedWith(f, restored, second, session), undefined);
 });
+test('a saved-session fork waits for a distinct session in its new worktree, even across a restart', async (t) => {
+  const f = carryOnFixture(t);
+  forkRepository(f);
+  const workers = manager(f, []);
+  workers.sessionProvisioner = { provisionSession: async () => assert.fail('forking must not provision a fresh session') };
+  const source = '8a36e758-b79a-41ed-91c2-5611017d3bfb';
+  const worker = workers.spawn('desk-1', 'owner', 'Try another approach', true, 'agent', 'claude-haiku-5-5', 'medium', [], undefined, [], undefined, undefined, undefined, undefined, source);
+  assert.ok(typeof worker !== 'string', String(worker));
+  assert.equal(worker.sessionId, undefined);
+  const cwd = path.join(f.root, worker.worktree!.path);
+  const first = (await waitFor(() => launchesOf(f)[0], Boolean, setupLaunchTimeout))!;
+  assert.deepEqual(first.args.slice(-4), ['--cwd', cwd, '--fork', source]);
+  assert.equal(first.cwd, realpathSync(cwd));
+  assert.ok(!first.args.includes('--resume'));
+  workers.shutdown(true);
+  const restored = manager(f, []);
+  assert.equal(restored.resume(worker.id), undefined);
+  const retry = (await waitFor(() => launchesOf(f)[1], Boolean))!;
+  assert.deepEqual(retry.args.slice(-4), ['--cwd', cwd, '--fork', source]);
+  const start = (id: string, caller?: string) => restored.hookReply(worker.id, retry.env.hookToken!, 'SessionStart', { session_id: id, calling_session_id: caller, hook_event_name: 'SessionStart', source: 'resume' }, HOOK_VERSION);
+  assert.equal(start(source), undefined);
+  assert.equal(start('child', source), undefined);
+  assert.equal(restored.get(worker.id)?.sessionId, undefined);
+  await showIdle(restored, worker.id);
+  const lastInput = restored.get(worker.id)?.lastInputAt;
+  restored.reconcile(Date.now() + 60_000);
+  assert.equal(restored.get(worker.id)?.lastInputAt, lastInput);
+  assert.deepEqual(pastedInto(f, retry), []);
+  assert.ok(start('copy')?.includes(worker.name));
+  start('copy');
+  const sent = await waitFor(
+    () => pastedInto(f, retry),
+    (typed) => typed.length > 0,
+  );
+  assert.deepEqual(sent, ['Try another approach']);
+  assert.equal(restored.get(worker.id)?.sessionId, 'copy');
+  restored.shutdown(true);
+  const after = manager(f, []);
+  assert.equal(after.resume(worker.id), undefined);
+  const resumed = (await waitFor(() => launchesOf(f)[2], Boolean))!;
+  assert.deepEqual(resumed.args.slice(-4), ['--cwd', cwd, '--resume', 'copy']);
+  assert.equal(await startedWith(f, after, resumed, 'copy'), undefined);
+});
 test('the office’s hires treat a desk and name held as taken', (t) => {
   const f = fixture();
   isolateAgentEnvironment(f, t);

@@ -1,3 +1,4 @@
+import { DESK_BY_ID } from '../../shared/layout';
 import { PROMPT_MAX } from '../../shared/prompts';
 import type { AgentEffort, FloorInfo, LostBranch, ServerMsg, WorktreeCleanup, WorktreeState } from '../../shared/protocol';
 import { slashRefusal } from '../../shared/slash-commands';
@@ -6,10 +7,10 @@ import { attachComposerAssist, type ComposerAssist } from './composer-assist';
 import { claimEscape, h, openModal, type Child } from './dom';
 import { promptImages, type PromptImages } from './images';
 import { choices as optionCards, groupRow, toggle, windowHeader } from './kit';
-import { agentPicker, modelBadgeNode, type AgentFields } from './models';
+import { agentPicker, type AgentFields } from './models';
 import { promptExtras } from './prompt-box';
 import type { CloudChoice, RunsOn } from './factory-cloud';
-import { hireHistory } from './hire-history';
+import { hireHistory, sessionLibrary, type LibraryOptions } from './hire-history';
 import { hireRepos, workbench } from './hire-workbench';
 import { icon } from './svg/dom';
 export type PromptOptions = {
@@ -25,6 +26,7 @@ export type PromptOptions = {
   worktreeChecked?: boolean;
   modelOption?: boolean;
   imagesOption?: boolean;
+  library?: LibraryOptions;
   workerId?: string;
   floor?: string;
   composer?: boolean;
@@ -35,7 +37,10 @@ export type PromptOptions = {
   queueOption?: boolean;
   actions?: (HTMLElement | null)[];
   onDraft?(text: string): void;
-  onSubmit(text: string, opts: { worktree: boolean; model?: string; effort?: AgentEffort; repos: string[]; images: string[]; queue?: boolean; resumeSessionId?: string }): undefined | boolean | Promise<string | undefined>;
+  onSubmit(
+    text: string,
+    opts: { worktree: boolean; model?: string; effort?: AgentEffort; repos: string[]; images: string[]; queue?: boolean; resumeSessionId?: string; forkSessionId?: string },
+  ): undefined | boolean | Promise<string | undefined>;
   runsOn?: RunsOn | null;
   onCloud?(text: string, opts: { model?: string; effort?: AgentEffort; images: string[]; cloud: CloudChoice }): Promise<string | undefined>;
 };
@@ -98,34 +103,52 @@ export function openPrompt(opts: PromptOptions) {
   file?.addEventListener('change', () => void (images?.add([...(file.files ?? [])]), (file.value = '')));
   const add = images ? h('button.btn.sm', { type: 'button', onclick: () => file?.click() }, 'Attach pictures') : null;
   if (opts.hireFloor) add?.prepend(icon('paperclip', 14));
+  if (opts.library && add) {
+    add.replaceChildren(icon('paperclip', 15));
+    add.classList.add('ghost', 'icon');
+    add.setAttribute('aria-label', 'Attach pictures');
+    add.title = 'Attach pictures';
+  }
   const attachRow = images ? h('div.prompt-attach', {}, opts.hireFloor ? h('span.field-hint', {}, 'or paste or drop') : pictureHint(), add) : null;
   const queue = opts.queueOption ? h('button.btn', { type: 'button', title: 'Send once the current turn is over', onclick: () => send(true) }, 'Queue') : null;
   const extras = opts.recall === false ? null : promptExtras(ta, { onRecall: syncInput });
-  const wt = worktreeRow('wt-toggle', opts.worktreeChecked ?? worktreePref());
+  const wt = worktreeRow(opts.library ? 'resume-worktree' : 'wt-toggle', opts.worktreeChecked ?? worktreePref());
   const wtBox = wt.box;
   const wtRow = opts.worktreeOption ? wt.row : null;
-  const repos = opts.hireFloor ? hireRepos(opts.hireFloor, opts.worktreeOption ? opts.repoOptions : undefined, wtBox) : repoPicker(opts.worktreeOption ? opts.repoOptions : undefined, wtBox);
+  const project = opts.hireFloor ?? opts.library?.floor;
+  const repos = project ? hireRepos(project, opts.worktreeOption ? opts.repoOptions : undefined, wtBox) : repoPicker(opts.worktreeOption ? opts.repoOptions : undefined, wtBox);
   const models: AgentFields | null = opts.modelOption ? agentPicker('hire-models', opts.deskId ? `desk:${opts.deskId}` : 'hire') : null;
-  const submit = h(opts.modelOption ? 'button.btn.accent' : 'button.btn.primary', { type: 'submit' }, opts.submitLabel ?? 'Send');
+  const submit = h(opts.modelOption || opts.library ? 'button.btn.accent' : 'button.btn.primary', { type: 'submit' }, opts.submitLabel ?? 'Send');
   const cancel = h('button.btn.ghost', { type: 'button' }, 'Cancel');
-  const placeholder = ta.placeholder;
-  const savedModel = h('div.stack.tight.hidden');
+  const floor = opts.hireFloor;
   const history =
-    opts.hireFloor &&
-    hireHistory(opts.hireFloor, (selected) => {
-      opts.runsOn?.localOnly(!!selected);
-      models?.element.classList.toggle('hidden', !!selected);
-      savedModel.classList.toggle('hidden', !selected);
-      if (selected)
-        savedModel.replaceChildren(
-          h('span.model-label', {}, 'Saved model & effort'),
-          modelBadgeNode(selected.model, selected.effort, { words: true }) ?? 'Session defaults',
-          h('small.model-hint', {}, 'Change these in the worker’s terminal after resuming.'),
-        );
-      ta.placeholder = selected ? 'Optional follow-up…' : placeholder;
-      submit.textContent = selected ? 'Hire & resume' : 'Hire & start';
-      failed.classList.add('hidden');
-      ta.focus();
+    floor &&
+    hireHistory(floor, (initial) => {
+      if (waiting) return;
+      modal.backdrop.classList.add('hidden');
+      openPrompt({
+        title: `✨ Hire at ${DESK_BY_ID.get(opts.deskId ?? '')?.label ?? 'this desk'}`,
+        floor: floor.id,
+        allowEmpty: true,
+        imagesOption: true,
+        worktreeOption: opts.worktreeOption,
+        worktreeChecked: wtBox.checked,
+        repoOptions: opts.repoOptions,
+        library: {
+          floor,
+          initial,
+          back() {
+            modal.backdrop.classList.remove('hidden');
+            ta.focus();
+          },
+        },
+        onSubmit: async (text, choices) => {
+          const result = await opts.onSubmit(text, choices);
+          if (result === false) return 'Disconnected. Nothing was sent.';
+          if (typeof result === 'string') return result;
+          modal.close();
+        },
+      });
     });
   opts.runsOn?.onChange((cloud, ssh) => {
     isCloud = cloud;
@@ -136,18 +159,29 @@ export function openPrompt(opts: PromptOptions) {
     assist?.syncScope();
   });
   const workspace = history ? [repos.element, wtRow] : [wtRow, repos.element];
-  const rows = [models ? h('div.group-row.block', {}, models.element, history ? savedModel : null) : null, ...(opts.runsOn?.rows ?? []), ...workspace].filter((r): r is HTMLElement => !!r);
+  const rows = [models ? h('div.group-row.block', {}, models.element) : null, ...(opts.runsOn?.rows ?? []), ...workspace].filter((r): r is HTMLElement => !!r);
   const promptInput = h('div.prompt-input', {}, assist?.pasteChips ?? null, extras?.element ?? ta, attachRow, file, images?.element ?? null);
   const composer = assist ? h('div.prompt-composer', {}, promptInput, assist.mentionMenu, assist.slashMenu) : promptInput;
   const warning = opts.warning ? h('p.note.bad', { role: 'alert' }, opts.warning) : null;
   const options = rows.length ? h('div.group.prompt-opts', { role: 'group', 'aria-label': 'Options' }, ...rows) : null;
   const bench = history && workbench(opts, history, composer, options, warning, failed);
+  const library =
+    opts.library &&
+    sessionLibrary(opts.library, {
+      composer,
+      ta,
+      submit,
+      cancel,
+      failed,
+      workspace: wtRow ? options : null,
+      fork: () => send(false, true),
+    });
   const form = h(
-    bench ? 'form.modal.prompt-box.hire-workbench' : 'form.modal.prompt-box',
-    { role: 'dialog', 'aria-label': opts.title },
-    bench?.header ?? windowHeader(opts.icon ? h('span.modal-title-icon', {}, opts.icon, opts.title) : opts.title, opts.subtitle, ...(opts.actions ?? [])),
-    bench?.body ?? h('div.body.stack', {}, warning, composer, options, failed),
-    h('footer', {}, sendHint(false), cancel, queue, submit),
+    bench ? 'form.modal.prompt-box.hire-workbench' : library ? 'form.modal.prompt-box.hire-library' : 'form.modal.prompt-box',
+    { role: 'dialog', 'aria-label': library ? 'Resume a worker' : opts.title },
+    bench?.header ?? windowHeader(opts.icon ? h('span.modal-title-icon', {}, opts.icon, opts.title) : opts.title, library ? 'Browse every conversation, read where it stopped, then continue it.' : opts.subtitle, ...(opts.actions ?? [])),
+    library?.body ?? bench?.body ?? h('div.body.stack', {}, warning, composer, options, failed),
+    library?.footer ?? h('footer', {}, sendHint(false), cancel, queue, submit),
   ) as HTMLFormElement;
   form.noValidate = true;
   let waiting = false;
@@ -156,20 +190,22 @@ export function openPrompt(opts: PromptOptions) {
   const releaseEsc = assist ? claimEscape(form, () => assist.dismissMenu()) : undefined;
   const offFactory = assist ? store.on('factory', () => assist.paintSlash()) : undefined;
   const modal = openModal(form, {
-    size: bench ? 'xl' : undefined,
+    size: library ? 'full' : bench ? 'xl' : undefined,
     onClose: () => {
       history?.dispose();
+      library?.dispose();
       if (submitted) images?.take();
       else images?.discard();
       void (releaseEsc?.(), offFactory?.(), assist?.dispose(), extras?.dispose());
     },
   });
   void (images?.dropZone(modal.backdrop, modal.el), cancel.addEventListener('click', () => modal.close()));
-  const send = (queueSend = false) => {
+  const send = (queueSend = false, fork = false) => {
     if (waiting || !form.isConnected) return;
+    const saved = library?.selected();
+    if (library && !saved) return;
     const text = (assist ? assist.expand() : ta.value).trim();
-    const resumeSessionId = history?.session()?.id;
-    if (!text && !images?.ids().length && !images?.busy() && !opts.allowEmpty && !resumeSessionId) {
+    if (!text && !images?.ids().length && !images?.busy() && !opts.allowEmpty) {
       ta.focus();
       return;
     }
@@ -186,7 +222,11 @@ export function openPrompt(opts: PromptOptions) {
       }
     }
     if (images?.busy()) {
-      void ((waiting = true), void images.settled().then(() => void ((waiting = false), send(queueSend))));
+      waiting = true;
+      void images.settled().then(() => {
+        waiting = false;
+        if (saved === library?.selected()) send(queueSend, fork);
+      });
       return;
     }
     const cloud = opts.onCloud && opts.runsOn?.choice();
@@ -219,7 +259,7 @@ export function openPrompt(opts: PromptOptions) {
       );
       return;
     }
-    const refused = !resumeSessionId && models?.cannotRun();
+    const refused = models?.cannotRun();
     if (refused) {
       void ((failed.textContent = `${refused}. Pick another model.`), failed.classList.remove('hidden'));
       return;
@@ -227,28 +267,39 @@ export function openPrompt(opts: PromptOptions) {
     if (opts.worktreeOption) setWorktreePref(wtBox.checked);
     const worktree = !!opts.worktreeOption && wtBox.checked;
     void ((waiting = true), (submitted = true), (submit.disabled = true), failed.classList.add('hidden'));
+    if (library) form.inert = true;
+    const refusedSubmit = (reason: string) => {
+      submitted = false;
+      waiting = false;
+      submit.disabled = false;
+      form.inert = false;
+      failed.textContent = reason;
+      failed.classList.remove('hidden');
+      if (library && form.isConnected) {
+        // A refused hire releases staged files on the server.
+        images?.restage();
+        failed.scrollIntoView({ block: 'nearest' });
+        library.search.focus({ preventScroll: true });
+      }
+    };
     let result: ReturnType<typeof opts.onSubmit>;
     try {
-      result = opts.onSubmit(text, { worktree, ...(resumeSessionId ? { resumeSessionId } : models?.choice()), repos: worktree ? repos.value() : [], images: images?.ids() ?? [], queue: queueSend });
+      result = opts.onSubmit(text, { worktree, ...(saved ? (fork ? { forkSessionId: saved.id } : { resumeSessionId: saved.id }) : models?.choice()), repos: worktree ? repos.value() : [], images: images?.ids() ?? [], queue: queueSend });
     } catch (error) {
-      void ((submitted = false), (waiting = false), (submit.disabled = false), (failed.textContent = failedText(error)), failed.classList.remove('hidden'));
+      refusedSubmit(failedText(error));
       return;
     }
     void Promise.resolve(result).then(
       (error) => {
-        void ((waiting = false), (submit.disabled = false));
         if (typeof error === 'string' || error === false) {
-          // A refused resume leaves the editor open but releases its staged files on the server.
-          submitted = false;
-          if (resumeSessionId && form.isConnected) images?.restage();
-          void ((failed.textContent = error === false ? 'Disconnected. Nothing was sent.' : error), failed.classList.remove('hidden'));
+          refusedSubmit(error === false ? 'Disconnected. Nothing was sent.' : error);
           return;
         }
         images?.take();
         if (text) extras?.sent(text);
         modal.close();
       },
-      (error: unknown) => void ((waiting = false), (submit.disabled = false), (failed.textContent = failedText(error)), failed.classList.remove('hidden')),
+      (error: unknown) => refusedSubmit(failedText(error)),
     );
   };
   form.addEventListener('submit', (e) => void (e.preventDefault(), send()));
@@ -256,7 +307,8 @@ export function openPrompt(opts: PromptOptions) {
     if (e.defaultPrevented) return;
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) void (e.preventDefault(), send());
   });
-  setTimeout(() => void (ta.focus(), ta.setSelectionRange(ta.value.length, ta.value.length)), 30);
+  if (library) library.search.focus();
+  else setTimeout(() => void (ta.focus(), ta.setSelectionRange(ta.value.length, ta.value.length)), 30);
 }
 export function confirmDialog(title: string, body: string, confirmLabel: string, onConfirm: () => void, focus: 'confirm' | 'cancel' = 'confirm') {
   const yes = h('button.btn.danger', { type: 'button' }, confirmLabel);

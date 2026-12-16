@@ -17,6 +17,7 @@ import { officeStatus } from '../office-status.js';
 import { orchestratorNeedsOwner, ORCHESTRATOR_ID, type MissionControlState } from '../../shared/mission-control.js';
 import { readGpuStats } from '../gpu-stats.js';
 import { hireSessions } from '../hire-sessions.js';
+import type { WorkerInfo } from '../../shared/protocol.js';
 import { SEARCH_MAX } from '../../shared/search.js';
 import type { TrackpadHaptics } from '../haptics.js';
 import type { Floor } from '../floor.js';
@@ -311,10 +312,24 @@ export function createHttpHandler(ctx: HttpContext) {
         if ((scope !== 'floor' && scope !== 'all') || !Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) return send(res, 400, { error: 'Invalid scope or page' });
         const cwd = scope === 'floor' ? floor.dir : params.get('cwd') || undefined;
         // The CLI records physical paths even when a floor was opened through a symlink.
-        const physical = await realpath(floor.dir).catch(() => floor.dir);
-        const page = await hireSessions.list({ cwd, alias: scope === 'floor' ? physical : undefined, q: str(params.get('q'), SEARCH_MAX), offset, limit });
+        const library = params.get('library') === '1';
+        const dirs = library ? [...floors.values()] : [floor];
+        const paths = new Map(await Promise.all(dirs.map(async ({ dir }) => [dir, await realpath(dir).catch(() => dir)] as const)));
+        const physical = paths.get(floor.dir);
+        const workers = new Map<string, WorkerInfo>();
+        for (const f of floors.values()) {
+          for (const worker of f.workers.list()) if (worker.sessionId && !worker.remote) workers.set(worker.sessionId, worker);
+        }
+        const q = str(params.get('q'), SEARCH_MAX);
+        const crew = library && params.get('crew') === '1';
+        // The two-row recent list doesn't show counts. Stop as soon as we know there's another row.
+        const recent = !library && scope === 'floor' && !q && !offset && limit === 2;
+        const alias = cwd && (library || scope === 'floor') ? paths.get(cwd) : undefined;
+        const page = await hireSessions.list({ cwd, alias, q, offset, limit, recent, library, crew, workers });
+        for (const folder of page.folders ?? []) if (folder.cwd === floor.dir || folder.cwd === physical) folder.onFloor = true;
         if (physical !== floor.dir) page.sessions = page.sessions.map((s) => (s.cwd === physical ? { ...s, onFloor: true } : s));
-        return send(res, 200, page);
+        const aliases = Object.fromEntries([...paths].filter(([dir, path]) => dir !== path).map(([dir, path]) => [path, dir]));
+        return send(res, 200, library ? { ...page, aliases } : page);
       }
       if (p === '/api/agents/droid/models' && req.method === 'GET')
         try {

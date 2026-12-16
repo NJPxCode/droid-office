@@ -10,7 +10,7 @@ import { colorDot, groupRow, toggle } from './kit';
 import { modelBadge } from './models';
 import { mountWorkerThread } from './worker-thread';
 export type CloudChoice = { computerId: string; computerName: string; environmentId?: string; cwd: string; mode: 'session' | 'ssh' };
-export type RunsOn = { rows: HTMLElement[]; choice(): CloudChoice | undefined; localOnly(local: boolean): void; onChange(fn: (cloud: boolean, ssh: boolean) => void): void };
+export type RunsOn = { rows: HTMLElement[]; choice(): CloudChoice | undefined; onChange(fn: (cloud: boolean, ssh: boolean) => void): void };
 const CWD_KEY = 'droid-office.cloud-cwd';
 function savedCwds(): Record<string, string> {
   try {
@@ -89,14 +89,6 @@ export function runsOnPicker(): RunsOn | null {
   void (select.addEventListener('change', () => paint(true)), mode.addEventListener('change', () => paint(false)), paint(true));
   return {
     rows: [runsRow, modeRow, cloudRow],
-    localOnly(local) {
-      select.disabled = local;
-      select.title = local ? 'Saved sessions resume on this machine' : '';
-      if (local && select.value) {
-        select.value = '';
-        paint(false);
-      }
-    },
     choice: () => {
       const e = pickedEnv();
       const c = picked();

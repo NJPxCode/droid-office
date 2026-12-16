@@ -214,7 +214,7 @@ test('a worker across repositories comes and goes without a frame to a floor lin
     'no frame names it',
   ));
 });
-test('only the owner can hire a local session, once across all floors, without consuming its history', async (t) => {
+test('only the owner can resume a local session once across floors or fork it without consuming its history', async (t) => {
   const r = await rig(t, { commits: true });
   const { owner, alphaId, betaId } = r;
   const root = path.join(r.root, 'home', '.factory', 'sessions');
@@ -228,13 +228,21 @@ test('only the owner can hire a local session, once across all floors, without c
   const history = [JSON.stringify({ type: 'session_start', id, cwd, title: 'Previous project' }), JSON.stringify({ type: 'message', message: { role: 'user', content: [{ type: 'text', text: 'An old request' }] } }), ''].join('\n');
   writeFileSync(transcript, history);
   writeFileSync(path.join(dir, `${id}.settings.json`), JSON.stringify({ model: 'claude-haiku-5-5', reasoningEffort: 'medium' }));
-  const hire = { t: 'worker.spawn', deskId: 'auto', resumeSessionId: id, cwd: r.root, effort: 'max' } as const;
+  const request = { t: 'worker.spawn', deskId: 'auto', cwd: r.root, model: 'auto', effort: 'max' } as const;
+  const hire = { ...request, resumeSessionId: id };
+  const fork = { ...request, forkSessionId: id };
   const guest = r.guest((await r.link('Editor', 'edit-office')).token);
   await guest.wait('welcome');
-  assert.match((await guest.act(hire)).error ?? '', /owner/);
-  for (const options of [{ kind: 'shell' }, { kind: 'cloud' }, { cloud: {} }, { ssh: {} }] as const) assert.match((await owner.act({ ...hire, ...options })).error ?? '', /local Droid/);
+  for (const choice of [hire, fork]) {
+    assert.match((await guest.act(choice)).error ?? '', /owner/);
+    for (const options of [{ kind: 'shell' }, { kind: 'cloud' }, { cloud: {} }, { ssh: {} }] as const) assert.match((await owner.act({ ...choice, ...options })).error ?? '', /local Droid/);
+  }
+  assert.match((await owner.act({ ...hire, forkSessionId: id })).error ?? '', /not both/);
   assert.equal(lookup.mock.callCount(), 0);
-  for (const resumeSessionId of ['', '../file', '--last', id.replace('9ae5', '1ae5')]) assert.equal((await owner.act({ ...hire, resumeSessionId })).ok, false);
+  for (const invalid of ['', '../file', '--last', id.replace('9ae5', '1ae5')]) {
+    assert.equal((await owner.act({ ...hire, resumeSessionId: invalid })).ok, false);
+    assert.equal((await owner.act({ ...fork, forkSessionId: invalid })).ok, false);
+  }
   const second = watch(t, new WebSocket(`${r.base.replace('http:', 'ws:')}/ws?client=dashboard&name=Owner`, { origin: r.base }));
   await second.wait('welcome');
   second.send({ t: 'floor.go', floor: betaId });
@@ -251,6 +259,21 @@ test('only the owner can hire a local session, once across all floors, without c
   assert.equal(worker.prompt, undefined);
   assert.equal(floor.workers.agentFolder(workerId), floor.dir);
   const [winner, other] = replies[0].ok ? [owner, second] : [second, owner];
+  const gate = floor.workers.modelGate;
+  floor.workers.modelGate = (model) => (model === worker.model ? 'Saved model unavailable' : undefined);
+  assert.equal((await winner.act(fork)).error, 'Saved model unavailable');
+  floor.workers.modelGate = gate;
+  const copy = await winner.act(fork);
+  assert.ok(copy.ok, copy.error);
+  const twin = floor.workers.get(copy.workerId!)!;
+  assert.equal(twin.sessionId, undefined);
+  assert.equal(twin.model, worker.model);
+  assert.equal(twin.effort, worker.effort);
+  assert.equal(twin.prompt, undefined);
+  assert.equal(floor.workers.agentFolder(twin.id), floor.dir);
+  assert.ok((await winner.act({ t: 'worker.kill', workerId: twin.id, deleteSession: true })).ok);
+  assert.equal(worker.sessionId, id);
+  assert.equal(readFileSync(transcript, 'utf8'), history);
   assert.ok(floor.workers.halt(workerId));
   assert.equal((await other.act(hire)).ok, false, 'an exited worker still owns its session');
   assert.ok((await winner.act({ t: 'worker.kill', workerId, deleteSession: true })).ok);

@@ -12,6 +12,7 @@ The owner walks to a free desk and hires a worker there: a Droid with a task and
 - `hire-send-home` sends the worker home with X and frees the desk.
 - `hire-droid-dialog` opens the Droid hire window (`✨ Hire a worker at <desk>`, `✨ New task at <desk>`) with E or P at a free desk.
 - `hire-resume` finds a local conversation by task and starting folder, then continues it at a new desk.
+- `hire-fork` copies a local conversation into a separate session.
 
 ## How to get to it (user POV)
 
@@ -37,7 +38,9 @@ Preconditions:
 - **Send home.** `office.goTo(desk)`, `office.interact('X')` opens `[role=alertdialog][aria-label="Send <name> home?"]`. Click its `Send home` button. The worker leaves `state().workers` within 30 s. Shot `07-desk-free.png`.
 - **Droid hire window.** At a free desk, `office.interact('P')` opens `[role=dialog][aria-label="✨ New task at <desk label>"]` with a model picker and a `Hire & start` submit. Close it with `office.closeAll()` unless the owner asked for a real Droid hire.
 - **Workbench.** At 1440×900 and 1024×700, check `form.hire-workbench` with E (optional task) and P (required for a new session). Change `#hire-models` and the Effort slider. On a Git floor with other checkouts, open **Add repositories**, search, select a project and click **Done**. Confirm `#wt-toggle` is checked and switching it off clears the selection. Escape closes a nested dialog before the Workbench.
-- **Resume.** Hire Haiku 5.5 with a unique word to remember. Wait for its reply and send it home. Check `.hire-recent .list-row` on that floor. On another floor, open **Resume** and verify the conversation is absent from **This floor**. Choose **All sessions**, search for the word, filter by **Started in** and check the preview. Click **Use session**, ask for the word and current directory without repeating either, then **Hire & resume**. Check the original session ID and new reply in the clone's local history, then send the worker home.
+- **Library.** Write a draft, click **Resume a worker**, then click **New task instead**. Verify that the original draft, model and effort remain. Check that Escape and the close button also return to Workbench.
+- **Fork.** Hire Haiku 5.5 with a unique word to remember. Wait for its reply and send it home. Check `.hire-recent .list-row` on that floor. Click the row, verify `.lib-detail` and type a follow-up. Press Option+Enter in the search box. Verify a distinct local session ID, the remembered word and an unchanged original reply. Send the copy home.
+- **Resume.** On another floor, open **Resume a worker** and verify the conversation is absent from **This floor**. Choose **Everywhere**, search by the remembered word, filter by folder and check the saved model, effort and transcript. Use the arrows to select the original. Ask for the word and current directory without repeating either, then **Resume & send**. Check the original session ID and new reply in the clone's local history, then send the worker home.
 
 ## Gotchas
 

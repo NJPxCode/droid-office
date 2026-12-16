@@ -444,8 +444,9 @@ export class WorkerManager {
     branch?: string,
     ssh?: SshWorker,
     resumeSessionId?: string,
+    forkSessionId?: string,
   ): WorkerInfo | string {
-    return this.seating.spawn(deskId, by, prompt, worktree, kind, model, effort, repos, lead, images, from, branch, ssh, resumeSessionId);
+    return this.seating.spawn(deskId, by, prompt, worktree, kind, model, effort, repos, lead, images, from, branch, ssh, resumeSessionId, forkSessionId);
   }
   fork(id: string, by: string, prompt?: string): Promise<WorkerInfo | string> {
     return this.forking.fork(id, by, prompt);

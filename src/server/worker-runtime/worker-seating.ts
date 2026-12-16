@@ -69,9 +69,12 @@ export function createSeating(ctx: SeatingDependencies) {
     branch?: string,
     ssh?: SshWorker,
     resumeSessionId?: string,
+    forkSessionId?: string,
   ): WorkerInfo | string {
     if (ctx.closing()) return 'The office is closing';
-    if (resumeSessionId !== undefined && (!resumeSessionId || kind !== 'agent' || ssh || lead !== undefined)) return 'Only a local standalone Droid can resume a saved session';
+    if (resumeSessionId !== undefined && forkSessionId !== undefined) return 'Choose either resume or fork, not both';
+    const savedSessionId = resumeSessionId ?? forkSessionId;
+    if (savedSessionId !== undefined && (!savedSessionId || kind !== 'agent' || ssh || lead !== undefined)) return 'Only a local standalone Droid can resume or fork a saved session';
     if (ssh && (kind !== 'agent' || worktree || repos.length || lead !== undefined || from !== undefined || branch !== undefined)) return 'An SSH worker uses one existing remote folder, without worktrees or subagents';
     if (ssh && images?.length) return 'Pictures are not available to SSH workers yet: send text, or paste the picture on the remote computer';
     if (ctx.selectingBranch()) return 'Wait for the floor branch switch to finish before hiring';
@@ -154,7 +157,8 @@ export function createSeating(ctx: SeatingDependencies) {
       ...(team ? { team: memberBadge(team) } : {}),
     };
     const w = newWorker(info);
-    if (resumeSessionId) w.hiredSession = true;
+    if (savedSessionId) w.hiredSession = true;
+    if (forkSessionId) w.pendingFork = { sessionId: forkSessionId, prompt: text || undefined };
     ctx.notePrompt(w, shown ?? '');
     if (info.worktree)
       w.worktreeOwnership =

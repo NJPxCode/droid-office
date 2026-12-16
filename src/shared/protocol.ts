@@ -298,6 +298,7 @@ type ClientMessage =
       cloud?: CloudHire;
       ssh?: CloudHire;
       resumeSessionId?: string;
+      forkSessionId?: string;
     }
   | { t: 'worker.resume'; workerId: string }
   | { t: 'worker.interrupt'; workerId: string }

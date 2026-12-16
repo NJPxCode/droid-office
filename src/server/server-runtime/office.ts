@@ -1383,12 +1383,14 @@ export async function startServer(cfg: Config) {
         const images = imageIds(msg.images);
         const floor = here();
         if (!floor) break;
-        const { resumeSessionId } = msg;
+        const { resumeSessionId, forkSessionId } = msg;
+        const savedSessionId = resumeSessionId !== undefined ? resumeSessionId : forkSessionId;
         const rejectHire = (error: string) => void (floor.workers.unstage(images), refuse(error));
-        if (resumeSessionId !== undefined) {
+        if (savedSessionId !== undefined) {
           if (c.guest || c.owner) return refuse('Only the office owner can hire from a saved session');
-          if ((msg.kind !== undefined && msg.kind !== 'agent') || msg.cloud !== undefined || msg.ssh !== undefined) return rejectHire('Only a local Droid can resume a saved session');
-          if (typeof resumeSessionId !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9-]{0,159}$/.test(resumeSessionId)) return rejectHire('Invalid Droid session ID');
+          if (resumeSessionId !== undefined && forkSessionId !== undefined) return rejectHire('Choose either resume or fork, not both');
+          if ((msg.kind !== undefined && msg.kind !== 'agent') || msg.cloud !== undefined || msg.ssh !== undefined) return rejectHire('Only a local Droid can resume or fork a saved session');
+          if (typeof savedSessionId !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9-]{0,159}$/.test(savedSessionId)) return rejectHire('Invalid Droid session ID');
         }
         const kind = msg.kind === 'shell' ? 'shell' : 'agent';
         let model = msg.model === undefined ? undefined : str(msg.model, DROID_MODEL_MAX + 1);
@@ -1457,7 +1459,7 @@ export async function startServer(cfg: Config) {
           const wanted = str(msg.deskId, 32);
           const deskId = wanted === AUTO_DESK ? floor.workers.pickSeat(nextFreeSeat)?.id : wanted;
           if (!deskId) return floor.workers.unstage(images), refuse('Every desk and bean bag on this floor is taken');
-          const r = floor.workers.spawn(deskId, who, str(msg.prompt, 20000) || undefined, msg.worktree === true, kind, model, effort, repos, undefined, images, undefined, undefined, undefined, resumeSessionId);
+          const r = floor.workers.spawn(deskId, who, str(msg.prompt, 20000) || undefined, msg.worktree === true, kind, model, effort, repos, undefined, images, undefined, undefined, undefined, resumeSessionId, forkSessionId);
           floor.workers.unstage(images);
           if (typeof r === 'string') return refuse(r);
           const issue = kind === 'agent' ? issueNumber(msg.issue) : undefined;
@@ -1471,12 +1473,12 @@ export async function startServer(cfg: Config) {
           else if (kind === 'agent') void (defer(), withFreshBase(c, floor, hire, true, abortHire));
           else hire();
         };
-        if (resumeSessionId) {
+        if (savedSessionId) {
           defer();
-          void resolveHireSession(resumeSessionId).then(
+          void resolveHireSession(savedSessionId).then(
             (session) => {
-              if (session?.id !== resumeSessionId) return rejectHire('That Droid session is no longer available');
-              // On resume the CLI uses the persisted choice, not sessionDefaultSettings.
+              if (session?.id !== savedSessionId) return rejectHire('That Droid session is no longer available');
+              // Validate the saved choice rather than a model supplied by the client.
               model = session.model;
               effort = session.effort;
               if (c.ws.readyState !== WebSocket.OPEN || c.floor !== floor.id || floors.get(floor.id) !== floor || repos.some((r) => floors.get(r.floor)?.dir !== r.dir)) return abortHire();

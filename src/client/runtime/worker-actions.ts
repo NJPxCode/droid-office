@@ -71,9 +71,9 @@ export function createWorkerActions(host: WorkerActionsHost) {
     const m = store.machine;
     return !officeFull(m) ? false : (toast(`🚫 The office is at its limit of ${m.limit} worker${m.limit === 1 ? '' : 's'} — send one home before hiring another`, 'warn'), true);
   }
-  function hire(deskId: string, prompt?: string, worktree = false, model?: string, effort?: AgentEffort, issue?: number, repos?: string[], images?: string[], resumeSessionId?: string) {
-    const msg = { t: 'worker.spawn' as const, deskId, prompt, worktree, model, effort, issue, repos: repos?.length ? repos : undefined, images: images?.length ? images : undefined, resumeSessionId };
-    const sent = resumeSessionId ? net.request(msg).then((result) => (result.ok ? undefined : (result.error ?? 'Could not resume the session.'))) : net.send(msg);
+  function hire(deskId: string, prompt?: string, worktree = false, model?: string, effort?: AgentEffort, issue?: number, repos?: string[], images?: string[], resumeSessionId?: string, forkSessionId?: string) {
+    const msg = { t: 'worker.spawn' as const, deskId, prompt, worktree, model, effort, issue, repos: repos?.length ? repos : undefined, images: images?.length ? images : undefined, resumeSessionId, forkSessionId };
+    const sent = resumeSessionId || forkSessionId ? net.request(msg).then((result) => (result.ok ? undefined : (result.error ?? 'Could not open the session.'))) : net.send(msg);
     if (settings.notify && notifyPermission() === 'default' && !askedToNotify) void ((askedToNotify = true), void askNotifyPermission());
     return sent;
   }
@@ -124,7 +124,7 @@ export function createWorkerActions(host: WorkerActionsHost) {
       repoOptions: repoChoices(),
       runsOn: runsOnPicker(),
       onCloud: (text, o) => hireCloud(net, deskId, text, o),
-      onSubmit: (text, o) => hire(deskId, text || undefined, o.worktree, o.model, o.effort, undefined, o.repos, o.images, o.resumeSessionId),
+      onSubmit: (text, o) => hire(deskId, text || undefined, o.worktree, o.model, o.effort, undefined, o.repos, o.images, o.resumeSessionId, o.forkSessionId),
     });
   }
   function hireForWorktreeSetup() {
