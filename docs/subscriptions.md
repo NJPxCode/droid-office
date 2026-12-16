@@ -97,7 +97,7 @@ A window covers a model unless it is named for another model family: Claude's "W
 - Windows named for another model family (`Weekly (Opus)` on a Sonnet model) are left out, as DroidProxy judges them.
 - A sample older than 10 minutes says how old it is (`read 40 min ago`). A reset time already past says `reset due since …`. Times print to the second (`2026-11-16T19:55:10Z`).
 - No account with usage: `usage couldn't be read (the reason DroidProxy gave)`.
-- A model that can't run keeps its `Cannot run:` and `Cooldown resets at:` lines; a signed-out or switched-off provider has no usable account, so no usage. Models that are neither subscription nor Factory-tier models have no `plan:` tag.
+- A model that can't run shows `Cannot run:` and, when a reset time is known, `Cooldown resets at:` on its own line. A signed-out or switched-off provider has no usable account, so no usage. Models that are neither subscription nor Factory-tier models have no `plan:` tag.
 
 ## Pace
 
@@ -108,7 +108,7 @@ A percentage alone doesn't say how far it goes: the same 15% is days of work on 
 - **History.** Intervals with busy time from the last 7 days, in office-wide `.droid-office/usage-pace.json`.
 - **Rate.** Per window: points used over busy worker-hours on the models that window meters (only Opus time counts for `Weekly (Opus)`). A model gets its own rate once intervals where it had at least 90% of the provider's busy time add up to half a worker-hour; until then it gets the provider's rate over all its models. Fewer than half a worker-hour in total, or for every window, is `learning`.
 - **Worker-hours left.** What is left of the window across all live accounts (DroidProxy moves on to the next account when one runs out) divided by the rate. A model's pace leaves out a window named for another family (`Weekly (Opus)` on Sonnet); the provider's pace lists every window.
-- **Where it shows.** `ModelUsage.pace` (this model) and `providerPace` (the provider). When measured with projectable windows (`hoursLeft !== null`), the provider's line in `Subscription quotas:` ends with `pace: 5-hour ~9% per worker-hour (about 10 worker-hours left), Weekly ~1.5% per worker-hour (about 23 worker-hours left); measured over 3.2 worker-hours on all Claude models in the last 7 days`; a model with a measured, projectable rate of its own adds `Pace on this model: …` under its line. `team_models` and `models_list` omit `learning` and unprojectable pace windows entirely.
+- **Where it shows.** `ModelUsage.pace` (this model) and `providerPace` (the provider). When measured with projectable windows (`hoursLeft !== null`), the provider's line in `Subscription quotas:` ends with `pace: 5-hour ~9% per worker-hour (about 10 worker-hours left), Weekly ~1.5% per worker-hour (about 23 worker-hours left); measured over 3.2 worker-hours on all Claude models in the last 7 days`; a model with a measured, projectable rate of its own adds `Pace on this model: …` on its line. `team_models` and `models_list` omit `learning` and unprojectable pace windows entirely.
 
 ## Benchmarks
 

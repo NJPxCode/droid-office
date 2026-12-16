@@ -162,7 +162,8 @@ test('MCP Factory quotas, model discovery, hire gates and retry rechecks share t
   const model = (all.structuredContent as { models: TeamModel[] }).models.find((m) => m.id === STANDARD)!;
   void (assert.ok(model.cannotRun), assert.ok(model.cooldown?.resetsIn), assert.equal(model.factoryUsage?.windows.length, 3));
   const allText = (all.content as { text: string }[]).map((c) => c.text).join('\n');
-  void (assert.match(allText, /- Factory Standard \(COOLDOWN, 0\/1 runnable\):.*Monthly 44% left/), assert.match(allText, /gpt-6\.1-sol \(default\): GPT 6\.1 Sol · .*plan: Factory Standard\n/));
+  assert.match(allText, /- Factory Standard \(COOLDOWN, 0\/1 runnable\):.*Monthly 44% left/);
+  assert.match(allText, /Unavailable: gpt-6\.1-sol \(default\): GPT 6\.1 Sol · .*plan: Factory Standard · Cannot run: .* · Cooldown resets at: /);
   assert.doesNotMatch(allText, /Factory usage:/, 'the plan numbers are in the summary only');
   const blocked = await client.callTool({ name: 'team_hire', arguments: { title: 'Quota test', brief: 'No network work', model: STANDARD, worktree: false } });
   void (assert.equal(blocked.isError, true), assert.equal(hires, 0), assert.match((blocked.content as { text: string }[]).map((c) => c.text).join('\n'), /glm-5\.3-flash|custom:droidproxy/));

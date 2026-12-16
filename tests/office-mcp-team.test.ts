@@ -153,6 +153,18 @@ test('team models describes costs, notes, efforts, images, default and unavailab
   const fallback = await unavailable.call(unavailable.lead, 'team_models');
   void (assert.equal(fallback.body.unavailable, true), assert.match(fallback.output, /could not list its models/), assert.doesNotMatch(fallback.output, /private error/));
 });
+test('filtering owner notes keeps the model id and name with each note', async (t) => {
+  const r = await rig(t);
+  r.settings.models = [{ id: 'claude-opus-5-5', note: 'Use high effort' }, { id: 'custom:mine', note: 'Always use max effort' }, { id: 'glm-5.3-flash' }];
+  for (const name of ['team_models', 'models_list']) {
+    const result = await r.call(r.lead, name, name === 'team_models' ? { only: 'available' } : {});
+    const lines = (result.content as { text: string }[]).flatMap((c) => c.text.split('\n'));
+    const notes = lines.filter((line) => /owner/i.test(line)).sort();
+    assert.equal(notes.length, 2, name);
+    assert.match(notes[0], /^claude-opus-5-5 \(default\): Opus 5\.5 .*Owner's note: Use high effort/, name);
+    assert.match(notes[1], /^custom:mine: Mine .*Owner's note: Always use max effort/, name);
+  }
+});
 test('subagents read sibling context and publish areas, while leads can steer a subset or broadcast', async (t) => {
   const r = await rig(t);
   void (await r.hire(), await r.hire({ title: 'Client API', brief: 'Update client callers.' }));
@@ -232,16 +244,16 @@ test('team_models and models_list print the plan a subscription model runs on, a
   const shown = text.map((c) => c.text).join('\n');
   assert.match(shown, /- ChatGPT \(best of 2 accounts, 1\/1 runnable\): 5-hour 100% left \(resets in 4 h 57 min at [^)]*\d{2}Z\), Weekly 61% left .*; read 40 min ago\n/, 'the plan numbers are in the quota summary, once');
   assert.match(shown, /- Grok \(COOLDOWN, 0\/1 runnable\): .*usage couldn't be read \(timed out\)/);
-  assert.match(shown, /\ncustom:droidproxy:gpt-6\.1-sol: DroidProxy: GPT 6\.1 Sol · custom, no Factory credits, plan: ChatGPT, effort low\/medium\*\/high\n/);
-  assert.match(shown, /\ncustom:droidproxy:grok-4\.7: DroidProxy: Grok 4\.7 · custom, no Factory credits, plan: Grok\nCannot run: Out of quota, back in 1 h \(Weekly\)\nCooldown resets at: [^\n]*\d{2}Z \(Weekly\)/);
+  assert.match(shown, /\ncustom:droidproxy:gpt-6\.1-sol: DroidProxy: GPT 6\.1 Sol · custom, no Factory credits, plan: ChatGPT, effort low\/medium\*\/high · Pace on this model:/);
+  assert.match(shown, /\ncustom:droidproxy:grok-4\.7: DroidProxy: Grok 4\.7 · custom, no Factory credits, plan: Grok · Cannot run: Out of quota, back in 1 h \(Weekly\) · Cooldown resets at: [^\n]*\d{2}Z \(Weekly\)/);
   assert.doesNotMatch(shown, /Subscription usage|Factory usage/, 'models name their plan instead of repeating its numbers');
   void (assert.equal((shown.match(/, plan: /g) ?? []).length, 2, 'GLM is not a subscription model'), assert.match(shown, /\nglm-5\.3-flash: GLM-5\.3-Flash · x0\.06 credits\n/));
   assert.match(shown, /Pace on this model: Weekly ~6% per worker-hour \(about 10 worker-hours left\); measured over 1\.5 worker-hours on this model in the last 7 days, across 2 accounts/);
   assert.match(shown, /- ChatGPT \(best of 2 accounts, 1\/1 runnable\): .* · pace: Weekly ~7\.5% per worker-hour \(about 8\.1 worker-hours left\); measured over 4 worker-hours on all ChatGPT models/);
-  assert.match(shown, /\nBenchmarks: medium\* 46\.3\/52\.1 \$0\.36 · high 50\.3\/55\.4 \$0\.59\n/);
+  assert.match(shown, /\ncustom:droidproxy:gpt-6\.1-sol: .* · Benchmarks: medium\* 46\.3\/52\.1 \$0\.36 · high 50\.3\/55\.4 \$0\.59\n/);
   assert.equal((shown.match(/Benchmark source: Artificial Analysis \(artificialanalysis\.ai\)/g) ?? []).length, 1, 'short Artificial Analysis source attribution is shown once when benchmarks appear');
   assert.doesNotMatch(shown, /still learning:|too little measured use to project/, 'unmeasured pace prose is omitted');
-  assert.equal((shown.match(/^Benchmarks:/gm) ?? []).length, 1, 'only models Artificial Analysis knows get a line');
+  assert.equal((shown.match(/Benchmarks:/g) ?? []).length, 1, 'only models Artificial Analysis knows get benchmarks');
   const listed = (await r.call(r.lead, 'models_list')).content as { text: string }[];
   void (assert.match(listed.map((c) => c.text).join('\n'), /DroidProxy: GPT 6\.1 Sol · custom, no Factory credits, plan: ChatGPT/), (r.settings.models = [{ id: SOL, note: 'try before factory-billed' }]));
   const restricted = await r.call(r.lead, 'team_models');

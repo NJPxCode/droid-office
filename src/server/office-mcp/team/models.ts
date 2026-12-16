@@ -40,12 +40,14 @@ function modelText(model: TeamModel): string {
   const modelPace = model.usage?.pace?.state === 'measured' && model.usage.pace.basis === 'model' ? prunePace(model.usage.pace) : undefined;
   return [
     `${model.id}${model.default ? ' (default)' : ''}${model.name && model.name !== model.id ? `: ${model.name}` : ''} · ${facts}`,
+    ...(model.note ? [`Owner's note: ${model.note}`] : []),
     ...(modelPace && model.usage ? [`Pace on this model: ${paceWords(modelPace, model.usage.provider)}`] : []),
     ...(model.benchmarks ? [`Benchmarks: ${benchmarkWords(model.benchmarks, model.efforts, model.defaultEffort)}`] : []),
-    ...(model.note ? [`Owner's note: ${model.note}`] : []),
     ...(model.cannotRun ? [`Cannot run: ${model.cannotRun}`] : []),
     ...(model.cooldown?.until ? [`Cooldown resets at: ${shortIso(model.cooldown.until)} (${model.cooldown.window})`] : []),
-  ].join('\n');
+  ]
+    .join(' · ')
+    .replace(/[\r\n\u2028\u2029]+/g, ' ');
 }
 const modelsTeam = (deps: OfficeMcpDeps, caller: OfficeMcpCaller) => caller.floor?.team ?? deps.remote?.floors()[0]?.team;
 export function registerModelsList(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
