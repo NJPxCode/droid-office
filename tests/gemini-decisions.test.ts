@@ -80,7 +80,7 @@ test('callGeminiDecisions and probeGeminiKey parse real /v1beta/decisions shapes
   });
   assert.equal(res.ok, true);
   if (res.ok) void (assert.equal(res.inputTokens, 148), assert.equal(res.latencyMs, 42), assert.equal(res.answers.ready?.type, 'noul'), assert.equal(res.answers.traffic?.type, 'choice'));
-  void (assert.equal((seenHeaders as Record<string, string>)['x-goog-api-key'], TEST_KEY), assert.match(seenBody, /"model":"gemini-decision-1"/));
+  void (assert.equal((seenHeaders as Record<string, string>)['x-goog-api-key'], TEST_KEY), assert.match(seenBody, /"model":"gemini-decision-2"/));
   const emptyQ = await callGeminiDecisions({ apiKey: TEST_KEY, input: 'x', questions: {}, fetchImpl: okFetch });
   assert.equal(emptyQ.ok, false);
   const badKeyQ = await callGeminiDecisions({ apiKey: TEST_KEY, input: 'x', questions: { 'bad key!': { type: 'noul', instructions: 'x' } }, fetchImpl: okFetch });

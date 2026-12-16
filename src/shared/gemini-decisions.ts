@@ -1,4 +1,4 @@
-export const GEMINI_DECISIONS_MODEL = 'gemini-decision-1';
+export const GEMINI_DECISIONS_MODEL = 'gemini-decision-2';
 export const GEMINI_AI_STUDIO_KEYS_URL = 'https://aistudio.google.com/apikey';
 export type WakeTraffic = 'wake_immediately' | 'hold_for_batch' | 'record_silently' | 'block_and_coach';
 export const WAKE_TRAFFIC: readonly WakeTraffic[] = ['wake_immediately', 'hold_for_batch', 'record_silently', 'block_and_coach'];

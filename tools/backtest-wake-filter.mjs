@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { redactGeminiSecrets } from '../src/server/gemini-decisions.ts';
 import { CHATTER_WINDOW_MS, WakeFilter, wakeGuard } from '../src/server/wake-filter.ts';
+import { GEMINI_DECISIONS_MODEL } from '../src/shared/gemini-decisions.ts';
 const arg = (name, fallback) => {
   const i = process.argv.indexOf(name);
   return i > 0 ? process.argv[i + 1] : fallback;
@@ -509,7 +510,7 @@ const notes = realResults.filter((r) => r.packet.channel === 'team_note');
 const siblingCandidates = notes.reduce((n, r) => n + (r.packet.siblings?.length ?? 0), 0);
 const siblingNotified = notes.reduce((n, r) => n + (r.verdict.notify ? r.verdict.notify.length : (r.packet.siblings?.length ?? 0)), 0);
 const summary = {
-  model: 'gemini-decision-1',
+  model: GEMINI_DECISIONS_MODEL,
   realEvaluated: realResults.length,
   synthetic: results.length - realResults.length,
   byChannel: by(realResults, (r) => `${r.packet.channel}${r.packet.message.progress ? ':progress' : ''}`),
