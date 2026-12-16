@@ -4,7 +4,9 @@ import { store, words, workerForPull } from '../../state';
 import { h, openModal } from '../dom';
 import { field, toggle } from '../kit';
 import { MERGE_KEY, closeWaiters, mergeWaiters, pref, savePref } from './api';
-import { checksList, setNote } from './ui-helpers';
+import type { IconName } from '../icons';
+import { checksList } from './checks';
+import { setNote } from './ui-helpers';
 type MergePref = { method?: GhMergeMethod; deleteBranch?: boolean };
 const METHOD_LABEL: Record<GhMergeMethod, string> = { squash: 'Squash and merge', merge: 'Create a merge commit', rebase: 'Rebase and merge' };
 const GITLAB_METHOD_LABEL: Record<GhMergeMethod, string> = { squash: 'Squash and merge', merge: 'Merge', rebase: 'Rebase and merge' };
@@ -13,17 +15,17 @@ export function mergePref(methods: GhMergeMethod[]): { method: GhMergeMethod; de
   const p = pref<MergePref>(MERGE_KEY, {});
   return { method: p.method && methods.includes(p.method) ? p.method : methods[0], deleteBranch: p.deleteBranch ?? true };
 }
-export type MergeStatus = { icon: string; text: string; cls: 'ok' | 'warn' | 'bad' | 'muted'; can: boolean; auto: boolean };
+export type MergeStatus = { icon: IconName; text: string; cls: 'ok' | 'warn' | 'bad' | 'muted'; can: boolean; auto: boolean };
 export const NOTE_TONE: Record<MergeStatus['cls'], 'good' | 'warn' | 'bad' | 'info'> = { ok: 'good', warn: 'warn', bad: 'bad', muted: 'info' };
 export const conflicted = (d: GhPullDetail) => d.state === 'OPEN' && !d.isDraft && (d.mergeable === 'CONFLICTING' || d.mergeStateStatus === 'DIRTY');
 export function mergeStatus(d: GhPullDetail): MergeStatus {
   const failing = d.checks.filter((c) => c.state === 'fail').length;
   const pending = d.checks.filter((c) => c.state === 'pending').length;
-  if (d.state === 'MERGED') return { icon: '🎉', text: 'Merged.', cls: 'ok', can: false, auto: false };
-  if (d.state === 'CLOSED') return { icon: '🗑️', text: 'Closed without merging.', cls: 'muted', can: false, auto: false };
-  if (d.isDraft) return { icon: '📝', text: `This is still a draft. Mark it ready for review on ${words().site} before merging.`, cls: 'muted', can: false, auto: false };
-  if (conflicted(d)) return { icon: '⚠️', text: `This branch has conflicts with ${d.baseRefName} that must be resolved first.`, cls: 'bad', can: false, auto: false };
-  if (d.mergeStateStatus === 'BEHIND') return { icon: '⤵️', text: `The branch is behind ${d.baseRefName}, and this repo wants it up to date before merging.`, cls: 'warn', can: true, auto: true };
+  if (d.state === 'MERGED') return { icon: 'fork', text: 'Merged.', cls: 'ok', can: false, auto: false };
+  if (d.state === 'CLOSED') return { icon: 'x', text: 'Closed without merging.', cls: 'muted', can: false, auto: false };
+  if (d.isDraft) return { icon: 'pencil', text: `This is still a draft. Mark it ready for review on ${words().site} before merging.`, cls: 'muted', can: false, auto: false };
+  if (conflicted(d)) return { icon: 'alert', text: `This branch has conflicts with ${d.baseRefName} that must be resolved first.`, cls: 'bad', can: false, auto: false };
+  if (d.mergeStateStatus === 'BEHIND') return { icon: 'branch', text: `The branch is behind ${d.baseRefName}, and this repo wants it up to date before merging.`, cls: 'warn', can: true, auto: true };
   if (d.mergeStateStatus === 'BLOCKED') {
     const why =
       d.reviewDecision === 'CHANGES_REQUESTED'
@@ -37,12 +39,12 @@ export function mergeStatus(d: GhPullDetail): MergeStatus {
               : pending
                 ? 'required checks are still running'
                 : 'a branch rule is not met yet';
-    return { icon: '🚫', text: `Merging is blocked: ${why}.`, cls: 'bad', can: true, auto: true };
+    return { icon: 'alert', text: `Merging is blocked: ${why}.`, cls: 'bad', can: true, auto: true };
   }
-  if (failing) return { icon: '❌', text: `${failing} check${failing > 1 ? 's' : ''} failing. It can still be merged.`, cls: 'warn', can: true, auto: false };
-  if (pending || d.mergeStateStatus === 'UNSTABLE') return { icon: '🟡', text: 'Checks are still running. It can be merged now, or once they pass.', cls: 'warn', can: true, auto: true };
-  if (d.mergeStateStatus === 'UNKNOWN' || d.mergeable === 'UNKNOWN') return { icon: '⏳', text: `${words().site} is still working out whether this can merge. Refresh in a moment.`, cls: 'muted', can: true, auto: false };
-  return { icon: '✅', text: `Ready to merge: no conflicts with ${d.baseRefName}${d.checks.length ? ' and all checks passed' : ''}.`, cls: 'ok', can: true, auto: false };
+  if (failing) return { icon: 'alert', text: `${failing} check${failing > 1 ? 's' : ''} failing. It can still be merged.`, cls: 'warn', can: true, auto: false };
+  if (pending || d.mergeStateStatus === 'UNSTABLE') return { icon: 'clock', text: 'Checks are still running. It can be merged now, or once they pass.', cls: 'warn', can: true, auto: true };
+  if (d.mergeStateStatus === 'UNKNOWN' || d.mergeable === 'UNKNOWN') return { icon: 'clock', text: `${words().site} is still working out whether this can merge. Refresh in a moment.`, cls: 'muted', can: true, auto: false };
+  return { icon: 'check', text: `Ready to merge: no conflicts with ${d.baseRefName}.`, cls: 'ok', can: true, auto: false };
 }
 export function openMerge(it: GhPull, d: GhPullDetail, net: Net, handToWorker: () => void, onMerged: () => void) {
   const st = mergeStatus(d);
@@ -72,7 +74,12 @@ export function openMerge(it: GhPull, d: GhPullDetail, net: Net, handToWorker: (
       {},
       h('p.gh-branches', {}, h('code', { title: it.headRefName }, it.headRefName), h('span', { 'aria-hidden': 'true' }, '→'), h('code', { title: it.baseRefName }, it.baseRefName)),
       h('div.note', { class: NOTE_TONE[st.cls] }, st.text),
-      d.checks.length ? checksList(d.checks) : null,
+      d.checks.length
+        ? checksList(
+            d.checks,
+            d.checks.some((c) => c.state === 'fail' || c.state === 'pending'),
+          )
+        : null,
       field('Merge method', methodPick),
       h('div.stack.tight', {}, delToggle, st.auto ? autoToggle : null),
       result,

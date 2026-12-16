@@ -39,7 +39,15 @@ function checkOf(c: any): GhCheck {
   else if ((status && status !== 'COMPLETED') || !concl || concl === 'PENDING' || concl === 'EXPECTED') state = 'pending';
   else if (['SKIPPED', 'NEUTRAL', 'STALE'].includes(concl)) state = 'skip';
   const name = String(c.name ?? c.context ?? 'check');
-  return { name: c.workflowName ? `${c.workflowName} / ${name}` : name, state, url: c.detailsUrl ?? c.targetUrl ?? undefined };
+  const duration = Date.parse(c.completedAt) - Date.parse(c.startedAt);
+  return {
+    name,
+    workflow: c.workflowName || undefined,
+    state,
+    result: concl || status,
+    durationMs: state !== 'skip' && status === 'COMPLETED' && duration >= 0 ? duration : undefined,
+    url: c.detailsUrl || c.targetUrl || undefined,
+  };
 }
 const commentsOf = (raw: any[]): GhComment[] => (raw ?? []).map((c: any) => ({ id: String(c.id), author: c.author?.login ?? 'ghost', body: String(c.body ?? ''), createdAt: c.createdAt ?? c.submittedAt ?? '', url: c.url, state: c.state }));
 export class MergeWatch {

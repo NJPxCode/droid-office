@@ -142,7 +142,7 @@ export type GhCloseReason = 'completed' | 'not planned';
 export type GhRepoInfo = { nameWithOwner: string; methods: GhMergeMethod[] };
 export type GhComment = { id: string; author: string; body: string; createdAt: string; url?: string; state?: string };
 export type GhReviewComment = { id: number; replyTo?: number; author: string; body: string; createdAt: string; url: string; path: string; line: number | null; side: 'LEFT' | 'RIGHT' };
-export type GhCheck = { name: string; state: 'pass' | 'fail' | 'pending' | 'skip'; url?: string };
+export type GhCheck = { name: string; workflow?: string; state: 'pass' | 'fail' | 'pending' | 'skip'; result?: string; durationMs?: number; url?: string };
 export type GhPullDetail = {
   number: number;
   body: string;

@@ -6,8 +6,10 @@ import { h, openModal } from '../dom';
 import { repoUrlOf } from '../markdown';
 import { buildTree, looksGenerated, renderFileDiff, renderThread, repliesOf, Reviewed, STATUS_WORD, treeOrder, type DiffFile, type TreeDir } from '../pulldiff';
 import { FILES_KEY, getJson, labelWaiters, pref, savePref } from './api';
-import { NOTE_TONE, conflicted, mergeStatus, openMerge } from './merge-status';
-import { REVIEW_BADGE, checksList, commentCard, depthOf, errorBox, labelChip, nodes, setNote, sideSection, spinnerRow } from './ui-helpers';
+import { icon } from '../icons';
+import { checksJump, checksList } from './checks';
+import { conflicted, mergeStatus, openMerge } from './merge-status';
+import { REVIEW_BADGE, commentCard, depthOf, errorBox, labelChip, nodes, setNote, sideSection, spinnerRow } from './ui-helpers';
 export function openLabels(kind: 'issue' | 'pull', it: GhIssue | GhPull, net: Net, onSaved?: (labels: GhLabel[]) => void) {
   const key = `${kind}:${it.number}`;
   const had = new Set(it.labels.map((l) => l.name));
@@ -119,9 +121,6 @@ export function labelButton(kind: 'issue' | 'pull', it: () => GhIssue | GhPull, 
 }
 export function renderPullAside(aside: HTMLElement, it: GhPull, detail: GhPullDetail | null, net: Net, onLabelsSaved: (labels: GhLabel[]) => void) {
   const desk = workerForPull(store.workers.values(), it);
-  const failing = detail?.checks.filter((c) => c.state === 'fail').length ?? 0;
-  const pendingChecks = detail?.checks.filter((c) => c.state === 'pending').length ?? 0;
-  const passed = detail?.checks.filter((c) => c.state === 'pass').length ?? 0;
   aside.replaceChildren(
     ...nodes(
       sideSection(
@@ -134,15 +133,15 @@ export function renderPullAside(aside: HTMLElement, it: GhPull, detail: GhPullDe
         'Checks',
         !detail
           ? h('span.gh-side-none', {}, 'Loading…')
-          : !detail.checks.length
-            ? h('span.gh-side-none', {}, 'None')
-            : h(
-                'div.gh-side-checks',
-                {},
-                failing ? h('span', { class: 'bad' }, `${failing} failing`) : null,
-                pendingChecks ? h('span', { class: 'warn' }, `${pendingChecks} running`) : null,
-                passed ? h('span', { class: 'ok' }, `${passed} passed`) : null,
-              ),
+          : detail.checks.length
+            ? checksJump(detail.checks, () => {
+                const panel = aside.closest('.gh-detail')?.querySelector<HTMLDetailsElement>('.gh-check-panel');
+                if (!panel) return;
+                panel.open = true;
+                panel.querySelector('summary')?.focus({ preventScroll: true });
+                panel.scrollIntoView({ block: 'nearest' });
+              })
+            : h('span.gh-side-none', {}, 'No checks reported'),
       ),
       sideSection(
         'Labels',
@@ -154,7 +153,7 @@ export function renderPullAside(aside: HTMLElement, it: GhPull, detail: GhPullDe
         ),
       ),
       desk ? sideSection('Desk', deskChip(desk)) : null,
-      sideSection('Branch', h('div.gh-side-branch', {}, h('code', { title: it.headRefName }, it.headRefName), h('small', {}, `into ${it.baseRefName}`))),
+      sideSection('Branch', h('div.gh-side-branch', {}, h('code', { title: it.headRefName }, it.headRefName), h('small', { title: it.baseRefName }, `into ${it.baseRefName}`))),
     ),
   );
 }
@@ -188,12 +187,12 @@ export function renderPullConversation({ thread, it, itemUrl, detail, detailErro
       })),
   ].sort((a, b) => a.at.localeCompare(b.at));
   thread.append(...items.map((x) => x.node));
-  if (!items.length) thread.append(h('p.gh-quiet', {}, 'No comments or reviews yet.'));
   const st = mergeStatus(d);
-  const box = h('section.gh-mergebox', { class: st.cls }, h('div.note', { class: NOTE_TONE[st.cls] }, st.text), d.checks.length ? checksList(d.checks) : null);
-  if (it.state === 'OPEN' && st.can) box.append(h('div.gh-mergebox-go', {}, h('button.btn.primary', { type: 'button', onclick: () => openMerge(it, d, net, handToWorker, loadAll) }, 'Merge…')));
-  if (conflicted(d)) box.append(h('div.gh-mergebox-go', {}, h('button.btn.primary', { type: 'button', onclick: handToWorker }, 'New worker: fix conflicts & merge')));
-  else if (it.state === 'OPEN' && !st.can && !d.isDraft) box.append(h('div.gh-mergebox-go', {}, h('button.btn', { type: 'button', onclick: handToWorker }, 'Have a worker fix it & merge')));
+  const status = h('div.gh-readiness', { class: st.cls }, icon(st.icon, 18), h('span', {}, st.text));
+  const box = h('section.gh-mergebox', {}, d.checks.length ? checksList(d.checks) : null, status);
+  if (it.state === 'OPEN' && st.can) status.append(h('button.btn.primary', { type: 'button', onclick: () => openMerge(it, d, net, handToWorker, loadAll) }, 'Merge…'));
+  if (conflicted(d)) status.append(h('button.btn.primary', { type: 'button', onclick: handToWorker }, 'New worker: fix conflicts & merge'));
+  else if (it.state === 'OPEN' && !st.can && !d.isDraft) status.append(h('button.btn', { type: 'button', onclick: handToWorker }, 'Have a worker fix it & merge'));
   thread.append(box);
 }
 export type PullFilesPaneHost = { itemUrl: string; getFiles: () => DiffFile[] | null; getDetail: () => GhPullDetail | null; getDiffError: () => string; reload: () => void; onReviewedChange: () => void };
@@ -311,7 +310,7 @@ export function createPullFilesPane(host: PullFilesPaneHost): PullFilesPane {
         checkBtn(f),
         h('span.pd-st', { class: f.status, title: STATUS_WORD[f.status] }, f.status),
         h('span.pd-path', {}, f.path.slice(slash + 1), mode === 'list' && slash >= 0 ? h('span.dir', {}, ` ${f.path.slice(0, slash)}`) : null),
-        n ? h('span.pd-c', { title: `${n} comment${n > 1 ? 's' : ''}` }, `💬${n}`) : null,
+        n ? h('span.pd-c', { title: `${n} comment${n > 1 ? 's' : ''}` }, icon('message', 12), n) : null,
         h('span.gh-pm', {}, f.binary ? h('span.bin', {}, 'bin') : h('span', {}, h('span.add', {}, `+${f.additions}`), ' ', h('span.del', {}, `−${f.deletions}`))),
       ),
     );
@@ -416,7 +415,7 @@ export function createPullFilesPane(host: PullFilesPaneHost): PullFilesPane {
           h('span.pd-st', { class: f.status, title: STATUS_WORD[f.status] }, f.status),
           h('span.pd-fpath', { title: f.path }, f.status === 'R' && f.oldPath ? `${f.oldPath} → ${f.path}` : f.path),
           h('span.gh-pm', {}, f.binary ? h('span.bin', {}, 'binary') : h('span', {}, h('span.add', {}, `+${f.additions}`), ' ', h('span.del', {}, `−${f.deletions}`))),
-          n ? h('span.pd-c', {}, `💬 ${n}`) : null,
+          n ? h('span.pd-c', {}, icon('message', 12), n) : null,
           h('span.pd-stale.hidden', { title: 'The file changed after you marked it reviewed' }, 'changed since review'),
           h('label.pd-viewed', { title: 'Mark as reviewed (V)' }, box, 'Reviewed'),
         ),

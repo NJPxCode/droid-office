@@ -1,14 +1,15 @@
-import type { GhCheck, GhComment, GhLabel } from '../../../shared/protocol';
+import type { GhComment, GhLabel } from '../../../shared/protocol';
 import type { Net } from '../../net';
 import { AVATAR_COLORS, words } from '../../state';
 import { h, timeAgo } from '../dom';
+import { icon } from '../icons';
 import { emptyState } from '../kit';
 import { markdown } from '../markdown';
 import { DRAFT_KEY, commentWaiters, pref, savePref } from './api';
 export function labelChip(l: GhLabel) {
   const n = parseInt(l.color.slice(1), 16);
   const lum = Number.isNaN(n) ? 1 : (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
-  const chip = h('span.label', { class: lum < 0.55 ? 'dark' : '' }, l.name);
+  const chip = h('span.label', { title: l.name, class: lum < 0.55 ? 'dark' : '' }, l.name);
   return chip.style.setProperty('--label', l.color), chip;
 }
 export function avatar(name: string) {
@@ -34,7 +35,7 @@ export function when(iso: string, url?: string) {
   const title = iso ? new Date(iso).toLocaleString() : '';
   return url ? h('a.when', { href: url, target: '_blank', rel: 'noopener noreferrer', title }, timeAgo(iso)) : h('span.when', { title }, timeAgo(iso));
 }
-export const REVIEW_BADGE: Record<string, [string, string]> = { APPROVED: ['✅ approved', 'ok'], CHANGES_REQUESTED: ['🛠 requested changes', 'bad'], COMMENTED: ['💬 reviewed', ''], DISMISSED: ['review dismissed', 'muted'] };
+export const REVIEW_BADGE: Record<string, [string, string]> = { APPROVED: ['approved', 'ok'], CHANGES_REQUESTED: ['requested changes', 'bad'], COMMENTED: ['reviewed', ''], DISMISSED: ['review dismissed', 'muted'] };
 export const commentCard = (c: GhComment, itemUrl: string, verb: string, badge?: [string, string]) =>
   h(
     'article.gh-card',
@@ -45,16 +46,10 @@ export const commentCard = (c: GhComment, itemUrl: string, verb: string, badge?:
 export const nodes = (...xs: (Node | string | null | undefined)[]): (Node | string)[] => xs.filter((x): x is Node | string => x != null);
 export const spinnerRow = (text: string) => h('div.gh-loading', {}, h('span.spinner'), text);
 export function errorBox(text: string, retry?: () => void) {
-  const box = emptyState('⚠️', `Couldn't load from ${words().site}`, text, retry ? h('button.btn', { type: 'button', onclick: retry }, 'Try again') : undefined);
+  const box = emptyState(icon('alert', 24), `Couldn't load from ${words().site}`, text, retry ? h('button.btn', { type: 'button', onclick: retry }, 'Try again') : undefined);
   return box.classList.add('gh-error'), box;
 }
-const CHECK_ICON: Record<GhCheck['state'], string> = { pass: '✅', fail: '❌', pending: '🟡', skip: '⚪' };
-export const stateOf = (it: { state: string; isDraft?: boolean }): [string, string] => (it.state === 'MERGED' ? ['merged', 'merged'] : it.state === 'CLOSED' ? ['closed', 'offline'] : it.isDraft ? ['draft', 'idle'] : ['open', 'working']);
-export function checksList(checks: GhCheck[]) {
-  const order: GhCheck['state'][] = ['fail', 'pending', 'pass', 'skip'];
-  const sorted = [...checks].sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state));
-  return h('ul.gh-checks', {}, ...sorted.map((c) => h('li', {}, h('span', { 'aria-label': c.state }, CHECK_ICON[c.state]), c.url ? h('a', { href: c.url, target: '_blank', rel: 'noopener noreferrer' }, c.name) : h('span', {}, c.name))));
-}
+export const stateOf = (it: { state: string; isDraft?: boolean }): [string, string] => (it.state === 'MERGED' ? ['merged', 'merged'] : it.state === 'CLOSED' ? ['closed', 'offline'] : it.isDraft ? ['draft', 'idle'] : ['open', 'done']);
 export type CommentBox = { el: HTMLElement; setViewer(login: string): void; dispose(): void };
 export function commentBox(kind: 'issue' | 'pull', number: number, itemUrl: string, net: Net, onPosted: (c: GhComment) => void): CommentBox {
   const draftKey = `${DRAFT_KEY}${itemUrl}`;

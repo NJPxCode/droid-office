@@ -4,6 +4,9 @@ import type { GhIssue, GhLabel, GhPull, WorkerInfo } from '../../shared/protocol
 import type { Net } from '../net';
 import { store, words, workerForPull } from '../state';
 import { h, openModal, timeAgo } from './dom';
+import { avatar } from './pull/ui-helpers';
+import { icon } from './icons';
+import { runIcon } from './svg/forge';
 import { emptyState } from './kit';
 import { labelChip, openIssue, openLabels, openPull } from './pull';
 import { renderJiraBoard } from './jira';
@@ -78,28 +81,36 @@ export function card(ref: Piece, title: string, chips: Piece[], meta: Piece[], w
       'div.card-top',
       {},
       h('span.num', {}, ref),
+      when ? h('span.card-when', {}, when) : h('span.grow'),
       onLabels
         ? h(
             'button.card-labels',
             { type: 'button', title: 'Change the labels', 'aria-label': `Change the labels on ${typeof ref === 'string' ? ref : ref.textContent}`, onclick: ((e: Event) => (e.stopPropagation(), onLabels())) as EventListener },
-            'Labels',
+            icon('tag', 14),
           )
         : null,
     ),
-    h('div.ttl', {}, title),
+    h('div.ttl', { title }, title),
     tags.length ? h('div.card-tags', {}, ...tags) : null,
-    h('div.meta', {}, ...pieces(meta), when ? h('span.card-when', {}, when) : null),
+    h('div.meta', {}, ...pieces(meta)),
   );
 }
 const lineCounts = (it: GhPull) => h('span.gh-pm', {}, h('span.add', {}, `+${it.additions}`), ' ', h('span.del', {}, `−${it.deletions}`));
-const checksDot = (state: GhPull['checks']): Piece => (state === 'none' ? '' : h('span.ci-dot', { class: state, title: CHECK_WORD[state], 'aria-label': CHECK_WORD[state] }));
+function person(names: string[], author: string) {
+  const text = names.length ? names.join(', ') : author;
+  return h('span.card-person', { title: `${names.length ? 'Assigned to' : 'By'} ${text}` }, avatar(names[0] ?? author), h('span', {}, text));
+}
+function checkMark(state: GhPull['checks']): Piece {
+  if (state === 'none') return '';
+  return h('span.card-check', { title: CHECK_WORD[state], role: 'img', 'aria-label': CHECK_WORD[state] }, runIcon(state === 'pass' ? 'success' : state === 'fail' ? 'failure' : 'pending', 14));
+}
 export function openBoard(kind: 'issues' | 'pulls', net: Net, actions: BoardActions, startTab: 'issues' | 'jira' = 'issues') {
   const body = h('div.body.board-body');
   const status = h('p.sub.board-status');
   let tab: 'issues' | 'jira' = kind === 'issues' ? startTab : 'issues';
   const onJira = () => kind === 'issues' && tab === 'jira' && !!store.jiraBoard;
-  const refresh = h('button.btn', { type: 'button', onclick: () => net.send(onJira() ? { t: 'jira.refresh' } : { t: 'gh.refresh' }) }, 'Refresh');
-  const close = h('button.btn.icon.close', { type: 'button', 'aria-label': 'Close', title: 'Close (Esc)' }, '✕');
+  const refresh = h('button.btn', { type: 'button', onclick: () => net.send(onJira() ? { t: 'jira.refresh' } : { t: 'gh.refresh' }) }, icon('refresh', 14), 'Refresh');
+  const close = h('button.btn.icon.close', { type: 'button', 'aria-label': 'Close', title: 'Close (Esc)' }, icon('x', 14));
   const pulls = words().cli === 'glab' ? 'Merge requests' : 'Pull requests';
   const tabIssues = h('button.tab', { type: 'button', role: 'tab' }, 'Issues');
   const tabJira = h('button.tab', { type: 'button', role: 'tab' });
@@ -107,7 +118,7 @@ export function openBoard(kind: 'issues' | 'pulls', net: Net, actions: BoardActi
   const el = h(
     'div.modal.full.board',
     { role: 'dialog', 'aria-label': kind === 'issues' ? 'Issues board' : `${pulls} board` },
-    h('header', {}, h('div.titles', {}, h('h2', {}, kind === 'issues' ? 'Issues' : pulls), status), h('div.actions', {}, refresh), close),
+    h('header', {}, icon(kind === 'issues' ? 'board' : 'pr', 20), h('div.titles', {}, h('h2', {}, kind === 'issues' ? 'Issues' : pulls), status), h('div.actions', {}, refresh), close),
     tabs,
     body,
   );
@@ -156,13 +167,20 @@ export function openBoard(kind: 'issues' | 'pulls', net: Net, actions: BoardActi
       spellcheck: 'false',
       autocomplete: 'off',
     }) as HTMLInputElement;
-    const clear = h('button.col-search-clear', { type: 'button', 'aria-label': 'Clear the title filter', title: 'Clear' }, '✕');
-    const section = h('section.column');
+    const clear = h('button.col-search-clear', { type: 'button', 'aria-label': 'Clear the title filter', title: 'Clear' }, icon('x', 14));
+    const section = h('section.column', { class: col.key });
     const fill = () => {
       const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
       const shown = columnCards(col.items, picked, search.value, col.max);
       ul.replaceChildren(...shown.map((it) => cardOf(it)));
-      if (!shown.length) ul.append(h('li.col-empty', {}, words.length ? `No titles match “${search.value.trim()}”${picked.length ? ' with those labels' : ''}` : picked.length ? 'Nothing here with those labels' : 'Nothing here'));
+      if (!shown.length)
+        ul.append(
+          h(
+            'li.col-empty',
+            {},
+            words.length ? `No titles match “${search.value.trim()}”${picked.length ? ' with those labels' : ''}` : picked.length ? 'Nothing here with those labels' : `No ${kind === 'issues' ? 'issues' : pulls.toLowerCase()} here`,
+          ),
+        );
       void ((count.textContent = picked.length || words.length ? `${shown.length} / ${col.items.slice(0, col.max).length}` : String(shown.length)), clear.classList.toggle('hidden', !search.value));
       section.classList.toggle('filtered', picked.length > 0 || words.length > 0);
     };
@@ -180,7 +198,7 @@ export function openBoard(kind: 'issues' | 'pulls', net: Net, actions: BoardActi
       h('span.col-title', {}, col.title),
       h('span.col-count', {}, count, h('span.col-caret', { 'aria-hidden': 'true' }, open ? '▴' : '▾')),
     );
-    section.append(h('h4.col-h', {}, head), h('div.col-search', {}, search, clear));
+    section.append(h('h4.col-h', {}, head), h('div.col-search', {}, icon('search', 14), search, clear));
     if (open) section.append(labelPicker(col, all, picked));
     else if (picked.length)
       section.append(
@@ -188,7 +206,7 @@ export function openBoard(kind: 'issues' | 'pulls', net: Net, actions: BoardActi
           'div.col-active',
           {},
           ...picked.map((name) => labelChip({ name, color: all.get(name) ?? '#888888' })),
-          h('button.col-clear', { type: 'button', 'aria-label': 'Clear label filter', title: 'Show every card', onclick: () => setFilter(col.key, []) }, '✕'),
+          h('button.col-clear', { type: 'button', 'aria-label': 'Clear label filter', title: 'Show every card', onclick: () => setFilter(col.key, []) }, icon('x', 14)),
         ),
       );
     return section.append(ul), fill(), section;
@@ -217,7 +235,7 @@ export function openBoard(kind: 'issues' | 'pulls', net: Net, actions: BoardActi
     body.replaceChildren();
     if (st.error && !st.items.length) {
       const w = words();
-      const box = emptyState('⚠️', `Couldn't load from ${w.site}`, st.error);
+      const box = emptyState(icon('alert', 24), `Couldn't load from ${w.site}`, st.error);
       box.classList.add('board-error');
       void (box.append(h('p', {}, 'The server runs ', h('code', {}, w.cli), ' in the project directory. Make sure it is installed and signed in (', h('code', {}, `${w.cli} auth login`), ').')), body.append(box));
       return;
@@ -231,10 +249,7 @@ export function openBoard(kind: 'issues' | 'pulls', net: Net, actions: BoardActi
               `#${it.number}`,
               it.title,
               labelChips(it.labels),
-              [
-                it.assignees.length ? h('span', { title: 'Assigned' }, `👤 ${it.assignees.join(', ')}`) : `by ${it.author}`,
-                it.comments ? h('span.card-comments', { title: `${it.comments} comment${it.comments === 1 ? '' : 's'}` }, `💬 ${it.comments}`) : '',
-              ],
+              [person(it.assignees, it.author), it.comments ? h('span.card-comments', { title: `${it.comments} comment${it.comments === 1 ? '' : 's'}` }, icon('message', 13), it.comments) : ''],
               timeAgo(it.updatedAt),
               () => openIssue(it, net, actions),
               () => openLabels('issue', it, net),
@@ -250,7 +265,7 @@ export function openBoard(kind: 'issues' | 'pulls', net: Net, actions: BoardActi
               words().ref(it.number),
               it.title,
               [w ? deskChip(w) : '', ...labelChips(it.labels), it.reviewDecision === 'CHANGES_REQUESTED' ? h('span.qchip.bad', {}, 'changes requested') : ''],
-              [checksDot(it.checks), `by ${it.author}`, lineCounts(it)],
+              [person([], it.author), checkMark(it.checks), lineCounts(it)],
               timeAgo(it.updatedAt),
               () => openPull(it, net, actions),
               () => openLabels('pull', it, net),
@@ -266,6 +281,6 @@ export function openBoard(kind: 'issues' | 'pulls', net: Net, actions: BoardActi
   if (kind === 'issues') unsubs.push(store.on('jiraBoard', render));
   if (kind === 'pulls') unsubs.push(store.on('workers', render));
   const timer = setInterval(statusText, 15000);
-  const modal = openModal(el, { doing: kind === 'issues' ? '📋 at the issues board' : `🔀 at the ${words().pr} board`, onClose: () => void (unsubs.forEach((u) => u()), clearInterval(timer)) });
+  const modal = openModal(el, { doing: kind === 'issues' ? 'at the issues board' : `at the ${words().pr} board`, onClose: () => void (unsubs.forEach((u) => u()), clearInterval(timer)) });
   void (close.addEventListener('click', () => modal.close()), render());
 }

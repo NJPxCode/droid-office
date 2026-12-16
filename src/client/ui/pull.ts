@@ -3,6 +3,7 @@ import type { Net } from '../net';
 import { store, words, workerForPull } from '../state';
 import { issuePrompt, type BoardActions } from './boards';
 import { h, openModal, type Modal } from './dom';
+import { icon } from './icons';
 import { parseDiff, type DiffFile } from './pulldiff';
 import { TAB_KEY, fixAndMergePrompt, fixConflictsPrompt, getJson, getText, issueContext, pref, pullContext, reviewPrompt, routePullMessage, savePref } from './pull/api';
 import { conflicted, mergePref, openClose, openMerge, type MergeStatus } from './pull/merge-status';
@@ -19,8 +20,8 @@ export function openPull(first: GhPull, net: Net, actions: BoardActions) {
   let tab: 'conversation' | 'files' = pref<string>(TAB_KEY, '') === 'files' ? 'files' : 'conversation';
   const pill = h('span.pill');
   const title = h('h3.gh-title');
-  const reload = h('button.btn', { type: 'button', title: `Reload from ${words().site}` }, 'Reload');
-  const close = h('button.btn.icon.close', { type: 'button', 'aria-label': 'Close', title: 'Close (Esc)' }, '✕');
+  const reload = h('button.btn', { type: 'button', title: `Reload from ${words().site}` }, icon('refresh', 14), 'Reload');
+  const close = h('button.btn.icon.close', { type: 'button', 'aria-label': 'Close', title: 'Close (Esc)' }, icon('x'));
   const meta = h('div.gh-meta');
   const aside = h('aside.gh-side');
   const tabConv = h('button.tab', { type: 'button', role: 'tab' });
@@ -37,11 +38,11 @@ export function openPull(first: GhPull, net: Net, actions: BoardActions) {
   const el = h(
     'div.modal.full.gh-window',
     { role: 'dialog', 'aria-label': `${words().pull} ${words().ref(it.number)}`, tabindex: -1 },
-    h('header', {}, pill, h('div.titles', {}, h('h2', {}, `${words().pull} ${words().ref(it.number)}`)), h('div.actions', {}, reload), close),
+    h('header', {}, icon('pr', 18), pill, h('div.titles', {}, h('h2', {}, `${words().pull} ${words().ref(it.number)}`)), h('div.actions', {}, reload), close),
     h('div.gh-hero', {}, title, meta),
     h('nav.tabs.gh-strip', { role: 'tablist' }, tabConv, tabFiles),
     h('div.gh-body', {}, conv, filesPane.el),
-    h('footer', {}, h('a.grow.gh-open', { href: it.url, target: '_blank', rel: 'noopener noreferrer' }, `Open on ${words().site} ↗`), footBtns),
+    h('footer', {}, h('a.grow.gh-open', { href: it.url, target: '_blank', rel: 'noopener noreferrer' }, `Open on ${words().site}`, icon('external', 13)), footBtns),
   );
   const handToWorker = () => {
     const p = mergePref(detail?.repo.methods ?? ['squash', 'merge', 'rebase']);
@@ -51,23 +52,23 @@ export function openPull(first: GhPull, net: Net, actions: BoardActions) {
   };
   const renderFrame = () => {
     const [word, cls] = stateOf(it);
-    void ((pill.className = `pill ${cls}`), (pill.textContent = word), title.replaceChildren(h('span.gh-ref', {}, words().ref(it.number)), ' ', it.title), (title.title = it.title));
+    void ((pill.className = `pill ${cls}`), (pill.textContent = word), title.replaceChildren(it.title), (title.title = it.title));
     const commits = detail ? `${detail.commits} commit${detail.commits === 1 ? '' : 's'}` : 'its commits';
     meta.replaceChildren(
       ...nodes(
         avatar(it.author),
-        h('b', {}, it.author),
-        h('span', {}, it.state === 'MERGED' ? `merged ${commits} into` : `wants to merge ${commits} into`),
-        h('code', { title: it.baseRefName }, it.baseRefName),
-        h('span', {}, 'from'),
-        h('code', { title: it.headRefName }, it.headRefName),
+        h('b', { title: it.author }, it.author),
+        h('span.gh-branches', {}, h('code', { title: it.headRefName }, it.headRefName), icon('arrow', 14), h('code', { title: it.baseRefName }, it.baseRefName)),
+        detail ? h('span', {}, commits) : null,
         h('span.gh-pm', {}, h('span.add', {}, `+${it.additions}`), ' ', h('span.del', {}, `−${it.deletions}`)),
       ),
     );
     renderPullAside(aside, it, detail, net, (labels) => ((it = { ...it, labels }), renderFrame()));
     const done = filesPane.reviewedCount();
-    tabConv.replaceChildren(...nodes('Conversation', detail ? h('span.n', {}, String(detail.comments.length + detail.reviews.length + detail.reviewComments.filter((c) => !c.replyTo).length)) : null));
-    tabFiles.replaceChildren(...nodes('Files changed', files ? h('span.n', {}, String(files.length)) : null, files?.length ? h('span.gh-progress', { class: done === files.length ? 'all' : '' }, `✓ ${done}/${files.length}`) : null));
+    tabConv.replaceChildren(...nodes(icon('message', 15), 'Conversation', detail ? h('span.n', {}, String(detail.comments.length + detail.reviews.length + detail.reviewComments.filter((c) => !c.replyTo).length)) : null));
+    tabFiles.replaceChildren(
+      ...nodes(icon('diff', 15), 'Files changed', files ? h('span.n', {}, String(files.length)) : null, files?.length ? h('span.gh-progress', { class: done === files.length ? 'all' : '' }, `${done}/${files.length} reviewed`) : null),
+    );
     void (tabConv.classList.toggle('on', tab === 'conversation'), tabFiles.classList.toggle('on', tab === 'files'), tabConv.setAttribute('aria-selected', String(tab === 'conversation')));
     void (tabFiles.setAttribute('aria-selected', String(tab === 'files')), conv.classList.toggle('hidden', tab !== 'conversation'), filesPane.el.classList.toggle('hidden', tab !== 'files'));
     const isOpen = it.state === 'OPEN';
@@ -130,7 +131,7 @@ export function openPull(first: GhPull, net: Net, actions: BoardActions) {
     if (!fresh) return;
     void ((it = detail ? { ...fresh, state: fresh.state === 'OPEN' ? detail.state : fresh.state } : fresh), renderFrame());
   });
-  const modal: Modal = openModal(el, { doing: `🔀 reading ${words().pr} ${words().ref(it.number)}`, onClose: () => void (unsub(), comment.dispose()) });
+  const modal: Modal = openModal(el, { doing: `reading ${words().pr} ${words().ref(it.number)}`, onClose: () => void (unsub(), comment.dispose()) });
   void (close.addEventListener('click', () => modal.close()), renderFrame(), filesPane.setup(), loadAll(), setTimeout(() => el.focus({ preventScroll: true }), 30));
 }
 export function openIssue(first: GhIssue, net: Net, actions: BoardActions) {
@@ -138,7 +139,7 @@ export function openIssue(first: GhIssue, net: Net, actions: BoardActions) {
   const itemUrl = it.url;
   let detail: GhIssueDetail | null = null;
   let error = '';
-  const close = h('button.btn.icon.close', { type: 'button', 'aria-label': 'Close', title: 'Close (Esc)' }, '✕');
+  const close = h('button.btn.icon.close', { type: 'button', 'aria-label': 'Close', title: 'Close (Esc)' }, icon('x'));
   const pill = h('span.pill');
   const conv = h('div.gh-conv');
   const thread = h('div.gh-items');
@@ -150,17 +151,17 @@ export function openIssue(first: GhIssue, net: Net, actions: BoardActions) {
   const pickUp = h('button.btn', { type: 'button', title: 'Carry its card to an empty desk or a worker, and press E there', onclick: () => actions.pickUp(it) }, 'Pick it up');
   const info = h('div.gh-side-info');
   conv.append(h('div.gh-detail', {}, h('div.gh-col', {}, thread, comment.el), h('aside.gh-side', {}, info)));
-  const title = h('h3.gh-title', { title: it.title }, h('span.gh-ref', {}, `#${it.number}`), ' ', it.title);
+  const title = h('h3.gh-title', { title: it.title }, it.title);
   const el = h(
     'div.modal.xl.gh-window.issue',
     { role: 'dialog', 'aria-label': `Issue #${it.number}` },
-    h('header', {}, pill, h('div.titles', {}, h('h2', {}, `Issue #${it.number}`)), close),
+    h('header', {}, icon('alert', 18), pill, h('div.titles', {}, h('h2', {}, `Issue #${it.number}`)), close),
     h('div.gh-hero', {}, title),
     h('div.gh-body', {}, conv),
     h(
       'footer',
       {},
-      h('a.grow.gh-open', { href: it.url, target: '_blank', rel: 'noopener noreferrer' }, `Open on ${words().site} ↗`),
+      h('a.grow.gh-open', { href: it.url, target: '_blank', rel: 'noopener noreferrer' }, `Open on ${words().site}`, icon('external', 13)),
       h(
         'div.gh-actions',
         {},
@@ -219,6 +220,6 @@ export function openIssue(first: GhIssue, net: Net, actions: BoardActions) {
       void ((it = detail ? { ...fresh, state: fresh.state === 'OPEN' ? detail.state : fresh.state } : fresh), renderFrame());
     }),
   ];
-  const modal = openModal(el, { doing: `📋 reading issue #${it.number}`, onClose: () => void (comment.dispose(), unsubs.forEach((u) => u())) });
+  const modal = openModal(el, { doing: `reading issue #${it.number}`, onClose: () => void (comment.dispose(), unsubs.forEach((u) => u())) });
   void (close.addEventListener('click', () => modal.close()), renderFrame(), load());
 }

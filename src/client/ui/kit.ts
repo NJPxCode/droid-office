@@ -25,7 +25,7 @@ export function disclosure(label: string, ...content: Child[]): Disclosure {
   const meta = h('span.disclosure-meta');
   return Object.assign(h('details.disclosure', {}, h('summary', {}, h('span.disclosure-label', {}, label), meta), h('div.disclosure-body', {}, ...content)), { summary: meta.parentElement!, meta });
 }
-export const emptyState = (icon: string, title: string, text?: Child, action?: HTMLElement): HTMLDivElement =>
+export const emptyState = (icon: string | SVGSVGElement, title: string, text?: Child, action?: HTMLElement): HTMLDivElement =>
   h('div.empty-state', {}, h('div.empty-icon', { 'aria-hidden': 'true' }, icon), h('b', {}, title), text ? h('p', {}, text) : null, action ?? null);
 export const colorDot = (color: string): HTMLSpanElement => {
   const el = h('span.dot', { 'aria-hidden': 'true' });
