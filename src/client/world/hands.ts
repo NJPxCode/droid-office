@@ -13,7 +13,7 @@ import { mesh, toonUnique } from './toon';
 import { Wand } from './wand';
 import type { WandPose } from './wand-motion';
 export type HandsInput = { yaw: number; pitch: number; walkPhase: number; walking: boolean; airborne: boolean; jitter: number; grip?: 'ladder' | null };
-const GLOVE = '#35445a';
+const GLOVE = '#101113';
 const CUFF = '#56667f';
 const TOSS_SLIDE = 0.048;
 const lift = new THREE.Vector3();
