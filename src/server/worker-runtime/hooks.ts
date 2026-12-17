@@ -23,7 +23,8 @@ type HookContext = {
   syncBranch(worker: Worker): Promise<void>;
   tool(workerId: string, refresh: ToolRefresh): void;
   notePrompt(worker: Worker, text: string): void;
-  beforePrompt?(info: WorkerInfo): string | undefined;
+  /** Context for the submission Droid is about to run; `prompt` is its text as submitted. */
+  beforePrompt?(info: WorkerInfo, prompt: string | undefined): string | undefined;
   sessionStart?(info: WorkerInfo): string | undefined;
   beforeStop(info: WorkerInfo): string | undefined;
   /** Why the office refuses this tool call right now, if it does. */
@@ -90,7 +91,7 @@ export class WorkerHooks {
       }
       if (replies) {
         const notes: string[] = [];
-        const reminder = this.context.beforePrompt?.(w.info);
+        const reminder = this.context.beforePrompt?.(w.info, typeof report.prompt === 'string' ? report.prompt : undefined);
         if (reminder) notes.push(reminder);
         void (notes.push(...this.context.delivery.takeOutbox(w)), (reply = this.hookContext('UserPromptSubmit', notes)));
       }

@@ -1,7 +1,6 @@
 import type { MissionControlState, MissionTeamMember } from '../../src/shared/mission-control.js';
 import { ORCHESTRATOR_ID } from '../../src/shared/mission-control.js';
 import type { WorkerAsk, WorkerInfo, WorkerStatus } from '../../src/shared/protocol.js';
-import { VOICE_HINT } from '../../src/shared/prompts.js';
 import { VoiceRelay } from '../../src/shared/voice-relay.js';
 import type { ThreadEntry } from '../../src/shared/worker-thread.js';
 import type { LiveCall } from './live.js';
@@ -90,7 +89,7 @@ export class FakeOffice {
   private received(text: string) {
     this.prompts.push(text);
     this.call.log({ kind: 'orchestrator', text: `Received prompt: ${text}` });
-    this.entry('user', `${text}\n\n${VOICE_HINT}`);
+    this.entry('user', text);
     const turn = this.script.shift() ?? FALLBACK;
     this.startTurn(turn);
   }

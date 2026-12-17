@@ -274,8 +274,8 @@ object ClientMsg {
             if (images.isNotEmpty()) put("images", JsonArray(images.map(::JsonPrimitive)))
             if (queue) put("queue", true)
         }
-    /** [voice] marks a prompt the owner spoke on a call, so the office asks for a reply that reads well aloud. */
-    /** [typed] marks dock text on a call: the office still guards it like speech but skips the speech hint. */
+    /** [voice] marks a prompt the owner spoke on a call, so the Orchestrator knows Gemini may have misheard or reworded it. */
+    /** [typed] marks dock text on a call: the office still guards it like speech, but it is the owner's exact words. */
     fun orchestratorPrompt(prompt: String, images: List<String> = emptyList(), queue: Boolean = false, voice: Boolean = false, typed: Boolean = false, requestId: String? = null) = obj("orchestrator.prompt") {
         put("prompt", prompt); if (images.isNotEmpty()) put("images", JsonArray(images.map(::JsonPrimitive))); if (queue) put("queue", true)
         if (voice) put("voice", true); if (typed) put("typed", true); requestId?.let { put("requestId", it) }

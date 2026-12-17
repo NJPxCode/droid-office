@@ -172,7 +172,7 @@ class VoiceCall(private val scope: CoroutineScope, private val connection: Offic
         page
     }
     private val host = object : VoiceRelayHost {
-        // Typed text keeps the office's guard against typing into an open dialog, without the speech hint.
+        // Typed text keeps the office's guard against typing into an open dialog, with no voice source context.
         override suspend fun prompt(text: String, typed: Boolean): String? {
             if (!sameOffice()) return "Switched offices."
             val id = Uuid.random().toString()

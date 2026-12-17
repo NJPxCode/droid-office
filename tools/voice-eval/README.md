@@ -1,6 +1,6 @@
 # Voice relay eval
 
-Scores the voice front desk (`src/server/gemini-live.ts`) and the spoken-prompt notice (`VOICE_HINT` in `src/shared/prompts.ts`) against live models. It makes paid Gemini and Factory calls and is never part of `npm test`.
+Scores the voice front desk (`src/server/gemini-live.ts`) and the Orchestrator's voice notices (`VOICE_CALL_CONTEXT` and `voiceSourceContext` in `src/shared/prompts.ts`) against live models. It makes paid Gemini and Factory calls and is never part of `npm test`.
 
 ## Relay calls: `npm run eval:voice`
 
@@ -23,9 +23,9 @@ npm run eval:voice -- --case long- --samples 3 --compare tools/voice-eval/runs/<
 
 `--concurrency` (default 6) sets how many calls run at once. A full run of 3 samples is about 300 calls and takes around 40 minutes at concurrency 8.
 
-## VOICE_HINT: `npm run eval:voice-hint`
+## Voice notices: `npm run eval:voice-hint`
 
-A real Droid Orchestrator (`droid exec`, default `claude-haiku-5-5`, with the office's `orchestrator.system` brief) answers typical spoken requests in a seeded office: a fresh orchestration-eval rig (`tools/orchestration-eval/rig.ts`) per sample serves the real Office MCP with workers, reports, PRs and test output. With the hint, `VOICE_HINT` arrives as `UserPromptSubmit` `additionalContext`, as it does in the office. Without it, the hook adds nothing. The judge reads everything the relay would read aloud, plus the office data the Orchestrator saw, and scores speakability and completeness. Hard checks count markup, links and paths, questions, and words.
+A real Droid Orchestrator (`droid exec`, default `claude-haiku-5-5`, with the office's `orchestrator.system` brief) answers typical spoken requests in a seeded office: a fresh orchestration-eval rig (`tools/orchestration-eval/rig.ts`) per sample serves the real Office MCP with workers, reports, PRs and test output. With the hint, the call context and source context a spoken request on a call gets arrive as `UserPromptSubmit` `additionalContext`, as they do in the office. Without it, the hook adds nothing. The judge reads everything the relay would read aloud, plus the office data the Orchestrator saw, and scores speakability and completeness. Hard checks count markup, links and paths, questions, and words.
 
 ```bash
 export GEMINI_API_KEY=… FACTORY_API_KEY=…   # Droid from https://app.factory.ai/cli

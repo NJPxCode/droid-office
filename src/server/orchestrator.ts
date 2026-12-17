@@ -7,7 +7,10 @@ import type { ScreenFrame } from './screen-frame.js';
 import { missionTeam } from './building-agent.js';
 import { BUILDING_TOOLS, ORCHESTRATOR_WHITEBOARD_TOOLS } from './office-mcp/index.js';
 import { officePrompt, type PromptSource } from './prompts.js';
-import { floorHint, VOICE_ASK_REFUSED, VOICE_HINT } from '../shared/prompts.js';
+import { floorHint, VOICE_ASK_REFUSED, VOICE_CALL_CONTEXT, voiceSourceContext } from '../shared/prompts.js';
+import { SubmissionLog } from './orchestrator-sources.js';
+/** A message accepted this close to a turn's end may still be on its way into Droid's next submission. */
+const REST_GRACE_MS = 15_000;
 import { ASK_TOOLS } from './worker-runtime/hooks.js';
 import type { Team } from './team.js';
 import { WorkerManager, type HookEnv } from './workers.js';
@@ -54,7 +57,8 @@ export class Orchestrator {
   private restartAtRest = false;
   private hint?: string;
   private pendingHint?: string;
-  private pendingVoice = false;
+  /** What the owner sent that Droid hasn't submitted yet, so its hook can tell spoken requests from typed ones. */
+  private readonly submissions = new SubmissionLog();
   /** Companions on a voice call with the Orchestrator: while any is, it asks its questions in its replies. */
   private calls = new Set<string>();
   constructor(private readonly opts: OrchestratorOptions) {
@@ -84,13 +88,15 @@ export class Orchestrator {
     );
     void ((this.workers.systemPrompt = (info) => officePrompt(opts.prompts, 'orchestrator.system', { name: info.name, folder: this.cwd })), (this.workers.allowTools = { matcher: ORCHESTRATOR_ALLOWED_TOOLS, reason: ALLOWED }));
     void ((this.workers.asleep = () => !this.settings.on), (this.workers.modelGate = (model) => opts.modelGate?.(model)));
-    this.workers.beforePrompt = (info) => {
+    this.workers.beforePrompt = (info, prompt) => {
       const hint = this.pendingHint;
-      const voice = this.pendingVoice;
-      void ((this.pendingHint = undefined), (this.pendingVoice = false));
+      this.pendingHint = undefined;
       if (hint) this.hint = hint;
-      return [hint, voice && VOICE_HINT, ...opts.floors().map((f) => f.team.beforePrompt(info))].filter(Boolean).join('\n\n') || undefined;
+      const spoken = prompt === undefined ? undefined : this.submissions.match(prompt);
+      const notes = [hint, this.calls.size ? VOICE_CALL_CONTEXT : undefined, spoken && voiceSourceContext(spoken.parts, spoken.spoken)];
+      return [...notes, ...opts.floors().map((f) => f.team.beforePrompt(info))].filter(Boolean).join('\n\n') || undefined;
     };
+    this.workers.queueCleared = (_id, cleared) => (cleared ? cleared.forEach((m) => this.submissions.drop(m)) : this.submissions.forget());
     this.workers.beforeTool = (_info, tool) => (this.calls.size && ASK_TOOLS.has(tool) ? VOICE_ASK_REFUSED : undefined);
     this.workers.beforeStop = (info) => {
       const notes = opts.floors().flatMap((f) => f.team.beforeStop(info) ?? []);
@@ -153,16 +159,15 @@ export class Orchestrator {
     if (voice && this.info?.status === 'needs_input') return 'The Orchestrator is waiting for an answer in the office. Nothing was sent.';
     const hint = floor ? floorHint(floor) : undefined;
     const give = hint !== undefined && hint !== (this.pendingHint ?? this.hint);
-    // Typed on a call: guarded like speech, but the owner's exact words need no hint about transcription slips.
-    const spoken = voice && !typed;
-    const inline = (give || spoken) && ((queue && this.running() && this.info?.status === 'working') || this.workers.legacyHooks(ORCHESTRATOR_ID));
-    const notes = [give && hint, spoken && VOICE_HINT].filter(Boolean).join('\n\n');
-    const error = this.send(inline ? `${text}\n\n${notes}` : text, images, queue);
-    if (!error && give)
+    const inline = give && ((queue && this.running() && this.info?.status === 'working') || this.workers.legacyHooks(ORCHESTRATOR_ID));
+    const error = this.send(inline ? `${text}\n\n${hint}` : text, images, queue);
+    if (error) return error;
+    if (give)
       if (inline) void ((this.hint = hint), (this.pendingHint = undefined));
       else this.pendingHint = hint;
-    if (!error && spoken && !inline) this.pendingVoice = true;
-    return error;
+    // Text typed on a call is guarded like speech, yet it is the owner's exact words.
+    this.submissions.accept(text, voice && !typed ? 'speech' : 'typed', { queued: queue, images: !!images?.length });
+    return undefined;
   }
   private send(text: string, images: readonly string[] | undefined, queue: boolean): string | undefined {
     if (!this.info) return this.spawn(text, images);
@@ -188,11 +193,14 @@ export class Orchestrator {
     } else if (this.calls.delete(client) && !this.calls.size) this.workers.detach(ORCHESTRATOR_ID, VOICE_VIEWER);
   }
   interrupt(): boolean {
-    return this.workers.cancelTurn(ORCHESTRATOR_ID);
+    const stopped = this.workers.cancelTurn(ORCHESTRATOR_ID);
+    // Escape drops the steers still waiting in the stopped turn; Ctrl+Enter queued turns still run.
+    if (stopped) this.submissions.forget(true);
+    return stopped;
   }
   /** Kills its session and, when it can run, starts a fresh one at once. True when a fresh session started. */
   reset(): boolean {
-    void ((this.restartAtRest = false), (this.hint = undefined), (this.pendingHint = undefined), (this.pendingVoice = false), this.workers.forget(ORCHESTRATOR_ID));
+    void ((this.restartAtRest = false), (this.hint = undefined), (this.pendingHint = undefined), this.submissions.forget(), this.workers.forget(ORCHESTRATOR_ID));
     const fresh = this.settings.on && !this.blocked() && this.spawn(undefined) === undefined;
     return this.opts.changed(), fresh;
   }
@@ -211,7 +219,7 @@ export class Orchestrator {
     } catch {
       // it still applies until the office restarts
     }
-    if (!saved.on) void ((this.restartAtRest = false), this.workers.halt(ORCHESTRATOR_ID));
+    if (!saved.on) void ((this.restartAtRest = false), this.submissions.forget(), this.workers.halt(ORCHESTRATOR_ID));
     else if (!before.on && this.info && !this.running()) this.workers.resume(ORCHESTRATOR_ID);
     else if (chosen && this.running()) void ((this.restartAtRest = true), this.restartIfRested());
     return this.opts.changed(), undefined;
@@ -235,6 +243,8 @@ export class Orchestrator {
     if (isAsleep(w.status)) this.restartAtRest = false;
     const rested = (w.status === 'done' || w.status === 'idle') && was !== w.status && was !== 'done' && was !== 'idle';
     if (rested) {
+      // A session that just started rests before its launch prompt arrives; only a turn's end has submitted everything.
+      if (was === 'working' || was === 'needs_input') this.submissions.expire(Date.now() - REST_GRACE_MS);
       for (const f of this.opts.floors()) f.team.leadRested(ORCHESTRATOR_ID);
       this.restartIfRested();
     }

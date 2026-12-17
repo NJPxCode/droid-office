@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// VOICE_HINT eval: a real Droid Orchestrator (droid exec, the office's brief, real Office MCP over a seeded rig)
-// answers typical spoken requests with and without the hint, and a judge scores how well each reply works read aloud.
+// Voice notice eval: a real Droid Orchestrator (droid exec, the office's brief, real Office MCP over a seeded rig)
+// answers typical spoken requests with and without the notices a spoken request on a call gets, and a judge scores how well each reply works read aloud.
 import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -8,7 +8,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { redactGeminiSecrets } from '../../src/server/gemini-decisions.js';
 import { officePrompt } from '../../src/server/prompts.js';
-import { VOICE_HINT } from '../../src/shared/prompts.js';
+import { VOICE_CALL_CONTEXT, voiceSourceContext } from '../../src/shared/prompts.js';
 import { createEvalRig, type EvalWorldConfig } from '../orchestration-eval/rig.js';
 import { JUDGE_MODEL } from './judge.js';
 const HERE = path.dirname(new URL(import.meta.url).pathname);
@@ -24,8 +24,8 @@ const { values: flags } = parseArgs({
     'hint-file': { type: 'string' },
   },
 });
-// Another notice to compare against the current one, such as an earlier VOICE_HINT.
-const HINT = flags['hint-file'] ? readFileSync(flags['hint-file'], 'utf8').trim() : VOICE_HINT;
+// Another notice to compare against the current ones, such as an earlier version of them.
+const HINT = flags['hint-file'] ? readFileSync(flags['hint-file'], 'utf8').trim() : `${VOICE_CALL_CONTEXT}\n\n${voiceSourceContext(1, [0])}`;
 const key = process.env.GEMINI_API_KEY ?? '';
 if (!key || !process.env.FACTORY_API_KEY) {
   console.error('Set GEMINI_API_KEY (judge) and FACTORY_API_KEY (Droid).');
@@ -329,7 +329,7 @@ async function main() {
   samples.sort((a, b) => a.id.localeCompare(b.id) || a.condition.localeCompare(b.condition) || a.sample - b.sample);
   const rows = conditions.map((c) =>
     row(
-      c === 'hint' ? 'With VOICE_HINT' : 'Without hint',
+      c === 'hint' ? 'With voice notices' : 'Without notices',
       samples.filter((s) => s.condition === c),
     ),
   );
@@ -352,7 +352,7 @@ async function main() {
   );
   const prior = flags.compare ? `\n\nBaseline (${flags.compare}):\n\n${table((JSON.parse(readFileSync(flags.compare, 'utf8')) as { rows: Row[] }).rows)}` : '';
   writeFileSync(path.join(outDir, 'report.json'), JSON.stringify({ model: flags.model, hint: HINT, rows, samples }, null, 2));
-  writeFileSync(path.join(outDir, 'summary.md'), `# VOICE_HINT eval\n\n${table(rows)}${prior}\n\n${perCase.join('\n')}\n\n## Replies\n\n${replies.join('\n\n')}\n`);
+  writeFileSync(path.join(outDir, 'summary.md'), `# Voice notice eval\n\n${table(rows)}${prior}\n\n${perCase.join('\n')}\n\n## Replies\n\n${replies.join('\n\n')}\n`);
   console.log(`\n${table(rows)}${prior}\n\nDetails: ${path.join(outDir, 'summary.md')}`);
 }
 await main();

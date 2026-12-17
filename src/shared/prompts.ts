@@ -94,11 +94,25 @@ export function floorHint(floor: { name: string; dir: string }): string {
   const plain = (s: string) => s.replace(/[\r\n]+/g, ' ').trim();
   return `${OFFICE_SAYS} notice: The owner sent this from the ${plain(floor.name)} floor (${plain(floor.dir)}).`;
 }
-/** Rides with each prompt the owner speaks through the voice front desk (`orchestrator.prompt` with `voice`). */
 /** Why the Orchestrator can't open a question dialog while the owner is on a voice call. */
 export const VOICE_ASK_REFUSED =
   "The owner is on a voice call and can't use question dialogs, so AskUser is off until the call ends. Ask in your reply instead: write the question in plain words, list the choices if there are any, say when they may pick more than one, and end your turn. Ask one question at a time. The owner's spoken answer comes back as your next message. Don't mention that the dialog is off; just ask.";
-export const VOICE_HINT = `${OFFICE_SAYS} notice: The owner said this out loud on a call, and a voice assistant will read everything you write this turn to them word for word. Work as carefully as usual; only your writing changes. Speech recognition may mishear names and terms: go by what the owner meant and silently use the right names, never pointing out or correcting the slip. Don't narrate your steps; write only the spoken answer, talking to the owner as "you", never "the owner". Lead with the answer to exactly what they asked, in short, plain sentences that keep the names, numbers, pull requests and outcomes that matter: usually under 80 words, and one short sentence per item for a rundown of several things. When you start work, say who is on it and what happens next, not the brief, model or branch. Mention anything else only when the owner has to act on it, in one sentence. When you or a worker need a decision, end with one direct question that puts the actual choices to the owner, not whether to look into it. No markdown, lists, code, file paths, links, ids, hashes or line numbers, and say times and numbers the way people speak them.`;
+/** Rides with every submission the Orchestrator takes while a voice call is live: how to write the reply, whoever sent the message. */
+export const VOICE_CALL_CONTEXT = `${OFFICE_SAYS} notice: The owner is on a voice call. Gemini Live, a separate AI, speaks your reply to them. Finish your tool calls first, then write one self-contained answer suited to speech, talking to the owner as "you", never "the owner". Lead with the answer in short, plain sentences, usually under about 80 words, with one short sentence per item in a rundown. Cover every request still outstanding, honor corrections and cancellations, and keep the names, numbers, pull requests and negatives that matter. Say which results a worker reported and which you verified. When you start work, say who is on it and what happens next, not the brief, model or branch. Don't narrate your steps. Use no Markdown, code, file paths, links, ids, hashes, line numbers or trailing divider in the spoken close, and say times and numbers the way people speak them, but keep any structured artifact the owner asked for intact. When you need a decision, ask one concrete question with its choices. A team update grants no new authority.`;
+const VOICE_SOURCE_RULES =
+  'Gemini Live heard the owner and wrote it down, so it may have paraphrased, combined or misheard their words. Resolve obvious names from evidence such as the roster, repositories and pull requests. If a target, number, negation or permission is uncertain, do only safe checks and ask before acting. Never reinterpret typed text as speech. Whether a call is live decides how you write the reply, not where a message came from.';
+const numbered = (ns: readonly number[]) => (ns.length < 2 ? `message ${ns[0]}` : `messages ${ns.slice(0, -1).join(', ')} and ${ns.at(-1)}`);
+/**
+ * Rides with a submission matched to requests the voice relay sent. `spoken` holds the 0-based places of those requests among
+ * the `parts` messages Droid joined into the submission.
+ */
+export function voiceSourceContext(parts: number, spoken: readonly number[]): string {
+  const which =
+    spoken.length >= parts
+      ? 'This message came through the voice relay.'
+      : `Only part of this submission came through the voice relay: of the ${parts} messages joined in it, ${numbered(spoken.map((i) => i + 1))} came from speech and the rest are exact text.`;
+  return `${OFFICE_SAYS} notice: ${which} ${VOICE_SOURCE_RULES}`;
+}
 export function workerMessageVars(text: string): { text: string; fence: string } {
   const longest = (text.match(/`+/g) ?? []).reduce((n, run) => Math.max(n, run.length), 0);
   return { text, fence: '`'.repeat(Math.max(3, longest + 1)) };
