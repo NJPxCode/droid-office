@@ -66,7 +66,7 @@ export type RosterWorker = {
   blockingTool?: BlockingToolState;
   deepLink?: string;
 };
-export const ownerInstructions = `You have owner-level access across floors, limited to the owner’s request. Standalone, shell or cloud hires and deletion of retained worktrees, branches or cloud sessions require owner authorization. Terminal permission prompts stay with the owner. A pending or unconfirmed action may already have happened; check its state before retrying.`;
+export const ownerInstructions = `You have owner-level access across floors, limited to the owner’s request. Terminal permission prompts stay with the owner. A pending or unconfirmed action may already have happened; check its state before retrying.`;
 const readOnly = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 export const hasOwnerAccess = (caller: Pick<OfficeMcpCaller, 'building'>, owner: OwnerOffice | undefined): boolean => caller.building && !!owner;
 export const buildingOnly: OfficeMcpAccess = (c) => (c.building ? undefined : 'Only building agents have owner access through the Office MCP');

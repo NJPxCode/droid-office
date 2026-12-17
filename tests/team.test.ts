@@ -873,11 +873,11 @@ test('the model list limits all Office MCP callers, including external bots, unl
   assert.match(outsideModelListMessage('claude-opus-5-5', list, false), /The default model \(claude-opus-5-5\) isn't on this office's allowed list[\s\S]*\(a, b\)/);
   assert.match(outsideModelListMessage(undefined, list, false), /No default model is on this office's allowed list[\s\S]*\(a, b\)/);
 });
-test('structured WorkerResult inference, explicit fields, persistence and team_review round-trip cleanly', async (t) => {
+test('structured WorkerResult inference, explicit fields and persistence round-trip cleanly', async (t) => {
   let now = 10_000;
   const r = rig(t, { now: () => now, nudgeDelayMs: 60_000 });
   const sub = (await r.call('lead', { action: 'hire', task: 'Implement feature' })).body.worker.id;
-  void (r.set(sub, 'working'), assert.equal((await r.call('lead', { action: 'review', worker: sub, verdict: 'approve', notes: 'LGTM' })).status, 409));
+  r.set(sub, 'working');
   const asked = await r.call(sub, { action: 'report', text: 'Which schema?', question: true });
   assert.deepEqual(asked.body.result, { status: 'blocked', summary: 'Which schema?' });
   const prog = await r.call(sub, { action: 'report', text: 'Running CI suite', progress: true });
@@ -909,38 +909,17 @@ test('structured WorkerResult inference, explicit fields, persistence and team_r
     summary: 'Implemented handlers; rebase conflict remains',
     artifacts: { prUrl, prNumber: 412, mergeCommit: 'abcdef1234567', commits: [sha], files: ['src/server/team.ts', 'tests/team.test.ts'] },
     remaining: ['Resolve conflict in prompts.ts'],
-    conflicts: [{ path: 'src/shared/prompts.ts', hunks: [{ header: '@@ -600,4 +600,4 @@', ours: 'inspect diff', theirs: 'team_review' }] }],
+    conflicts: [{ path: 'src/shared/prompts.ts', hunks: [{ header: '@@ -600,4 +600,4 @@', ours: 'inspect diff', theirs: 'merge work' }] }],
   };
   now = 20_000;
   const reported = await r.call(sub, { action: 'report', text: 'Needs conflict resolution', result: explicitResult });
-  void (assert.equal(reported.status, 200), assert.deepEqual(reported.body.result, explicitResult), r.set(sub, 'done'));
-  for (const bad of [
-    { worker: sub, verdict: 'lgtm', notes: 'ok' },
-    { worker: sub, verdict: 'approve', notes: '   ' },
-    { worker: sub, verdict: 'approve', notes: 'ok', notify: 'yes' },
-    { worker: 'missing', verdict: 'approve', notes: 'ok' },
-  ])
-    assert.ok((await r.call('lead', { action: 'review', ...bad })).status >= 400);
-  now = 30_000;
-  const changes = await r.call('lead', { action: 'review', worker: 'Pixel', verdict: 'request_changes', notes: 'Resolve prompts.ts hunk and add test.' });
-  void (assert.equal(changes.status, 200), assert.equal(changes.body.notified, true));
-  assert.deepEqual(changes.body.review, { verdict: 'request_changes', notes: 'Resolve prompts.ts hunk and add test.', by: 'Nibble', at: 30_000 });
-  void (assert.equal(changes.body.worker.report.review.verdict, 'request_changes'), assert.match(r.fake.prompts.at(-1)![1], /Review verdict: request_changes\n\nResolve prompts\.ts hunk and add test\./));
-  void (r.set(sub, 'working'), (now = 40_000));
+  void (assert.equal(reported.status, 200), assert.deepEqual(reported.body.result, explicitResult), r.set(sub, 'working'), (now = 40_000));
   await r.call(sub, { action: 'report', text: 'Resolved conflict and verified tests.', result: { status: 'ok', summary: 'Conflict resolved and tests green', artifacts: { prUrl, prNumber: 412, files: ['src/server/team.ts'] } } });
-  r.set(sub, 'done');
-  const beforeApprove = (await r.call('lead', { action: 'status' })).body.team[0];
-  void (assert.equal(beforeApprove.report.result.status, 'ok'), assert.equal(beforeApprove.report.review, undefined));
-  const promptCount = r.fake.prompts.length;
-  now = 50_000;
-  const approved = await r.call('lead', { action: 'review', worker: 'Pixel', verdict: 'approve', notes: 'Diff verified, ready to merge.' });
-  void (assert.equal(approved.status, 200), assert.equal(approved.body.notified, false, 'approve does not wake a resting worker'), assert.equal(r.fake.prompts.length, promptCount));
-  void (assert.equal(approved.body.worker.report.review.verdict, 'approve'), r.team.stop());
+  void (r.set(sub, 'done'), r.team.stop());
   const restarted = new Team(r.fake, { dataDir: r.dir, dir: '/proj', git: true, settings: () => r.settings, toast() {}, now: () => now });
   t.after(() => restarted.stop());
   const restored = (await restarted.handle(r.fake.get('lead')!, { action: 'status' })).body.team[0];
   assert.equal(restored.report.result.summary, 'Conflict resolved and tests green');
-  assert.deepEqual(restored.report.review, { verdict: 'approve', notes: 'Diff verified, ready to merge.', by: 'Nibble', at: 50_000 });
 });
 const SWITCH_CATALOGUE: DroidModelCatalogue = {
   models: [

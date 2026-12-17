@@ -487,12 +487,11 @@ test('team tool schemas reject missing text and unsupported values before hiring
   void (assert.equal((await r.call(sub, 'team_report', { text: '' })).isError, true), assert.equal((await r.call(sub, 'team_report', { text: 'Which?', question: 'true' })).isError, true));
   void (assert.equal((await r.call(r.lead, 'team', { action: 'wait' })).isError, true), assert.deepEqual((await r.status()).body.news, []));
 });
-test('MCP team_report and team_review surface structured results and review verdicts across status and report_get', async (t) => {
+test('MCP team_report surfaces structured results across status and report_get', async (t) => {
   const r = await rig(t);
   await r.hire();
   const sub = await r.connect('sub1');
-  void (r.set('sub1', 'working'), assert.equal((await r.call(sub, 'team_review', { worker: 'Pixel', verdict: 'approve', notes: 'self' })).isError, true));
-  assert.equal((await r.call(r.lead, 'team_review', { worker: 'Pixel', verdict: 'approve', notes: 'early' })).isError, true);
+  r.set('sub1', 'working');
   const reported = await r.call(sub, 'team_report', {
     text: 'Implemented WorkerResult and ran tests.',
     result: {
@@ -504,26 +503,18 @@ test('MCP team_report and team_review surface structured results and review verd
     },
   });
   void (assert.equal(reported.isError, undefined), assert.equal(reported.body.result.status, 'partial'), r.set('sub1', 'done'));
-  const reqChanges = await r.call(r.lead, 'team_review', { worker: 'Pixel', verdict: 'request_changes', notes: 'Finish the edge-case test and resolve prompts.ts.' });
-  void (assert.equal(reqChanges.isError, undefined), assert.match(reqChanges.output, /Recorded request_changes review on Pixel's report\. Sent findings to Pixel to address\./), assert.equal(r.prompts.length, 1));
-  assert.match(r.prompts[0][1], /Review verdict: request_changes/);
   const compact = await r.call(r.lead, 'team_status', { verbose: false });
-  void (assert.equal(compact.body.workers[0].resultStatus, 'partial'), assert.equal(compact.body.workers[0].reviewVerdict, 'request_changes'), assert.equal(compact.body.workers[0].result, undefined));
-  void (assert.equal(compact.body.workers[0].review, undefined), assert.match(compact.output, /Last report \(partial\)/), assert.match(compact.output, /Review: request_changes/));
+  void (assert.equal(compact.body.workers[0].resultStatus, 'partial'), assert.equal(compact.body.workers[0].result, undefined), assert.match(compact.output, /Last report \(partial\)/));
   const got = await r.call(r.lead, 'team_report_get', { worker: 'Pixel' });
-  void (assert.equal(got.body.report.result.status, 'partial'), assert.equal(got.body.report.review.verdict, 'request_changes'), assert.match(got.output, /Result \(partial\): Core done; one edge case left/));
-  void (assert.match(got.output, /Remaining: Add edge-case test/), assert.match(got.output, /Conflicts \(1\): src\/shared\/prompts\.ts/));
-  void (assert.match(got.output, /Review \(request_changes by Nibble\): Finish the edge-case test/), r.set('sub1', 'working'));
+  void (assert.equal(got.body.report.result.status, 'partial'), assert.match(got.output, /Result \(partial\): Core done; one edge case left/));
+  void (assert.match(got.output, /Remaining: Add edge-case test/), assert.match(got.output, /Conflicts \(1\): src\/shared\/prompts\.ts/), r.set('sub1', 'working'));
   await r.call(sub, 'team_report', {
     text: 'All tests passing and conflict resolved.',
     result: { status: 'ok', summary: 'All checks green', artifacts: { prUrl: 'https://github.com/nikships/droid-office/pull/410', prNumber: 410, files: ['src/server/team.ts', 'tests/team.test.ts'] } },
   });
   r.set('sub1', 'done');
-  const approved = await r.call(r.lead, 'team_review', { worker: 'Pixel', verdict: 'approve', notes: 'Verified diff and tests.' });
-  void (assert.equal(approved.isError, undefined), assert.match(approved.output, /Recorded approve review on Pixel's report\."/), assert.equal(r.prompts.length, 1, 'approve does not send a follow-up message'));
   const fullStatus = await r.call(r.lead, 'team_status', { detail: 'full' });
-  void (assert.equal(fullStatus.body.workers[0].result.status, 'ok'), assert.equal(fullStatus.body.workers[0].review.verdict, 'approve'));
-  void (assert.match(fullStatus.output, /Review \(approve by Nibble\): Verified diff and tests\./), r.set('sub1', 'working', { pr: { number: 409, url: 'https://github.com/nikships/droid-office/pull/409' } }));
+  void (assert.equal(fullStatus.body.workers[0].result.status, 'ok'), r.set('sub1', 'working', { pr: { number: 409, url: 'https://github.com/nikships/droid-office/pull/409' } }));
   const mcpTopUrl = await r.call(sub, 'team_report', { text: 'New PR', prUrl: 'https://github.com/nikships/droid-office/pull/413' });
   void (assert.equal(mcpTopUrl.body.result.artifacts.prNumber, 413), assert.equal((await r.call(r.lead, 'team_status', { include: ['reports'] })).body.workers[0].result.artifacts.prNumber, 413));
   const mcpArtifactUrl = await r.call(sub, 'team_report', { text: 'New PR via artifacts', result: { status: 'ok', summary: 'Artifacts URL', artifacts: { prUrl: 'https://github.com/nikships/droid-office/pull/414' } } });

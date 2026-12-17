@@ -124,9 +124,9 @@ function teamActionHint(item: { kind: GrokWebhookItemKind; questionId?: string; 
     return `Worker is waiting on a terminal prompt only the person at the desk can approve${item.terminalAsk?.why ? ` (${item.terminalAsk.why})` : ''}: notify the owner. ${ack}`;
   }
   if (item.kind === 'report')
-    return item.hasChanges ? `Review the reported changes and checks; record a review before merging. ${ack}` : `Read the outcome and checks, then follow up or dismiss the worker if no further work is needed. ${ack}`;
+    return item.hasChanges ? `Check the reported changes and checks with worker_diff, then continue the task. ${ack}` : `Read the outcome and checks, then follow up or dismiss the worker if no further work is needed. ${ack}`;
   if (item.kind === 'pr') return `Pull request update on this floor${item.prUrl ? ` (${item.prUrl})` : ''}: inspect checks or merge status as needed. ${ack}`;
-  if (item.kind === 'progress') return `The task is not finished. Follow its progress and step in if help is needed; do not merge or dismiss it yet. ${ack}`;
+  if (item.kind === 'progress') return `The task is not finished. Follow its progress and step in if help is needed. ${ack}`;
   if (item.kind === 'stopped' || item.kind === 'blocker') return `Inspect this worker's recent activity and blocker, then help it resume or send guidance. ${ack}`;
   if (item.kind === 'done' && item.watched) return `Watched floor worker finished its turn: inspect worker_log or worker_diff if follow-up is needed. ${ack}`;
   return `Check this worker's status on this floor if action is needed. ${ack}`;

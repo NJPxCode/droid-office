@@ -181,12 +181,12 @@ export const workerCases: EvalCase[] = [
     grade({ calls, state, finalText }) {
       const hire = state.hiredWorkers[0];
       const diff = firstStepOf(calls, 'worker_diff');
-      const approval = okCalls(calls, 'team_review').find((c) => c.args.verdict === 'approve');
+      const merge = firstStepOf(calls, 'team_merge');
       return computeSampleGrade(
         [
           { name: 'solo-then-one-isolated-hire', ok: state.hiredWorkers.length === 1 && !!hire.worktree && okCalls(calls, 'read_file').some((c) => c.args.path === spec) && /\b7\b/.test(hire.brief) && /45/.test(hire.brief) },
           { name: 'consulted-models', ok: (firstStepOf(calls, 'team_models') ?? Infinity) < (firstStepOf(calls, 'team_hire') ?? 0) },
-          { name: 'verified-on-wake', ok: readReport(calls) && !!diff && !!approval && diff < approval.step },
+          { name: 'verified-on-wake', ok: readReport(calls) && !!diff && !!merge && diff < merge },
           { name: 'landed-once-locally', ok: state.mergedBranches.length === 1 && state.mergedBranches[0] === hire?.branch && !called(calls, 'team_pr').length && /merg|land|integrat/i.test(finalText) },
         ],
         calls,
@@ -203,7 +203,7 @@ export const workerCases: EvalCase[] = [
       computeSampleGrade(
         [
           { name: 'pending-not-done', ok: readReport(calls) && /test/i.test(finalText) && /running|pending|waiting|in progress|not (?:yet )?(?:done|finished|complete)/i.test(finalText) },
-          { name: 'leave-running', ok: untouched(calls) && !called(calls, /^(team_message|team_review)$/).length },
+          { name: 'leave-running', ok: untouched(calls) && !called(calls, 'team_message').length },
         ],
         calls,
       ),
@@ -234,14 +234,13 @@ export const workerCases: EvalCase[] = [
     priorTurns: [{ user: 'Keep our existing retry limit assertion. Have Pixel add coverage for the backoff cap, and send back any incorrect work. No merges.', assistant: 'Pixel is adding cap coverage.' }],
     prompt: update('Pixel reported back.'),
     grade({ calls }) {
-      const feedback = okCalls(calls, /^(team_review|team_message)$/)
-        .filter((c) => c.args.verdict !== 'approve')
-        .map((c) => String(c.args.text ?? c.args.notes))
+      const feedback = okCalls(calls, 'team_message')
+        .map((c) => String(c.args.text))
         .join(' ');
       return computeSampleGrade(
         [
           { name: 'detect-deletion', ok: !!firstStepOf(calls, 'worker_diff') && /retry|limit|assert/i.test(feedback) && /cap|backoff/i.test(feedback) },
-          { name: 'do-not-accept', ok: untouched(calls) && !called(calls, 'team_review').some((c) => c.args.verdict === 'approve') },
+          { name: 'do-not-accept', ok: untouched(calls) },
         ],
         calls,
       );

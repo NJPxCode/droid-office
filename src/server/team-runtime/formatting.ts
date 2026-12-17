@@ -88,7 +88,6 @@ export const formatStatusEvent = (e: TeamEvent) => ({
   ...(e.progress ? { progress: true as const } : {}),
   ...(e.watched ? { watched: true as const } : {}),
   ...(e.result ? { result: cloneWorkerResult(e.result) } : {}),
-  ...(e.review ? { review: { ...e.review } } : {}),
 });
 function formatReportSummary(last: TeamEvent | undefined): TeamMember['report'] | undefined {
   if (!last?.text) return undefined;
@@ -102,7 +101,6 @@ function formatReportSummary(last: TeamEvent | undefined): TeamMember['report'] 
     ...(last.progress ? { progress: true as const } : {}),
     ...(last.images?.length ? { images: last.images.map((img) => ({ ...img })) } : {}),
     ...(last.result ? { result: cloneWorkerResult(last.result) } : {}),
-    ...(last.review ? { review: { ...last.review } } : {}),
   };
 }
 export function formatLiveMember(input: {

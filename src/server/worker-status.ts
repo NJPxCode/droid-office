@@ -2,7 +2,7 @@ import type { GhPull, WorkerInfo, WorkerStatus } from '../shared/protocol.js';
 import type { PipelinesState } from '../shared/pipelines.js';
 import { durationWords, type ModelAvailability, type ModelUsage } from '../shared/subscriptions.js';
 import { todoCount } from '../shared/todos.js';
-import type { WorkerResult, WorkerReview } from './team.js';
+import type { WorkerResult } from './team.js';
 import type { FactoryState } from '../shared/factory.js';
 import { inspectWorkerForge } from './worker-status/forge.js';
 import { inspectFactoryModelStatus, inspectModelStatus } from './worker-status/models.js';
@@ -69,7 +69,7 @@ export type BuildWorkerInspectionInput = {
   pulls?: readonly GhPull[];
   pipelines?: PipelinesState;
   labelsOn?: boolean;
-  report?: { text: string; question: boolean; progress?: true; at: number; prUrl?: string; result?: WorkerResult; review?: WorkerReview };
+  report?: { text: string; question: boolean; progress?: true; at: number; prUrl?: string; result?: WorkerResult };
   now?: number;
 };
 export function buildWorkerInspection(input: BuildWorkerInspectionInput): WorkerInspection {
@@ -95,7 +95,6 @@ export function buildWorkerInspection(input: BuildWorkerInspectionInput): Worker
         at: iso(report.at),
         summary: clipText(report.result?.summary ?? report.text, 240),
         ...(report.result ? { status: report.result.status } : {}),
-        ...(report.review ? { review: { verdict: report.review.verdict, by: report.review.by, notes: clipText(report.review.notes, 200) } } : {}),
       }
     : undefined;
   const forge = inspectWorkerForge(worker, input.pulls, input.pipelines, {
@@ -236,9 +235,6 @@ export function formatWorkerInspection(s: WorkerInspection | SlimWorkerInspectio
     ];
     lines.push(`Queued: ${parts.join(', ')}`);
   }
-  if (s.lastReport) {
-    const review = s.lastReport.review ? ` · review: ${s.lastReport.review.verdict} by ${s.lastReport.review.by}` : '';
-    lines.push(`Last ${s.lastReport.kind}${s.lastReport.status ? ` (${s.lastReport.status})` : ''} at ${s.lastReport.at}: ${s.lastReport.summary}${review}`);
-  }
+  if (s.lastReport) lines.push(`Last ${s.lastReport.kind}${s.lastReport.status ? ` (${s.lastReport.status})` : ''} at ${s.lastReport.at}: ${s.lastReport.summary}`);
   return lines.push(...formatForgeLines(s)), lines.join('\n');
 }

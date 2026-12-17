@@ -1,7 +1,7 @@
 import type { GhPull, TodoProgress, WorkerStatus } from '../../shared/protocol.js';
 import type { RunState } from '../../shared/pipelines.js';
 import type { TodoItem } from '../../shared/todos.js';
-import type { WorkerResult, WorkerReview } from '../team.js';
+import type { WorkerResult } from '../team.js';
 export type WorkerToolSpan = { name: string; summary: string; at: number };
 export type WorkerRuntimeSnapshot = { todoSteps?: TodoItem[]; currentTool?: WorkerToolSpan; lastTool?: WorkerToolSpan; lastHookAt?: number; lastOutputAt?: number; queuedMessages?: string[]; queuedNotices?: number; screenRows?: string[] };
 export type WorkerRetryStatus = { retrying: boolean; attempt?: number; maxAttempts?: number; detail: string };
@@ -34,7 +34,7 @@ export type WorkerRunStatus = {
 };
 export type WorkerForgeStatus = { pr?: WorkerPullStatus; ci?: WorkerRunStatus; releaseRun?: WorkerRunStatus };
 export type WorkerPlanStatus = TodoProgress & { steps?: TodoItem[] };
-export type WorkerLastReport = { kind: 'report' | 'question' | 'progress'; at: string; summary: string; status?: WorkerResult['status']; review?: { verdict: WorkerReview['verdict']; by: string; notes: string } };
+export type WorkerLastReport = { kind: 'report' | 'question' | 'progress'; at: string; summary: string; status?: WorkerResult['status'] };
 export type WorkerTaskLabel = { source: 'generated' | 'lead' | 'prompt'; generated: boolean; updatedAt?: string; stale?: true };
 export type WorkerInspection = {
   id: string;

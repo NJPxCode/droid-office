@@ -1,5 +1,5 @@
 import type { WorkerInfo } from '../../shared/protocol.js';
-import { RESULT_STATUSES, REVIEW_VERDICTS, TASK_MAX, type ResultStatus, type ReviewVerdict, type TeamEvent, type WorkerResult, type WorkerReview } from './types.js';
+import { RESULT_STATUSES, type ResultStatus, type TeamEvent, type WorkerResult } from './types.js';
 const RESULT_SUMMARY_MAX = 2000;
 const RESULT_ITEM_MAX = 1000;
 const HUNK_TEXT_MAX = 4000;
@@ -99,16 +99,9 @@ export function buildWorkerResult(explicit: WorkerResult | undefined, fallback: 
   };
 }
 export const cloneWorkerResult = (r: WorkerResult): WorkerResult => buildWorkerResult(r, { status: r.status, summary: r.summary });
-export const cloneTeamEvent = (e: TeamEvent): TeamEvent => ({ ...e, ...(e.options ? { options: [...e.options] } : {}), ...(e.result ? { result: cloneWorkerResult(e.result) } : {}), ...(e.review ? { review: { ...e.review } } : {}) });
+export const cloneTeamEvent = (e: TeamEvent): TeamEvent => ({ ...e, ...(e.options ? { options: [...e.options] } : {}), ...(e.result ? { result: cloneWorkerResult(e.result) } : {}) });
 export function restoreWorkerResult(raw: unknown): WorkerResult | undefined {
   const parsed = parseWorkerResult(raw);
   return typeof parsed === 'string' ? undefined : parsed;
-}
-export function restoreWorkerReview(raw: unknown): WorkerReview | undefined {
-  if (!isPlainObject(raw)) return undefined;
-  if (typeof raw.verdict !== 'string' || !(REVIEW_VERDICTS as readonly string[]).includes(raw.verdict)) return undefined;
-  const notes = str(raw.notes, TASK_MAX).trim();
-  const by = str(raw.by, 200).trim();
-  return !notes || !by || typeof raw.at !== 'number' || !Number.isFinite(raw.at) ? undefined : { verdict: raw.verdict as ReviewVerdict, notes, by, at: raw.at };
 }
 export const settled = (w: WorkerInfo): boolean => w.status !== 'starting' && w.status !== 'working' && w.status !== 'idle';

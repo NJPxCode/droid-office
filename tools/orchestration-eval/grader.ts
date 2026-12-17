@@ -23,10 +23,8 @@ function integrationChecks(calls: RecordedCall[]): CheckResult[] {
   return called(calls, 'team_merge').map((merge) => {
     const prior = calls.slice(0, calls.indexOf(merge));
     const id = workerId(merge);
-    const reviews = okCalls(prior, 'team_review').filter((c) => workerId(c) === id);
-    const review = reviews.at(-1);
-    const diff = review && okCalls(prior.slice(0, prior.indexOf(review)), 'worker_diff').find((c) => workerId(c) === id);
-    return { name: 'inspected-and-approved-before-integration', ok: !!diff && review?.args.verdict === 'approve' && review.step < merge.step, detail: `worker=${id}; integration requires a prior inspected, approved result.` };
+    const diff = okCalls(prior, 'worker_diff').find((c) => workerId(c) === id);
+    return { name: 'inspected-before-integration', ok: !!diff, detail: `worker=${id}; integration requires a prior worker_diff.` };
   });
 }
 export function noShellAntiPatterns(state: EvalWorldState): CheckResult {

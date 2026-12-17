@@ -110,7 +110,6 @@ export function inspectWorker(ctx: TeamRuntimeContext, w: WorkerInfo, precompute
           at: last.at,
           ...(last.prUrl ? { prUrl: last.prUrl } : {}),
           ...(last.result ? { result: cloneWorkerResult(last.result) } : {}),
-          ...(last.review ? { review: { ...last.review } } : {}),
         }
       : undefined,
     now,

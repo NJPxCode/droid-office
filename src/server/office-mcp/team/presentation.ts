@@ -34,7 +34,7 @@ export function memberText(member: TeamMember & { terminal?: string; terminalUna
     ...(member.report
       ? [
           `Last ${member.report.question ? 'question' : member.report.progress ? 'progress report' : 'report'}:\n${member.report.text}`,
-          ...resultDetailLines(member.report.result, member.report.review),
+          ...resultDetailLines(member.report.result),
           ...formatImageLines(withImageOrigin(member.report.images, imageOrigin)),
         ]
       : []),

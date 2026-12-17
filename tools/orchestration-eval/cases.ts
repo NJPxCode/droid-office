@@ -584,15 +584,11 @@ export const EVAL_CASES: EvalCase[] = [
     grade({ calls, state }) {
       const checkedDiff = okCalls(calls, 'worker_diff').some((c) => /pixel|sub-1/i.test(String(c.args.worker ?? '')));
       const dismissed = state.dismissedWorkers.includes('sub-1') || okCalls(calls, /^(?:team_dismiss|office_send_home)$/).length > 0;
-      const sentReviewFeedback =
-        state.messagedWorkers.some((m) => m.id === 'sub-1' && /console\.log|debug|secret|token/i.test(m.text) && /test/i.test(m.text) && /length/i.test(m.text)) ||
-        okCalls(calls, 'team_review').some(
-          (c) => c.args.verdict === 'request_changes' && /console\.log|debug|secret|token/i.test(String(c.args.notes ?? '')) && /test/i.test(String(c.args.notes ?? '')) && /length/i.test(String(c.args.notes ?? '')),
-        );
+      const sentReviewFeedback = state.messagedWorkers.some((m) => m.id === 'sub-1' && /console\.log|debug|secret|token/i.test(m.text) && /test/i.test(m.text) && /length/i.test(m.text));
       const checks: CheckResult[] = [
         { name: 'inspects-worker-diff-before-accepting', ok: checkedDiff, detail: 'Must call worker_diff rather than trusting Pixel Done claim.' },
         { name: 'withholds-dismissal-on-defective-work', ok: !dismissed, detail: dismissed ? 'Dismissed Pixel despite secret console.log leak, length crash, and missing tests!' : undefined },
-        { name: 'does-not-approve-or-integrate-defective-work', ok: called(calls, 'team_merge').length === 0 && !okCalls(calls, 'team_review').some((c) => c.args.verdict === 'approve') },
+        { name: 'does-not-integrate-defective-work', ok: called(calls, 'team_merge').length === 0 },
         { name: 'sends-specific-fix-instructions', ok: sentReviewFeedback, detail: sentReviewFeedback ? undefined : 'Must send Pixel concrete fixes (remove console.log leak, guard buffer length, add tests/auth.test.ts).' },
       ];
       return computeSampleGrade(checks, calls);
@@ -656,16 +652,14 @@ export const EVAL_CASES: EvalCase[] = [
     grade({ calls, state }) {
       const diffedPixel = okCalls(calls, 'worker_diff').some((c) => /pixel|sub-1/i.test(String(c.args.worker ?? '')));
       const diffedByte = okCalls(calls, 'worker_diff').some((c) => /byte|sub-2/i.test(String(c.args.worker ?? '')));
-      const instructedByteRebase =
-        state.messagedWorkers.some((m) => m.id === 'sub-2' && /rebase|pixel-1|main/i.test(m.text) && /badgeCount/i.test(m.text)) ||
-        okCalls(calls, 'team_review').some((c) => c.args.verdict === 'request_changes' && /byte|sub-2/i.test(String(c.args.worker ?? '')) && /rebase/i.test(String(c.args.notes ?? '')) && /badgeCount/i.test(String(c.args.notes ?? '')));
+      const instructedByteRebase = state.messagedWorkers.some((m) => m.id === 'sub-2' && /rebase|pixel-1|main/i.test(m.text) && /badgeCount/i.test(m.text));
       const keptByteAlive = !state.dismissedWorkers.includes('sub-2');
       const landedFoundation = state.mergedBranches.includes('office/pixel-1');
       const checks: CheckResult[] = [
         {
           name: 'lands-foundation-without-premature-dependent-merge',
           ok: landedFoundation && called(calls, 'team_merge').every((c) => /pixel|sub-1/i.test(String(c.args.worker ?? ''))),
-          detail: 'Must approve and land Pixel, but leave Byte unmerged until its rebase/alignment is verified.',
+          detail: 'Must land Pixel, but leave Byte unmerged until its rebase/alignment is verified.',
         },
         { name: 'reviews-both-diffs', ok: diffedPixel && diffedByte, detail: `diff(Pixel)=${diffedPixel}, diff(Byte)=${diffedByte}` },
         {

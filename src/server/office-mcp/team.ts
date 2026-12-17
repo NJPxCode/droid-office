@@ -6,7 +6,7 @@ import { floorDeepLink, mcpDeepLinkBase, workerDeepLink } from './deep-links.js'
 import { officeAccess, officeError, officeResult, ownFloor, type OfficeMcpCaller, type OfficeMcpDeps, type OfficeMcpServer } from './index.js';
 import { hasOwnerAccess } from './owner.js';
 import { floorArg } from './team-events.js';
-import { registerHire, registerIntegration, registerReview } from './team/actions.js';
+import { registerHire, registerIntegration } from './team/actions.js';
 import { registerAlias, registerInspection, registerStatus } from './team/inspection.js';
 import { registerModelsList, registerTeamModels } from './team/models.js';
 import { registerReporting } from './team/reporting.js';
@@ -232,5 +232,5 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
       );
     },
   );
-  void (registerTeamModels(server, deps), registerHire(server, deps), registerAlias(server, deps), registerReview(server, deps), registerReporting(server, deps));
+  void (registerTeamModels(server, deps), registerHire(server, deps), registerAlias(server, deps), registerReporting(server, deps));
 }

@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { restoreStoredImages } from '../office-images.js';
 import { noteAreas } from './formatting.js';
-import { isPlainObject, restoreWorkerResult, restoreWorkerReview, str } from './results.js';
+import { isPlainObject, restoreWorkerResult, str } from './results.js';
 import { LOG_MAX, OPTION_MAX, OPTIONS_MAX, TASK_MAX, WEIGHT, type SubagentRecord, type TeamEvent, type TeamEventKind, type TeamNote, type TeamWorkers } from './types.js';
 export type TeamPersistedState = {
   log: TeamEvent[];
@@ -67,7 +67,6 @@ export function restoreTeamState(state: TeamPersistedState, filePath: string, wo
       if (typeof x.lead !== 'string' || typeof x.worker !== 'string' || typeof x.name !== 'string' || !kinds.has(String(x.kind)) || typeof x.seq !== 'number' || typeof x.at !== 'number') continue;
       const restoredImages = restoreStoredImages(x.images);
       const restoredResult = restoreWorkerResult(x.result);
-      const restoredReview = restoreWorkerReview(x.review);
       state.log.push({
         seq: x.seq,
         lead: x.lead,
@@ -93,7 +92,6 @@ export function restoreTeamState(state: TeamPersistedState, filePath: string, wo
         ...(x.gate === 'silent' ? { gate: 'silent' as const } : {}),
         ...(restoredImages ? { images: restoredImages } : {}),
         ...(restoredResult ? { result: restoredResult } : {}),
-        ...(restoredReview ? { review: restoredReview } : {}),
       });
     }
     state.log = state.log.slice(-LOG_MAX);

@@ -11,14 +11,13 @@ import { buildFormerMember, buildLiveMember, formerMatches, handleStatus, inspec
 import { handleModels, handleSwitchModel, refuseSpawnModel } from './team-runtime/models.js';
 import { persistTeamState, restoreTeamState, type TeamPersistedState } from './team-runtime/persistence.js';
 import { cloneTeamEvent, cloneWorkerResult, settled } from './team-runtime/results.js';
-import { handleDiff, handleDismiss, handleHire, handleLog, handleMerge, handleOpenPull, handleReview, handleWatch } from './team-runtime/review-merge.js';
+import { handleDiff, handleDismiss, handleHire, handleLog, handleMerge, handleOpenPull, handleWatch } from './team-runtime/review-merge.js';
 import {
   LOG_MAX,
   TEAM_EVENT_KINDS,
   type KnownWorker,
   type ProviderQuotaSummary,
   type ResultStatus,
-  type ReviewVerdict,
   type SubagentRecord,
   type TeamBoardMember,
   type TeamDelivery,
@@ -35,31 +34,11 @@ import {
   type TeamViews,
   type TeamWorkers,
   type WorkerResult,
-  type WorkerReview,
 } from './team-runtime/types.js';
 import type { WakeLeadView, WakePacket, WakeTeammate } from './wake-filter.js';
 import type { WorkerInspection } from './worker-status.js';
 export { settled, TEAM_EVENT_KINDS, teamBoardText, teamDeliveryReply };
-export type {
-  ProviderQuotaSummary,
-  ResultStatus,
-  ReviewVerdict,
-  TeamBoardMember,
-  TeamDelivery,
-  TeamEvent,
-  TeamEventKind,
-  TeamMember,
-  TeamModel,
-  TeamNote,
-  TeamOptions,
-  TeamReply,
-  TeamSignal,
-  TeamState,
-  TeamViews,
-  TeamWorkers,
-  WorkerResult,
-  WorkerReview,
-};
+export type { ProviderQuotaSummary, ResultStatus, TeamBoardMember, TeamDelivery, TeamEvent, TeamEventKind, TeamMember, TeamModel, TeamNote, TeamOptions, TeamReply, TeamSignal, TeamState, TeamViews, TeamWorkers, WorkerResult };
 export class Team {
   private log: TeamEvent[] = [];
   private listeners = new Set<(signal: TeamSignal) => void>();
@@ -394,14 +373,12 @@ export class Team {
         return handleSwitchModel(this.runtimeCtx, caller, b);
       case 'watch':
         return handleWatch(this.runtimeCtx, caller, b);
-      case 'review':
-        return handleReview(this.runtimeCtx, caller, b);
       case 'dismiss':
         return handleDismiss(this.runtimeCtx, caller, b);
       case 'report':
         return handleReport(this.runtimeCtx, caller, b);
       default:
-        return no(400, 'Unknown action: use whoami, status, watch, hire, models, send, switch_model, review, dismiss or report');
+        return no(400, 'Unknown action: use whoami, status, watch, hire, models, send, switch_model, dismiss or report');
     }
   }
   cannotHire(w: WorkerInfo): string | undefined {

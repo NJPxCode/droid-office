@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { z } from 'zod';
 import { floorNamed } from '../../remote-office.js';
-import type { TeamMember, TeamReply, WorkerReview } from '../../team.js';
+import type { TeamMember, TeamReply } from '../../team.js';
 import { officeAccess, officeError, officeResult, ownFloor, type OfficeMcpDeps, type OfficeMcpServer } from '../index.js';
 import { floorArg } from '../team-events.js';
 import { memberText } from './presentation.js';
@@ -19,7 +19,7 @@ export function registerIntegration(server: OfficeMcpServer, deps: OfficeMcpDeps
   server.tool(
     {
       name: 'team_merge',
-      description: 'Integrate committed work into a local branch only when authorized, after worker_diff and team_review approval. Building agents can also integrate watched workers. Conflicts leave Git state open for resolution.',
+      description: 'Integrate committed work into a local branch. Building agents can also integrate watched workers. Conflicts leave Git state open for resolution.',
       inputSchema: z.strictObject({
         worker,
         floor: floorArg,
@@ -35,7 +35,7 @@ export function registerIntegration(server: OfficeMcpServer, deps: OfficeMcpDeps
   server.tool(
     {
       name: 'team_pr',
-      description: 'Open an owner-authorized PR or MR from a worker worktree’s pushed branch. Building agents can also open one for a watched worker. Does not push or merge.',
+      description: 'Open a PR or MR from a worker worktree’s pushed branch. Building agents can also open one for a watched worker. Does not push or merge.',
       inputSchema: z.strictObject({
         worker,
         floor: floorArg,
@@ -118,33 +118,6 @@ export function registerHire(server: OfficeMcpServer, deps: OfficeMcpDeps): void
           return `${hired}\nWake the lead is on. When only waiting for workers, end your turn now instead of polling. Their reports will wake you to continue.`;
         },
       );
-    },
-  );
-}
-export function registerReview(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
-  const { command, replyFor } = teamCommands(deps);
-  server.tool(
-    {
-      name: 'team_review',
-      description: 'Record a review of a worker’s latest report, including after dismissal. A review does not lock or merge a branch.',
-      inputSchema: z.strictObject({
-        worker,
-        verdict: z.enum(['approve', 'request_changes', 'comment']).describe('approve: verified ready; request_changes: fixes needed; comment: notes.'),
-        notes: text.describe('Review findings, verified checks, or rationale.'),
-        notify: z.boolean().optional().describe('Notify subagent (default true on request_changes).'),
-        floor: floorArg,
-      }),
-      annotations: changesState,
-    },
-    officeAccess.team,
-    async (args, caller) => {
-      if (args.floor && !caller.building) return officeError('Floor workers manage only their own floor');
-      return replyFor(caller, await command(caller, { action: 'review', ...args }), (body) => {
-        const member = body.worker as TeamMember;
-        const review = body.review as WorkerReview;
-        const delivery = body.notified ? ` Sent findings to ${member.name} to address.` : typeof body.notifyNote === 'string' ? ` Not sent to ${member.name} (${body.notifyNote}).` : '';
-        return `Recorded ${review.verdict} review on ${member.name}'s report.${delivery}`;
-      });
     },
   );
 }

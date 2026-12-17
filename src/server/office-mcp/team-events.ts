@@ -5,7 +5,7 @@ import { permissionLine, questionPresentation } from '../../shared/ask-question.
 import { DESK_BY_ID } from '../../shared/layout.js';
 import type { WorkerInfo } from '../../shared/protocol.js';
 import { formatImageLines, withImageOrigin } from '../office-images.js';
-import { settled, TEAM_EVENT_KINDS, type Team, type TeamEvent, type TeamEventKind, type TeamMember, type TeamViews, type WorkerResult, type WorkerReview } from '../team.js';
+import { settled, TEAM_EVENT_KINDS, type Team, type TeamEvent, type TeamEventKind, type TeamMember, type TeamViews, type WorkerResult } from '../team.js';
 import { briefAge, formatForgeLines, formatTaskTag } from '../worker-status.js';
 import type { WorkerManager } from '../workers.js';
 import { formatBlockingSummary, formatQueueBrief } from '../worker-queue.js';
@@ -136,13 +136,11 @@ export function compactWorker(m: TeamMember & { terminal?: string; terminalUnava
           lastReportId: eventId(floor, m.report.seq),
           lastReportKind: m.report.question ? 'question' : m.report.progress ? 'progress' : 'report',
           lastReportSummary: summary(m.report.result?.summary ?? m.report.text, full ? SUMMARY_MAX : COMPACT_SUMMARY_MAX),
-          ...(m.report.review ? { reviewVerdict: m.report.review.verdict } : {}),
           ...(m.report.result && m.report.result.status !== 'ok' ? { resultStatus: m.report.result.status } : {}),
           ...(inc.has('reports') ? { lastReportAt: iso(m.report.at) } : {}),
           ...(inc.has('reports') && m.report.text ? { lastReportText: m.report.text } : {}),
           ...(reportImages ? { images: reportImages } : {}),
           ...(inc.has('reports') && m.report.result ? { result: m.report.result } : {}),
-          ...(inc.has('reports') && m.report.review ? { review: m.report.review } : {}),
         }
       : {}),
     ...(openQuestionId !== undefined ? { openQuestionId } : {}),
@@ -157,7 +155,7 @@ export function compactWorker(m: TeamMember & { terminal?: string; terminalUnava
   };
 }
 export function compactEvent(
-  e: Pick<TeamEvent, 'seq' | 'kind' | 'worker' | 'name' | 'at' | 'text' | 'options' | 'progress' | 'watched' | 'images' | 'result' | 'review' | 'pushedSha' | 'prUrl'>,
+  e: Pick<TeamEvent, 'seq' | 'kind' | 'worker' | 'name' | 'at' | 'text' | 'options' | 'progress' | 'watched' | 'images' | 'result' | 'pushedSha' | 'prUrl'>,
   floor: string,
   optsOrVerbose: CompactOptions | boolean = false,
   imageOrigin?: string,
@@ -183,9 +181,7 @@ export function compactEvent(
     ...(inc.has('reports') && e.prUrl ? { prUrl: e.prUrl } : {}),
     ...(inc.has('reports') && images ? { images } : {}),
     ...(inc.has('reports') && e.result ? { result: e.result } : {}),
-    ...(inc.has('reports') && e.review ? { review: e.review } : {}),
     ...(!inc.has('reports') && e.result && e.result.status !== 'ok' ? { resultStatus: e.result.status } : {}),
-    ...(!inc.has('reports') && e.review ? { reviewVerdict: e.review.verdict } : {}),
     ...(!inc.has('reports') && e.images?.length ? { imageCount: e.images.length } : {}),
   };
 }
@@ -234,7 +230,7 @@ export function compactFloorWorkersText(workers: readonly CompactFloorWorker[]):
     }),
   ];
 }
-export function resultDetailLines(result: WorkerResult | undefined, review?: WorkerReview): string[] {
+export function resultDetailLines(result: WorkerResult | undefined): string[] {
   const lines: string[] = [];
   if (result) {
     const a = result.artifacts;
@@ -248,7 +244,6 @@ export function resultDetailLines(result: WorkerResult | undefined, review?: Wor
     if (result.remaining?.length) lines.push(`Remaining: ${result.remaining.join('; ')}`);
     if (result.conflicts?.length) lines.push(`Conflicts (${result.conflicts.length}): ${result.conflicts.map((c) => c.path).join(', ')}`);
   }
-  if (review) lines.push(`Review (${review.verdict} by ${review.by}): ${review.notes}`);
   return lines;
 }
 export function compactWorkerText(w: CompactWorker): string {
@@ -278,7 +273,6 @@ export function compactWorkerText(w: CompactWorker): string {
     ...(w.warnings?.length ? [`Warning: ${w.warnings.join('; ')}`] : []),
     ...(w.lastReportId ? [`Last ${w.lastReportKind}${w.resultStatus ? ` (${w.resultStatus})` : ''} [${w.lastReportId}]: ${w.lastReportSummary}`] : []),
     ...(w.images?.length ? [`Images: ${w.images.map((img) => `${img.id}${img.url ? ` (${img.url})` : ''}`).join(', ')}`] : []),
-    ...(w.review ? [`Review: ${w.review.verdict} by ${w.review.by} (${summary(w.review.notes)})`] : w.reviewVerdict ? [`Review: ${w.reviewVerdict}`] : []),
   ];
   const line = parts.join(' | ');
   return w.terminal !== undefined ? `${line}\nTerminal:\n${w.terminal || '(empty)'}` : w.terminalUnavailable ? `${line}\n${w.terminalUnavailable}` : line;
@@ -286,10 +280,8 @@ export function compactWorkerText(w: CompactWorker): string {
 export function compactEventText(e: CompactEvent): string {
   const status = e.result?.status ?? e.resultStatus;
   const statusTag = status && status !== 'ok' && !e.progress && e.kind !== 'question' ? ` [${status}]` : '';
-  const verdict = e.review?.verdict ?? e.reviewVerdict;
-  const reviewTag = verdict ? ` [review: ${verdict}]` : '';
   const imagesTag = e.images?.length ? ` [images: ${e.images.map((img) => `${img.id}${img.url ? ` ${img.url}` : ''}`).join(', ')}]` : e.imageCount ? ` [images: ${e.imageCount}]` : '';
-  return `[${e.id}] ${e.progress ? 'progress (not finished)' : e.kind} ${e.name}${e.summary ? `: ${e.summary}` : ''}${statusTag}${reviewTag}${imagesTag}`;
+  return `[${e.id}] ${e.progress ? 'progress (not finished)' : e.kind} ${e.name}${e.summary ? `: ${e.summary}` : ''}${statusTag}${imagesTag}`;
 }
 function teamScopes(caller: OfficeMcpCaller, deps: OfficeMcpDeps, floor?: string): TeamScope[] | string {
   if (caller.building && deps.remote) {
@@ -626,7 +618,7 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
         [
           `${report.kind === 'question' ? 'Question' : report.progress ? 'Progress report (not finished)' : 'Report'} ${report.id} from ${report.name} at ${report.at}:`,
           pick.e.text ?? '',
-          ...resultDetailLines(pick.e.result, pick.e.review),
+          ...resultDetailLines(pick.e.result),
           ...formatImageLines(report.images),
           ...(history.length > 1 ? [`History:\n${history.map(compactEventText).join('\n')}`] : []),
         ].join('\n'),

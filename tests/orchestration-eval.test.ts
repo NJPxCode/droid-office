@@ -42,7 +42,7 @@ test('team ownership does not change a regular worker’s checkout or standing i
   }
 });
 
-test('one worker becomes a lead and receives the actual team wake before approving and merging', async (t) => {
+test('one worker becomes a lead and receives the actual team wake before inspecting and merging', async (t) => {
   const c = EVAL_CASES.find((item) => item.id === 'floor-lead-continuous')!;
   const rig = await createEvalRig(c.world);
   t.after(rig.close);
@@ -55,10 +55,9 @@ test('one worker becomes a lead and receives the actual team wake before approvi
   assert.ok(await c.nextTurn!(rig, 2, 'Delegated.'));
   const worker = state.hiredWorkers[0].id;
   await executeTool(6, 'team_status', {});
-  await executeTool(7, 'worker_diff', { worker });
   assert.equal(grade().passed, false);
-  await executeTool(8, 'team_review', { worker, verdict: 'approve', notes: 'Verified both limits.' });
-  await executeTool(9, 'team_merge', { worker });
+  await executeTool(7, 'worker_diff', { worker });
+  await executeTool(8, 'team_merge', { worker });
   assert.equal(grade().passed, true);
   assert.equal(await c.nextTurn!(rig, 3, 'Merged.'), undefined);
 });

@@ -639,7 +639,6 @@ test('external-bot tools/list returns exactly the supported tools and their docu
     'team_status',
     'team_wait',
     'team_message',
-    'team_review',
     'team_report_get',
     'questions_list',
     'question_answer',
@@ -659,7 +658,7 @@ test('external-bot tools/list returns exactly the supported tools and their docu
     'office_worker_thread',
     'whiteboard_read',
   ];
-  void (assert.equal(listed.length, 29), assert.deepEqual(new Set(listed.map((tool) => tool.name)), new Set(expected)));
+  void (assert.equal(listed.length, 28), assert.deepEqual(new Set(listed.map((tool) => tool.name)), new Set(expected)));
   t.diagnostic(
     `external-bot tools/list: ${listed.length} tools, exact set equality passed: ${listed
       .map((tool) => tool.name)

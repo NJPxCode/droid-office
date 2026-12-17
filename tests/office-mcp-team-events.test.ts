@@ -425,7 +425,6 @@ test('team_status and team_wait default payloads stay slim on a 10-worker fleet 
               at: 1_793_707_200_000,
               text: `Finished slice ${idx + 1}. `.repeat(20),
               result: { status: 'ok' as const, summary: `Completed slice ${idx + 1} with all tests green.`, artifacts: { prNumber: 590 + idx, files: [`src/server/feature-${idx + 1}.ts`, `tests/feature-${idx + 1}.test.ts`] } },
-              review: { verdict: 'approve' as const, by: 'Lead', notes: 'Clean diff and tests pass.', at: 1_793_707_260_000 },
               images: [{ id: `img-${idx + 1}`, mime: 'image/png', bytes: 12345, createdAt: 1_793_707_200_000, label: 'proof.png' }],
             },
           }
@@ -442,7 +441,6 @@ test('team_status and team_wait default payloads stay slim on a 10-worker fleet 
     at: 1_793_707_200_000 + idx * 1000,
     text: `Update ${idx + 1} from worker ${idx + 1} with verification summary and next steps.`,
     result: idx === 0 ? { status: 'ok' as const, summary: 'All checks passed.', artifacts: { files: ['a.ts', 'b.ts'] } } : undefined,
-    review: idx === 0 ? { verdict: 'approve' as const, by: 'Lead', notes: 'LGTM', at: 1_793_707_260_000 } : undefined,
     images: idx === 0 ? [{ id: 'img-1', mime: 'image/png', bytes: 12345, createdAt: 1_793_707_200_000, label: 'proof.png' }] : undefined,
   }));
   const compactWorkers = members.map((m) => compactWorker(m, 'floor', { detail: 'compact', imageOrigin: 'https://office.tail.ts.net:4600', linkBase: 'https://office.tail.ts.net:4600' }));
@@ -453,8 +451,8 @@ test('team_status and team_wait default payloads stay slim on a 10-worker fleet 
   assert.ok(combined < 8000, `10-worker default compact team_status must stay under 8 KB combined (got ${combined} B: ${Buffer.byteLength(prose)} B prose + ${Buffer.byteLength(structured)} B structured)`);
   void (assert.equal(compactWorkers[0].currentTool, undefined), assert.equal(compactWorkers[0].note, undefined), assert.equal(compactWorkers[0].areas, undefined), assert.equal(compactWorkers[0].cwd, undefined));
   void (assert.equal(compactWorkers[0].worktree, undefined), assert.equal(compactWorkers[0].deepLink, undefined), assert.equal(compactWorkers[7].queuedCount, 2));
-  void (assert.equal(compactWorkers[7].queuedMessages, undefined), assert.equal((compactWorkers[7].modelStatus as { windows?: unknown })?.windows, undefined), assert.equal(compactWorkers[4].reviewVerdict, 'approve'));
-  void (assert.equal(compactWorkers[4].review, undefined), assert.equal(compactWorkers[4].images, undefined), assert.equal(compactNews[0].imageCount, 1), assert.equal(compactNews[0].images, undefined));
+  void (assert.equal(compactWorkers[7].queuedMessages, undefined), assert.equal((compactWorkers[7].modelStatus as { windows?: unknown })?.windows, undefined));
+  void (assert.equal(compactWorkers[4].images, undefined), assert.equal(compactNews[0].imageCount, 1), assert.equal(compactNews[0].images, undefined));
   const r = await rig(t);
   await r.hire();
   const waitDefault = await r.call(r.lead, 'team_wait', { until: ['report'], timeoutSec: 1 });

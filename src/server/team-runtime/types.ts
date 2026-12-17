@@ -78,10 +78,7 @@ export type WorkerResult = {
   remaining?: string[];
   conflicts?: Array<{ path: string; hunks?: Array<{ header?: string; ours?: string; theirs?: string }> }>;
 };
-export type ReviewVerdict = 'approve' | 'request_changes' | 'comment';
-export type WorkerReview = { verdict: ReviewVerdict; notes: string; by: string; at: number };
 export const RESULT_STATUSES: readonly ResultStatus[] = ['ok', 'blocked', 'failed', 'partial'];
-export const REVIEW_VERDICTS: readonly ReviewVerdict[] = ['approve', 'request_changes', 'comment'];
 export type TeamState = WorkerStatus | 'blocked_on_question';
 export type TeamSignal =
   | { type: 'event'; event: TeamEvent }
@@ -105,7 +102,6 @@ export type TeamEvent = {
   watched?: true;
   images?: StoredImageMeta[];
   result?: WorkerResult;
-  review?: WorkerReview;
   gate?: 'held' | 'silent';
 };
 export type TeamMember = {
@@ -141,7 +137,7 @@ export type TeamMember = {
   ci?: WorkerRunStatus;
   releaseRun?: WorkerRunStatus;
   settled: boolean;
-  report?: { text: string; question: boolean; at: number; seq: number; pushedSha?: string; prUrl?: string; progress?: true; images?: StoredImageMeta[]; result?: WorkerResult; review?: WorkerReview };
+  report?: { text: string; question: boolean; at: number; seq: number; pushedSha?: string; prUrl?: string; progress?: true; images?: StoredImageMeta[]; result?: WorkerResult };
   openQuestion?: number;
   awaitingJob?: true;
   idleSince?: number;

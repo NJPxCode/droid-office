@@ -224,8 +224,6 @@ test('Office MCP tools and Grok Bot webhooks return clickable Tailscale deepLink
   void (assert.equal(waitStruct.questions[0]?.deepLink, qItem.deepLink), await subClient.callTool({ name: 'team_report', arguments: { text: 'Implemented HTTPS bounce + Android intent handling.' } }));
   const finalReportRes = await botClient.callTool({ name: 'team_report_get', arguments: { worker: subId, floor: 'alpha' } });
   assert.equal((finalReportRes.structuredContent as { deepLink: string }).deepLink, `${TAILNET_BASE}/open/worker/${subId}?floor=alpha`);
-  const reviewRes = await botClient.callTool({ name: 'team_review', arguments: { worker: subId, floor: 'alpha', verdict: 'approve', notes: 'Verified.' } });
-  assert.equal((reviewRes.structuredContent as { deepLink: string }).deepLink, `${TAILNET_BASE}/open/worker/${subId}?floor=alpha`);
   const proofFile = path.join(alphaDir, '.droid-office', 'cards', localLead.id, 'proof.md');
   void (mkdirSync(path.dirname(proofFile), { recursive: true }), writeFileSync(proofFile, '# Proof\n\nAll links verified.'));
   const createCardRes = await leadClient.callTool({ name: 'whiteboard_card', arguments: { action: 'create', title: 'Deep Link Proof', source: { path: proofFile } } });

@@ -1,19 +1,16 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { DESK_BY_ID, nearestFreeSeat } from '../../shared/layout.js';
-import { workerMessageVars } from '../../shared/prompts.js';
 import type { WorkerInfo } from '../../shared/protocol.js';
-import { isAsleep } from '../../shared/status.js';
 import { isBuildingAgent, MISSION_CONTROL_DOOR } from '../building-agent.js';
 import { analyzeCheckoutSafety } from '../floor-watch.js';
 import { modelList } from '../model-policy.js';
-import { officePrompt } from '../prompts.js';
 import { workerDiff } from '../team-inspect.js';
 import { canonicalPath, currentBranch, handoffStart, integrateWorker, verifyPushed, workerBranch, workerCwd } from '../team-integrate.js';
 import { parseAttachImages } from './delivery.js';
 import { clip, no, ok, str } from './formatting.js';
 import { fetchCatalogue, refuseModel, resolveModelChoice } from './models.js';
-import { FROM_MAX, READ_MAX, REVIEW_VERDICTS, TASK_MAX, TITLE_MAX, type ReviewVerdict, type TeamMember, type TeamReply, type TeamRuntimeContext, type WorkerResult, type WorkerReview } from './types.js';
+import { FROM_MAX, READ_MAX, TASK_MAX, TITLE_MAX, type TeamMember, type TeamReply, type TeamRuntimeContext, type WorkerResult } from './types.js';
 export function handleWatch(ctx: TeamRuntimeContext, lead: WorkerInfo, b: Record<string, unknown>): TeamReply {
   if (lead.lead) return no(403, 'Subagents cannot watch floor workers; only leads and building agents use team_watch.');
   if (b.watch !== undefined && typeof b.watch !== 'boolean') return no(400, 'watch takes true or false.');
@@ -248,38 +245,6 @@ export async function handleLog(ctx: TeamRuntimeContext, caller: WorkerInfo, b: 
     truncated: (terminal?.length ?? 0) > 48_000,
     inspection,
   });
-}
-export function handleReview(ctx: TeamRuntimeContext, lead: WorkerInfo, b: Record<string, unknown>): TeamReply {
-  const resolved = ctx.resolveWithFormer(lead, b.worker);
-  if ('status' in resolved) return resolved;
-  const { live: w, record } = resolved;
-  if (w && w.lead !== lead.id && !ctx.canControlWatched(lead)) return no(403, `${w.name} is an independent floor worker: floor peers can watch and inspect it, while only its lead or a building agent can review it.`);
-  if (typeof b.verdict !== 'string' || !(REVIEW_VERDICTS as readonly string[]).includes(b.verdict)) return no(400, `verdict must be one of ${REVIEW_VERDICTS.join(', ')}.`);
-  const verdict = b.verdict as ReviewVerdict;
-  const notes = str(b.notes, TASK_MAX).trim();
-  if (!notes) return no(400, 'Provide notes for team_review.');
-  if (b.notify !== undefined && typeof b.notify !== 'boolean') return no(400, 'notify takes true or false.');
-  const last = [...ctx.log].reverse().find((e) => e.worker === record.id && e.lead === lead.id && (e.kind === 'report' || e.kind === 'question' || (e.watched && (e.kind === 'done' || e.kind === 'pr'))));
-  if (!last) return no(409, `${record.name} has not reported a result to review yet.`);
-  const review: WorkerReview = { verdict, notes, by: lead.name, at: ctx.now() };
-  void ((last.review = review), ctx.persist());
-  if (w) ctx.emit({ type: 'worker', worker: w });
-  const icon = verdict === 'approve' ? '✅' : verdict === 'request_changes' ? '🔁' : '💬';
-  ctx.opts.toast(`${icon} ${lead.name} reviewed ${record.name} (${verdict}): “${clip(notes, 90)}”`, 'info', record.id, [lead]);
-  const shouldNotify = typeof b.notify === 'boolean' ? b.notify : verdict === 'request_changes';
-  let notified = false;
-  let notifyNote: string | undefined;
-  if (shouldNotify)
-    if (!w) notifyNote = `${record.name} was already sent home; hire a follow-up subagent if changes are needed.`;
-    else if (w.status === 'starting') notifyNote = `${w.name} is still starting up; send follow-up with team_message once ready.`;
-    else if (w.status === 'needs_input') notifyNote = `${w.name} is waiting on an answer in its own terminal (${w.activity ?? 'a prompt'}).`;
-    else {
-      const message = officePrompt(ctx.opts.prompts, 'subagent.message', { from: lead.name, ...workerMessageVars(`Review verdict: ${verdict}\n\n${notes}`) });
-      const err = isAsleep(w.status) ? ctx.workers.resume(w.id, message) : ctx.workers.prompt(w.id, message);
-      if (err) notifyNote = `${w.name}: ${err}`;
-      else void ((notified = true), ctx.reported.delete(w.id), ctx.spoke.delete(w.id), ctx.settleQuestions(w.id));
-    }
-  return ok({ worker: w ? ctx.member(ctx.workers.get(w.id) ?? w, lead.id) : ctx.formerMember(record), review: { ...review }, reportSeq: last.seq, notified, ...(notifyNote ? { notifyNote } : {}) });
 }
 export async function handleDismiss(ctx: TeamRuntimeContext, lead: WorkerInfo, b: Record<string, unknown>): Promise<TeamReply> {
   const w = ctx.resolve(lead, b.worker);

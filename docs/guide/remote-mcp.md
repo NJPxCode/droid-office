@@ -155,7 +155,7 @@ Worker-control tools have strict input schemas, including nested objects. Unknow
 
 Owner action results contain `status: done | pending | unconfirmed`, notes, and any bounded reply; refusals return `isError`. `pending` means no confirmed outcome within 30 seconds. `unconfirmed` means the handler neither confirmed nor refused it. Neither is a safe reason to retry a mutation. `office_send_home` keeps worktrees, branches and cloud sessions unless deletion is explicitly requested.
 
-Worker, floor, question and Whiteboard tool results (including `office_whoami`, `office_floors`, `office_inbox`, `office_roster`, `office_look`, `office_worker_spawn`/`prompt`/`answer`/`interrupt`/`thread`, `team_hire`, `team_watch`, `team_status`, `team_message`, `team_review`, `worker_log`, `team_wait`, `team_report_get`, `questions_list`, and Grok Bot webhook payloads) include token-free `deepLink` URLs (`http(s)://<office-tailscale-or-lan>:<port>/open/worker|floor|card|question/<id>?...`, or `droidoffice://open/...` when loopback-only, plus `questionDeepLink` on blocked workers) that open the paired Droid Office Android app straight to that worker's terminal, floor, Whiteboard card or pending AskUser question when tapped in chat.
+Worker, floor, question and Whiteboard tool results (including `office_whoami`, `office_floors`, `office_inbox`, `office_roster`, `office_look`, `office_worker_spawn`/`prompt`/`answer`/`interrupt`/`thread`, `team_hire`, `team_watch`, `team_status`, `team_message`, `worker_log`, `team_wait`, `team_report_get`, `questions_list`, and Grok Bot webhook payloads) include token-free `deepLink` URLs (`http(s)://<office-tailscale-or-lan>:<port>/open/worker|floor|card|question/<id>?...`, or `droidoffice://open/...` when loopback-only, plus `questionDeepLink` on blocked workers) that open the paired Droid Office Android app straight to that worker's terminal, floor, Whiteboard card or pending AskUser question when tapped in chat.
 
 A bot's key still conveys owner-level worker control, including hiring agents that execute commands and answering terminal menus. Floor workers do not see these owner tools. All paths and `cwd` values refer to the **office machine**, not the bot's host.
 
@@ -382,21 +382,9 @@ Steer one subagent, a subset or all your teams. Guidance steers during a running
 | `urgent` | boolean | no | Interrupt a running turn or blocking command via Escape and deliver immediately. |
 | `floor` | string | no | Building agents only: just this open floor, by id, name or checkout path. Omit for all your teams across the building. |
 
-### `team_review`
-
-Record a review verdict (approve, request_changes or comment) and concrete notes on your subagent's latest reported result, surfaced in team_status and team_report_get. Also works after the subagent has already been dismissed. By default, request_changes sends the notes to an active subagent to fix and re-report (or notes that a dismissed subagent was already sent home); approve and comment record the verdict without waking it.
-
-| Argument | Type | Required | Description |
-| --- | --- | --- | --- |
-| `worker` | string | yes | Your subagent’s name or id, case-insensitive (including dismissed subagents). |
-| `verdict` | "approve" \| "request_changes" \| "comment" | yes | approve when verified and ready to merge, request_changes when fixes are required before merging, or comment for non-blocking notes. |
-| `notes` | string | yes | Concrete review findings, verified checks, or approval rationale. |
-| `notify` | boolean | no | Send the review notes to the subagent as a follow-up message. Defaults to true for request_changes and false for approve or comment. |
-| `floor` | string | no | Building agents only: just this open floor, by id, name or checkout path. Omit for all your teams across the building. |
-
 ### `team_dismiss`
 
-Dismiss a reviewed subagent, keeping its worktree and branch by default. pruneWorktree: true stops the worker, even mid-turn, then removes its worktree, and only a clean worktree the office made; the main checkout always stays. keepBranch: false, with pruneWorktree, asks Git for a safe local branch deletion, which Git may refuse. Git is never forced.
+Dismiss a subagent, keeping its worktree and branch by default. pruneWorktree: true stops the worker, even mid-turn, then removes its worktree, and only a clean worktree the office made; the main checkout always stays. keepBranch: false, with pruneWorktree, asks Git for a safe local branch deletion, which Git may refuse. Git is never forced.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -407,7 +395,7 @@ Dismiss a reviewed subagent, keeping its worktree and branch by default. pruneWo
 
 ### `team_merge`
 
-Integrate a reviewed worker's committed branch into an existing local target, without switching another checkout. Default `merge` merges the whole branch. `cherry-pick` applies non-merge commits after its recorded base, oldest first, excluding commits on target; `commits` selects explicit ordered revisions instead. Returns a one-line summary, `status: ok` and artifact commits/files. Conflicts return `isError`, `status: blocked`, structured `conflicts` with paths and ours/theirs hunks, and `remaining` with the retained worktree and Git continue/abort commands. Run combined checks after landing.
+Integrate a worker's committed branch into an existing local target, without switching another checkout. Default `merge` merges the whole branch. `cherry-pick` applies non-merge commits after its recorded base, oldest first, excluding commits on target; `commits` selects explicit ordered revisions instead. Returns a one-line summary, `status: ok` and artifact commits/files. Conflicts return `isError`, `status: blocked`, structured `conflicts` with paths and ours/theirs hunks, and `remaining` with the retained worktree and Git continue/abort commands. Run combined checks after landing.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -419,7 +407,7 @@ Integrate a reviewed worker's committed branch into an existing local target, wi
 
 ### `team_pr`
 
-Open an authorized PR/MR from an already-pushed worker branch through its floor's forge. Does not push or merge. Returns `status: ok`, summary and `artifacts.prUrl`/`prNumber`.
+Open a PR/MR from an already-pushed worker branch through its floor's forge. Does not push or merge. Returns `status: ok`, summary and `artifacts.prUrl`/`prNumber`.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |

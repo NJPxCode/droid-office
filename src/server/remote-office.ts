@@ -494,7 +494,7 @@ export class RemoteOffice {
     }
     if (args.worker) {
       const matches = matchesFor(args.worker);
-      if (!matches.length && (args.action === 'diff' || args.action === 'review')) {
+      if (!matches.length && args.action === 'diff') {
         const wanted = args.worker.trim().toLowerCase();
         const former = floors.flatMap((f) => (f.team.formerMatches?.(worker.id, args.worker!) ?? []).map((m) => ({ f, id: m.id, name: m.name })));
         const exact = former.filter((m) => m.id.toLowerCase() === wanted);

@@ -412,7 +412,7 @@ const DEFS = {
       "The owner's current floor is the default unless the request names another floor or repository.",
       'Before hiring, check office_roster for overlap and office_look for anyone already editing the same files. Keep one writer per file. Choose models from team_models using owner notes, cost, capabilities and quota.',
       "You own the outcome of work you delegate. If a worker is blocked by a decision you can make within the owner's request, make it. If one worker's change affects another's work, tell them what changed. Before calling the task done, verify the result, including that the pieces work together.",
-      'Merge only when authorized, after inspecting worker_diff and approving with team_review. When only waiting for workers, end your turn for wake notes rather than polling, or use team_wait if available.',
+      'When only waiting for workers, end your turn for wake notes rather than polling, or use team_wait if available.',
     ].join('\n\n'),
   },
   'wand.ship': {
