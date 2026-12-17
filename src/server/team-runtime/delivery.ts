@@ -1,5 +1,5 @@
 import { PROMPT_IMAGE_ID, PROMPT_IMAGES_MAX } from '../../shared/drops.js';
-import { workerMessageVars } from '../../shared/prompts.js';
+import { FINISH_HIRES, workerMessageVars } from '../../shared/prompts.js';
 import type { WorkerInfo } from '../../shared/protocol.js';
 import { isAsleep } from '../../shared/status.js';
 import { restoreStoredImages } from '../office-images.js';
@@ -87,6 +87,45 @@ export function unnudged(ctx: TeamRuntimeContext, lead: string): TeamEvent[] {
   const after = ctx.nudged.get(lead) ?? 0;
   return ctx.log.filter((e) => e.lead === lead && !e.seen && !e.gate && e.seq > after);
 }
+function completion(ctx: TeamRuntimeContext, w: WorkerInfo) {
+  if ((w.status !== 'done' && w.status !== 'idle') || w.ask || w.prOpening) return;
+  const seq = ctx.finishChecks.get(w.id)?.ready;
+  if (seq === undefined) return;
+  for (const [key, state] of ctx.pullStates) if (state === 'open' && key.startsWith(`${w.id}:`)) return;
+  // The bounded log evicts read events first, so a missing event was already read and released.
+  const event = ctx.log.find((e) => e.seq === seq);
+  if (event?.gate) return;
+  return { seq, unread: Boolean(event && !event.seen) };
+}
+// Reading news is not a decision about the work. Keep the Stop checkpoint independent of the inbox cursor.
+export function finishCheck(ctx: TeamRuntimeContext, lead: WorkerInfo, phase: 'prompt' | 'stop' | 'rest') {
+  if (lead.lead || lead.remote || !ctx.opts.settings().officeMcp) return;
+  const checks: { id: string; name: string; seq: number }[] = [];
+  for (const w of ctx.teamOf(lead.id)) {
+    const done = completion(ctx, w);
+    if (!done) continue;
+    const checked = ctx.finishChecks.get(w.id)?.checked;
+    if (phase === 'prompt' && checked !== done.seq && ctx.opts.settings().wakeLead) continue;
+    if (phase !== 'prompt' && checked === done.seq) continue;
+    // Unread news already starts a turn with its own Stop checkpoint.
+    if (phase === 'rest' && done.unread && done.seq > (ctx.nudged.get(lead.id) ?? 0)) continue;
+    if (ctx.workers.queueState?.(w.id)?.count) continue;
+    checks.push({ id: w.id, name: w.name, seq: done.seq });
+  }
+  if (!checks.length) return;
+  const names = checks.map((w) => `${w.name} (${w.id})`).join(', ');
+  const floor = ctx.opts.floorId ? ` on floor ${ctx.opts.floorId}` : '';
+  return {
+    text: `Droid Office notice: check your resting hires${floor}: ${names}. ${FINISH_HIRES} Verify first: a finished turn is not proof of a merge. If still waiting, end your turn without polling.`,
+    delivered() {
+      for (const { id, seq } of checks) {
+        const entry = ctx.finishChecks.get(id);
+        if (entry) entry.checked = seq;
+      }
+      ctx.persist();
+    },
+  };
+}
 export function scheduleNudge(ctx: TeamRuntimeContext, lead: string): void {
   if (ctx.timers.has(lead)) return;
   ctx.timers.set(
@@ -97,15 +136,19 @@ export function scheduleNudge(ctx: TeamRuntimeContext, lead: string): void {
 export function nudgeLead(ctx: TeamRuntimeContext, leadId: string): void {
   if (!ctx.opts.settings().wakeLead) return;
   const lead = ctx.workers.get(leadId);
-  const news = unnudged(ctx, leadId);
-  if (!lead || !news.length || lead.kind !== 'agent' || lead.remote) return;
+  if (lead?.kind !== 'agent' || lead.remote) return;
   if (lead.status !== 'done' && lead.status !== 'idle') return;
+  const news = unnudged(ctx, leadId);
+  const check = finishCheck(ctx, lead, 'rest');
+  if (!news.length && !check) return;
   if (lead.lastInputAt !== undefined && ctx.now() - lead.lastInputAt < TYPING_MS) {
     ctx.scheduleNudge(leadId);
     return;
   }
-  if (ctx.workers.prompt(leadId, officePrompt(ctx.opts.prompts, 'subagent.nudge', { news: newsWords(news) }))) return;
-  void (ctx.nudged.set(leadId, news[news.length - 1].seq), ctx.persist());
+  const update = news.length ? officePrompt(ctx.opts.prompts, 'subagent.nudge', { news: newsWords(news) }) : undefined;
+  if (ctx.workers.prompt(leadId, [update, check?.text].filter(Boolean).join('\n\n'))) return;
+  check?.delivered();
+  if (news.length) void (ctx.nudged.set(leadId, news[news.length - 1].seq), ctx.persist());
 }
 export function parseAttachImages(ctx: TeamRuntimeContext, raw: unknown): string[] | TeamReply | undefined {
   if (raw === undefined) return undefined;
@@ -208,7 +251,7 @@ export async function handleSend(ctx: TeamRuntimeContext, lead: WorkerInfo, b: R
     }
   }
   if (err) return no(409, `${w.name}: ${err}`);
-  void (ctx.reported.delete(w.id), ctx.spoke.delete(w.id), ctx.settleQuestions(w.id));
+  ctx.nextTurn(w.id);
   return ok({ worker: ctx.member(ctx.workers.get(w.id) ?? w, lead.id), delivery, ...(images?.length ? { attachedImages: images } : {}), ...(blockingTool ? { blockingTool, warning } : {}) });
 }
 export async function handleReport(ctx: TeamRuntimeContext, w: WorkerInfo, b: Record<string, unknown>): Promise<TeamReply> {

@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { DESK_BY_ID, nearestFreeSeat } from '../../shared/layout.js';
+import { FINISH_HIRES } from '../../shared/prompts.js';
 import type { WorkerInfo } from '../../shared/protocol.js';
 import { isBuildingAgent, MISSION_CONTROL_DOOR } from '../building-agent.js';
 import { analyzeCheckoutSafety } from '../floor-watch.js';
@@ -57,7 +58,7 @@ export function handleWatch(ctx: TeamRuntimeContext, lead: WorkerInfo, b: Record
     if (seen.has(w.id)) continue;
     seen.add(w.id);
     if (w.lead === lead.id) {
-      if (!enable) results.push({ id: w.id, name: w.name, error: `${w.name} is your hired subagent, not a watched independent worker; use team_dismiss when finished.` });
+      if (!enable) results.push({ id: w.id, name: w.name, error: `${w.name} is your hired subagent, not a watched independent worker. You cannot unwatch a hire.` });
       else results.push({ id: w.id, name: w.name, watching: true, note: 'Already reporting to you as your subagent.', worker: ctx.member(w, lead.id, safety?.perWorker.get(w.id)) });
       continue;
     }
@@ -107,7 +108,7 @@ export async function handleHire(ctx: TeamRuntimeContext, lead: WorkerInfo, b: R
   const full = () => {
     if (building) return undefined;
     const n = ctx.teamOf(lead.id).length;
-    return n >= s.maxPerLead ? `You have ${n} subagents, the most one lead has at once in this office: use team with action dismiss and its name only when both worker and worktree are no longer needed` : undefined;
+    return n >= s.maxPerLead ? `You have ${n} subagents, the most one lead has at once in this office. ${FINISH_HIRES}` : undefined;
   };
   const tooMany = full();
   if (tooMany) return no(409, tooMany);
@@ -137,7 +138,7 @@ export async function handleHire(ctx: TeamRuntimeContext, lead: WorkerInfo, b: R
   const at = DESK_BY_ID.get(still.deskId) ?? (building ? MISSION_CONTROL_DOOR : undefined);
   const nearest = (taken: (id: string) => boolean) => (at ? nearestFreeSeat(at.x, at.z, taken) : undefined);
   const seat = ctx.workers.pickSeat ? ctx.workers.pickSeat(nearest) : nearest((id) => ctx.workers.deskOccupied(id));
-  if (!seat) return no(409, 'Every desk and bean bag on this floor is taken: dismiss a subagent you are done with, or ask the person to send someone home');
+  if (!seat) return no(409, 'Every desk and bean bag on this floor is taken. Wait for a free seat or ask the owner to free one.');
   const brief = handoff
     ? `${task}\n\nHandoff: continue from ${handoff.name}'s branch ${handoff.branch} at ${handoff.commit}. Your fresh worktree includes committed work only; the original worker and its uncommitted files stay where they are.`
     : task;

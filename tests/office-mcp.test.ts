@@ -118,6 +118,8 @@ test('real MCP integrates and hands off committed worker work, then returns stru
   const landed = await client.callTool({ name: 'team_merge', arguments: { worker: 'sub' } });
   void (assert.notEqual(landed.isError, true), assert.ok(landed.structuredContent), assert.equal(landed.structuredContent?.status, 'ok'));
   void (assert.equal((landed.structuredContent.artifacts as { mergeCommit: string }).mergeCommit, sha), assert.match(JSON.stringify(landed.content), /Landed office\/sub on main/));
+  assert.doesNotMatch(JSON.stringify(landed.content), /team_dismiss/);
+  assert.ok(r.people.has('sub'), 'a local integration is not permission to terminate the worker');
   let hiredFrom: string | undefined;
   r.workers.hire = (deskId, _by, _brief, _worktree, _choice, lead, from) => ((hiredFrom = from), worker('fixer', { deskId, lead, worktree: { path: '.droid-office/worktrees/fixer', branch: 'office/fixer', base: from } }));
   const handoff = await client.callTool({ name: 'team_hire', arguments: { task: { title: 'Follow up', brief: 'Continue the feature', repo: r.dir, baseBranch: 'worker:sub' } } });
@@ -125,6 +127,7 @@ test('real MCP integrates and hands off committed worker work, then returns stru
   commit(cwd, 'shared.txt', 'worker edit\n');
   const before = commit(r.dir, 'shared.txt', 'lead edit\n');
   const blocked = await client.callTool({ name: 'team_merge', arguments: { worker: 'sub' } });
+  assert.doesNotMatch(JSON.stringify(blocked.content), /team_dismiss/);
   void (assert.equal(blocked.isError, true), assert.ok(blocked.structuredContent), assert.equal(blocked.structuredContent?.status, 'blocked'), assert.equal(blocked.structuredContent?.code, 'merge_conflict'));
   const [conflict] = blocked.structuredContent.conflicts as { path: string; hunks: { ours: string; theirs: string }[] }[];
   void (assert.equal(conflict.path, 'shared.txt'), assert.equal(conflict.hunks[0].ours, 'lead edit\n'), assert.equal(conflict.hunks[0].theirs, 'worker edit\n'));

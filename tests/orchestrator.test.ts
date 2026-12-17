@@ -230,6 +230,34 @@ test('a prompt from Mission Control, with no floor, starts the Orchestrator with
   const first = await r.launched(1);
   void (r.hook(first, 'SessionStart', { source: 'startup' }), assert.equal(await until(() => r.typed(first)[0], 'the prompt'), 'What is everyone doing?'));
 });
+test('an Orchestrator finishing check spans floors after reading reports, without holding the next Stop', async (t) => {
+  const floors: OrchestratorFloor[] = [];
+  const r = rig(t, undefined, () => floors);
+  r.orchestrator.prompt('Check both floors');
+  const session = await r.launched(1);
+  r.hook(session, 'SessionStart');
+  r.hook(session, 'UserPromptSubmit', { prompt: 'Check both floors' });
+  for (const id of ['alpha', 'beta']) {
+    const sub: WorkerInfo = { ...r.orchestrator.info!, id: `sub-${id}`, name: 'Byte', deskId: 'desk-1', lead: ORCHESTRATOR_ID, status: 'done' };
+    const workers = { list: () => [sub], get: (key: string) => (key === sub.id ? sub : r.orchestrator.identity()) };
+    const team = new Team(
+      { ...workers, officeDefault: undefined, deskOccupied: () => false, hire: () => 'Not used', prompt: () => undefined, resume: () => undefined, kill: async () => ({}), tail: () => '', setTask() {} },
+      { dataDir: path.join(r.dir, id), floorId: id, dir: r.dir, git: false, settings: () => SUBAGENT_DEFAULTS, toast() {} },
+    );
+    t.after(() => team.stop());
+    floors.push({ id, def: { name: id }, workers, team });
+    await team.handle(sub, { action: 'report', text: 'Read-only review complete' });
+    await team.handle(r.orchestrator.info!, { action: 'status' });
+    assert.equal(team.hasNews(ORCHESTRATOR_ID), false);
+  }
+  const held = JSON.parse(r.hook(session, 'Stop')!);
+  assert.equal(held.decision, 'block');
+  for (const f of floors) assert.match(held.reason, new RegExp(`floor ${f.id}: Byte \\(sub-${f.id}\\)`));
+  assert.equal(r.hook(session, 'Stop', { stop_hook_active: true }), '');
+  const context = JSON.parse(r.hook(session, 'UserPromptSubmit', { prompt: 'Accepted both' })!).hookSpecificOutput.additionalContext;
+  assert.match(context, /sub-alpha[\s\S]*sub-beta/);
+  assert.equal(r.hook(session, 'Stop'), '');
+});
 test('its team’s news is typed into an Orchestrator at rest, and handed over at the end of a turn in progress', async (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'orchestrator-'));
   const floors: OrchestratorFloor[] = [];

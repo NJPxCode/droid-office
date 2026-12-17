@@ -328,6 +328,7 @@ test('hiring preserves the literal brief, uses nearest desk and a worktree, and 
   assert.equal(result.body.worker.task, 'Fix login');
   assert.equal(result.body.worker.worktree.path, path.join(r.dir, '.droid-office/worktrees/sub1'));
   assert.match(result.output, /Pixel.*Desk 3/);
+  assert.match(result.output, /team_dismiss/);
   assert.match(result.output, /origin\/main/);
   assert.equal((await r.hire({ worktree: false })).isError, undefined);
   assert.equal(r.hired[1][3], false);
@@ -347,7 +348,7 @@ test('hire refusals are actionable errors and do not take a desk', async (t) => 
   void (assert.equal(disallowedDefault.isError, true), assert.match(disallowedDefault.output, /default model \(claude-opus-5-5\) isn't on this office's allowed list[\s\S]*\(glm-5\.3-flash\)/));
   void (await r.hire({ model: 'glm-5.3-flash' }), (r.settings.maxPerLead = 1));
   const full = await r.hire({ model: 'glm-5.3-flash' });
-  void (assert.equal(full.isError, true), assert.match(full.output, /action dismiss/), assert.equal(r.hired.length, 1));
+  void (assert.equal(full.isError, true), assert.match(full.output, /team_dismiss/), assert.equal(r.hired.length, 1));
   const sub = await r.connect('sub1');
   const tools = (await sub.listTools()).tools.map((tool) => tool.name).filter((name) => !name.startsWith('whiteboard_'));
   void (assert.deepEqual(tools, ['team_board', 'team_note', 'office_whoami', 'team_report']), assert.equal((await r.call(sub, 'team_hire', { title: 'No', brief: 'No' })).isError, true));

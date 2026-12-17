@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { z } from 'zod';
+import { FINISH_HIRES } from '../../../shared/prompts.js';
 import { floorNamed } from '../../remote-office.js';
 import type { TeamMember, TeamReply } from '../../team.js';
 import { officeAccess, officeError, officeResult, ownFloor, type OfficeMcpDeps, type OfficeMcpServer } from '../index.js';
@@ -113,7 +114,7 @@ export function registerHire(server: OfficeMcpServer, deps: OfficeMcpDeps): void
           worktree: args.worktree,
         }),
         (body) => {
-          const hired = `Hired ${memberText(body.worker as TeamMember)}`;
+          const hired = `Hired ${memberText(body.worker as TeamMember)}\n${FINISH_HIRES}`;
           if (caller.building || !caller.settings.wakeLead) return hired;
           return `${hired}\nWake the lead is on. When only waiting for workers, end your turn now instead of polling. Their reports will wake you to continue.`;
         },

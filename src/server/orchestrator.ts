@@ -17,7 +17,7 @@ const ORCHESTRATOR_DIR = 'orchestrator';
 const VOICE_VIEWER = 'orchestrator:voice';
 const ORCHESTRATOR_ALLOWED_TOOLS = `^droid-office__(${[...BUILDING_TOOLS, ...ORCHESTRATOR_WHITEBOARD_TOOLS].join('|')})$`;
 const ALLOWED = 'The Orchestrator works through the Office MCP: its own tools there need no approval.';
-export type OrchestratorFloor = { id: string; def: { name: string }; workers: Pick<WorkerManager, 'list'>; team: Pick<Team, 'leadRested' | 'beforeStop'> };
+export type OrchestratorFloor = { id: string; def: { name: string }; workers: Pick<WorkerManager, 'list'>; team: Pick<Team, 'leadRested' | 'beforePrompt' | 'beforeStop'> };
 export type OrchestratorOptions = {
   dataDir: string;
   agentCmd: string;
@@ -84,12 +84,12 @@ export class Orchestrator {
     );
     void ((this.workers.systemPrompt = (info) => officePrompt(opts.prompts, 'orchestrator.system', { name: info.name, folder: this.cwd })), (this.workers.allowTools = { matcher: ORCHESTRATOR_ALLOWED_TOOLS, reason: ALLOWED }));
     void ((this.workers.asleep = () => !this.settings.on), (this.workers.modelGate = (model) => opts.modelGate?.(model)));
-    this.workers.beforePrompt = () => {
+    this.workers.beforePrompt = (info) => {
       const hint = this.pendingHint;
       const voice = this.pendingVoice;
       void ((this.pendingHint = undefined), (this.pendingVoice = false));
       if (hint) this.hint = hint;
-      return [hint, voice && VOICE_HINT].filter(Boolean).join('\n\n') || undefined;
+      return [hint, voice && VOICE_HINT, ...opts.floors().map((f) => f.team.beforePrompt(info))].filter(Boolean).join('\n\n') || undefined;
     };
     this.workers.beforeTool = (_info, tool) => (this.calls.size && ASK_TOOLS.has(tool) ? VOICE_ASK_REFUSED : undefined);
     this.workers.beforeStop = (info) => {

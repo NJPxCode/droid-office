@@ -217,13 +217,16 @@ export const NEWS: Record<TeamEventKind, string> = {
 export const PROGRESS_NEWS = 'sent a progress report: it is not finished, and waits on its own background work to wake it';
 export const TEAM_EVENT_KINDS = Object.keys(WEIGHT) as TeamEventKind[];
 export type TeamViews = 'subscribe' | 'latest' | 'news' | 'markSeen' | 'questions' | 'reports' | 'roster' | 'isWatching';
-export type KnownWorker = { name: string; lead?: string; status: WorkerStatus; prNumber?: number };
+export type KnownWorker = { name: string; lead?: string; status: WorkerStatus; prNumber?: number; prOpening?: true };
+/** ready: seq of the hire's finished turn; wait: the turn awaits an answer or a final report; checked: the ready seq the lead was last told about. */
+export type FinishCheck = { ready?: number; wait?: 'question' | 'report'; checked?: number };
 export type TeamRuntimeContext = {
   readonly workers: TeamWorkers;
   readonly opts: TeamOptions;
   readonly now: () => number;
   log: TeamEvent[];
   readonly nudged: Map<string, number>;
+  readonly finishChecks: Map<string, FinishCheck>;
   readonly timers: Map<string, NodeJS.Timeout>;
   readonly known: Map<string, KnownWorker>;
   readonly watched: Map<string, Set<string>>;
@@ -239,7 +242,7 @@ export type TeamRuntimeContext = {
   persist(): void;
   emit(signal: TeamSignal): void;
   push(e: Omit<TeamEvent, 'seq' | 'at' | 'gate'>, gated?: boolean): TeamEvent;
-  settleQuestions(worker: string): void;
+  nextTurn(worker: string): void;
   scheduleNudge(lead: string): void;
   recheckHolds(lead: string): void;
   releaseHolds(lead: string): void;

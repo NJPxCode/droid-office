@@ -254,6 +254,7 @@ export class Floor {
     }));
     void ((this.workers.officeMcpOn = () => ctx.subagents().officeMcp), (this.workers.sshApiKey = () => ctx.sshApiKey?.()), (this.workers.droidSettingsFile = ctx.droidSettingsFile));
     void ((this.workers.sessionProvisioner = ctx.sessionProvisioner), (this.workers.beforeLaunch = () => ctx.beforeLaunch?.()), (this.workers.beforeStop = (info) => this.team.beforeStop(info)));
+    this.workers.beforePrompt = (info) => this.team.beforePrompt(info);
     this.workers.nextTurn = (info) => this.team.nextTurn(info.id);
     this.pipelines = floorPipelines(
       def.dir,

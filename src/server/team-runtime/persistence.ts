@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { restoreStoredImages } from '../office-images.js';
 import { noteAreas } from './formatting.js';
 import { isPlainObject, restoreWorkerResult, str } from './results.js';
-import { LOG_MAX, OPTION_MAX, OPTIONS_MAX, TASK_MAX, WEIGHT, type SubagentRecord, type TeamEvent, type TeamEventKind, type TeamNote, type TeamWorkers } from './types.js';
+import { LOG_MAX, OPTION_MAX, OPTIONS_MAX, TASK_MAX, WEIGHT, type FinishCheck, type SubagentRecord, type TeamEvent, type TeamEventKind, type TeamNote, type TeamWorkers } from './types.js';
 export type TeamPersistedState = {
   log: TeamEvent[];
   seq: number;
@@ -13,10 +13,22 @@ export type TeamPersistedState = {
   subagents: Map<string, SubagentRecord>;
   watched: Map<string, Set<string>>;
   pullStates: Map<string, 'open' | 'merged' | 'closed'>;
+  finishChecks: Map<string, FinishCheck>;
 };
 export function restoreTeamState(state: TeamPersistedState, filePath: string, workers: TeamWorkers, now: () => number): void {
   try {
-    const raw = JSON.parse(readFileSync(filePath, 'utf8')) as { events?: unknown; nudged?: unknown; seq?: unknown; idleSince?: unknown; statusCursors?: unknown; notes?: unknown; former?: unknown; watched?: unknown; pullStates?: unknown };
+    const raw = JSON.parse(readFileSync(filePath, 'utf8')) as {
+      events?: unknown;
+      nudged?: unknown;
+      seq?: unknown;
+      idleSince?: unknown;
+      statusCursors?: unknown;
+      notes?: unknown;
+      former?: unknown;
+      watched?: unknown;
+      pullStates?: unknown;
+      finishChecks?: unknown;
+    };
     if (Array.isArray(raw.former))
       for (const entry of raw.former) {
         if (!isPlainObject(entry) || typeof entry.id !== 'string' || typeof entry.name !== 'string' || typeof entry.lead !== 'string') continue;
@@ -53,6 +65,16 @@ export function restoreTeamState(state: TeamPersistedState, filePath: string, wo
       for (const [key, pullState] of Object.entries(raw.pullStates)) {
         const workerId = key.split(':')[0];
         if ((pullState === 'open' || pullState === 'merged' || pullState === 'closed') && workerId && workers.get(workerId)) state.pullStates.set(key, pullState);
+      }
+    if (isPlainObject(raw.finishChecks))
+      for (const [id, value] of Object.entries(raw.finishChecks)) {
+        if (!isPlainObject(value) || !workers.get(id)?.lead) continue;
+        const entry: FinishCheck = {
+          ...(Number.isSafeInteger(value.ready) ? { ready: value.ready as number } : {}),
+          ...(value.wait === 'question' || value.wait === 'report' ? { wait: value.wait } : {}),
+          ...(Number.isSafeInteger(value.checked) ? { checked: value.checked as number } : {}),
+        };
+        if (Object.keys(entry).length) state.finishChecks.set(id, entry);
       }
     if (Number.isSafeInteger(raw.seq)) state.seq = raw.seq as number;
     if (raw.idleSince && typeof raw.idleSince === 'object')
@@ -119,6 +141,7 @@ export function persistTeamState(state: TeamPersistedState, filePath: string): v
         former: [...state.subagents.values()].slice(-LOG_MAX),
         ...(Object.keys(watched).length ? { watched } : {}),
         ...(state.pullStates.size ? { pullStates: Object.fromEntries(state.pullStates) } : {}),
+        ...(state.finishChecks.size ? { finishChecks: Object.fromEntries(state.finishChecks) } : {}),
       }),
       { mode: 0o600 },
     );

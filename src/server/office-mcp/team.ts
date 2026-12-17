@@ -172,7 +172,7 @@ export function register(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
   server.tool(
     {
       name: 'team_dismiss',
-      description: 'Send a subagent home. Its worktree and branch are kept by default.',
+      description: 'Send a subagent you hired home. Its worktree and branch are kept by default.',
       inputSchema: z.strictObject({
         worker,
         floor: floorArg,
