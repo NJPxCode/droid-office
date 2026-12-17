@@ -88,6 +88,7 @@ private fun tint(phase: VoicePhase, muted: Boolean, noMic: Boolean): Color = whe
     val noMic = !state.mic
     val color by animateColorAsState(tint(phase, state.muted, noMic), tween(260), label = "call tint")
     val time = if (state.startedAt != 0L) VoicePhase.clock(now - state.startedAt) else null
+    val cost = if (state.startedAt != 0L) formatCost(if (state.costKnown) state.cost else null) else null
     val corner by animateDpAsState(if (state.expanded) 20.dp else 32.dp, tween(240), label = "corner")
     val shape = RoundedCornerShape(corner)
     val maxHeight = rememberDockMaxHeight()
@@ -97,7 +98,7 @@ private fun tint(phase: VoicePhase, muted: Boolean, noMic: Boolean): Color = whe
             .border(1.dp, Brush.verticalGradient(listOf(color.copy(alpha = 0.45f), Palette.BorderStrong)), shape).animateContentSize(tween(240, easing = FastOutSlowInEasing))
             .semantics { paneTitle = "Call with the Orchestrator" }.tagged(Tags.Call.DOCK),
     ) {
-        Header(voice, state, phase, color, time)
+        Header(voice, state, phase, color, time, cost)
         // Only replies, warnings, mute and connect are read out, never every phase change.
         state.said?.let { said -> Box(Modifier.size(1.dp).semantics { liveRegion = LiveRegionMode.Polite; contentDescription = said.text }) }
         if (state.expanded) {
@@ -125,7 +126,7 @@ private fun tint(phase: VoicePhase, muted: Boolean, noMic: Boolean): Color = whe
     val density = androidx.compose.ui.platform.LocalDensity.current
     return with(density) { (info.containerSize.height * 0.72f).toDp() }.coerceAtLeast(320.dp)
 }
-@Composable private fun Header(voice: VoiceCall, state: VoiceCallState, phase: VoicePhase, color: Color, time: String?) {
+@Composable private fun Header(voice: VoiceCall, state: VoiceCallState, phase: VoicePhase, color: Color, time: String?, cost: String?) {
     val folded = !state.expanded
     val noMic = !state.mic
     Row(Modifier.then(if (folded) Modifier else Modifier.fillMaxWidth()).padding(start = if (folded) 6.dp else 12.dp, end = 6.dp, top = if (folded) 6.dp else 10.dp, bottom = if (folded) 6.dp else 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -136,6 +137,7 @@ private fun tint(phase: VoicePhase, muted: Boolean, noMic: Boolean): Color = whe
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(VoicePhase.label(phase, state.muted, noMic, state.relaying), style = MaterialTheme.typography.bodySmall.copy(color = color), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).tagged(Tags.Call.PHASE))
                 if (time != null) Text(" · $time", style = LocalOfficeType.current.monoBody.copy(fontSize = 12.sp, color = Palette.TextTertiary), maxLines = 1, modifier = Modifier.tagged(Tags.Call.TIME))
+                if (cost != null) Text(" · $cost", style = LocalOfficeType.current.monoBody.copy(fontSize = 12.sp, color = Palette.TextTertiary), maxLines = 1, modifier = Modifier.tagged(Tags.Call.COST))
             }
         }
         if (folded) {

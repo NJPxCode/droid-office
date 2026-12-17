@@ -31,6 +31,8 @@ test('the call starts audio on the click, watches separately from the terminal a
         const contexts = [], messages = [], readers = new Set();
         const worker = { createdAt: 1, sessionId: 's', status: 'idle' };
         let micRequests = 0;
+        window.offline = false;
+        window.usage = [];
         window.AudioContext = class extends AudioContext {
           resume() { contexts.push(this); return super.resume(); }
         };
@@ -45,6 +47,8 @@ test('the call starts audio on the click, watches separately from the terminal a
           onMessage(fn) { readers.add(fn); return () => readers.delete(fn); },
           request(m) { messages.push(m.t); return m.t === 'worker.attach' ? new Promise(() => {}) : Promise.resolve({ ok: true }); },
           send(m) {
+            if (window.offline) return false;
+            if (m.t === 'voice.usage') usage.push(m);
             if (m.t !== 'thread.read') return messages.push(m.t === 'orchestrator.voice' ? m.on : m.t);
             messages.push(m.before ?? 'latest');
             const entries = worker.status !== 'done' ? [[40, 'assistant', 'Previous reply.']]
@@ -78,7 +82,7 @@ test('the call starts audio on the click, watches separately from the terminal a
   await page.locator('.voice-hero-text', { hasText: '41 files.' }).waitFor({ timeout: 3000 });
   assert.equal(await page.locator('.voice-hero-label').textContent(), 'Reply', 'an owner message on an older page still claims the answer');
   await page.locator('.voice-end').click();
-  assert.deepEqual(await page.evaluate('inspect()'), { messages: ['latest', true, 'orchestrator.prompt', 'latest', 43, false], micRequests: 1, states: ['closed', 'closed'] });
+  assert.deepEqual(await page.evaluate('inspect()'), { messages: ['latest', true, 'orchestrator.prompt', 'latest', 43, 'voice.usage', false], micRequests: 1, states: ['closed', 'closed'] });
   assert.deepEqual(await page.evaluate('window.onClick'), [2, 0], 'both audio contexts resumed before waiting for Gemini, but no permission prompt');
 
   await page.locator('#call').click();
@@ -86,7 +90,21 @@ test('the call starts audio on the click, watches separately from the terminal a
   await page.evaluate('reconnect()');
   await page.locator('.voice-end').click();
   assert.equal(await page.evaluate('window.track.readyState'), 'ended');
-  assert.deepEqual(await page.evaluate('inspect().messages.slice(-4)'), ['latest', true, true, false]);
+  assert.deepEqual(await page.evaluate('inspect().messages.slice(-6)'), ['latest', true, true, 'voice.usage', 'voice.usage', false], 'the reconnect resends the live totals');
+
+  // Hanging up while the office is unreachable keeps the final report until the office is back.
+  await page.locator('#call').click();
+  await page.getByText('Audio received').waitFor({ timeout: 3000 });
+  const sent = await page.evaluate('usage.length');
+  await page.evaluate('offline = true');
+  await page.locator('.voice-end').click();
+  await page.evaluate('offline = false; reconnect()');
+  const replayed = (await page.evaluate('usage.slice(' + sent + ')')) as { call: string; elapsed: number; duration?: number }[];
+  assert.equal(replayed.length, 1, 'one final report after the reconnect');
+  const final = replayed[0];
+  assert.ok(final.duration !== undefined && final.duration >= 0 && final.elapsed >= final.duration, JSON.stringify(final));
+  await page.evaluate('reconnect()');
+  assert.equal(await page.evaluate('usage.length'), sent + 1, 'a delivered final report is not sent again');
 });
 
 test('Quick Send uses the roof call, keeps a blocked draft through folding and releases the viewer on hang-up', { skip: !browser.installed && `Chromium is not installed in ${browser.path}` }, async (t) => {
@@ -160,6 +178,8 @@ test('Quick Send uses the roof call, keeps a blocked draft through folding and r
   assert.equal(await input.inputValue(), 'Check the build');
   await input.press('Escape');
   await page.setViewportSize({ width: 214, height: 36 });
+  assert.equal(await page.locator('.voice-cost').isVisible(), false, 'the folded notch leaves the cost to the expanded call');
+  assert.equal(await page.locator('.voice-phase').evaluate((el) => el.scrollWidth <= el.clientWidth), true, 'the folded phase reads in full');
   await page.getByRole('button', { name: 'Expand the call' }).click();
   await page.setViewportSize({ width: 380, height: 344 });
   await page.getByRole('button', { name: 'Answer it' }).click();

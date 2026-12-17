@@ -18,6 +18,7 @@ import { orchestratorNeedsOwner, ORCHESTRATOR_ID, type MissionControlState } fro
 import { readGpuStats } from '../gpu-stats.js';
 import { mintGeminiLiveSession, validResumeHandle } from '../gemini-live.js';
 import { createDroidUsage } from '../droid-usage.js';
+import type { VoiceCallsState } from '../../shared/voice-cost.js';
 import { hireSessions } from '../hire-sessions.js';
 import type { WorkerInfo } from '../../shared/protocol.js';
 import { SEARCH_MAX } from '../../shared/search.js';
@@ -74,6 +75,7 @@ type HttpContext = {
   guestOwnerRequest: ReturnType<typeof createGuestHttp>['ownerRequest'];
   chatProfile: ChatProfile;
   geminiKey(): string | undefined;
+  voiceCalls(): VoiceCallsState;
 };
 const PUBLIC_NO_CACHE = new Set(['/favicon.svg', '/factory-glyph.svg', '/manifest.webmanifest', '/dashboard.webmanifest']);
 export function createHttpHandler(ctx: HttpContext) {
@@ -113,6 +115,7 @@ export function createHttpHandler(ctx: HttpContext) {
     publicFile,
     serveIndex,
     geminiKey,
+    voiceCalls,
   } = ctx;
   const servePublic = (res: http.ServerResponse, req: http.IncomingMessage, p: string, cache: boolean | 'revalidate') => {
     const file = publicFile(p);
@@ -282,6 +285,10 @@ export function createHttpHandler(ctx: HttpContext) {
             orchestratorNeedsOwner(missionState()) ? [orchestrator.info!] : [],
           ),
         );
+      }
+      if (p === '/api/voice/calls') {
+        if (req.method !== 'GET') return send(res, 405, { error: 'Use GET' }, { allow: 'GET' });
+        return send(res, 200, voiceCalls());
       }
       if (p === '/api/live/session') {
         if (req.method !== 'POST') return send(res, 405, { error: 'Use POST' }, { allow: 'POST' });

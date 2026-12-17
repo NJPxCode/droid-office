@@ -120,12 +120,20 @@ class VoiceCallTest {
                 assertEquals("orchestrator.voice", voiceOn.getValue("t").jsonPrimitive.content)
                 assertTrue(voiceOn.getValue("on").jsonPrimitive.boolean)
                 store.setActive(officeB.id)
+                // Office A gets the call's final report and its end before the phone leaves it.
+                val finalUsage = officeA.nextMessage()
+                assertEquals("voice.usage", finalUsage.getValue("t").jsonPrimitive.content)
+                assertTrue(finalUsage.containsKey("duration"))
+                val voiceOff = officeA.nextMessage()
+                assertEquals("orchestrator.voice", voiceOff.getValue("t").jsonPrimitive.content)
+                assertFalse(voiceOff.getValue("on").jsonPrimitive.boolean)
                 val wsB = officeB.sockets.receive()
                 wsB.text(welcomeJson())
                 connection.link.first { it.phase == Phase.Connected && it.officeId == officeB.id }
                 voice.state.first { !it.active }
                 assertEquals(1000, live.closedWith)
-                assertEquals(VoiceNotice("Call ended because you switched offices.", warn = false), notices.receive())
+                // The office mints no prices here, so the notice leaves the cost out rather than calling it unknown.
+                assertEquals(VoiceNotice("Call ended because you switched offices. · 0:00", warn = false), notices.receive())
                 assertEquals("Office B never mints a voice session for Office A's call", emptyList<String>(), officeB.liveSessionRequests)
                 assertEquals("Office B receives no messages from Office A's call", emptyList<JsonObject>(), officeB.allSent)
             }
@@ -158,7 +166,7 @@ class VoiceCallTest {
                 store.remove(officeA.id)
                 voice.state.first { !it.active }
                 assertEquals(1000, live.closedWith)
-                assertEquals(VoiceNotice("Call ended because this office was removed.", warn = false), notices.receive())
+                assertEquals(VoiceNotice("Call ended because this office was removed. · 0:00", warn = false), notices.receive())
             }
         } finally {
             noticeJob.cancel()
@@ -203,13 +211,66 @@ class VoiceCallTest {
                 val onReconnect = officeA.nextMessage()
                 assertEquals("orchestrator.voice", onReconnect.getValue("t").jsonPrimitive.content)
                 assertTrue(onReconnect.getValue("on").jsonPrimitive.boolean)
+                val resent = officeA.nextMessage()
+                assertEquals("the reconnect resends the live totals", "voice.usage", resent.getValue("t").jsonPrimitive.content)
+                assertFalse(resent.containsKey("duration"))
                 assertTrue("call survives same-office reconnect", voice.state.value.active)
-                // Hanging up sends orchestrator.voice(false) and no worker.detach.
+                // A completed turn reports Gemini's per-turn usage by modality.
+                live.listener.text("""{"serverContent":{"turnComplete":true},"usageMetadata":{"promptTokenCount":2149,"responseTokenCount":73,"totalTokenCount":2275,"promptTokensDetails":[{"modality":"TEXT","tokenCount":2149}],"responseTokensDetails":[{"modality":"AUDIO","tokenCount":73}],"thoughtsTokenCount":53}}""")
+                val usage = officeA.nextMessage()
+                assertEquals("voice.usage", usage.getValue("t").jsonPrimitive.content)
+                assertEquals(1, usage.getValue("turns").jsonPrimitive.int)
+                assertEquals(73, usage.getValue("tokens").jsonObject.getValue("outAudio").jsonPrimitive.int)
+                assertEquals(53, usage.getValue("tokens").jsonObject.getValue("thoughts").jsonPrimitive.int)
+                // Hanging up sends its final usage, then orchestrator.voice(false), and no worker.detach.
                 voice.end()
+                val finalUsage = officeA.nextMessage()
+                assertEquals("voice.usage", finalUsage.getValue("t").jsonPrimitive.content)
+                assertTrue(finalUsage.getValue("elapsed").jsonPrimitive.long >= finalUsage.getValue("duration").jsonPrimitive.long)
                 val onEnd = officeA.nextMessage()
                 assertEquals("orchestrator.voice", onEnd.getValue("t").jsonPrimitive.content)
                 assertFalse(onEnd.getValue("on").jsonPrimitive.boolean)
                 assertEquals(emptyList<JsonObject>(), officeA.drainSent())
+            }
+        } finally {
+            job.cancelAndJoin()
+        }
+    }
+    @Test fun hangingUpWhileTheOfficeIsDownSendsTheFinalReportOnceItIsBack() = runBlocking {
+        val job = SupervisorJob()
+        val scope = CoroutineScope(coroutineContext + job)
+        val officeA = FakeOffice("office-a", "https://office-a.example")
+        val (store, connection, platform) = createEnv(scope, job, listOf(officeA))
+        val voice = VoiceCall(scope, connection, platform)
+        try {
+            withTimeout(5_000) {
+                store.save(PairedOffice(officeA.id, "Office A", bases = listOf(officeA.base)), "tok-a")
+                store.snapshot.first { it.activeId == officeA.id }
+                connection.hold("test")
+                val ws1 = officeA.sockets.receive()
+                ws1.text(welcomeJson())
+                connection.link.first { it.phase == Phase.Connected && it.officeId == officeA.id }
+                voice.start()
+                val live = platform.opened.receive()
+                live.listener.opened()
+                live.listener.text("""{"setupComplete":{}}""")
+                voice.state.first { it.active && it.link == VoiceLink.Live }
+                ws1.closed(1006, "dropped")
+                connection.link.first { it.phase != Phase.Connected }
+                officeA.drainSent()
+                voice.end()
+                assertEquals("nothing reaches a closed office", emptyList<JsonObject>(), officeA.drainSent())
+                val ws2 = officeA.sockets.receive()
+                ws2.text(welcomeJson())
+                val replayed = officeA.nextMessage()
+                assertEquals("voice.usage", replayed.getValue("t").jsonPrimitive.content)
+                assertTrue(replayed.containsKey("duration"))
+                ws2.closed(1006, "dropped again")
+                val ws3 = officeA.sockets.receive()
+                ws3.text(welcomeJson())
+                connection.link.first { it.phase == Phase.Connected }
+                yield()
+                assertEquals("a delivered final report is not sent again", emptyList<JsonObject>(), officeA.drainSent().filter { it.getValue("t").jsonPrimitive.content == "voice.usage" })
             }
         } finally {
             job.cancelAndJoin()

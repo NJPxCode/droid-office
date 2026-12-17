@@ -29,6 +29,7 @@ class GeminiLiveTest {
         override fun interrupted() { events += "interrupted" }
         override fun toolCall(calls: List<VoiceToolCall>) { events += "tool:${calls.joinToString { it.name }}" }
         override fun toolCancelled(ids: List<String>) { events += "cancelled:${ids.joinToString()}" }
+        override fun usage(usage: LiveUsageMetadata) { events += "usage:${usage.totalTokenCount}" }
         override fun reconnecting() { events += "reconnecting" }
         override fun ended(error: String?) { events += "ended:$error" }
     }

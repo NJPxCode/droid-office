@@ -61,6 +61,7 @@ import { Telemetry } from '../telemetry.js';
 import { ThreadLiveTracker } from '../thread-live.js';
 import { ThreadWatchHub } from '../thread-watch.js';
 import { Upgrader } from '../upgrade.js';
+import { VoiceCallLedger } from '../voice-calls.js';
 import { WakeFilter } from '../wake-filter.js';
 import { WebCompanion } from '../web-companion.js';
 import { RenderEngine } from '../whiteboard-render.js';
@@ -84,6 +85,7 @@ import { OFFICE_SHELL_ID } from '../../shared/office-shell.js';
 import { NO_PIPELINES } from '../../shared/pipelines.js';
 import { PROMPTS, PROMPT_MAX, isPromptId } from '../../shared/prompts.js';
 import { AUTO_DESK, isAgentEffort, type Arrival, type ClientMsg, type FloorInfo, type FloorView } from '../../shared/protocol.js';
+import { GEMINI_LIVE_MODEL } from '../../shared/voice-relay.js';
 import { ROOF } from '../../shared/rooftop.js';
 import { droidReady } from '../../shared/setup.js';
 import { isAsleep } from '../../shared/status.js';
@@ -417,6 +419,7 @@ export async function startServer(cfg: Config) {
     act: (...a) => ownerOffice.act(...a),
   };
   const geminiStore = new GeminiDecisionsStore(cfg.dataDir);
+  const voiceCalls = new VoiceCallLedger(path.join(cfg.dataDir, 'voice-calls.json'), GEMINI_LIVE_MODEL);
   let wakeTelemetryTimer: NodeJS.Timeout | undefined;
   const flushWakeHolds = () => {
     for (const f of floors.values()) f.team.flushHolds();
@@ -962,6 +965,7 @@ export async function startServer(cfg: Config) {
     guestOwnerRequest: guestHttp.ownerRequest,
     chatProfile,
     geminiKey: () => geminiStore.apiKey(),
+    voiceCalls: () => voiceCalls.state(),
     remoteMcp: () => remoteMcp,
     tailnetHttps: () => httpsGateway,
     access,
@@ -1121,7 +1125,7 @@ export async function startServer(cfg: Config) {
       telemetry.session(client, 'close', code, reason.toString());
       void (clients.delete(id), floorOf(client)?.chat.leave(client), unregisterGuest?.());
       for (const r of client.phoneSizes?.restores((wid) => workersOf(wid)?.targetSize(wid)) ?? []) workersOf(r.workerId)?.resize(r.workerId, r.size.cols, r.size.rows);
-      void (orchestrator.workers.detachAll(id), orchestrator.voiceCall(id, false), automation.disconnect(id));
+      void (orchestrator.workers.detachAll(id), orchestrator.voiceCall(id, false), automation.disconnect(id), voiceCalls.disconnected(id));
       for (const f of floors.values()) void (f.workers.detachAll(id), f.shell.detach(id), f.cloud.detachAll(id), f.changes.unwatchAll(id));
       void (factory.drop(id), threadWatches.unwatchClient(id), floorsChanged());
     });
@@ -2282,6 +2286,13 @@ export async function startServer(cfg: Config) {
         orchestrator.voiceCall(c.id, msg.on === true);
         done();
         break;
+      case 'voice.usage': {
+        if (c.guest) return done('Only the owner can record call usage.');
+        const via = c.quickCall ? 'quick-send' : c.surface === 'android' ? 'android' : 'web';
+        if (!voiceCalls.report(c.id, via, msg)) return stop('Send the call id, how long it has run, its turns and token totals.');
+        done();
+        break;
+      }
       case 'orchestrator.reset':
         threadWatches.unwatchWorker(ORCHESTRATOR_ID);
         toastAll(orchestrator.reset() ? `${who} restarted the Orchestrator in a fresh session` : `${who} restarted the Orchestrator. A fresh session starts on the next prompt`);

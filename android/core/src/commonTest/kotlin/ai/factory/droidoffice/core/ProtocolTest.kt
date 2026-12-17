@@ -17,6 +17,13 @@ class ProtocolTest {
         assertEquals("""{"t":"orchestrator.prompt","prompt":"Fix CI"}""", ClientMsg.orchestratorPrompt("Fix CI"))
         assertEquals("""{"t":"orchestrator.prompt","prompt":"Fix CI","voice":true,"typed":true}""", ClientMsg.orchestratorPrompt("Fix CI", voice = true, typed = true))
         assertEquals("""{"t":"orchestrator.voice","on":true}""", ClientMsg.orchestratorVoice(true))
+        val usage = Json.parseToJsonElement(ClientMsg.voiceUsage("call-12345678", 2000, 2, VoiceTokens(inText = 100, outAudio = 20), duration = 1500)).jsonObject
+        assertEquals("voice.usage", usage.getValue("t").jsonPrimitive.content)
+        assertEquals("2", usage.getValue("turns").jsonPrimitive.content)
+        assertEquals("20", usage.getValue("tokens").jsonObject.getValue("outAudio").jsonPrimitive.content)
+        assertEquals("2000", usage.getValue("elapsed").jsonPrimitive.content)
+        assertEquals("1500", usage.getValue("duration").jsonPrimitive.content)
+        assertNull(Json.parseToJsonElement(ClientMsg.voiceUsage("call-12345678", 2000, 2, VoiceTokens())).jsonObject["duration"])
         assertEquals("""{"t":"orchestrator.interrupt","requestId":"r2"}""", ClientMsg.orchestratorInterrupt("r2"))
         assertEquals("""{"t":"worker.attach","workerId":"orchestrator","stream":false,"requestId":"r3"}""", ClientMsg.watch(ORCHESTRATOR_ID, "r3"))
     }

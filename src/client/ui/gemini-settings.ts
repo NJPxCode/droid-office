@@ -1,5 +1,7 @@
 import { emptyWakeFilterTelemetry, GEMINI_AI_STUDIO_KEYS_URL, GEMINI_DECISIONS_MODEL } from '../../shared/gemini-decisions';
 import { GEMINI_LIVE_MODEL } from '../../shared/voice-relay';
+import { formatCost, tokenTotal, type VoiceCallsState, type VoiceSpend } from '../../shared/voice-cost';
+import { withToken } from '../token';
 import type { Net } from '../net';
 import { store } from '../state';
 import { h, timeAgo } from './dom';
@@ -37,6 +39,68 @@ export function geminiSettings(net: Net): { card: { desc: Node; below: Node[] };
   const replace = h('button.btn.sm', { type: 'button' }, 'Replace key');
   const remove = h('button.btn.sm.danger', { type: 'button' }, 'Disconnect');
   const actions = h('div.row.wrap', {}, check, replace, remove);
+  const costs = h('div.stack.tight.gemini-voice-costs', { hidden: true });
+  let voice: VoiceCallsState | undefined;
+  let voiceError = '';
+  let voiceReads = 0;
+  let disposed = false;
+  const money = (s: VoiceSpend) => `${formatCost(s.cost)}${s.unpriced ? ` + ${s.unpriced} unpriced` : ''}`;
+  const duration = (ms: number) => {
+    const s = Math.max(0, Math.round(ms / 1000));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  };
+  const paintVoice = () => {
+    const historyOpen = costs.querySelector<HTMLDetailsElement>('details.gemini-voice-history')?.open ?? false;
+    costs.hidden = !voice && !voiceError;
+    if (voiceError) return void costs.replaceChildren(h('p.setting-note.info', {}, `Voice call costs unavailable: ${voiceError}`));
+    if (!voice) return;
+    const totals = h(
+      'div.stack.tight.gemini-voice-totals',
+      {},
+      h('b', {}, `Voice calls · ${GEMINI_LIVE_MODEL}`),
+      h('small', {}, `Today ${money(voice.today)} · ${voice.today.calls} ${voice.today.calls === 1 ? 'call' : 'calls'}`),
+      h('small', {}, `Last 7 days ${money(voice.week)} · ${voice.week.calls} ${voice.week.calls === 1 ? 'call' : 'calls'}`),
+      h('small', {}, `This month ${money(voice.month)} · ${voice.month.calls} ${voice.month.calls === 1 ? 'call' : 'calls'}`),
+      h('small.setting-meta', {}, 'Paid-tier estimate; free-tier calls are not charged. ', h('a', { href: voice.prices.source, target: '_blank', rel: 'noopener noreferrer' }, 'Gemini rates'), ` checked ${voice.prices.checked}.`),
+    );
+    const history = voice.calls.length
+      ? h(
+          'details.disclosure.gemini-voice-history',
+          {},
+          h('summary', {}, h('span.disclosure-label', {}, `Recent calls (${voice.calls.length})`)),
+          h(
+            'div.disclosure-body.stack.tight',
+            {},
+            ...voice.calls.map((c) => {
+              const when = new Date(c.startedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+              const via = c.via === 'quick-send' ? 'Quick Send' : c.via === 'android' ? 'Android' : 'Web';
+              return h(
+                'div.stack.tight.gemini-voice-call',
+                { 'data-call': c.id },
+                h('small', {}, `${when} · ${via} · ${c.endedAt ? duration(c.endedAt - c.startedAt) : 'in progress'} · ${formatCost(c.cost)}`),
+                h('small.setting-meta', {}, `${tokenTotal(c.tokens).toLocaleString()} tokens · ${c.turns} ${c.turns === 1 ? 'turn' : 'turns'}${c.cost === undefined ? ' · cost unknown' : ''}`),
+              );
+            }),
+          ),
+        )
+      : h('small.setting-meta', {}, 'No voice calls recorded yet.');
+    costs.replaceChildren(totals, history);
+    const disclosure = costs.querySelector<HTMLDetailsElement>('details.gemini-voice-history');
+    if (disclosure) disclosure.open = historyOpen;
+  };
+  const loadVoice = async () => {
+    const read = ++voiceReads;
+    try {
+      const res = await fetch(withToken('/api/voice/calls'), { credentials: 'same-origin', cache: 'no-store' });
+      if (!res.ok) throw new Error(`the office answered ${res.status}`);
+      const next = (await res.json()) as VoiceCallsState;
+      if (disposed || read !== voiceReads) return;
+      void ((voice = next), (voiceError = ''), paintVoice());
+    } catch (err) {
+      if (disposed || read !== voiceReads) return;
+      void ((voiceError = err instanceof Error ? err.message : 'couldn’t read them'), paintVoice());
+    }
+  };
   let busy = false;
   let replacing = false;
   let failure = '';
@@ -89,6 +153,7 @@ export function geminiSettings(net: Net): { card: { desc: Node; below: Node[] };
     paint();
   });
   const offGemini = store.on('gemini', paint);
-  const timer = setInterval(paint, 30_000);
-  return paint(), { card: { desc: h('span.stack.tight', {}, intro, summary), below: [form, error, rejected, wakeToggle, wakeStats, actions] }, dispose: () => void (offSetup(), offGemini(), clearInterval(timer)) };
+  const timer = setInterval(() => void (paint(), loadVoice()), 30_000);
+  void loadVoice();
+  return paint(), { card: { desc: h('span.stack.tight', {}, intro, summary), below: [form, error, rejected, wakeToggle, wakeStats, actions, costs] }, dispose: () => void ((disposed = true), offSetup(), offGemini(), clearInterval(timer)) };
 }

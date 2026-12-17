@@ -120,10 +120,16 @@ private data class SessionEnd(val welcomed: Boolean, val reason: String, val unp
     var answerEpoch: Long = 0
         private set
     val officeName: String = "📱 $deviceName".take(24).trim()
+    private val leaving = mutableListOf<(from: String, to: String?) -> Unit>()
+    /** Runs as the active office changes (`to` is null once none is left), while the old office's connection is still open. */
+    fun beforeLeave(fn: (from: String, to: String?) -> Unit) { leaving += fn }
     init {
         scope.launch {
             val wanted = holders.map { it.isNotEmpty() }.distinctUntilChanged().transformLatest { held -> if (held) emit(true) else { delay(IDLE_GRACE_MS); emit(false) } }.distinctUntilChanged()
+            var was: String? = null
             val office = store.snapshot.filter { it.loaded }.map { it.active }.distinctUntilChanged { a, b -> a?.id == b?.id && a?.bases == b?.bases && a?.auth == b?.auth }
+                // Ahead of the switch below, which closes the old office's connection.
+                .onEach { o -> val left = was; was = o?.id; if (left != null && left != o?.id) leaving.forEach { it(left, o?.id) } }
             val net = network.state.map { it.available to it.networkKey }.distinctUntilChanged()
             combine(office, wanted, net, nonce) { o, w, n, r -> Desire(o, w, n.first, n.second, r) }.collectLatest { run(it) }
         }

@@ -4,7 +4,7 @@ import { Net } from '../net';
 import { store } from '../state';
 import { createVoiceCall } from './call';
 
-type PanelEvent = { kind: 'ready' | 'expand' | 'fold' | 'thread' | 'answer' | 'settings' } | { kind: 'ended'; duration: string; error?: string };
+type PanelEvent = { kind: 'ready' | 'expand' | 'fold' | 'thread' | 'answer' | 'settings' } | { kind: 'ended'; duration: string; error?: string; cost?: string };
 type Bridge = { postMessage(message: PanelEvent): void };
 const bridge = (window as Window & { webkit?: { messageHandlers?: { quickCall?: Bridge } } }).webkit?.messageHandlers?.quickCall;
 
@@ -28,9 +28,9 @@ function startPanel(panel: Bridge) {
     geminiSettings: () => panel.postMessage({ kind: 'settings' }),
     panel: {
       fold: (expanded) => panel.postMessage({ kind: expanded ? 'expand' : 'fold' }),
-      ended(duration, error) {
+      ended(duration, error, cost) {
         net.close();
-        panel.postMessage({ kind: 'ended', duration, ...(error ? { error } : {}) });
+        panel.postMessage({ kind: 'ended', duration, ...(error ? { error } : {}), ...(cost ? { cost } : {}) });
       },
     },
   });

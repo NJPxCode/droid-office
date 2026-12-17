@@ -1,4 +1,5 @@
 import { GEMINI_LIVE_MODEL, VOICE_TOOLS, VOICE_UPDATE_PREFIX } from '../shared/voice-relay.js';
+import { LIVE_PRICES, type LiveModelPrices } from '../shared/voice-cost.js';
 import { redactGeminiSecrets, type FetchLike } from './gemini-decisions.js';
 const AUTH_TOKENS_URL = 'https://generativelanguage.googleapis.com/v1beta/auth_tokens';
 const SYSTEM = `You are the voice of Droid Office, on a call with its owner. Behind you is the Orchestrator: an AI agent that plans, hires and directs coding workers across the owner's projects and does all of the real work. You are only the relay between the owner and the Orchestrator. You know nothing about the owner's projects, workers or code except what the Orchestrator and your status tool tell you.
@@ -63,7 +64,7 @@ export function geminiLiveSetup(handle?: string) {
     ],
   };
 }
-export type GeminiLiveSession = { token: string; model: string; setup: ReturnType<typeof geminiLiveSetup>; expiresAt: number };
+export type GeminiLiveSession = { token: string; model: string; setup: ReturnType<typeof geminiLiveSetup>; expiresAt: number; prices?: LiveModelPrices };
 const HANDLE = /^[\w.:/+=-]{1,512}$/;
 export const validResumeHandle = (raw: unknown): string | undefined => (typeof raw === 'string' && HANDLE.test(raw) ? raw : undefined);
 /** Mints a one-session ephemeral token locked to the front desk setup, so the browser never sees the API key or edits the brief. A resumption handle continues an earlier call. */
@@ -84,5 +85,5 @@ export async function mintGeminiLiveSession(key: string, opts: { handle?: string
   }
   const body = (await res.json().catch(() => ({}))) as { name?: unknown; error?: { message?: unknown } };
   if (!res.ok || typeof body.name !== 'string') return { error: redactGeminiSecrets(`Gemini refused the voice session (${res.status}): ${typeof body.error?.message === 'string' ? body.error.message : 'no details'}`, [key]) };
-  return { token: body.name, model: GEMINI_LIVE_MODEL, setup, expiresAt };
+  return { token: body.name, model: GEMINI_LIVE_MODEL, setup, expiresAt, ...(LIVE_PRICES[GEMINI_LIVE_MODEL] ? { prices: LIVE_PRICES[GEMINI_LIVE_MODEL] } : {}) };
 }

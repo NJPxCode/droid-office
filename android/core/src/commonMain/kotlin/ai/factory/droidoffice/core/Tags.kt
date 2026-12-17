@@ -290,6 +290,7 @@ object Tags {
         const val ORB = "call.orb"
         const val PHASE = "call.phase"
         const val TIME = "call.time"
+        const val COST = "call.cost"
         const val FOLD = "call.fold"
         const val NEEDS = "call.needs"
         const val NEEDS_OPEN = "call.needs.open"

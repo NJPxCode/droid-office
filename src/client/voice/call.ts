@@ -1,6 +1,7 @@
 import { ORCHESTRATOR_ID, type MissionControlState } from '../../shared/mission-control';
 import type { ClientMsg, ServerMsg } from '../../shared/protocol';
-import { activityWords, VoiceRelay, type VoiceRelayEvent } from '../../shared/voice-relay';
+import { activityWords, GEMINI_LIVE_MODEL, VoiceRelay, type VoiceRelayEvent } from '../../shared/voice-relay';
+import { formatCost, LiveUsageMeter, voiceCost, type LiveUsageMetadata, type VoiceTokens } from '../../shared/voice-cost';
 import type { ThreadEntry } from '../../shared/worker-thread';
 import type { Net } from '../net';
 import { h, toast } from '../ui/dom';
@@ -19,7 +20,7 @@ export type CallHost = {
   /** Opens Settings at the card that fixes a missing Gemini key. */
   geminiSettings(): void;
   /** In Quick Send the dock is the entire window. Its host owns resizing and dismissal. */
-  panel?: { fold(expanded: boolean): void; ended(duration: string, error?: string): void };
+  panel?: { fold(expanded: boolean): void; ended(duration: string, error?: string, cost?: string): void };
 };
 type Phase = 'connecting' | 'listening' | 'hearing' | 'speaking' | 'working' | 'waiting' | 'reconnecting';
 type Who = 'you' | 'gemini' | 'note' | 'reply';
@@ -45,6 +46,8 @@ const PHASE_HOLD_MS = 800;
 const VOICE_LEVEL = 0.04;
 const VOICE_ONSET_MS = 150;
 const VOICE_TAIL_MS = 500;
+/** Final reports kept for an unreachable office. */
+const MAX_UNSENT = 20;
 const clock = (ms: number) => {
   const s = Math.max(0, Math.floor(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -78,6 +81,8 @@ export function createVoiceCall(host: CallHost) {
   let phase: Phase = 'connecting';
   let shown: { phase: Phase; at: number } = { phase: 'connecting', at: 0 };
   let startedAt = 0;
+  let callId = '';
+  let meter = new LiveUsageMeter();
   let workingSince = 0;
   let micLevel = 0;
   let loudFrom = 0;
@@ -106,6 +111,7 @@ export function createVoiceCall(host: CallHost) {
   const orb = h('span.voice-orb', { 'aria-hidden': 'true' }, h('span.voice-orb-ring'), orbIcon);
   const phaseEl = h('span.voice-phase');
   const timeEl = h('span.voice-time', host.panel ? {} : { 'aria-hidden': 'true' });
+  const costEl = h('span.voice-cost', { title: 'Estimated Gemini Live cost at paid-tier rates', 'aria-label': 'Estimated call cost' });
   const say = h('div.wt-sr-only', { role: 'status', 'aria-live': 'polite' });
   const announce = (text: string) => void ((say.textContent = ''), requestAnimationFrame(() => (say.textContent = text)));
   const roundBtn = (cls: string, run: () => void) => h(`button.btn.icon.voice-round.${cls}`, { type: 'button', onclick: run }) as HTMLButtonElement;
@@ -171,7 +177,14 @@ export function createVoiceCall(host: CallHost) {
     'section.voice-dock',
     { hidden: true, tabindex: '-1', 'aria-label': 'Call with the Orchestrator' },
     h('span.voice-grabber', { 'aria-hidden': 'true' }),
-    h('header.voice-head', {}, orb, h('div.voice-titles', {}, h('b', {}, 'Orchestrator'), h('div.voice-sub', {}, phaseEl, h('span.voice-dot', { 'aria-hidden': 'true' }, '·'), timeEl)), h('div.voice-mini', {}, miniMute, miniEnd), foldBtn),
+    h(
+      'header.voice-head',
+      {},
+      orb,
+      h('div.voice-titles', {}, h('b', {}, 'Orchestrator'), h('div.voice-sub', {}, phaseEl, h('span.voice-dot', { 'aria-hidden': 'true' }, '·'), timeEl, h('span.voice-dot.voice-cost-dot', { 'aria-hidden': 'true' }, '·'), costEl)),
+      h('div.voice-mini', {}, miniMute, miniEnd),
+      foldBtn,
+    ),
     h('div.voice-body', {}, needs, work, hint, transcript, hero, typeForm),
     h('footer.voice-controls', {}, muteBtn, endBtn),
     say,
@@ -332,7 +345,31 @@ export function createVoiceCall(host: CallHost) {
   };
   /** While a call is live, the office marks replies read and the Orchestrator asks questions in its replies. */
   const tellOffice = (on: boolean) => host.net.send({ t: 'orchestrator.voice', on });
-  host.net.onStatus((up) => void (up && startedAt && tellOffice(true)));
+  const estimatedCost = () => formatCost(voiceCost(GEMINI_LIVE_MODEL, meter.tokens));
+  type Usage = { call: string; startedAt: number; endedAt?: number; turns: number; tokens: VoiceTokens };
+  /** Hung-up calls whose final report couldn't reach the office: sent once it is back. */
+  let unsent: Usage[] = [];
+  // Lengths, not clock times, so the office places the call on its own clock.
+  const usageMsg = (u: Usage): ClientMsg => ({
+    t: 'voice.usage',
+    call: u.call,
+    elapsed: Date.now() - u.startedAt,
+    turns: u.turns,
+    tokens: u.tokens,
+    ...(u.endedAt === undefined ? {} : { duration: u.endedAt - u.startedAt }),
+  });
+  const usageNow = (): Usage => ({ call: callId, startedAt, turns: meter.turns, tokens: { ...meter.tokens } });
+  /** Reports totals, not deltas: a report lost with the office connection is made up by the next one. */
+  const reportUsage = () => void (callId && startedAt && host.net.send(usageMsg(usageNow())));
+  const reportFinal = () => {
+    const u = { ...usageNow(), endedAt: Date.now() };
+    if (!host.net.send(usageMsg(u))) unsent = [...unsent, u].slice(-MAX_UNSENT);
+  };
+  host.net.onStatus((up) => {
+    if (!up) return;
+    if (startedAt) void (tellOffice(true), reportUsage());
+    unsent = unsent.filter((u) => !host.net.send(usageMsg(u)));
+  });
   const waitingOnOwner = () => host.mission()?.orchestrator.agent?.worker?.status === 'needs_input';
   function livePhase(): Phase {
     if (phase === 'connecting' || phase === 'reconnecting') return phase;
@@ -414,6 +451,8 @@ export function createVoiceCall(host: CallHost) {
     input.placeholder = ask ? 'Answer the question above first' : 'Type to the Orchestrator…';
     dock.classList.toggle('asking', ask);
     timeEl.textContent = startedAt ? clock(Date.now() - startedAt) : '';
+    costEl.textContent = startedAt ? estimatedCost() : '';
+    costEl.hidden = !startedAt;
     if (host.panel && !expanded) {
       if (quiet && noMic) phaseEl.textContent = 'Mic off';
       else if (p === 'working') phaseEl.textContent = 'Working';
@@ -444,7 +483,16 @@ export function createVoiceCall(host: CallHost) {
     tabs?.postMessage({ t: 'call', from: tabId });
     returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     void ((lines = []), (current = undefined), closeTurn(), transcript.replaceChildren(), (hero.hidden = true), (heroText.textContent = ''), (phase = 'connecting'), (shown = { phase: 'connecting', at: 0 }));
-    void ((startedAt = 0), (workingSince = 0), (ownerAt = 0), (voiceAt = 0), (noMic = false), (relaying = relayDue = undefined), (pinned = true), (expanded = true));
+    startedAt = 0;
+    callId = `call-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    meter = new LiveUsageMeter();
+    workingSince = 0;
+    ownerAt = 0;
+    voiceAt = 0;
+    noMic = false;
+    relaying = relayDue = undefined;
+    pinned = true;
+    expanded = true;
     void ((dock.hidden = false), restorePlace(), paintEmpty(), paint(), dock.focus({ preventScroll: true }));
     raf = requestAnimationFrame(frame);
     tick = setInterval(paint, 1000);
@@ -465,7 +513,7 @@ export function createVoiceCall(host: CallHost) {
         if (relayDue && live.handedAt >= relayDue.at) void ((relaying = relayDue.what), (relayDue = undefined), paint());
         if (!relaying) stream('gemini', text);
       },
-      turnEnded: () => void (closeTurn(), relaying && ((relaying = undefined), paint())),
+      turnEnded: () => void (meter.turnEnded(), reportUsage(), closeTurn(), relaying && ((relaying = undefined), paint())),
       interrupted: () => {
         speaker?.interrupt();
         // A barge-in before Gemini read a word sends the reply again: only that re-send is its reading.
@@ -475,6 +523,7 @@ export function createVoiceCall(host: CallHost) {
       // The mic's own voice detection: Gemini's transcript of the owner arrives only once they finish.
       talking: () => !mic?.muted && Date.now() - voiceAt < 1_200,
       toolCancelled: (ids) => relay?.cancelled(ids),
+      usage: (usage: LiveUsageMetadata) => void (meter.usage(usage), paint()),
       reconnecting: () => void ((phase = 'reconnecting'), announce('Reconnecting the call…'), paint()),
       ended: (error) => stop(error ?? 'The call ended.', true),
     });
@@ -527,14 +576,22 @@ export function createVoiceCall(host: CallHost) {
     if (!call) return;
     const wasLive = !!startedAt;
     const duration = clock(wasLive ? Date.now() - startedAt : 0);
-    if (wasLive) tellOffice(false);
+    if (wasLive) {
+      // The latest report also stands for a turn cut short by hanging up.
+      meter.turnEnded();
+      reportFinal();
+      tellOffice(false);
+    }
+    const usd = wasLive ? voiceCost(GEMINI_LIVE_MODEL, meter.tokens) : undefined;
+    const cost = usd === undefined ? undefined : formatCost(usd);
+    const told = wasLive ? ` · ${duration}${cost ? ` · ${cost}` : ''}` : '';
     void (relay?.close(), call?.close(), mic?.close(), speaker?.close(), cancelAnimationFrame(raf), clearInterval(tick), clearInterval(keepAlive));
     void ((call = undefined), (mic = undefined), (speaker = undefined), (relay = undefined), (startedAt = 0), (noMic = false), (dock.hidden = true), listeners.forEach((fn) => fn()));
     if (dock.contains(document.activeElement) || document.activeElement === document.body) returnFocus?.focus({ preventScroll: true });
     returnFocus = null;
-    if (host.panel) host.panel.ended(duration, why);
-    else if (why) toast(why, failed ? 'warn' : 'info');
-    else if (wasLive) toast('Call ended. The Orchestrator keeps working on anything you asked.', 'info');
+    if (host.panel) host.panel.ended(duration, why, cost);
+    else if (why) toast(`${why}${told}`, failed ? 'warn' : 'info');
+    else if (wasLive) toast(`Call ended${told}. The Orchestrator keeps working on anything you asked.`, 'info');
   }
   function end() {
     stop();

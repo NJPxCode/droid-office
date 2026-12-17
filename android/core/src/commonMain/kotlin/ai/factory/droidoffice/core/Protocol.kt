@@ -282,6 +282,14 @@ object ClientMsg {
     }
     /** A voice call is live (or ended): while one is, the office has the Orchestrator ask its questions in its replies. */
     fun orchestratorVoice(on: Boolean) = obj("orchestrator.voice") { put("on", on) }
+    /**
+     * Totals so far, not deltas: the next report makes up one lost with a dropped office connection. Lengths, not clock
+     * times (ms since the call started as of sending, and a hung-up call's duration), so the office uses its own clock.
+     */
+    fun voiceUsage(call: String, elapsed: Long, turns: Int, tokens: VoiceTokens, duration: Long? = null) = obj("voice.usage") {
+        put("call", call); put("elapsed", elapsed); put("turns", turns)
+        put("tokens", OfficeJson.encodeToJsonElement(VoiceTokens.serializer(), tokens)); duration?.let { put("duration", it) }
+    }
     fun orchestratorInterrupt(requestId: String? = null) = obj("orchestrator.interrupt") { requestId?.let { put("requestId", it) } }
     fun orchestratorReset() = obj("orchestrator.reset") {}
     fun orchestratorSet(settings: OrchestratorSettings) = obj("orchestrator.set") {

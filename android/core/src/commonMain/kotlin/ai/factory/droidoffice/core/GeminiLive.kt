@@ -6,7 +6,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.serialization.json.*
 import kotlin.time.Clock
 /** A Gemini Live session the office minted (`POST /api/live/session`): a one-use token locked to its setup. */
-data class LiveSession(val token: String, val setup: JsonObject)
+data class LiveSession(val token: String, val setup: JsonObject, val prices: LiveModelPrices? = null)
 class LiveCallError(message: String, val noKey: Boolean = false) : Exception(message)
 /** One Gemini Live server message, read the way `src/client/voice/live.ts` reads it. */
 data class LiveMessage(
@@ -14,6 +14,7 @@ data class LiveMessage(
     val toolCalls: List<VoiceToolCall> = emptyList(), val cancelled: List<String> = emptyList(), val interrupted: Boolean = false,
     /** 24 kHz mono PCM16, little-endian. */
     val audio: List<ByteArray> = emptyList(), val modelTurn: Boolean = false, val heard: String? = null, val said: String? = null, val turnComplete: Boolean = false,
+    val usage: LiveUsageMetadata? = null,
 )
 object GeminiLive {
     private const val ENDPOINT = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained"
@@ -26,7 +27,8 @@ object GeminiLive {
     fun session(body: String): LiveSession? {
         val o = runCatching { OfficeJson.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: return null
         val token = (o["token"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotEmpty() } ?: return null
-        return LiveSession(token, o["setup"] as? JsonObject ?: return null)
+        val prices = (o["prices"] as? JsonObject)?.let { runCatching { OfficeJson.decodeFromJsonElement<LiveModelPrices>(it) }.getOrNull() }
+        return LiveSession(token, o["setup"] as? JsonObject ?: return null, prices)
     }
     fun setup(session: LiveSession) = buildJsonObject { put("setup", session.setup) }.toString()
     fun audio(pcm: ByteArray) = buildJsonObject { putJsonObject("realtimeInput") { putJsonObject("audio") { put("data", Base64.encode(pcm)); put("mimeType", "audio/pcm;rate=$MIC_RATE") } } }.toString()
@@ -54,6 +56,7 @@ object GeminiLive {
             heard = (sc?.get("inputTranscription") as? JsonObject)?.str("text")?.takeIf { it.isNotEmpty() },
             said = (sc?.get("outputTranscription") as? JsonObject)?.str("text")?.takeIf { it.isNotEmpty() },
             turnComplete = (sc?.get("turnComplete") as? JsonPrimitive)?.booleanOrNull == true,
+            usage = (m["usageMetadata"] as? JsonObject)?.let { runCatching { OfficeJson.decodeFromJsonElement<LiveUsageMetadata>(it) }.getOrNull() },
         )
     }
     private fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.takeIf { it.isString }?.content
@@ -82,6 +85,8 @@ interface LiveEvents {
     fun interrupted()
     fun toolCall(calls: List<VoiceToolCall>)
     fun toolCancelled(ids: List<String>)
+    /** Gemini's usage for the turn in progress; the message completing a turn carries its final report. */
+    fun usage(usage: LiveUsageMetadata)
     fun reconnecting()
     /** The call dropped for good. */
     fun ended(error: String?)
@@ -176,6 +181,8 @@ class LiveCall(
     }
     private fun message(m: LiveMessage, socket: LiveSocket) {
         m.handle?.let { handle = it }
+        // Usage rides on the message that completes the turn, so read it before closing that turn.
+        m.usage?.let(on::usage)
         if (m.goAway) { scope.launch(start = CoroutineStart.UNDISPATCHED) { resume(socket) }; return }
         if (m.toolCalls.isNotEmpty()) {
             calls += m.toolCalls.map { it.id }

@@ -1,5 +1,6 @@
 import { withToken } from '../token';
 import { VOICE_TOOLS, VOICE_UPDATE_PREFIX, type VoiceToolCall, type VoiceToolResponse } from '../../shared/voice-relay';
+import type { LiveUsageMetadata } from '../../shared/voice-cost';
 import { base64ToPcm, pcmToBase64 } from './audio';
 const ENDPOINT = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained';
 const SETUP_MS = 15_000;
@@ -27,6 +28,8 @@ export type LiveEvents = {
   interrupted(): void;
   toolCall(calls: VoiceToolCall[]): void;
   toolCancelled(ids: string[]): void;
+  /** Gemini's usage for the turn in progress; the message completing a turn carries its final report. */
+  usage(usage: LiveUsageMetadata): void;
   /** The call dropped for good. */
   ended(error?: string): void;
   reconnecting(): void;
@@ -132,6 +135,8 @@ export class LiveCall {
   }
   private message(m: Record<string, any>, ws: WebSocket) {
     if (m.sessionResumptionUpdate?.resumable !== false && typeof m.sessionResumptionUpdate?.newHandle === 'string') this.handle = m.sessionResumptionUpdate.newHandle;
+    // Usage rides on the message that completes the turn, so read it before closing that turn.
+    if (m.usageMetadata) this.on.usage(m.usageMetadata as LiveUsageMetadata);
     if (m.goAway) return void this.resume(ws);
     if (m.toolCall?.functionCalls?.length) {
       const calls = m.toolCall.functionCalls as VoiceToolCall[];

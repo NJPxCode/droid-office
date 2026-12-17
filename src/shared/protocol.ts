@@ -20,6 +20,7 @@ import type { ThreadDeltaPayload } from './thread-delta.js';
 import type { ThreadLive } from './thread-live.js';
 import type { ThreadPresentation } from './thread-presentation.js';
 import type { Visit } from './visits.js';
+import type { VoiceTokens } from './voice-cost.js';
 import type { OpEnvelope, WhiteboardUpdate } from './whiteboard.js';
 import type { PingHow } from './whiteboard-ping.js';
 import type { WorkerLabelSettings, WorkerLabelState } from './worker-labels.js';
@@ -414,6 +415,8 @@ type ClientMessage =
   | { t: 'orchestrator.prompt'; prompt: string; images?: string[]; queue?: boolean; voice?: boolean; typed?: boolean }
   | { t: 'orchestrator.interrupt' }
   | { t: 'orchestrator.voice'; on: boolean }
+  /** `elapsed`: ms since the call started, as of sending. `duration`: a hung-up call's length in ms. */
+  | { t: 'voice.usage'; call: string; elapsed: number; turns: number; tokens: VoiceTokens; duration?: number }
   | { t: 'orchestrator.reset' }
   | { t: 'orchestrator.set'; settings: OrchestratorSettings }
   | { t: 'ping'; at: number };

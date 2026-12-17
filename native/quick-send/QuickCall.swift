@@ -96,7 +96,8 @@ private final class PanelWebView: WKWebView {
         case "settings": Task { NSWorkspace.shared.open(await office.url(for: .settings)) }
         case "ended":
             guard let duration = body["duration"], duration.wholeMatch(of: #/[0-9]{1,6}:[0-5][0-9]/#) != nil else { return }
-            end(duration: duration, error: body["error"].map { String($0.prefix(300)) })
+            let cost = body["cost"].flatMap { $0.wholeMatch(of: #/≈ \$[0-9]+\.[0-9]{2,3}/#) != nil ? $0 : nil }
+            end(duration: duration, error: body["error"].map { String($0.prefix(300)) }, cost: cost)
         default: break
         }
     }
@@ -112,9 +113,10 @@ private final class PanelWebView: WKWebView {
         resize(to: value ? Self.notch : Self.sheet)
     }
 
-    func end(duration: String = "0:00", error: String? = nil) {
+    func end(duration: String = "0:00", error: String? = nil, cost: String? = nil) {
         guard ended == nil else { return }
-        ended = error == nil ? "Call ended · \(duration)" : "Call ended"
+        let charge = cost.map { " · \($0)" } ?? ""
+        ended = error == nil ? "Call ended · \(duration)\(charge)" : "Call ended\(charge)"
         resize(to: Self.composer)
         Task {
             try? await Task.sleep(for: .milliseconds(error == nil ? 1050 : 260))

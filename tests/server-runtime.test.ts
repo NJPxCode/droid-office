@@ -100,6 +100,7 @@ function httpContext(overrides: Partial<Parameters<typeof createHttpHandler>[0]>
     companion: { on: true },
     devices: { seen: () => calls.push('seen') },
     access: () => (calls.push('access'), { ok: true }),
+    ownPage: () => false,
     publicFile: () => undefined,
     floorRequest: async () => void calls.push('floor'),
     serveCard: () => calls.push('card'),
@@ -116,6 +117,26 @@ test('HTTP rejects foreign origins before floor resource dispatch', async () => 
   const { calls, handler } = httpContext();
   const { res, output } = response();
   void (await handler(request('/api/docs', 'GET', 'https://foreign.example'), res), assert.equal(output.status, 403), assert.deepEqual(calls, ['access']));
+});
+test('/api/voice/calls serves every owner session the office lets in: paired, or an office link without pairing', async () => {
+  const state = { calls: [], today: { calls: 1 } };
+  const { calls, handler } = httpContext({
+    access: (req) => (req.url?.includes('d=') ? { ok: true, device: { id: 'browser', kind: 'browser' }, header: false } : req.url?.includes('t=') ? { ok: true } : { ok: false }),
+    voiceCalls: () => state,
+  });
+  const hit = async (path: string, method = 'GET') => {
+    const { res, output } = response();
+    await handler(request(path, method), res);
+    return { ...output, body: output.body ? JSON.parse(output.body) : undefined };
+  };
+  await hit('/api/voice/calls');
+  assert.deepEqual(calls, ['refused']);
+  const link = await hit('/api/voice/calls?t=office-link');
+  void (assert.equal(link.status, 200), assert.deepEqual(link.body, state));
+  const paired = await hit('/api/voice/calls?d=paired-token');
+  void (assert.equal(paired.status, 200), assert.deepEqual(paired.body, state));
+  const post = await hit('/api/voice/calls?d=paired-token', 'POST');
+  void (assert.equal(post.status, 405), assert.equal(new Headers(post.headers).get('allow'), 'GET'));
 });
 test('/api/live/session requires an owner POST and distinguishes a missing key from a failed mint', async (t) => {
   let key: string | undefined;

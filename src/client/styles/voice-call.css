@@ -21,6 +21,7 @@
 .voice-sub { display: flex; align-items: center; gap: var(--space-1); font-size: var(--text-small); color: var(--text-secondary); white-space: nowrap; overflow: hidden; }
 .voice-phase { color: var(--voice-tint); overflow: hidden; text-overflow: ellipsis; transition: color var(--duration) var(--ease); }
 .voice-time { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--text-tertiary); }
+.voice-cost { flex: none; font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--text-tertiary); }
 .voice-dock:not(:has(.voice-time:not(:empty))) .voice-dot { display: none; }
 .voice-orb { position: relative; flex: none; width: 40px; height: 40px; display: grid; place-items: center; }
 .voice-orb-ring { position: absolute; inset: 0; border-radius: 50%; background: var(--voice-tint); opacity: calc(.16 + var(--voice-level) * .5); transform: scale(calc(.8 + var(--voice-level) * .45)); transition: transform 90ms linear, opacity 90ms linear, background var(--duration) var(--ease); }

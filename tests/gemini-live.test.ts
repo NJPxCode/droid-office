@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { geminiLiveSetup, mintGeminiLiveSession, validResumeHandle } from '../src/server/gemini-live.js';
 import { GEMINI_LIVE_MODEL } from '../src/shared/voice-relay.js';
+import { LIVE_PRICES } from '../src/shared/voice-cost.js';
 
 test('a resume handle is a bounded opaque string, never coerced or trimmed', () => {
   for (const handle of ['x', 'A_z-09.:/+=', 'a'.repeat(512)]) assert.equal(validResumeHandle(handle), handle);
@@ -29,7 +30,7 @@ test('Gemini Live mints a one-use token locked to the setup sent to the companio
     assert.deepEqual(setup.sessionResumption, handle ? { handle } : {});
     assert.equal(setup.model, `models/${GEMINI_LIVE_MODEL}`);
     assert.deepEqual(await request.json(), { uses: 1, expireTime: '2026-12-01T00:30:00.000Z', newSessionExpireTime: '2026-12-01T00:01:00.000Z', bidiGenerateContentSetup: setup });
-    assert.deepEqual(session, { token: 'auth_tokens/test', model: GEMINI_LIVE_MODEL, setup, expiresAt: now + 1_800_000 });
+    assert.deepEqual(session, { token: 'auth_tokens/test', model: GEMINI_LIVE_MODEL, setup, expiresAt: now + 1_800_000, prices: LIVE_PRICES[GEMINI_LIVE_MODEL] });
     assert.ok(!JSON.stringify(session).includes(key));
   }
 });
