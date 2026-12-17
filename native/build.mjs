@@ -20,8 +20,8 @@ for (const dir of [`${contents}/MacOS`, `${contents}/Resources`, iconset]) mkdir
 copyFileSync(path.join(quick, 'Info.plist'), path.join(quick, contents, 'Info.plist'));
 copyFileSync(path.join(root, 'skills', 'whiteboard-guide', 'assets', 'rotor-white.svg'), path.join(quick, contents, 'Resources', 'Rotor.svg'));
 const build = (tool, args) => execFileSync(tool, args, { cwd: quick, stdio: 'inherit' });
-build('swiftc', ['-O', '-target', 'arm64-apple-macos14', 'main.swift', 'Office.swift', '-o', `${contents}/MacOS/Droid Quick Send`]);
+build('swiftc', ['-O', '-target', 'arm64-apple-macos14', 'main.swift', 'Office.swift', 'QuickCall.swift', '-o', `${contents}/MacOS/Droid Quick Send`]);
 build('swift', ['icon.swift', `${contents}/Resources`, iconset]);
 build('iconutil', ['-c', 'icns', iconset, '-o', `${contents}/Resources/QuickSend.icns`]);
 // The checkout launches this bundle directly. The release packager signs it again with Developer ID.
-build('codesign', ['--force', '--sign', '-', '--options', 'runtime', bundle]);
+build('codesign', ['--force', '--sign', '-', '--options', 'runtime', '--entitlements', 'entitlements.plist', bundle]);

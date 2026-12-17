@@ -913,7 +913,7 @@ export async function startServer(cfg: Config) {
       const args = Array.isArray(body.args) ? body.args : body.args === undefined ? [] : [body.args];
       const timeout = Math.min(Math.max(num(body.timeout) || 90_000, 1000), 5 * 60_000);
       let tab: Client | undefined;
-      for (const c of clients.values()) if (!c.device && !c.dashboard && c.ws.readyState === WebSocket.OPEN) tab = c;
+      for (const c of clients.values()) if (!c.device && !c.dashboard && !c.quickCall && c.ws.readyState === WebSocket.OPEN) tab = c;
       if (!tab) return send(res, 409, { ok: false, error: 'No office tab is open: open the office in a browser first' });
       const id = randomBytes(6).toString('hex');
       const answer = await new Promise<AutoAnswer>((resolve) => {
@@ -1084,6 +1084,7 @@ export async function startServer(cfg: Config) {
       peer: { name: guest ? guestName(guest) : str(url.searchParams.get('name'), 24).trim() || `Guest ${id.slice(0, 3)}`, color: COLOR_RE.test(colorParam) ? colorParam : '#4f86f7' },
       ...(device ? { device: device.id, ...(device.kind !== 'browser' ? { phoneSizes: new PhoneSizes() } : {}) } : {}),
       dashboard,
+      ...(url.searchParams.get('client') === 'quick-call' ? { quickCall: true } : {}),
       requests: new Set(),
       boards: new Map(),
       ...(guest ? { guest } : {}),

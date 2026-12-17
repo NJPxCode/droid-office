@@ -3,7 +3,7 @@ import { extraRefreshes, percentile, type FrameReport } from './frame-stats';
 import { store } from './state';
 
 export type TelemetrySources = {
-  client?: 'dashboard';
+  client?: 'dashboard' | 'quick-call';
   pane?: () => string;
   pacing?: (since: number) => Pick<FrameReport, 'frameTime' | 'missed'>;
 };
@@ -62,7 +62,7 @@ export function startTelemetry(sources: TelemetrySources, credential: string, se
   const controller = new AbortController();
   const { signal } = controller;
   const capture = { capture: true, signal };
-  const route = sources.client ? '/dashboard' : '/';
+  const route = sources.client === 'quick-call' ? '/quick-call.html' : sources.client ? '/dashboard' : '/';
   const short = (s: string | undefined | null) =>
     scrub(s ?? '', credential)
       .trim()

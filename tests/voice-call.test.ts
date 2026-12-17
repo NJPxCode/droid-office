@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import { buildSync } from 'esbuild';
 import { browserStatus, closeBrowser, launchBrowser, newIsolatedContext } from '../src/server/whiteboard-browser.js';
 
@@ -86,4 +87,107 @@ test('the call starts audio on the click, watches separately from the terminal a
   await page.locator('.voice-end').click();
   assert.equal(await page.evaluate('window.track.readyState'), 'ended');
   assert.deepEqual(await page.evaluate('inspect().messages.slice(-4)'), ['latest', true, true, false]);
+});
+
+test('Quick Send uses the roof call, keeps a blocked draft through folding and releases the viewer on hang-up', { skip: !browser.installed && `Chromium is not installed in ${browser.path}` }, async (t) => {
+  t.after(closeBrowser);
+  const ctx = await newIsolatedContext(await launchBrowser());
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(4000);
+  await page.setViewportSize({ width: 380, height: 344 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const origin = 'http://127.0.0.1:4677';
+  const url = `${origin}/quick-call.html`;
+  const bundle = buildSync({ entryPoints: ['src/client/voice/quick-call.ts'], bundle: true, write: false }).outputFiles[0].text;
+  const events = () => page.evaluate('events.map(e => e.kind)');
+  const frames: { t: string; on?: boolean; typed?: boolean; voice?: boolean; prompt?: string; requestFloor?: string }[] = [];
+  let noKey = false;
+  let sessions = 0;
+  let office = '';
+  let status = 'needs_input';
+  let update = () => {};
+  const released = Promise.withResolvers<void>();
+  await ctx.route('**/*', (route) => route.abort());
+  await ctx.route(url, (route) => route.fulfill({ contentType: 'text/html', body: '<body class="quick-call"></body>' }));
+  await ctx.route(`${origin}/api/live/session`, (route) => {
+    sessions++;
+    return noKey ? route.fulfill({ status: 409, json: { noKey: true } }) : route.fulfill({ json: { token: 'test', model: 'gemini-live-1', setup: {} } });
+  });
+  await ctx.routeWebSocket('**/*', (ws) => {
+    const send = (value: unknown) => ws.send(JSON.stringify(value));
+    if (!ws.url().startsWith('ws://127.0.0.1:')) {
+      ws.onMessage((data) => {
+        if (JSON.parse(String(data)).setup) send({ setupComplete: {} });
+      });
+      return;
+    }
+    office = ws.url();
+    const mission = () => ({
+      orchestrator: {
+        settings: { on: true },
+        team: [{ id: 'worker', name: 'Pixel', floorName: 'Office', status: 'working', activity: 'Read' }],
+        agent: { worker: { createdAt: 1, sessionId: 's', status, ask: { kind: 'permission', tool: 'Shell' } } },
+      },
+    });
+    update = () => send({ t: 'missionControl', state: mission() });
+    ws.onMessage((data) => {
+      const frame = JSON.parse(String(data));
+      frames.push(frame);
+      if (frame.t === 'orchestrator.voice' && !frame.on) released.resolve();
+      if (frame.t === 'thread.read') send({ ...frame, t: 'thread.snapshot', entries: [], sessionId: 's' });
+      if (frame.requestId) send({ t: 'action.result', requestId: frame.requestId, ok: true });
+    });
+    send({ t: 'welcome', missionControl: mission() });
+  });
+  await page.goto(url);
+  await page.addScriptTag({ content: bundle });
+  assert.equal(office, '', 'ordinary browser navigation does not start a call');
+  const open = async () => {
+    await page.goto(url);
+    for (const sheet of ['tokens', 'voice-call', 'quick-call']) await page.addStyleTag({ content: readFileSync(`src/client/styles/${sheet}.css`, 'utf8') });
+    await page.evaluate(`window.events = [];
+      window.webkit = { messageHandlers: { quickCall: { postMessage: m => events.push(m) } } };
+      navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('', 'NotAllowedError'); }`);
+    await page.addScriptTag({ content: bundle });
+  };
+  await open();
+  await page.locator('.voice-dock.no-mic').waitFor();
+  assert.equal(new URL(office).searchParams.get('floor'), '@roof');
+  await page.getByText('Pixel', { exact: true }).waitFor();
+  const input = page.locator('.voice-input');
+  await input.fill('Check the build');
+  await input.press('Enter');
+  assert.equal(await input.inputValue(), 'Check the build');
+  await input.press('Escape');
+  await page.setViewportSize({ width: 214, height: 36 });
+  await page.getByRole('button', { name: 'Expand the call' }).click();
+  await page.setViewportSize({ width: 380, height: 344 });
+  await page.getByRole('button', { name: 'Answer it' }).click();
+  assert.deepEqual(await events(), ['ready', 'fold', 'expand', 'fold', 'answer']);
+  assert.equal(
+    frames.some((f) => f.t === 'orchestrator.prompt'),
+    false,
+  );
+  await page.getByRole('button', { name: 'Expand the call' }).click();
+  status = 'idle';
+  update();
+  await page.getByText('Mic off · type to talk').waitFor();
+  await input.press('Enter');
+  await page.getByText('Working on your request').waitFor();
+  await page.getByRole('button', { name: 'End call' }).click();
+  await page.waitForFunction('events.at(-1)?.kind === "ended"');
+  await released.promise;
+  assert.equal(sessions, 1);
+  assert.deepEqual(
+    frames.filter((f) => f.t === 'orchestrator.voice').map((f) => f.on),
+    [true, false],
+  );
+  assert.deepEqual(
+    frames.filter((f) => f.t === 'orchestrator.prompt').map(({ prompt, typed, voice, requestFloor }) => ({ prompt, typed, voice, requestFloor })),
+    [{ prompt: 'Check the build', typed: true, voice: true, requestFloor: '@roof' }],
+  );
+  noKey = true;
+  await open();
+  await page.waitForFunction('events.at(-1)?.kind === "ended"');
+  assert.deepEqual(await events(), ['ready', 'settings', 'ended']);
 });

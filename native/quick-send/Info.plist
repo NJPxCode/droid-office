@@ -11,5 +11,6 @@
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSMicrophoneUsageDescription</key><string>Droid Quick Send uses the microphone when you call the Orchestrator by voice.</string>
 </dict>
 </plist>

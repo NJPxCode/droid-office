@@ -44,11 +44,25 @@ private struct Attachment: Identifiable {
 }
 
 private final class QuickWindow: NSWindow {
+    let flight = Flight()
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+    override func accessibilityPerformCancel() -> Bool {
+        guard let call = flight.call else { return super.accessibilityPerformCancel() }
+        call.fold(true)
+        return true
+    }
+    override func sendEvent(_ event: NSEvent) {
+        if let call = flight.call, event.type == .keyDown, event.keyCode == 53 {
+            call.fold(true)
+            return
+        }
+        super.sendEvent(event)
+    }
 }
 
 @Observable private final class Flight {
+    var call: QuickCall?
     /// 0 on the Dock tile, 1 at the top of the screen.
     var progress: CGFloat = 0
     /// The Rotor's height on the Dock tile.
@@ -61,9 +75,69 @@ private let cap: CGFloat = 44
 private let margin: CGFloat = 24
 private let rotor = NSImage(contentsOf: Bundle.main.url(forResource: "Rotor", withExtension: "svg")!)!
 
+private struct CallSheet: View {
+    let call: QuickCall
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: min(22, call.size.height / 2))
+        ZStack(alignment: .topLeading) {
+            if let ended = call.ended {
+                HStack(spacing: 0) {
+                    Image(nsImage: rotor).resizable().scaledToFit().frame(width: 32, height: 32)
+                        .frame(width: cap, height: cap).accessibilityHidden(true)
+                    Text(ended).font(.system(size: 14, design: .monospaced)).foregroundStyle(.secondary)
+                }
+                .onAppear { AccessibilityNotification.Announcement(ended).post() }
+            } else {
+                if let office = call.office {
+                    CallPage(call: call, office: office)
+                        .opacity(call.ready ? 1 : 0)
+                }
+                if !call.ready {
+                    VStack(spacing: 0) {
+                        HStack(spacing: 4) {
+                            Image(nsImage: rotor).resizable().scaledToFit().frame(width: 24, height: 24)
+                                .frame(width: cap).accessibilityHidden(true)
+                            Button { call.fold(!call.folded) } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    if !call.folded { Text("Orchestrator").fontWeight(.semibold) }
+                                    Text("Connecting…").foregroundStyle(.yellow).font(.callout)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityHint(call.folded ? "Expand the call" : "Minimize the call")
+                            Spacer()
+                            Button { call.end() } label: {
+                                Image(systemName: "phone.down.fill").frame(width: 26, height: 26)
+                                    .background(.red, in: Circle())
+                            }
+                            .buttonStyle(.plain).accessibilityLabel("End call").help("End call")
+                        }
+                        .padding(.trailing, 10)
+                        .frame(height: call.folded ? 36 : 54)
+                        if !call.folded {
+                            Divider()
+                            ProgressView().controlSize(.small).frame(maxHeight: .infinity).accessibilityLabel("Connecting")
+                        }
+                    }
+                }
+            }
+        }
+        .frame(width: call.size.width, height: call.size.height, alignment: .topLeading)
+        .background(Color(white: 0.105))
+        .clipShape(shape)
+        .overlay { shape.strokeBorder(.orange, lineWidth: 1.5).allowsHitTesting(false) }
+        .shadow(color: .black.opacity(0.35), radius: 9, y: 4)
+        .padding(margin)
+        .preferredColorScheme(.dark)
+        .task { await call.connect() }
+    }
+}
+
 private struct Composer: View {
     let flight: Flight
     @Bindable var draft: Draft
+    let startCall: () -> Void
     let dismiss: () -> Void
     @State private var sent = false
     @FocusState private var focused: Bool
@@ -72,6 +146,14 @@ private struct Composer: View {
     private var empty: Bool { prompt.isEmpty && draft.images.isEmpty }
 
     var body: some View {
+        if let call = flight.call {
+            CallSheet(call: call)
+        } else {
+            composer
+        }
+    }
+
+    private var composer: some View {
         let progress = flight.progress
         let expansion = min(1, max(0, (progress - 0.6) / 0.4))
         // The bare Rotor leaves the tile; its backing fades in so it stays visible over any window.
@@ -82,7 +164,7 @@ private struct Composer: View {
         let pill = RoundedRectangle(cornerRadius: cap / 2)
         // A taller composer flies as the same round cap.
         let tall: CGFloat? = expansion < 1 ? cap : nil
-        VStack(alignment: .leading, spacing: 7) {
+        return VStack(alignment: .leading, spacing: 7) {
             if sent {
                 Label("Sent", systemImage: "checkmark.circle.fill")
                     .font(.system(size: 16, weight: .semibold))
@@ -100,14 +182,25 @@ private struct Composer: View {
                     if draft.sending {
                         ProgressView().controlSize(.small)
                     } else {
-                        Button(action: send) {
-                            Image(systemName: "arrow.up.circle.fill")
-                                .font(.system(size: 26))
-                                .foregroundStyle(empty ? Color.secondary : Color.orange)
+                        if !empty {
+                            Button("↵ Send", action: send)
+                                .buttonStyle(.plain)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.orange)
+                                .padding(.horizontal, 7).padding(.vertical, 3)
+                                .background(.orange.opacity(0.15), in: Capsule())
+                                .fixedSize().accessibilityLabel("Send message").help("Send message (Return)")
+                        }
+                        Button(action: startCall) {
+                            Image(systemName: "phone.fill")
+                                .font(.system(size: 13))
+                                .foregroundStyle(empty ? Color.orange : Color.white)
+                                .frame(width: 28, height: 28)
+                                .background((empty ? Color.orange : Color.white).opacity(0.15), in: Circle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Send")
-                        .disabled(empty)
+                        .accessibilityLabel("Call Orchestrator")
+                        .help("Call Orchestrator")
                     }
                 }
                 .padding(.trailing, 10)
@@ -207,7 +300,7 @@ private struct Composer: View {
 
 private final class Launcher: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let window = QuickWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
-    private let flight = Flight()
+    private var flight: Flight { window.flight }
     private let draft = Draft()
     private let lifted = Bundle.main.image(forResource: "Lifted")
     private var dock = NSPoint.zero
@@ -241,15 +334,34 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSWindowDelegate 
         window.backgroundColor = .clear
         window.isOpaque = false
         window.hasShadow = false
-        window.contentView = NSHostingView(rootView: Composer(flight: flight, draft: draft) { [weak self] in self?.dismiss(quit: true) })
+        window.contentView = NSHostingView(rootView: Composer(flight: flight, draft: draft, startCall: { [weak self] in
+            self?.startCall()
+        }) { [weak self] in self?.dismiss(quit: true) })
+        // Only the first frame. NSHostingView's default .standardBounds sizing sets the window's content min and
+        // max size from the SwiftUI content, so the window follows the composer, call sheet and pill.
         window.setContentSize(NSSize(width: cap + 296 + margin * 2, height: cap + margin * 2))
         window.delegate = self
         show()
     }
 
+    @MainActor private func startCall() {
+        guard flight.call == nil, !draft.sending, returningFrom == nil else { return }
+        draft.error = nil
+        let call = QuickCall(window: window, size: window.frame.insetBy(dx: margin, dy: margin).size) { [weak self] error in
+            guard let self else { return }
+            self.draft.error = error
+            self.flight.call = nil
+        }
+        flight.call = call
+    }
+
     // The plain text field disables Paste for image-only clipboards.
     @objc private func pasteIntoDraft() {
         guard window.isKeyWindow, !draft.sending else { return }
+        if flight.call != nil {
+            NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: self)
+            return
+        }
         let board = NSPasteboard.general
         let types: [NSPasteboard.PasteboardType] = [
             .png, .init(UTType.jpeg.identifier), .init(UTType.gif.identifier), .init(UTType.webP.identifier), .tiff
@@ -351,6 +463,11 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSWindowDelegate 
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if let call = flight.call {
+            window.makeKeyAndOrderFront(nil)
+            call.fold(false)
+            return false
+        }
         if returningFrom != nil || !flag { show() }
         // A single Dock click can deliver both activation and reopen, even with motion disabled.
         else if link == nil && CACurrentMediaTime() - started > 0.25 { dismiss(quit: false) }
@@ -362,7 +479,7 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSWindowDelegate 
     }
 
     func applicationDidResignActive(_ notification: Notification) {
-        if window.isVisible { dismiss(quit: false) }
+        if window.isVisible && flight.call == nil { dismiss(quit: false) }
     }
 }
 

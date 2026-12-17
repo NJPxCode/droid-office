@@ -20,6 +20,7 @@ import { HOOK_VERSION } from '../src/server/workers.js';
 import { DevicesStore } from '../src/server/devices.js';
 import { OFFICE_MCP_PATH, OFFICE_MCP_WORKER_HEADER } from '../src/server/office-mcp/index.js';
 import { ORCHESTRATOR_ID } from '../src/shared/mission-control.js';
+import { ROOF } from '../src/shared/rooftop.js';
 import { splitImages } from '../src/shared/drops.js';
 import type { ClientMsg, ServerMsg } from '../src/shared/protocol.js';
 import { OWNER_AUTHOR } from '../src/shared/whiteboard.js';
@@ -914,4 +915,21 @@ test('the web companion switch refuses browsers while off, keeps their pairing, 
   assert.equal((await fetch(`${second.base}/api/mobile/hello?d=${pair.token}`)).status, 200, 'the pairing outlived the switch');
   const back = socket(t, second.base, `d=${pair.token}&client=dashboard`);
   await back.wait('welcome');
+});
+
+test('a Quick Call opened after the 3D office leaves automation with the office tab', async (t) => {
+  const { base } = await office(t);
+  const tab = socket(t, base, 'name=Owner');
+  await tab.wait('welcome');
+  const call = socket(t, base, `name=Owner&floor=${encodeURIComponent(ROOF)}&client=quick-call`);
+  await call.wait('welcome');
+  const reply = fetch(`${base}/api/automation`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ cmd: 'state', timeout: 5000 }) });
+  const run = await tab.wait('automation.run');
+  tab.send({ t: 'automation.result', id: run.id, ok: true, value: 'office' });
+  const res = await reply;
+  assert.deepEqual([res.status, await res.json()], [200, { ok: true, value: 'office' }]);
+  assert.equal(
+    call.messages.some((m) => m.t === 'automation.run'),
+    false,
+  );
 });

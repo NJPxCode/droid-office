@@ -19,6 +19,7 @@ export type Client = {
   device?: string;
   phoneSizes?: PhoneSizes;
   dashboard: boolean;
+  quickCall?: boolean;
   requests: Set<string>;
   boards: Map<string, string>;
   guest?: GuestGrant;

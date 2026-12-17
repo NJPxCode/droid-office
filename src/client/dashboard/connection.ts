@@ -59,7 +59,8 @@ export function createDashboardConnection(paint: () => void, scopeChanged: () =>
     }
   })();
   let bootstrap = guestToken ? '' : (new URLSearchParams(location.search).get('t') ?? '');
-  const navigation = new DashboardLink(guestToken ? undefined : parseDashboardLink(location.hash));
+  const currentLink = () => parseDashboardLink(location.hash, !!guestToken);
+  const navigation = new DashboardLink(currentLink());
   const arrivedWithLink = !!bootstrap;
   if (location.search || navigation.pending) history.replaceState(null, '', location.pathname);
   const auth = () => (guestToken ? setGuestAuth(guestToken) : setBrowserAuth(credential?.token ?? '', credential ? '' : bootstrap));
@@ -203,8 +204,7 @@ export function createDashboardConnection(paint: () => void, scopeChanged: () =>
       void (guestTokenAtBoot(location.hash, guestTab()), history.replaceState(null, '', `${location.pathname}${hashWithoutGuestToken(location.hash)}`), location.reload());
       return;
     }
-    if (guestToken) return;
-    const next = parseDashboardLink(location.hash);
+    const next = currentLink();
     if (!next) return;
     void (navigation.set(next), history.replaceState(null, '', location.pathname), followLink());
   });

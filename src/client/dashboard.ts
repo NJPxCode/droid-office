@@ -182,19 +182,21 @@ function openAcross(id: string, to: string) {
   if (to === status.floor) return openHere(id, true);
   void (navigation.set({ worker: id, floor: to }), void followLink());
 }
+function answerOrchestrator() {
+  openHere(ORCHESTRATOR_ID, true);
+  // The pane reads the question from its screen once it shows: try for a moment, else the pane's own card leads.
+  let tries = 0;
+  const tryOpen = () => void (panes[paneOf(workspace.ws, ORCHESTRATOR_ID)]?.answerQuestion() || (++tries < 10 && setTimeout(tryOpen, 100)));
+  requestAnimationFrame(tryOpen);
+}
+const geminiSettings = () => void showSettings('connections', 'Gemini API');
 const voiceCall = createVoiceCall({
   net,
   mission: () => store.missionControl,
   live: () => live(),
   openOrchestrator: () => openHere(ORCHESTRATOR_ID, true),
-  answerOrchestrator: () => {
-    openHere(ORCHESTRATOR_ID, true);
-    // The pane reads the question from its screen once it shows: try for a moment, else the pane's own card leads.
-    let tries = 0;
-    const tryOpen = () => void (panes[paneOf(workspace.ws, ORCHESTRATOR_ID)]?.answerQuestion() || (++tries < 10 && setTimeout(tryOpen, 100)));
-    requestAnimationFrame(tryOpen);
-  },
-  geminiSettings: () => void showSettings('connections', 'Gemini API'),
+  answerOrchestrator,
+  geminiSettings,
 });
 void (store.on('missionControl', () => voiceCall.missionChanged()), voiceCall.onChange(() => paint()));
 const paneHost: PaneHost = {
@@ -263,7 +265,9 @@ async function followLink() {
     return;
   }
   if (result.step === 'gone') return toast('card' in result.link ? 'That Whiteboard card or floor is no longer available.' : 'That worker or floor is no longer available.', 'warn');
+  if ('quick' in result.link && !connection.abilities.owner) return toast('Only the office owner can open this Quick Send link.', 'warn');
   void (closeAllModals(), showQuiet(false), showLayouts(false), workerMenu.close());
+  if ('quick' in result.link) return result.link.quick === 'gemini' ? geminiSettings() : answerOrchestrator();
   if ('card' in result.link) return openBoard(result.link.card);
   if (result.link.view === 'thread') workspace.ws.views[result.link.worker] = 'thread';
   openHere(result.link.worker, true);

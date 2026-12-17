@@ -239,7 +239,9 @@ enforces every boundary itself; the page only avoids offering what the office wo
 | `edit-office` | what `view-office` shows, plus work on every open floor and Mission Control's composer, Stop and Restart | nothing beyond the owner-only list |
 
 - **Every guest.** The **Shell** button is hidden. Office settings, usage, Orchestrator settings, pairing, setup,
-  update prompts and adding, reordering or removing floors never appear.
+  update prompts and adding, reordering or removing floors never appear. A Quick Send link
+  (`#quick=gemini`, `#quick=answer`) warns that only the office owner can open it; worker and Whiteboard card
+  links do nothing.
 - **Thread only.** Every pane opens its worker's Thread, even one this browser last showed in TTY. There is
   no Thread/TTY switch, no **Open Raw TTY** fallback, and the Changes window has no Log view.
   `CompanionAbilities.tty` is false for every preset. A slash command that opens one of Droid's dialogs

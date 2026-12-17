@@ -18,6 +18,8 @@ export type CallHost = {
   answerOrchestrator(): void;
   /** Opens Settings at the card that fixes a missing Gemini key. */
   geminiSettings(): void;
+  /** In Quick Send the dock is the entire window. Its host owns resizing and dismissal. */
+  panel?: { fold(expanded: boolean): void; ended(duration: string, error?: string): void };
 };
 type Phase = 'connecting' | 'listening' | 'hearing' | 'speaking' | 'working' | 'waiting' | 'reconnecting';
 type Who = 'you' | 'gemini' | 'note' | 'reply';
@@ -103,7 +105,7 @@ export function createVoiceCall(host: CallHost) {
   const orbIcon = h('span.voice-orb-core', {}, icon('phone', 14));
   const orb = h('span.voice-orb', { 'aria-hidden': 'true' }, h('span.voice-orb-ring'), orbIcon);
   const phaseEl = h('span.voice-phase');
-  const timeEl = h('span.voice-time', { 'aria-hidden': 'true' });
+  const timeEl = h('span.voice-time', host.panel ? {} : { 'aria-hidden': 'true' });
   const say = h('div.wt-sr-only', { role: 'status', 'aria-live': 'polite' });
   const announce = (text: string) => void ((say.textContent = ''), requestAnimationFrame(() => (say.textContent = text)));
   const roundBtn = (cls: string, run: () => void) => h(`button.btn.icon.voice-round.${cls}`, { type: 'button', onclick: run }) as HTMLButtonElement;
@@ -151,8 +153,11 @@ export function createVoiceCall(host: CallHost) {
         const text = input.value.trim();
         if (!text || !relay) return;
         // The Orchestrator takes nothing else until its question is answered: keep the text and point at the question.
-        if (waitingOnOwner())
-          return void (needs.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-4px)' }, { transform: 'translateX(4px)' }, { transform: 'translateX(0)' }], { duration: 240 }), announce('Answer the question above first.'));
+        if (waitingOnOwner()) {
+          if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+            needs.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-4px)' }, { transform: 'translateX(4px)' }, { transform: 'translateX(0)' }], { duration: 240 });
+          return announce('Answer the question above first.');
+        }
         // The owner's words show at once, sent or not; Gemini's sentence in progress carries on.
         void ((ownerAt = Date.now()), (input.value = ''), delete open.you, (pinned = true));
         addLine('you', text, 'You · typed').el.dataset.tone = 'sent';
@@ -174,6 +179,10 @@ export function createVoiceCall(host: CallHost) {
   document.body.append(dock);
   // The dock moves by its header and keeps its place for the next call. Phones get a bottom sheet instead.
   const head = dock.querySelector<HTMLElement>('.voice-head')!;
+  if (host.panel)
+    head.addEventListener('click', (e) => {
+      if (!expanded && !(e.target as HTMLElement).closest('button')) fold(true);
+    });
   const place = (x: number, y: number) => {
     const r = dock.getBoundingClientRect();
     const left = Math.min(Math.max(8, x), window.innerWidth - r.width - 8);
@@ -188,11 +197,11 @@ export function createVoiceCall(host: CallHost) {
   };
   /** Keeps a placed dock inside the window after it changes size. */
   const clamp = () => {
-    if (phone()) return unplace();
+    if (host.panel || phone()) return unplace();
     if (dock.classList.contains('placed')) place(dock.getBoundingClientRect().left, dock.getBoundingClientRect().top);
   };
   head.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || phone() || (e.target as HTMLElement).closest('button')) return;
+    if (host.panel || e.button !== 0 || phone() || (e.target as HTMLElement).closest('button')) return;
     const r = dock.getBoundingClientRect();
     const [dx, dy] = [e.clientX - r.left, e.clientY - r.top];
     head.setPointerCapture(e.pointerId);
@@ -208,13 +217,13 @@ export function createVoiceCall(host: CallHost) {
   // Phones: swipe the sheet down by its grabber or header to fold it.
   dock.addEventListener('pointerdown', (e) => {
     const t = e.target as HTMLElement;
-    if (!phone() || !expanded || !t.closest('.voice-head, .voice-grabber') || t.closest('button')) return;
+    if (host.panel || !phone() || !expanded || !t.closest('.voice-head, .voice-grabber') || t.closest('button')) return;
     const y = e.clientY;
     t.setPointerCapture(e.pointerId);
     t.addEventListener('pointerup', (u) => void (u.clientY - y > 48 && fold(false)), { once: true });
   });
   head.addEventListener('dblclick', (e) => {
-    if ((e.target as HTMLElement).closest('button')) return;
+    if (host.panel || (e.target as HTMLElement).closest('button')) return;
     void (remember(DOCK_KEY, ''), unplace());
   });
   window.addEventListener('resize', () => void (dock.hidden || clamp()));
@@ -225,6 +234,7 @@ export function createVoiceCall(host: CallHost) {
   function fold(show: boolean) {
     void ((expanded = show), paint(), clamp());
     (expanded ? dock : foldBtn).focus({ preventScroll: true });
+    host.panel?.fold(show);
   }
   const follow = () => void (pinned && (transcript.scrollTop = transcript.scrollHeight));
   // A card appearing below shrinks the transcript: keep its newest line in view.
@@ -365,6 +375,7 @@ export function createVoiceCall(host: CallHost) {
     const o = host.mission()?.orchestrator;
     paintNeeds();
     const team = (o?.team ?? []).filter((m) => m.status === 'working' || m.status === 'starting');
+    const limit = host.panel ? 2 : 4;
     const asked = (relay?.waiting ?? 0) > 0;
     const busy = !!relay?.working || asked;
     work.hidden = !busy && !team.length;
@@ -383,11 +394,11 @@ export function createVoiceCall(host: CallHost) {
     if (teamList.dataset.key === key) return;
     teamList.dataset.key = key;
     teamList.replaceChildren(
-      ...team.slice(0, 4).map((m) => {
+      ...team.slice(0, limit).map((m) => {
         const doing = activityWords(m.activity) ?? (m.status === 'starting' ? 'Starting' : undefined);
         return h('li', {}, h('b', {}, m.name), h('span.voice-team-floor', {}, ` · ${m.floorName}`), doing ? h('span.voice-team-doing', {}, ` — ${doing}`) : null);
       }),
-      ...(team.length > 4 ? [h('li.voice-team-more', {}, `and ${team.length - 4} more`)] : []),
+      ...(team.length > limit ? [h('li.voice-team-more', {}, `and ${team.length - limit} more`)] : []),
     );
   }
   function paint() {
@@ -403,6 +414,11 @@ export function createVoiceCall(host: CallHost) {
     input.placeholder = ask ? 'Answer the question above first' : 'Type to the Orchestrator…';
     dock.classList.toggle('asking', ask);
     timeEl.textContent = startedAt ? clock(Date.now() - startedAt) : '';
+    if (host.panel && !expanded) {
+      if (quiet && noMic) phaseEl.textContent = 'Mic off';
+      else if (p === 'working') phaseEl.textContent = 'Working';
+      else if (p === 'speaking') phaseEl.textContent = reading ? 'Reading' : 'Speaking';
+    }
     // Muted shows on the mute button; the orb says mic-off only when there is no mic at all.
     const orbGlyph = noMic && quiet ? 'micOff' : 'phone';
     if (orbIcon.dataset.glyph !== orbGlyph) void (orbIcon.replaceChildren(icon(orbGlyph, 14)), (orbIcon.dataset.glyph = orbGlyph));
@@ -421,9 +437,10 @@ export function createVoiceCall(host: CallHost) {
   }
   async function start() {
     if (call) return void (fold(true), dock.focus({ preventScroll: true }));
-    if (!host.live()) return void toast('Connect to the office first.', 'warn');
+    const refuse = (text: string) => (host.panel ? host.panel.ended('0:00', text) : toast(text, 'warn'));
+    if (!host.live()) return void refuse('Connect to the office first.');
     const mission = host.mission()?.orchestrator;
-    if (mission && !mission.settings.on) return void toast('The Orchestrator is off. Turn it on in Settings → Orchestrator to call it.', 'warn');
+    if (mission && !mission.settings.on) return void refuse('The Orchestrator is off. Turn it on in Settings → Orchestrator to call it.');
     tabs?.postMessage({ t: 'call', from: tabId });
     returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     void ((lines = []), (current = undefined), closeTurn(), transcript.replaceChildren(), (hero.hidden = true), (heroText.textContent = ''), (phase = 'connecting'), (shown = { phase: 'connecting', at: 0 }));
@@ -479,8 +496,8 @@ export function createVoiceCall(host: CallHost) {
     } catch (err) {
       if (call !== live) return;
       const noKey = err instanceof LiveCallError && err.noKey;
-      stop(noKey ? 'Calls need a Gemini API key. Add one under Settings → Connections → Gemini API.' : err instanceof Error ? err.message : 'The call couldn’t start.', true);
       if (noKey) host.geminiSettings();
+      stop(noKey ? 'Calls need a Gemini API key. Add one under Settings → Connections → Gemini API.' : err instanceof Error ? err.message : 'The call couldn’t start.', true);
       return;
     }
     if (call !== live) return;
@@ -499,20 +516,24 @@ export function createVoiceCall(host: CallHost) {
     if (error) {
       // Listen and type instead. Gemini closes a call that hears nothing for a while, so keep it alive.
       void (capture.close(), (mic = undefined));
-      note(`${MIC_WORDS[error]} You can still listen and type below.`, 'warn');
+      const reason = host.panel && error === 'denied' ? 'Allow Droid Quick Send in System Settings → Privacy & Security → Microphone, then call again.' : MIC_WORDS[error];
+      note(`${reason} You can still listen and type below.`, 'warn');
       keepAlive = setInterval(() => call?.sendAudio(new Int16Array(1600)), 30_000);
       noMic = true;
     }
     paint();
   }
   function stop(why?: string, failed = false) {
+    if (!call) return;
     const wasLive = !!startedAt;
+    const duration = clock(wasLive ? Date.now() - startedAt : 0);
     if (wasLive) tellOffice(false);
     void (relay?.close(), call?.close(), mic?.close(), speaker?.close(), cancelAnimationFrame(raf), clearInterval(tick), clearInterval(keepAlive));
     void ((call = undefined), (mic = undefined), (speaker = undefined), (relay = undefined), (startedAt = 0), (noMic = false), (dock.hidden = true), listeners.forEach((fn) => fn()));
     if (dock.contains(document.activeElement) || document.activeElement === document.body) returnFocus?.focus({ preventScroll: true });
     returnFocus = null;
-    if (why) toast(why, failed ? 'warn' : 'info');
+    if (host.panel) host.panel.ended(duration, why);
+    else if (why) toast(why, failed ? 'warn' : 'info');
     else if (wasLive) toast('Call ended. The Orchestrator keeps working on anything you asked.', 'info');
   }
   function end() {
@@ -531,6 +552,7 @@ export function createVoiceCall(host: CallHost) {
   return {
     start,
     end,
+    fold,
     toggle: () => (call ? end() : void start()),
     get active() {
       return !!call;

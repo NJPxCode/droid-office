@@ -6,6 +6,7 @@ The Orchestrator and external Tailscale bots are building agents, visible in Mis
 
 - `mission-entry` opens the Orchestrator from its room, the menu and the M shortcut.
 - `mission-quick-send` sends a building-wide message from the native Mac Dock shortcut without opening the office window.
+- `mission-quick-call` calls the Orchestrator from the same shortcut without sending its draft.
 - `mission-companion` opens the pinned Orchestrator row in the web/Mac companion.
 - `mission-intro` shows the dispatch schematic and suggested prompts in an empty conversation on web and Android. Choosing a prompt only fills the draft.
 - `mission-shared` carries the same agent across floors and broadcasts on/off changes to both pages.
@@ -19,6 +20,7 @@ The Orchestrator and external Tailscale bots are building agents, visible in Mis
 - Walk into Mission Control, under the boss office. E at the Orchestrator opens its prompt; O opens its terminal; X stops its turn.
 - Press M anywhere, choose Orchestrator in the menu or find it in the palette.
 - Mac: choose **Office → Quick Send to Orchestrator…** and keep the Rotor icon in the Dock. Click it, type and press Return.
+- Mac voice: choose **Call Orchestrator** beside the field. Esc folds the sheet; click the status to reopen it.
 - In the web/Mac companion, pick the pinned Orchestrator row or press ⌘O.
 - Settings → Orchestrator controls on/off, model, effort, the brief and Restart.
 - Android Home → Mission Control opens the Orchestrator or a bot. Me → Orchestrator opens its settings.
@@ -41,6 +43,7 @@ Preconditions:
 - **Android.** In an [`android-testing`](../../android-testing/SKILL.md) session (DroidSim by default), use the handles in `android/core/src/commonMain/kotlin/ai/factory/droidoffice/core/Tags.kt` for Home, the Orchestrator, Asks and the settings sheet. The completion notification needs `prepare --emulator`, since DroidSim has no notification shade: answer a real question, background the app for the notification, then tap it and require the same thread.
 - **Evidence.** Keep numbered shots and `proof.json`; list entry points that were not exercised. The scripted drive writes its assertions and skipped bot path there.
 - **Mac Quick Send.** Launch the signed package with a fresh `--user-data-dir` whose `settings.json` names the clone port. Use the Office menu to launch its isolated helper. Click the helper's Dock tile and check the flight frame by frame in a screen recording: the tile's Rotor fades to a faint ghost, the Rotor spins up from it and the field expands rightward. Check immediate focus, empty send guard and draft retention with the Orchestrator off. Enable it and send a short local-only prompt. Confirm one message in Mission Control, a green Sent check, no reply in the helper and a reverse flight that lands on the tile before it is restored. Do not launch a pinned production helper against a clone.
+- **Mac Quick Call.** Use the isolated helper above. Confirm its profile's `quick-send.json` matches the signed parent PID and clone port. Type a draft and check **↵ Send** appears beside **Call Orchestrator**. With approval for a short paid Gemini Live session, press Call. Capture the opening animation, 380×344 sheet, Esc fold to 214×36, re-expansion and hang-up. The window includes an additional 24 pt transparent margin per side. Check that the clock continues across the fold, mute works in both sizes, and **Call ended** gives way to the original draft. Without a key, check the local companion opens Settings → Connections → Gemini API instead.
 
 ## Gotchas
 
