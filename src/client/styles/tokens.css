@@ -9,6 +9,13 @@ input[type=checkbox]:disabled, input[type=radio]:disabled { cursor: default; } :
 ::-webkit-scrollbar-thumb { background: transparent; border-radius: 999px; } .user-scrolling::-webkit-scrollbar-thumb { background: var(--accent); } ::-webkit-scrollbar-button { display: none; }
 @supports not selector(::-webkit-scrollbar) { * { scrollbar-width: thin; scrollbar-color: transparent transparent; } .user-scrolling { scrollbar-color: var(--accent) transparent; } }
 #app { position: fixed; inset: 0; } #scene { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; } #hud { position: absolute; inset: 0; pointer-events: none; } #hud > * { pointer-events: auto; }
+/* The Metal presenter consumes the lower part of the canvas, not a second UI viewport. */
+html.metalfx, .metalfx body { background: transparent; color-scheme: normal; }
+.metalfx body { height: var(--office-height); transform: translateZ(0); overflow: visible; color-scheme: dark; }
+.metalfx #scene, .metalfx .scene-hdr { height: var(--surface-height); }
+.metalfx .backdrop { grid-template-rows: minmax(0, 1fr); }
+.metalfx .backdrop > .modal:not(.thread-maximized) { max-height: 100%; }
+.metalfx .modal.term.thread-open.thread-maximized { height: var(--office-height); }
 .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-height: var(--control-h); padding: 0 var(--space-3); font: 500 11px/1.2 var(--font-mono); text-transform: uppercase; letter-spacing: .08em; color: var(--text); text-decoration: none; background: var(--surface-raised); border: 1px solid var(--border-strong); border-radius: var(--radius); cursor: pointer; transition: border-color var(--duration) var(--ease), color var(--duration) var(--ease), background var(--duration) var(--ease); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .btn:hover:where(:not(:disabled)) { border-color: var(--accent); color: var(--accent-hover); background: var(--surface-hover); } .btn:active:where(:not(:disabled)) { border-color: var(--accent-pressed); background: var(--surface-hover); }

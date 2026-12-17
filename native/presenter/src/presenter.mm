@@ -19,6 +19,7 @@
 #include <vector>
 
 #import "input_view.h"
+#import "spatial_scaler.h"
 
 static NSString *const kShader = @R"(
 #include <metal_stdlib>
@@ -28,9 +29,12 @@ vertex V vs(uint vid [[vertex_id]]) {
   float2 p = float2((vid << 1) & 2, vid & 2);
   V o; o.pos = float4(p * 2.0 - 1.0, 0, 1); o.uv = float2(p.x, 1.0 - p.y); return o;
 }
-fragment float4 fs(V in [[stage_in]], texture2d<float> t [[texture(0)]]) {
+fragment float4 fs(V in [[stage_in]], texture2d<float> t [[texture(0)]], texture2d<float> page [[texture(1)]], constant float &uiHeight [[buffer(0)]]) {
   constexpr sampler s(filter::linear, address::clamp_to_edge);
-  return t.sample(s, in.uv);
+  float4 color = t.sample(s, in.uv);
+  if (uiHeight == 0) return color;
+  float4 ui = page.sample(s, float2(in.uv.x, in.uv.y * uiHeight));
+  return float4(ui.rgb + (1.0 - ui.a) * color.rgb, 1.0);
 }
 )";
 
@@ -52,6 +56,7 @@ namespace {
 struct Frame {
   uint32_t id = 0;
   uint32_t frameCount = 0;
+  uint32_t percent = 100, outputHeight = 0;
   IOSurfaceRef surface = nullptr;
   double submittedAt = 0;
 };
@@ -109,6 +114,7 @@ class Core : public std::enable_shared_from_this<Core> {
   id<MTLDevice> device;
   id<MTLCommandQueue> queue;
   id<MTLRenderPipelineState> pipeline;
+  SpatialScaler spatial;
   DOPresenterView *view;
   CAMetalLayer *layer;
   MTLPixelFormat layerFormat;
@@ -248,7 +254,16 @@ class Core : public std::enable_shared_from_this<Core> {
       counters.ticksWithFrame++;
     }
     id<MTLTexture> tex = textureFor(f.surface);
-    if (!tex || !drawable) {
+    id<MTLCommandBuffer> cb = [queue commandBuffer];
+    id<MTLTexture> scene = tex;
+    float uiHeight = 0;
+    if (f.percent == 100) spatial.reset();
+    else if (tex && drawable) {
+      scene = spatial.encode(cb, tex, f.outputHeight, f.percent);
+      uiHeight = (float)f.outputHeight / tex.height;
+      if (!scene) emitState(@{@"type" : @"scalerFailed", @"percent" : @(f.percent)});
+    }
+    if (!scene || !drawable) {
       {
         std::lock_guard<std::mutex> g(lock);
         counters.importFailures++;
@@ -267,10 +282,11 @@ class Core : public std::enable_shared_from_this<Core> {
     rp.colorAttachments[0].texture = drawable.texture;
     rp.colorAttachments[0].loadAction = MTLLoadActionDontCare;
     rp.colorAttachments[0].storeAction = MTLStoreActionStore;
-    id<MTLCommandBuffer> cb = [queue commandBuffer];
     id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rp];
     [enc setRenderPipelineState:pipeline];
-    [enc setFragmentTexture:tex atIndex:0];
+    [enc setFragmentTexture:scene atIndex:0];
+    [enc setFragmentTexture:tex atIndex:1];
+    [enc setFragmentBytes:&uiHeight length:sizeof(uiHeight) atIndex:0];
     [enc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     [enc endEncoding];
     if (presentAt > 0) [cb presentDrawable:drawable atTime:presentAt];
@@ -643,7 +659,7 @@ class Presenter : public Napi::ObjectWrap<Presenter> {
     return info.Env().Undefined();
   }
 
-  // submit(id: number, ioSurface: Buffer, frameCount?: number)
+  // submit(id, ioSurface, frameCount?, percent?, outputHeight?)
   Napi::Value Submit(const Napi::CallbackInfo &info) {
     Napi::Env env = info.Env();
     if (!core || shutdown) return env.Undefined();
@@ -660,6 +676,10 @@ class Presenter : public Napi::ObjectWrap<Presenter> {
     Frame f;
     f.id = info[0].As<Napi::Number>().Uint32Value();
     f.frameCount = info.Length() > 2 && info[2].IsNumber() ? info[2].As<Napi::Number>().Uint32Value() : 0;
+    if (info.Length() > 4 && info[3].IsNumber() && info[4].IsNumber()) {
+      f.percent = info[3].As<Napi::Number>().Uint32Value();
+      f.outputHeight = info[4].As<Napi::Number>().Uint32Value();
+    }
     f.surface = surf;
     f.submittedAt = CACurrentMediaTime();
     Frame old;

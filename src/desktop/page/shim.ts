@@ -6,6 +6,22 @@
   if (typeof send !== 'function') return;
   delete w.__droidOfficeHost;
   const post = (m: Record<string, unknown>) => send(JSON.stringify(m));
+  const reportScale = () => {
+    const scale = document.documentElement?.dataset.renderScale;
+    if (scale) post({ t: 'scale', percent: Number(scale) });
+  };
+  window.addEventListener('office:render-scale', reportScale);
+  reportScale();
+  // DOM placement, input and popup bounds use the visible rows, never the scene transport below them.
+  const height = Object.getOwnPropertyDescriptor(window, 'innerHeight')?.get;
+  if (height)
+    Object.defineProperty(window, 'innerHeight', {
+      configurable: true,
+      get: () => {
+        const root = document.documentElement;
+        return root?.classList.contains('metalfx') ? Number.parseInt(root.style.getPropertyValue('--office-height'), 10) : height.call(window);
+      },
+    });
   let lockElement: Element | null = null;
   let nextId = 1;
   let hidden = false;

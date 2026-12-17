@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import type * as THREE from 'three';
 import { type PlayerController, isTyping } from '../player';
 import { renderPace, sceneIsMoving, type RenderPace, type SceneMotion } from '../render-pace';
 import { RenderLoop } from '../render-loop';
@@ -170,13 +170,14 @@ export function createFrameLoop(host: FrameLoopHost) {
   function reportStats(reset: boolean) {
     const { remaster } = host.remasterPipeline;
     if (reset) frameStats.reset();
-    const size = renderer.getDrawingBufferSize(new THREE.Vector2());
+    const { render, output } = remaster.sizes();
     return {
       ...frameStats.report({ fpsCap: settings.graphics.fpsCap, refreshMs: renderLoop.refreshMs, gpu: lastGpuPass ?? undefined }),
       renderer: remaster.describe(),
       backend: gpuRendererName(),
       pace: renderLoop.mode,
-      output: { width: size.x, height: size.y },
+      output: { ...output },
+      render: { ...render },
       rawMouse: player.rawMouse,
     };
   }

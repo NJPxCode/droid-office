@@ -66,7 +66,7 @@ const loading = loadingScreen(() => () => {});
 loadPropManifest().catch(() => {});
 void loadFonts();
 const canvas = $('scene') as HTMLCanvasElement;
-const { renderer, skipHiddenMatrixWorld, mountViewport } = createScenePresentation(canvas);
+const { renderer, skipHiddenMatrixWorld, mountViewport, setRenderScale } = createScenePresentation(canvas);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color('#0a0720');
 scene.fog = new THREE.Fog('#0a0720', 40, 90);
@@ -440,8 +440,8 @@ function officeKey(e: KeyboardEvent): boolean {
   return e.key === '/' ? (e.preventDefault(), workers.showSearch(), true) : false;
 }
 world.mountControls();
-let remasterResized: (() => void) | undefined;
-mountViewport(camera, hands, () => remasterResized?.(), renderWake);
+let remasterResized: ((percent: number, height: number) => void) | undefined;
+mountViewport(camera, hands, (percent, height) => remasterResized?.(percent, height), renderWake);
 let spotSavedAt = 0;
 const lookDir = new THREE.Vector3();
 const hud = createHudDock({
@@ -474,7 +474,7 @@ const officeSettings = createOfficeSettings({
   showMyProfile,
   invalidateHint,
   hireForWorktreeSetup: workers.hireForWorktreeSetup,
-  applyGraphics: () => frames.applyGraphics(),
+  applyGraphics: () => void (setRenderScale(settings.graphics.renderScale), frames.applyGraphics(), renderWake()),
   get rendererSettings() {
     return remasterPipeline.rendererSettings;
   },
@@ -517,7 +517,8 @@ const remasterPipeline = createRemasterPipeline({
 });
 const { remaster } = remasterPipeline;
 remasterPipeline.applyRemaster();
-remasterResized = () => remaster.resized();
+remasterResized = (percent, height) => remaster.resized(percent / 100, height);
+setRenderScale(settings.graphics.renderScale);
 frames.mountWakeListeners();
 function renderWake() {
   frames.renderWake();
@@ -608,6 +609,7 @@ function drawFrame(dt: number, t: number, frame: { at: number; paced: boolean })
   const sceneEnd = performance.now();
   if (timing) void (gpuScene.end(), gpuHands.begin());
   void (frames.updateWarmup(drawStart, sceneEnd), hud.pointToWaiting(now));
+  remaster.drawLabels(scene, camera);
   void (hands.setLight(sky.lightAt(camera.position)), sky.shading(false));
   const autoClear = renderer.autoClear;
   renderer.autoClear = false;

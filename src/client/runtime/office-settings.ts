@@ -5,6 +5,7 @@ import type { OfficeSound } from '../sound';
 import type { DesktopNotifier } from '../notify';
 import { openCharacter } from '../ui/character';
 import { openSettings, type SettingsPane } from '../ui/settings';
+import { toast } from '../ui/dom';
 import { bindSettingsNavigation } from '../ui/settings/navigation';
 export type OfficeSettingsHost = {
   net: Net;
@@ -20,6 +21,12 @@ export type OfficeSettingsHost = {
 export function createOfficeSettings(host: OfficeSettingsHost) {
   const { net, settings, sound, notifier, hireForWorktreeSetup, showMyProfile, applyGraphics, invalidateHint } = host;
   setGunSkin(settings.gunSkin);
+  window.addEventListener('office:scale-failed', () => {
+    settings.graphics.renderScale = 100;
+    saveSettings(settings);
+    applyGraphics();
+    toast('MetalFX unavailable at this size. Restored native resolution.');
+  });
   bindSettingsNavigation(net, showSettings);
   function showSettings(pane?: SettingsPane) {
     openSettings(net, {

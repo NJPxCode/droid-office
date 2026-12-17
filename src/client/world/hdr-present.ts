@@ -48,7 +48,7 @@ export class HdrPresenter {
       void ((overlay.className = 'scene-hdr'), overlay.setAttribute('aria-hidden', 'true'));
       const ctx = overlay.getContext('webgpu') as GPUCanvasContext | null;
       if (!ctx) throw new Error('no WebGPU canvas');
-      void (ctx.configure({ device, format: 'rgba16float', alphaMode: 'opaque', colorSpace: 'srgb', toneMapping: { mode: 'extended' }, usage: TEXTURE_RENDER_ATTACHMENT | TEXTURE_COPY_DST }), (this.ctx = ctx));
+      void (ctx.configure({ device, format: 'rgba16float', alphaMode: 'premultiplied', colorSpace: 'srgb', toneMapping: { mode: 'extended' }, usage: TEXTURE_RENDER_ATTACHMENT | TEXTURE_COPY_DST }), (this.ctx = ctx));
       void ((this.overlay = overlay), this.source.after(overlay), this.storage(true));
       if (!this.float) throw new Error('the WebGL canvas would not take a float16 drawing buffer');
       void (this.source.classList.add('hdr-under'), (this.state = 'on'), (this.reason = HdrPresenter.displayHdr() ? '' : 'this display has no HDR headroom right now; highlights clip at white'));
@@ -95,7 +95,7 @@ export class HdrPresenter {
     if (w === 0 || h === 0) return;
     if (this.overlay.width !== w || this.overlay.height !== h) void ((this.overlay.width = w), (this.overlay.height = h));
     try {
-      this.device.queue.copyExternalImageToTexture({ source: this.source }, { texture: this.ctx.getCurrentTexture() }, [w, h]);
+      this.device.queue.copyExternalImageToTexture({ source: this.source }, { texture: this.ctx.getCurrentTexture(), premultipliedAlpha: true }, [w, h]);
     } catch (err) {
       this.fail(`copying the frame failed: ${(err as Error).message}`);
     }

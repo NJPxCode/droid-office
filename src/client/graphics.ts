@@ -1,11 +1,13 @@
 export type FpsCap = 40 | 60 | 120;
 export const FPS_CAPS: readonly FpsCap[] = [40, 60, 120];
-export type GraphicsSettings = { overhead: number; fpsCap: FpsCap; stats: boolean; rawMouse: boolean; lookSensitivity: number };
+export const RENDER_SCALES = [67, 75, 85, 100] as const;
+export type RenderScale = (typeof RENDER_SCALES)[number];
+export type GraphicsSettings = { overhead: number; fpsCap: FpsCap; renderScale: RenderScale; stats: boolean; rawMouse: boolean; lookSensitivity: number };
 export const OVERHEAD_STEP = 0.05;
 export const LOOK_SENSITIVITY_MIN = 0.1;
 export const LOOK_SENSITIVITY_MAX = 3;
 export const LOOK_SENSITIVITY_STEP = 0.05;
-export const GRAPHICS_DEFAULTS: GraphicsSettings = { overhead: 1, fpsCap: 120, stats: true, rawMouse: false, lookSensitivity: 1 };
+export const GRAPHICS_DEFAULTS: GraphicsSettings = { overhead: 1, fpsCap: 120, renderScale: 100, stats: true, rawMouse: false, lookSensitivity: 1 };
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 export function normalizeOverhead(v: number): number {
   const step = Math.round(OVERHEAD_STEP * 100);
@@ -21,6 +23,7 @@ export function normalizeGraphics(saved: unknown): GraphicsSettings {
   const s = saved as Record<string, unknown>;
   if (typeof s.overhead === 'number' && Number.isFinite(s.overhead)) g.overhead = normalizeOverhead(s.overhead);
   if (FPS_CAPS.includes(s.fpsCap as FpsCap)) g.fpsCap = s.fpsCap as FpsCap;
+  if (RENDER_SCALES.includes(s.renderScale as RenderScale)) g.renderScale = s.renderScale as RenderScale;
   if (typeof s.stats === 'boolean') g.stats = s.stats;
   if (typeof s.rawMouse === 'boolean') g.rawMouse = s.rawMouse;
   if (typeof s.lookSensitivity === 'number' && Number.isFinite(s.lookSensitivity)) g.lookSensitivity = normalizeLookSensitivity(s.lookSensitivity);

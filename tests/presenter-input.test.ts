@@ -35,7 +35,15 @@ function setup(opts: { rawMouse?: boolean; focused?: boolean; chooseFiles?: (o: 
     inputSetImeRect: (x, y, w, h) => void native.push(`ime ${x},${y},${w},${h}`),
     inputFocus: () => void native.push('focus'),
   };
-  const input = new PresenterInput({ page, native: nativeApi, shimSource: '/*shim*/', officeOrigin: () => ORIGIN, focused: () => opts.focused ?? true, chooseFiles: opts.chooseFiles });
+  const input = new PresenterInput({
+    page,
+    native: nativeApi,
+    shimSource: '/*shim*/',
+    officeOrigin: () => ORIGIN,
+    focused: () => opts.focused ?? true,
+    chooseFiles: opts.chooseFiles,
+    setRenderScale: (percent) => void native.push('scale ' + percent),
+  });
   const emitPage = (event: string, ...args: any[]) => (listeners.get(event) ?? []).forEach((l) => l(...args));
   const emitDebugger = (...args: any[]) => (debuggerListeners.get('message') ?? []).forEach((l) => l(...args));
   const flush = () => new Promise((r) => setImmediate(r));
@@ -60,10 +68,22 @@ test('attaching installs the channel and the script, in that order, once the pag
   void (t.emitPage('did-finish-load'), await t.flush());
   assert.deepEqual(
     t.commands.map((c) => c.method),
-    ['Runtime.enable', 'Page.enable', 'Runtime.addBinding', 'Page.addScriptToEvaluateOnNewDocument', 'Page.getFrameTree', 'Emulation.setFocusEmulationEnabled'],
+    ['Runtime.enable', 'Page.enable', 'Runtime.addBinding', 'Page.getFrameTree', 'Page.addScriptToEvaluateOnNewDocument', 'Emulation.setFocusEmulationEnabled'],
   );
-  void (assert.deepEqual(t.commands[2]!.params, { name: BINDING_NAME }), assert.equal(t.commands[3]!.params.source, '/*shim*/'), assert.equal(t.commands[3]!.params.runImmediately, true));
+  void (assert.deepEqual(t.commands[2]!.params, { name: BINDING_NAME }), assert.equal(t.commands[4]!.params.source, '/*shim*/'), assert.equal(t.commands[4]!.params.runImmediately, true));
   void (assert.deepEqual(t.commands[5]!.params, { enabled: true }), t.emitPage('did-finish-load'), await t.flush(), assert.equal(t.commands.length, 6));
+});
+test('only valid render scales from the office main frame resize the page', async () => {
+  const t = setup();
+  void (t.emitPage('did-finish-load'), await t.flush(), t.trust());
+  t.emitDebugger({}, 'Runtime.executionContextCreated', { context: { id: 9, origin: ORIGIN, auxData: { frameId: 'CHILD', isDefault: true } } });
+  t.host({ t: 'scale', percent: 67 }, 9);
+  t.host({ t: 'scale', percent: 80 });
+  t.host({ t: 'scale', percent: 85 });
+  assert.deepEqual(
+    t.native.filter((s) => s.startsWith('scale')),
+    ['scale 85'],
+  );
 });
 test('mouse moves and clicks reach the page where the cursor is, with its buttons', async () => {
   const t = setup();

@@ -10,7 +10,11 @@ export const layerPixelFormat = (osr: OsrPixelFormat): 'rgbaf16' | 'bgra' => (os
 export const presentMode = (env: Record<string, string | undefined>): PresentMode => (env.DROID_OFFICE_PRESENT_MODE === 'link' || env.DROID_OFFICE_PRESENT_MODE === 'paced' ? env.DROID_OFFICE_PRESENT_MODE : 'direct');
 export const windowVisible = (state: { visible?: boolean }): boolean => state.visible !== false;
 export const osrFrameRate = (maxFps: number | undefined): number => (!maxFps || !Number.isFinite(maxFps) || maxFps <= 0 ? 60 : Math.min(120, Math.max(30, Math.round(maxFps))));
-export const pageSize = (content: { width: number; height: number }) => ({ width: Math.max(1, Math.round(content.width)), height: Math.max(1, Math.round(content.height)) });
+// One Chromium paint keeps the transparent UI and the smaller scene on the same frame.
+export function pageSize(content: { width: number; height: number }, percent = 100) {
+  const height = Math.max(1, Math.round(content.height));
+  return { width: Math.max(1, Math.round(content.width)), height: percent === 100 ? height : height + Math.ceil((height * percent) / 100) };
+}
 export type PageVisibilityEffects = { startPainting(): void; stopPainting(): void; setFrameRate(fps: number): void; notify(visible: boolean): void };
 export class PageVisibility {
   private visible = true;

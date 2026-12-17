@@ -2,6 +2,10 @@
 
 The Mac app shows the office page offscreen and draws it into the visible window through `native/presenter`. These are the rules for the code between them. The general desktop rules, including the page's trust boundary, are in [AGENTS.md](AGENTS.md).
 
+## Render scale
+
+The validated `scale` message on `__droidOfficeHost` accepts only 67, 75, 85 and 100. Native (100) uses the regular single image. At lower scales `pageSize` adds enough rows for the scene underneath the transparent, full-size UI and lettering. The shim exposes only the visible height for positioning. The scene is bottom aligned so rounding the offscreen window to whole points does not shift the picture. Each queued frame owns its scale and output height. MetalFX reads only the scene, then the presenter composites the premultiplied UI. A resize or scale change replaces the scaler. If allocation fails the window restores native resolution.
+
 ## Input
 
 - Nothing arrives at the offscreen page by itself. `input_view.mm` turns AppKit events into plain dictionaries, `presenter-input.ts` (`PresenterInput`, tested over fakes in `tests/presenter-input.test.ts`) turns those into `sendInputEvent` / CDP calls, and the pure pieces (`input-events.ts`, `input-keys.ts`, `input-lock.ts`, `input-bridge.ts`, `input-cursor.ts`, `edit-menu.ts`) are tested in `tests/input-events.test.ts` without Electron. They stay free of `electron` imports.

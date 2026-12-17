@@ -19,6 +19,7 @@
               "-framework AppKit",
               "-framework QuartzCore",
               "-framework Metal",
+              "-framework MetalFX",
               "-framework GameController",
               "-framework ApplicationServices",
               "-framework IOSurface",

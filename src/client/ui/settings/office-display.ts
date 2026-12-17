@@ -1,6 +1,7 @@
 import type { ClientMsg, SkyState, Weather } from '../../../shared/protocol';
 import { humanBytes } from '../../../shared/whiteboard/artifact-shared';
-import { FPS_CAPS, LOOK_SENSITIVITY_MAX, LOOK_SENSITIVITY_MIN, LOOK_SENSITIVITY_STEP, OVERHEAD_STEP, normalizeLookSensitivity, normalizeOverhead, type FpsCap, type GraphicsSettings } from '../../graphics';
+import { FPS_CAPS, LOOK_SENSITIVITY_MAX, LOOK_SENSITIVITY_MIN, LOOK_SENSITIVITY_STEP, OVERHEAD_STEP, RENDER_SCALES, normalizeLookSensitivity, normalizeOverhead, type FpsCap, type GraphicsSettings } from '../../graphics';
+import { hasNativePresenter } from '../../native-bridge';
 import type { Net } from '../../net';
 import { GUN_SKINS } from '../../gun-skins';
 import { askNotifyPermission, notifyPermission } from '../../notify';
@@ -140,6 +141,12 @@ export function officeDisplayRows(office: OfficeSettings) {
   const overheadValue = h('span.vol-pct');
   overhead.addEventListener('input', () => graphicsSet({ overhead: normalizeOverhead(Number(overhead.value) / 100) }));
   const overheadRow = h('div.volume', {}, overhead, overheadValue);
+  const scale = radios(
+    'Render scale',
+    RENDER_SCALES.map((value) => [value, value === 100 ? 'Native' : `${value}%`] as const),
+    () => settings.graphics.renderScale,
+    (renderScale) => graphicsSet({ renderScale }),
+  );
   const fpsCap = radios<FpsCap>(
     'Frame rate limit',
     FPS_CAPS.map((fps) => [fps, `${fps} FPS`] as const),
@@ -168,7 +175,7 @@ export function officeDisplayRows(office: OfficeSettings) {
     void ((look.value = String(lookPct)), look.style.setProperty('--fill', `${((lookPct - lookMin) / (lookMax - lookMin)) * 100}%`), (lookValue.textContent = `${g.lookSensitivity.toFixed(2)}×`));
     const level = `${Math.round(g.overhead * 100)}%`;
     void ((overhead.value = String(Math.round(g.overhead * 100))), overhead.style.setProperty('--fill', level), (overheadValue.textContent = level));
-    void (fpsCap.paint(), stats.paint(), rawMouse.paint());
+    void (scale.paint(), fpsCap.paint(), stats.paint(), rawMouse.paint());
   };
   const hdrNote = desc();
   const hdrToggle = toggle(
@@ -180,7 +187,7 @@ export function officeDisplayRows(office: OfficeSettings) {
     void (hdrToggle.paint(), (hdrNote.textContent = renderer?.hdrNote() || 'Highlights up to 4× brighter than white on an EDR display. Stays SDR where the display or browser can’t.'));
   }
   const onHdrStatus = () => paintHdr();
-  void (window.addEventListener('office:hdr', onHdrStatus), paintGraphics(), paintHdr());
+  void (window.addEventListener('office:hdr', onHdrStatus), window.addEventListener('office:scale-failed', paintGraphics), paintGraphics(), paintHdr());
   return {
     character,
     you: [
@@ -201,7 +208,11 @@ export function officeDisplayRows(office: OfficeSettings) {
       group('Alerts', card('Alert sounds', { desc: desc('A short tone when a worker needs you, finishes, or its tests fail.'), control: alertRow }), card('Desktop notifications', { desc: notifyNote, control: notifyRow })),
     ],
     graphics: [
-      group('Quality', card('HDR', { desc: hdrNote, control: hdrToggle.el })),
+      group(
+        'Quality',
+        ...(hasNativePresenter() ? [card('Render scale', { desc: desc('MetalFX upscales the 3D room at lower settings. Text, menus and terminals stay at native resolution.'), control: scale.row })] : []),
+        card('HDR', { desc: hdrNote, control: hdrToggle.el }),
+      ),
       group(
         'Performance',
         card('Frame rate limit', { desc: desc('The most frames a second while something moves; 40, 60 and 120 fit a 120 Hz display evenly. A still office idles lower.'), control: fpsCap.row }),
@@ -209,7 +220,7 @@ export function officeDisplayRows(office: OfficeSettings) {
       ),
       group('Lighting', card('Overhead lights', { desc: desc('How bright the ceiling lights are. At 0% the moon, the screens and the bounce light are all that light the room.'), control: overheadRow })),
     ],
-    dispose: () => window.removeEventListener('office:hdr', onHdrStatus),
+    dispose: () => void (window.removeEventListener('office:hdr', onHdrStatus), window.removeEventListener('office:scale-failed', paintGraphics)),
   };
 }
 const WEATHER: Record<Weather, [string, string]> = { clear: ['🌙', 'Clear'], cloudy: ['☁️', 'Cloudy'], rain: ['🌧️', 'Rain'], storm: ['⛈️', 'Thunderstorm'], snow: ['🌨️', 'Snow'], fog: ['🌫️', 'Fog'] };

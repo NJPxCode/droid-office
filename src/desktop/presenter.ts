@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import type { RenderScale } from './input-bridge.js';
 import { app, BaseWindow, BrowserWindow, dialog, ipcMain, screen, type WebContents } from 'electron';
 import { reportDesktopError } from './office.js';
 import { PresenterTimers } from './presenter-lifecycle.js';
@@ -25,7 +26,7 @@ const PAGE_PRELOAD = fileURLToPath(new URL('./page-preload.cjs', import.meta.url
 const FIRST_TEXTURE_MS = 10_000;
 export type DisplayState = { type: 'display'; maxFps: number; edr: number; edrPotential: number; scale: number; screen: string; visible: boolean };
 type NativePresenter = {
-  submit(id: number, ioSurface: Buffer, frameCount?: number): void;
+  submit(id: number, ioSurface: Buffer, frameCount?: number, percent?: number, outputHeight?: number): void;
   setPacing(options: { fps?: number; followDisplay?: boolean }): void;
   setHdr(on: boolean): void;
   setDisplaySync(on: boolean): void;
@@ -74,6 +75,10 @@ export class PresenterWindow {
   private asking = false;
   private closed = false;
   private hdr = false;
+  private renderScale: RenderScale = 100;
+  private readonly surfaceScale: number;
+  private outputHeight = 0;
+  private expectedHeight = 0;
   private maxFps = 60;
   constructor(private readonly options: PresenterWindowOptions) {
     this.mode = options.mode ?? presentMode(process.env);
@@ -82,13 +87,16 @@ export class PresenterWindow {
     const [width, height] = this.base.getContentSize();
     const format = osrPixelFormat(mod.edrCapable());
     const scaleFactor = Math.max(1, ...screen.getAllDisplays().map((d) => d.scaleFactor));
+    this.surfaceScale = scaleFactor;
     this.page = new BrowserWindow({
       show: false,
       frame: false,
+      transparent: true,
+      enableLargerThanScreen: true,
       useContentSize: true,
       width,
       height,
-      backgroundColor: options.backgroundColor,
+      backgroundColor: '#00000000',
       webPreferences: {
         sandbox: true,
         contextIsolation: true,
@@ -165,11 +173,13 @@ export class PresenterWindow {
     const surface = info.handle.ioSurface;
     if (!surface || surface.length < 8) return texture.release(), this.noTexture(`the shared texture has no IOSurface handle (pixel format ${info.pixelFormat})`);
     if (info.widgetType !== 'frame') return texture.release();
+    // Resizing the page is asynchronous. Never interpret an old layout as two new layers.
+    if (this.expectedHeight && info.codedSize.height !== this.expectedHeight) return texture.release();
     void ((this.gotTexture = true), this.stall.painted(), this.timers.clear('stall'), this.gpu.painted(), this.timers.clear('gpu'));
     if (this.mode === 'link') this.firstDrawn();
     const id = this.ledger.hold(texture);
     try {
-      this.native.submit(id, surface, info.metadata.frameCount ?? 0);
+      this.native.submit(id, surface, info.metadata.frameCount ?? 0, this.renderScale, this.outputHeight);
     } catch (err) {
       void (this.ledger.release(id), this.noTexture(`the Metal presenter refused a frame: ${failureReason(err)}`, err));
     }
@@ -196,15 +206,25 @@ export class PresenterWindow {
       if (!(err instanceof StartupAborted)) throw err;
     }
   }
+  setRenderScale(percent: RenderScale) {
+    if (this.renderScale === percent) return;
+    this.renderScale = percent;
+    this.resizePage();
+  }
   private resizePage() {
     if (this.gone()) return;
     const [w, h] = this.base.getContentSize();
-    const size = pageSize({ width: w!, height: h! });
+    const size = pageSize({ width: w!, height: h! }, this.renderScale);
+    this.outputHeight = Math.round(h! * this.surfaceScale);
+    this.expectedHeight = Math.round(size.height * this.surfaceScale);
     this.page.setContentSize(size.width, size.height);
   }
   private nativeState(state: Record<string, unknown>) {
     if (state.type === 'display') this.applyDisplay(state as unknown as DisplayState);
-    else if (state.type === 'firstDrawn') this.firstDrawn();
+    else if (state.type === 'scalerFailed' && state.percent === this.renderScale) {
+      this.setRenderScale(100);
+      this.onPage((page) => void page.executeJavaScript("window.dispatchEvent(new Event('office:scale-failed'))").catch(() => undefined));
+    } else if (state.type === 'firstDrawn') this.firstDrawn();
     else if (state.type === 'importFailed' && typeof state.count === 'number' && this.gate.importFailed(state.count)) this.noTexture(`the Metal presenter could not import ${state.count} shared textures in a row and has drawn no frame`);
   }
   private firstDrawn() {

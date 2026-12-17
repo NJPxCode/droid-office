@@ -45,7 +45,7 @@ export function createRemasterPipeline(host: RemasterPipelineHost) {
     const bakedHash = host.hasWelcome ? SCENE_HASH : '';
     if (remasterParams !== lastBakeParams || settings.graphics.overhead !== lastBakeOverhead || bakedHash !== lastBakeHash)
       void ((lastBakeParams = remasterParams), (lastBakeOverhead = settings.graphics.overhead), (lastBakeHash = bakedHash), (cachedBakeKey = bakeKey(remasterParams, settings.graphics.overhead, bakedHash)));
-    void (remaster.gi.setKey(cachedBakeKey), remaster.draw(() => renderer.render(scene, camera)));
+    void (remaster.gi.setKey(cachedBakeKey), remaster.draw(scene, camera));
   }
   const rendererSettings = {
     hdr: () => remasterSettings.hdr,
@@ -62,7 +62,7 @@ export function createRemasterPipeline(host: RemasterPipelineHost) {
     applyRemaster,
     drawScene,
     get resolution() {
-      return remasterParams.resolution;
+      return remaster.resolution;
     },
     get baking() {
       return remaster.gi.baking && !remaster.gi.paused;

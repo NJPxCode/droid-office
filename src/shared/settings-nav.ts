@@ -43,6 +43,7 @@ export const SETTINGS_CARDS = [
   { pane: 'sound', title: 'Jukebox', keywords: 'music volume mute songs' },
   { pane: 'sound', title: 'Alert sounds', keywords: 'volume mute tone alert needs input finished tests fail' },
   { pane: 'sound', title: 'Desktop notifications', keywords: 'browser notifications permission alert desktop' },
+  { pane: 'graphics', title: 'Render scale', keywords: 'metalfx upscale resolution native 67 75 85 quality display' },
   { pane: 'graphics', title: 'HDR', keywords: 'hdr edr highlights brightness display' },
   { pane: 'graphics', title: 'Frame rate limit', keywords: 'fps frame rate limit 40 60 120 performance graphics' },
   { pane: 'graphics', title: 'Performance overlay', keywords: 'fps gpu frame pacing stats overlay diagnostics performance' },

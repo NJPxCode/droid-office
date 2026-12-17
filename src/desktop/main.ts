@@ -178,6 +178,7 @@ function openPresenter(): PresenterWindow {
     page: contents,
     native: presenterModule() as unknown as InputNative,
     shimSource: readFileSync(fileURLToPath(new URL('./page/shim.js', import.meta.url)), 'utf8'),
+    setRenderScale: (percent) => created.setRenderScale(percent),
     officeOrigin: () => (officeUrl ? new URL(officeUrl).origin : undefined),
     focused: () => created.base.isFocused(),
     chooseFiles: async ({ multiple, directory, filters }) => {

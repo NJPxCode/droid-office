@@ -1,6 +1,6 @@
 import type { KeyboardInputEvent, MouseInputEvent, MouseWheelInputEvent } from 'electron';
 import { type ChooserOptions, chooserFilters, parseChooserOpened } from './file-chooser.js';
-import { BINDING_NAME, type ExecutionContext, type HostMessage, parseHostMessage, trustedContext } from './input-bridge.js';
+import { BINDING_NAME, type ExecutionContext, type HostMessage, parseHostMessage, type RenderScale, trustedContext } from './input-bridge.js';
 import { BUTTON, type CdpKey, captured, cdpModifiers, MOD, mouseEvent, type NativeDelta, type NativeEvent, type NativeFlags, type NativeKey, type NativeMouse, type Pointer, pointerAt, wheelEvent } from './input-events.js';
 export type InputNative = {
   inputCapture(on: boolean, raw?: boolean): boolean;
@@ -30,6 +30,7 @@ export type PresenterInputOptions = {
   page: InputPage;
   native: InputNative;
   shimSource: string;
+  setRenderScale?: (percent: RenderScale) => void;
   officeOrigin: () => string | undefined;
   focused: () => boolean;
   chooseFiles?: (options: ChooserOptions) => Promise<string[]>;
@@ -349,9 +350,12 @@ export class PresenterInput {
       if (!dbg.isAttached()) dbg.attach('1.3');
       void ((this.attached = true), this.contexts.clear(), await dbg.sendCommand('Runtime.enable'), await dbg.sendCommand('Page.enable'));
       if (this.options.chooseFiles) await dbg.sendCommand('Page.setInterceptFileChooserDialog', { enabled: true });
-      void (await dbg.sendCommand('Runtime.addBinding', { name: BINDING_NAME }), await dbg.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: this.options.shimSource, runImmediately: true }));
+      await dbg.sendCommand('Runtime.addBinding', { name: BINDING_NAME });
+      // The shim can synchronously report a saved scale on an already loaded page.
       const tree = (await dbg.sendCommand('Page.getFrameTree')) as { frameTree?: { frame?: { id?: string } } };
-      void ((this.mainFrameId = tree.frameTree?.frame?.id), await this.setFocus(this.focus), this.trace(`attached focus=${this.focus} mainFrame=${this.mainFrameId}`));
+      this.mainFrameId = tree.frameTree?.frame?.id;
+      await dbg.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: this.options.shimSource, runImmediately: true });
+      void (await this.setFocus(this.focus), this.trace(`attached focus=${this.focus} mainFrame=${this.mainFrameId}`));
     } catch (err) {
       void (this.trace(`attach failed: ${(err as Error).message}`), (this.attached = false), this.log(`input: could not attach to the page: ${(err as Error).message}`));
     }
@@ -409,7 +413,8 @@ export class PresenterInput {
     void (this.trace(`host ${JSON.stringify(message)}`), this.hostMessage(message));
   }
   private hostMessage(m: HostMessage) {
-    if (m.t === 'lock') this.lockRequested(m.id, m.raw, m.activation);
+    if (m.t === 'scale') this.options.setRenderScale?.(m.percent);
+    else if (m.t === 'lock') this.lockRequested(m.id, m.raw, m.activation);
     else if (m.t === 'exit') {
       if (this.lock.pageExit()) this.releaseCapture();
     } else if (m.t === 'escUp') {

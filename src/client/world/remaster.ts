@@ -4,6 +4,7 @@ import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { FLOOR, WALL_HEIGHT } from '../../shared/layout';
 import { BAKE_BUDGET_MAX_MS, probeCount, type RenderParams, type ToneMap, whiteBalance } from '../remaster-settings';
 import { HdrPresenter } from './hdr-present';
+import { MetalLayers } from './metal-layers';
 import { axisProbeTexture, axisProbeUniforms, toHalfProbeAtlas } from './probe-axis';
 import { CLEAR_NIGHT, remasterUniforms, withBaselineOfficeFill } from './sky';
 import { surfaceUniforms } from './surface';
@@ -297,6 +298,9 @@ export class ProbeGI {
   }
 }
 export class Remaster {
+  private readonly layers = new MetalLayers();
+  resolution = 1;
+  private viewportHeight = 0;
   settings: RenderParams;
   readonly hdr: HdrPresenter;
   readonly gi: ProbeGI;
@@ -330,21 +334,26 @@ export class Remaster {
     void ((this.settings = settings), Object.assign(this.grade.defines, gradeDefines(settings)), (this.hdr = new HdrPresenter(renderer.getContext() as WebGL2RenderingContext, renderer.domElement, onHdr)));
     this.gi = new ProbeGI(scene, bakes);
   }
-  shaderPasses(): { material: THREE.ShaderMaterial; pipeline: 'float' | 'canvas' }[] {
+  shaderPasses(): { material: THREE.Material; pipeline: 'float' | 'canvas' }[] {
     return [
       { material: this.grade, pipeline: 'float' },
       { material: this.grade, pipeline: 'canvas' },
       { material: this.present, pipeline: 'canvas' },
+      { material: this.layers.occluder, pipeline: 'canvas' },
+      { material: this.layers.backing, pipeline: 'float' },
     ];
   }
-  sizes(resolution = this.settings.resolution): { render: { width: number; height: number }; output: { width: number; height: number } } {
+  sizes(resolution = this.resolution): { render: { width: number; height: number }; output: { width: number; height: number } } {
     this.renderer.getDrawingBufferSize(this.outputSize);
     const outW = this.outputSize.x;
-    const outH = this.outputSize.y;
-    const longest = Math.max(outW, outH) * resolution;
-    const scale = Math.min(resolution, (resolution * this.renderer.capabilities.maxTextureSize) / Math.max(1, longest));
+    const outH = resolution === 1 ? this.outputSize.y : Math.round(this.viewportHeight * this.renderer.getPixelRatio());
+    const percent = Math.round(resolution * 100);
+    const limit = this.renderer.capabilities.maxTextureSize;
     const out = this.sizesOut;
-    return (out.output.width = outW), (out.output.height = outH), (out.render.width = Math.max(1, Math.round(outW * scale))), (out.render.height = Math.max(1, Math.round(outH * scale))), out;
+    void ((out.output.width = outW), (out.output.height = outH));
+    out.render.width = Math.max(1, Math.min(limit, Math.round((outW * percent) / 100)));
+    out.render.height = Math.max(1, Math.min(limit, Math.round((outH * percent) / 100)));
+    return out;
   }
   get peak(): number {
     return this.settings.hdr && this.hdr.active ? this.settings.hdrPeak : 1;
@@ -354,7 +363,7 @@ export class Remaster {
     const aa = s.msaa ? `${s.msaa}× MSAA` : 'no AA';
     const hdr = s.hdr ? (this.hdr.active ? `HDR ${s.hdrPeak}×` : this.hdr.state === 'starting' ? 'HDR starting' : 'SDR (HDR unavailable)') : 'SDR';
     const gi = s.gi ? (this.gi.baking ? ` · GI ${Math.round(this.gi.progress * 100)}%` : ' · GI') : '';
-    return `${aa} · ${hdr}${gi}`;
+    return `${this.resolution < 1 ? `MetalFX ${Math.round(this.resolution * 100)}% · ` : ''}${aa} · ${hdr}${gi}`;
   }
   configure(s: RenderParams) {
     this.settings = s;
@@ -370,7 +379,9 @@ export class Remaster {
   private msaaSamples(): number {
     return this.settings.msaa;
   }
-  resized() {
+  resized(resolution: number, height: number) {
+    this.resolution = resolution;
+    this.viewportHeight = height;
     this.hdr.resized();
   }
   private ensure(render: { width: number; height: number }) {
@@ -381,10 +392,10 @@ export class Remaster {
     this.sceneRT = new THREE.WebGLRenderTarget(w, h, { ...hdr, depthBuffer: true, samples: this.msaaSamples(), resolveDepthBuffer: false, storeMultisampledDepthBuffer: false });
     this.graded = new THREE.WebGLRenderTarget(w, h, { ...hdr, depthBuffer: false });
   }
-  draw(drawScene: () => void) {
+  draw(scene: THREE.Scene, camera: THREE.Camera) {
     const s = this.settings;
     const r = this.renderer;
-    const { render } = this.sizes();
+    const { render, output } = this.sizes();
     this.ensure(render);
     const sceneRT = this.sceneRT!;
     const { sun, hemi, ambient } = this.lights;
@@ -408,7 +419,9 @@ export class Remaster {
           void ((u.bakeGlow.value = bakeGlow0), (u.emissive.value = emissive0), (sun.intensity = sunNow), (hemi.intensity = hemiNow), (ambient.intensity = ambNow));
         }
       }
-      void (r.setRenderTarget(sceneRT), drawScene());
+      r.setRenderTarget(sceneRT);
+      if (this.resolution < 1) this.layers.drawScene(scene, camera, r, render.height, output.height);
+      else r.render(scene, camera);
     } finally {
       void ((sun.intensity = sun0), (hemi.intensity = hemi0), (ambient.intensity = amb0), r.setRenderTarget(null));
     }
@@ -421,7 +434,8 @@ export class Remaster {
     }
     void ((g.contrast.value = s.contrast), (g.saturation.value = s.saturation), (g.vibrance.value = s.vibrance), (g.peak.value = this.peak), (g.view.value = VIEW_INDEX[s.debug]));
     const dither = this.hdr.active ? 0 : 1;
-    const direct = s.sharpen === 0 && render.width === this.outputSize.x && render.height === this.outputSize.y;
+    if (this.resolution < 1) r.setViewport(0, 0, render.width / r.getPixelRatio(), render.height / r.getPixelRatio());
+    const direct = s.sharpen === 0 && (this.resolution < 1 || (render.width === this.outputSize.x && render.height === this.outputSize.y));
     void ((g.dither.value = direct ? dither : 0), this.blit(this.grade, direct ? null : this.graded));
     if (direct) return;
     const p = this.present.uniforms;
@@ -430,7 +444,15 @@ export class Remaster {
   private blit(material: THREE.ShaderMaterial, target: THREE.WebGLRenderTarget | null) {
     void ((this.quad.material = material), this.renderer.setRenderTarget(target), this.quad.render(this.renderer));
   }
+  drawLabels(scene: THREE.Scene, camera: THREE.Camera) {
+    if (this.resolution < 1) {
+      const { width, height } = this.sizesOut.output;
+      this.layers.drawLabels(scene, camera, this.renderer, width, height);
+    }
+  }
   finishFrame() {
+    const r = this.renderer;
+    if (this.resolution < 1) r.setViewport(0, 0, r.domElement.width / r.getPixelRatio(), r.domElement.height / r.getPixelRatio());
     this.hdr.present();
   }
   private disposeTargets() {
