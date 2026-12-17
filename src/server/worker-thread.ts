@@ -552,11 +552,11 @@ export class WorkerThreadReader {
   }
   private async text(state: Projection, id: string, role: 'user' | 'assistant', text: string, at?: number): Promise<void> {
     const when = at !== undefined ? { at } : {};
-    if (role === 'user' && state.blocked !== undefined && text === state.blocked) {
-      state.blocked = undefined;
-      return;
-    }
-    if (role === 'user' && OFFICE_MESSAGE.test(text)) return;
+    // What the office typed in (or held a Stop for) stays out of the Thread, but leaves a blank mark where it
+    // steered the turn: what the worker wrote before it answered something else (voice calls read it as a boundary).
+    const office = role === 'user' && ((state.blocked !== undefined && text === state.blocked) || OFFICE_MESSAGE.test(text));
+    if (office && text === state.blocked) state.blocked = undefined;
+    if (office) return void this.add(state, { id: `office:${id}`, role: 'system', kind: 'notice', text: '', ...when });
     const sent = role === 'user' ? await promptPictures(text, state.drops) : undefined;
     if (sent) this.add(state, { id, role, kind: 'text', text: sent.text, images: sent.images, ...when });
     else if (text) this.add(state, { id, role, kind: 'text', text, ...when });

@@ -90,7 +90,7 @@ export function connectionsRows(net: Net) {
   const subscriptions = subscriptionsSettings(net);
   const subscriptionGroup = group('Subscriptions', card('DroidProxy', subscriptions.proxy), card('Accounts', subscriptions.accounts), card('Models in Droid', subscriptions.models));
   subscriptions.hideWhenUnsupported(subscriptionGroup);
-  const geminiGroup = group('Google AI', card('Gemini Decisions API', gemini.card));
+  const geminiGroup = group('Google AI', card('Gemini API', gemini.card));
   const benchmarks = benchmarksSettings(net);
   const benchmarksGroup = group('Model benchmarks', card('Artificial Analysis', benchmarks.card));
   const jira = jiraSection(net);

@@ -274,10 +274,15 @@ object ClientMsg {
             if (images.isNotEmpty()) put("images", JsonArray(images.map(::JsonPrimitive)))
             if (queue) put("queue", true)
         }
-    fun orchestratorPrompt(prompt: String, images: List<String> = emptyList(), queue: Boolean = false) = obj("orchestrator.prompt") {
+    /** [voice] marks a prompt the owner spoke on a call, so the office asks for a reply that reads well aloud. */
+    /** [typed] marks dock text on a call: the office still guards it like speech but skips the speech hint. */
+    fun orchestratorPrompt(prompt: String, images: List<String> = emptyList(), queue: Boolean = false, voice: Boolean = false, typed: Boolean = false, requestId: String? = null) = obj("orchestrator.prompt") {
         put("prompt", prompt); if (images.isNotEmpty()) put("images", JsonArray(images.map(::JsonPrimitive))); if (queue) put("queue", true)
+        if (voice) put("voice", true); if (typed) put("typed", true); requestId?.let { put("requestId", it) }
     }
-    fun orchestratorInterrupt() = obj("orchestrator.interrupt") {}
+    /** A voice call is live (or ended): while one is, the office has the Orchestrator ask its questions in its replies. */
+    fun orchestratorVoice(on: Boolean) = obj("orchestrator.voice") { put("on", on) }
+    fun orchestratorInterrupt(requestId: String? = null) = obj("orchestrator.interrupt") { requestId?.let { put("requestId", it) } }
     fun orchestratorReset() = obj("orchestrator.reset") {}
     fun orchestratorSet(settings: OrchestratorSettings) = obj("orchestrator.set") {
         put("settings", buildJsonObject { put("on", settings.on); settings.model?.let { put("model", it) }; settings.effort?.let { put("effort", it) } })
@@ -303,6 +308,8 @@ object ClientMsg {
     }
     fun closeSide(workerId: String) = obj("worker.side") { put("workerId", workerId); put("close", true) }
     fun attach(workerId: String) = obj("worker.attach") { put("workerId", workerId) }
+    /** Watches a worker without its terminal stream, so its finished turns count as read. */
+    fun watch(workerId: String, requestId: String) = obj("worker.attach") { put("workerId", workerId); put("stream", false); put("requestId", requestId) }
     fun detach(workerId: String) = obj("worker.detach") { put("workerId", workerId) }
     fun resume(workerId: String) = obj("worker.resume") { put("workerId", workerId) }
     fun pr(workerId: String) = obj("worker.pr") { put("workerId", workerId) }

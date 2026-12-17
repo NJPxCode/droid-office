@@ -89,5 +89,13 @@ class OfficeApi internal constructor(private val transport: OfficeTransport) {
     private fun fetch(req: OfficeRequest) = runCatching { transport.fetch(req) }.getOrNull()
     suspend fun boardBlob(base: String, auth: OfficeAuth, floor: String, mime: String, bytes: ByteArray): Result<WbFileRef> =
         call(OfficeRequest(base, "api/whiteboard/blob", auth, params("floor" to floor, "mime" to mime), "POST", bytes, mime)).mapCatching { res -> res.requireOk().decode<WbFileRef>()?.takeIf { it.hash.isNotEmpty() } ?: error("The office didn't return a file reference") }
+    /** Mints a one-session Gemini Live token for a call with the Orchestrator; a [handle] resumes an earlier call. */
+    suspend fun liveSession(base: String, auth: OfficeAuth, handle: String?): Result<LiveSession> {
+        val res = call(OfficeRequest(base, "api/live/session", auth, method = "POST", body = jsonBody("handle" to handle), contentType = "application/json", noStore = true)).getOrElse { return Result.failure(LiveCallError("Couldn’t reach the office to start the call.")) }
+        if (res.code == 404) return Result.failure(LiveCallError("Update Droid Office on the Mac to call the Orchestrator."))
+        val noKey = (res.decode<JsonObject>()?.get("noKey") as? JsonPrimitive)?.booleanOrNull == true
+        val session = if (res.ok) GeminiLive.session(res.body.decodeToString()) else null
+        return session?.let { Result.success(it) } ?: Result.failure(LiveCallError(res.field("error") ?: "The office couldn’t start a call (${res.code}).", noKey))
+    }
     fun socket(base: String, auth: OfficeAuth, floor: String?, name: String, listener: OfficeSocketListener): OfficeSocket = transport.socket(OfficeRequest(base, "ws", auth, params("floor" to floor?.ifBlank { null }, "name" to name.take(24))), listener)
 }

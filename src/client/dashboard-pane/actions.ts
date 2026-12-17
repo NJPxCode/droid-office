@@ -22,7 +22,8 @@ export function createPaneActions(host: PaneHost, actions: HTMLElement, findBtn:
     const enabled = !!w && host.live() && !host.busy(w.id);
     const started = orchestratorStarted(host.mission());
     const plain = !!store.floors.find((f) => f.id === host.floor())?.plain;
-    const key = JSON.stringify(w ? [w.id, w.name, w.kind, w.status, w.cloud ? 1 : 0, w.ssh ? 1 : 0, w.remote ? 1 : 0, w.sessionId, w.pr, w.lost ? 1 : 0, forkRefusal(w), mode, enabled, started, plain] : null);
+    const calling = !!host.calling?.();
+    const key = JSON.stringify(w ? [w.id, w.name, w.kind, w.status, w.cloud ? 1 : 0, w.ssh ? 1 : 0, w.remote ? 1 : 0, w.sessionId, w.pr, w.lost ? 1 : 0, forkRefusal(w), mode, enabled, started, plain, calling] : null);
     if (key === actionsKey) return;
     actionsKey = key;
     if (!w) return actions.replaceChildren();
@@ -32,6 +33,24 @@ export function createPaneActions(host: PaneHost, actions: HTMLElement, findBtn:
     if (w.id === ORCHESTRATOR_ID)
       return actions.replaceChildren(
         ...find,
+        ...(owns && host.call
+          ? [
+              h(
+                'button.btn.sm.dash-orc-call',
+                {
+                  type: 'button',
+                  class: calling ? 'danger' : 'accent',
+                  'aria-pressed': String(calling),
+                  'aria-label': calling ? 'End call' : 'Call',
+                  title: calling ? 'End the call' : 'Talk to the Orchestrator by voice',
+                  disabled: !host.live(),
+                  onclick: () => host.call?.(),
+                },
+                icon(calling ? 'phoneOff' : 'phone', 13),
+                h('span', {}, calling ? 'End call' : 'Call'),
+              ),
+            ]
+          : []),
         ...(works ? [btn('Restart', 'refresh', started, () => host.resetOrchestrator(), 'dash-orc-reset', started ? 'Restart in a fresh session' : 'No session yet')] : []),
         ...(owns ? [btn('Orchestrator settings', 'settings', true, () => host.settings('orchestrator'), 'dash-orc-settings', 'Settings → Orchestrator')] : []),
       );

@@ -37,6 +37,7 @@ class AppGraph(val app: Application) {
     val visibility = AppVisibility()
     val answers = Answers(connection)
     val alerts = Alerts(app, scope, connection, store, visibility)
+    val voice = VoiceCall(scope, connection, ai.factory.droidoffice.voice.AndroidVoice(app))
     val updates = UpdateController(scope, GitHubUpdates(app, connection::appRelease), PackageSessionInstaller(app))
     val appVersion = BuildConfig.VERSION_NAME
     val backgroundConnectionNote = "Keep the connection open in the background, so alerts come even with the app closed. Shows a quiet ongoing notification."

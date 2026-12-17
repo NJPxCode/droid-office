@@ -103,7 +103,11 @@ export const SETTINGS_CARDS = [
   { pane: 'connections', title: 'Accounts', keywords: 'subscription accounts claude chatgpt plans usage connect remove' },
   { pane: 'connections', title: 'Models in Droid', keywords: 'subscription models droidproxy droid list update' },
   { pane: 'connections', title: 'Artificial Analysis', keywords: 'artificial analysis benchmarks intelligence engineering index cost per task api key team_models' },
-  { pane: 'connections', title: 'Gemini Decisions API', keywords: 'gemini decision decisions api key google aistudio benchmarks model names noise gate wakeup wake filter inter-agent chatter batch hold lead nudge' },
+  {
+    pane: 'connections',
+    title: 'Gemini API',
+    keywords: 'gemini live voice call calls talk microphone decision decisions api key google aistudio benchmarks model names noise gate wakeup wake filter inter-agent chatter batch hold lead nudge',
+  },
   { pane: 'connections', title: 'Jira', keywords: 'jira connect atlassian account tickets issue board' },
   { pane: 'connections', title: "This floor's Jira epic", keywords: 'jira epic floor issue board tickets' },
   { pane: 'office', title: 'Workspace folder', keywords: 'workspace folder projects elevator floors git look for' },

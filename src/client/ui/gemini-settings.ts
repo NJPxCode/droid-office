@@ -1,4 +1,5 @@
 import { emptyWakeFilterTelemetry, GEMINI_AI_STUDIO_KEYS_URL, GEMINI_DECISIONS_MODEL } from '../../shared/gemini-decisions';
+import { GEMINI_LIVE_MODEL } from '../../shared/voice-relay';
 import type { Net } from '../net';
 import { store } from '../state';
 import { h, timeAgo } from './dom';
@@ -11,7 +12,9 @@ export function geminiSettings(net: Net): { card: { desc: Node; below: Node[] };
   const intro = h(
     'small.factory-intro',
     {},
-    'Powers the inter-agent noise gate and helps match unfamiliar model names to Artificial Analysis benchmarks with ',
+    'Answers voice calls with the Orchestrator on ',
+    h('code', {}, GEMINI_LIVE_MODEL),
+    '. It also runs the inter-agent noise gate and matches unfamiliar model names to Artificial Analysis benchmarks with ',
     h('code', {}, GEMINI_DECISIONS_MODEL),
     ' (zero output tokens). Get a key at ',
     h('a', { href: GEMINI_AI_STUDIO_KEYS_URL, target: '_blank', rel: 'noopener noreferrer' }, 'aistudio.google.com/apikey'),

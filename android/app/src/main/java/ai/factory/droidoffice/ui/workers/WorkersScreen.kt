@@ -247,7 +247,10 @@ private fun BuildingWorkerCard(row: BuildingWorkerRow, labelsOn: Boolean, floorN
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 StatusIcon(state, acked = w.acked, tag = Tags.Workers.CARD_STATUS, blocked = row.blocked != null)
                 Text(if (row.blocked != null) "Blocked" else look.label, color = if (row.blocked != null) Palette.Warning else look.color, style = MaterialTheme.typography.labelLarge)
-                if (onAction != null) {
+                if (isOrchestrator && row.blocked == null) {
+                    Spacer(Modifier.weight(1f))
+                    ai.factory.droidoffice.ui.voice.CallIconButton(Tags.Workers.CARD_CALL, enabled = connected, small = true)
+                } else if (onAction != null) {
                     Spacer(Modifier.weight(1f))
                     IconButton(onClick = { onAction(RosterAction(w.id, directDismiss = true)) }, enabled = connected, modifier = Modifier.size(28.dp).tagged(Tags.Workers.dismiss(w.id)).semantics { contentDescription = "Dismiss ${w.name.ifBlank { w.id }}" }) { Icon(OfficeIcons.Trash, null, Modifier.size(18.dp), tint = if (connected) Palette.TextSecondary else Palette.TextTertiary) }
                 }

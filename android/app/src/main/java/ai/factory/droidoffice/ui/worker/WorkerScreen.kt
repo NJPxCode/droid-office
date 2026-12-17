@@ -359,6 +359,8 @@ internal val themedPhoneWorker: Boolean
             }
         }
         if (connected) StatusIcon(w.state, Modifier.padding(horizontal = 6.dp), acked = w.acked, tag = Tags.Worker.STATUS, blocked = blocked, size = 20.dp)
+        // During a call the dock above hangs up, so the title gets the room back.
+        if (mission && !graph.voice.state.collectAsStateWithLifecycle().value.active) ai.factory.droidoffice.ui.voice.CallIconButton(Tags.Orchestrator.CALL, enabled = connected, small = true)
         if (mission) IconButton(onClick = onSendHome, modifier = Modifier.tagged(Tags.Orchestrator.MENU)) { Icon(Icons.Default.MoreVert, "Orchestrator settings", tint = Palette.TextSecondary) } else IconButton(onClick = onSendHome, modifier = Modifier.tagged(Tags.Worker.SEND_HOME)) { Icon(OfficeIcons.Door, "Send home", tint = Palette.Danger) }
     }
 }

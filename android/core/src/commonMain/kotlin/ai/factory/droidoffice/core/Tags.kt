@@ -135,6 +135,7 @@ object Tags {
         fun next(id: String) = "asks.next/$id"
     }
     object Workers {
+        const val CARD_CALL = "workers.card.call"
         const val LIST = "workers.list"
         const val LOADING = "workers.loading"
         const val EMPTY = "workers.empty"
@@ -258,6 +259,7 @@ object Tags {
         const val ORCHESTRATOR_DETAIL = "mission.orchestrator.detail"
         const val ORCHESTRATOR_BLOCKED = "mission.orchestrator.blocked"
         const val ORCHESTRATOR_OFF = "mission.orchestrator_off"
+        const val ORCHESTRATOR_CALL = "mission.orchestrator.call"
         fun bot(id: String) = "mission.bot/$id"
     }
     object Orchestrator {
@@ -277,9 +279,33 @@ object Tags {
         const val NEW_CONFIRM = "orchestrator.new_confirm"
         const val NEW_CANCEL = "orchestrator.new_cancel"
         const val SETTINGS = "settings.orchestrator"
+        const val CALL = "orchestrator.call"
+        const val SHEET_CALL = "orchestrator.sheet_call"
         fun example(n: Int) = "orchestrator.example/$n"
         fun effort(wire: String) = "orchestrator.effort/$wire"
         fun member(id: String) = "orchestrator.team/$id"
+    }
+    object Call {
+        const val DOCK = "call.dock"
+        const val ORB = "call.orb"
+        const val PHASE = "call.phase"
+        const val TIME = "call.time"
+        const val FOLD = "call.fold"
+        const val NEEDS = "call.needs"
+        const val NEEDS_OPEN = "call.needs.open"
+        const val WORK = "call.work"
+        const val WORK_TIME = "call.work.time"
+        const val TEAM = "call.team"
+        const val HERO = "call.hero"
+        const val HERO_MORE = "call.hero.more"
+        const val HERO_THREAD = "call.hero.thread"
+        const val TRANSCRIPT = "call.transcript"
+        const val EMPTY = "call.empty"
+        const val INPUT = "call.input"
+        const val SEND = "call.send"
+        const val MUTE = "call.mute"
+        const val END = "call.end"
+        fun line(id: Long) = "call.line/$id"
     }
     object Bot {
         const val SCREEN = "screen.bot"

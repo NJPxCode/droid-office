@@ -38,6 +38,7 @@ class TagsTest {
         assertEquals("board.message.edit/m1", Tags.Board.editMessage("m1"))
         assertEquals("board.seek/@01:24", Tags.Board.seek("@01:24"))
         assertEquals("subscriptions.factory.overage/extraUsage", Tags.Subscriptions.overage("extraUsage"))
+        assertEquals("call.line/7", Tags.Call.line(7))
         assertEquals("subscriptions.factory.window/core/Weekly", Tags.Subscriptions.factoryWindow("core", "Weekly"))
     }
     @Test

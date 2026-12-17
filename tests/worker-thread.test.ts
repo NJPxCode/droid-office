@@ -586,11 +586,16 @@ test('nothing the office handed over through hooks or a blocked Stop shows in th
     text('done', 'Reported.'),
   ]);
   const page = await reader.read(source);
-  const shown = page.entries.filter((e) => e.kind === 'notice' || e.kind === 'text').map((e) => [e.role, e.kind, e.text]);
+  const shown = page.entries.filter((e) => (e.kind === 'notice' && e.text) || e.kind === 'text').map((e) => [e.role, e.kind, e.text]);
   assert.deepEqual(shown, [
     ['user', 'text', 'Fix the login'],
     ['assistant', 'text', 'Reported.'],
   ]);
+  assert.deepEqual(
+    page.entries.filter((e) => e.id.startsWith('office:')).map((e) => e.id),
+    ['office:reason:0'],
+    'the held Stop leaves a blank mark',
+  );
   assert.doesNotMatch(JSON.stringify(page), /PRIVATE_OTHER|PRIVATE_UPS|owner sent this|team update|Office notice|auth refactor|Whiteboard|team_report/);
 });
 test('notices and deliveries the office typed in are screened out without dropping owner prose', async (t) => {
@@ -613,13 +618,19 @@ test('notices and deliveries the office typed in are screened out without droppi
     text('a1', ping, 'assistant'),
   ]);
   const page = await reader.read(source);
-  const shown = page.entries.filter((e) => e.kind === 'notice' || e.kind === 'text').map((e) => [e.role, e.kind, e.text]);
+  const shown = page.entries.filter((e) => (e.kind === 'notice' && e.text) || e.kind === 'text').map((e) => [e.role, e.kind, e.text]);
   assert.deepEqual(shown, [
     ['user', 'text', 'Coordinate the team'],
     ['user', 'text', ownerQuote],
     ['user', 'text', ownerPrefix],
     ['assistant', 'text', ping],
   ]);
+  // Each one leaves only a blank mark where it steered the turn.
+  assert.deepEqual(
+    page.entries.filter((e) => e.id.startsWith('office:')).map((e) => [e.id, e.kind, e.text]),
+    ['ping-user', 'ping-stop', 'batch-stop', 'typed-delivery', 'typed-notice'].map((id) => [`office:${id}:0`, 'notice', '']),
+  );
+  assert.equal(presentThread(page.entries, false).filter((row) => row.kind === 'notice').length, 0, 'the marks never show');
 });
 test("the conversation file the worker's hooks named is read first, and only from the sessions folder", async (t) => {
   const { root, reader, source } = await rig(t, [text('found', 'Found by its folder')]);

@@ -66,7 +66,7 @@ internal suspend fun follow(connection: OfficeConnection, member: MissionTeamMem
         Column { Text("The Orchestrator can't start", style = MaterialTheme.typography.titleSmall); Text(reason, style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary) }
     }
 }
-@Composable private fun IdleHeader(embedded: Boolean, onBack: () -> Unit, sub: String, animated: Boolean, onMenu: (() -> Unit)?) {
+@Composable private fun IdleHeader(embedded: Boolean, onBack: () -> Unit, sub: String, animated: Boolean, onMenu: (() -> Unit)?, call: Boolean, connected: Boolean) {
     Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onBack, modifier = Modifier.tagged(Tags.Worker.BACK)) { Icon(if (embedded) Icons.Default.Close else Icons.AutoMirrored.Filled.ArrowBack, "Back") }
         OrchestratorTile(OrchestratorTint, small = true, animated = animated)
@@ -74,6 +74,7 @@ internal suspend fun follow(connection: OfficeConnection, member: MissionTeamMem
             Text(ORCHESTRATOR_NAME, style = MaterialTheme.typography.titleLarge, maxLines = 1, modifier = Modifier.tagged(Tags.Worker.NAME))
             Text(sub, style = LocalOfficeType.current.monoBody.copy(color = Palette.TextSecondary, fontSize = MaterialTheme.typography.bodySmall.fontSize), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.tagged(Tags.Worker.META))
         }
+        if (call && !LocalGraph.current.voice.state.collectAsStateWithLifecycle().value.active) ai.factory.droidoffice.ui.voice.CallIconButton(Tags.Orchestrator.CALL, enabled = connected, small = true)
         if (onMenu != null) IconButton(onClick = onMenu, modifier = Modifier.tagged(Tags.Orchestrator.MENU)) { Icon(Icons.Default.MoreVert, "Orchestrator settings", tint = Palette.TextSecondary) }
     }
 }
@@ -91,7 +92,7 @@ internal suspend fun follow(connection: OfficeConnection, member: MissionTeamMem
     val team = MissionControl.team(state)
     val follow = rememberFollow(onOpenWorker)
     Column(Modifier.fillMaxSize().tagged(Tags.Screen.WORKER).background(Palette.Screen).windowInsetsPadding(paneInsets(embedded)).windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom))) {
-        IdleHeader(embedded, onBack, if (state == null) "Mission Control" else if (!on) "Mission Control · off" else if (blocked != null) "Mission Control · blocked" else "Mission Control · ready", animated = on && blocked == null, onMenu = if (state == null) null else ({ menu = true }))
+        IdleHeader(embedded, onBack, if (state == null) "Mission Control" else if (!on) "Mission Control · off" else if (blocked != null) "Mission Control · blocked" else "Mission Control · ready", animated = on && blocked == null, onMenu = if (state == null) null else ({ menu = true }), call = on && blocked == null, connected = connected)
         Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.Border))
         if (team.isNotEmpty()) { TeamStrip(team, onOpen = { follow?.invoke(it) }); Box(Modifier.fillMaxWidth().height(1.dp).background(Palette.Border)) }
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -248,6 +249,11 @@ fun OrchestratorSheet(state: OrchestratorState, onDismiss: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OrchestratorTile(if (s.on) OrchestratorTint else Palette.TextSecondary, animated = s.on && state.blocked == null)
                 Column(Modifier.weight(1f).padding(start = 12.dp)) { Text(ORCHESTRATOR_NAME, style = MaterialTheme.typography.headlineSmall); Text("Plans and directs workers on every floor", style = MaterialTheme.typography.bodySmall) }
+            }
+            ai.factory.droidoffice.ui.voice.rememberCallToggle()?.let { toggle ->
+                val calling by graph.voice.state.collectAsStateWithLifecycle()
+                if (calling.active) SecondaryButton("End the call", { toggle(); onDismiss() }, Modifier.fillMaxWidth().tagged(Tags.Orchestrator.SHEET_CALL), icon = OfficeIcons.PhoneOff, color = Palette.Danger)
+                else PrimaryButton("Call the Orchestrator", { toggle(); onDismiss() }, Modifier.fillMaxWidth().tagged(Tags.Orchestrator.SHEET_CALL), enabled = connected && s.on && state.blocked == null, icon = OfficeIcons.Phone)
             }
             Row(Modifier.fillMaxWidth().panel(RoundedCornerShape(8.dp), Palette.SurfaceHover).toggleable(s.on, enabled = connected, role = Role.Switch) { set(s.copy(on = it)) }.tagged(Tags.Orchestrator.SWITCH).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) { Text("On", style = MaterialTheme.typography.titleSmall); Text(if (s.on) "Off hides it in the office and here. Its team keeps working, reporting to nobody." else "Off. Its team keeps working, reporting to nobody until it's back.", style = MaterialTheme.typography.bodySmall) }

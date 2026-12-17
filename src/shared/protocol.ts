@@ -411,8 +411,9 @@ type ClientMessage =
   | { t: 'whiteboard.ping'; worker: string; card?: { floor: string; id: string } }
   | { t: 'whiteboard.receipt'; receipt: string; placement: PresentPlacement }
   | { t: 'automation.result'; id: string; ok: boolean; value?: unknown; error?: string }
-  | { t: 'orchestrator.prompt'; prompt: string; images?: string[]; queue?: boolean }
+  | { t: 'orchestrator.prompt'; prompt: string; images?: string[]; queue?: boolean; voice?: boolean; typed?: boolean }
   | { t: 'orchestrator.interrupt' }
+  | { t: 'orchestrator.voice'; on: boolean }
   | { t: 'orchestrator.reset' }
   | { t: 'orchestrator.set'; settings: OrchestratorSettings }
   | { t: 'ping'; at: number };

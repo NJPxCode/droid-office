@@ -16,6 +16,7 @@ import type { HotReload } from '../hot-reload.js';
 import { officeStatus } from '../office-status.js';
 import { orchestratorNeedsOwner, ORCHESTRATOR_ID, type MissionControlState } from '../../shared/mission-control.js';
 import { readGpuStats } from '../gpu-stats.js';
+import { mintGeminiLiveSession, validResumeHandle } from '../gemini-live.js';
 import { createDroidUsage } from '../droid-usage.js';
 import { hireSessions } from '../hire-sessions.js';
 import type { WorkerInfo } from '../../shared/protocol.js';
@@ -72,6 +73,7 @@ type HttpContext = {
   floorRequest: ReturnType<typeof createFloorHttp>;
   guestOwnerRequest: ReturnType<typeof createGuestHttp>['ownerRequest'];
   chatProfile: ChatProfile;
+  geminiKey(): string | undefined;
 };
 const PUBLIC_NO_CACHE = new Set(['/favicon.svg', '/factory-glyph.svg', '/manifest.webmanifest', '/dashboard.webmanifest']);
 export function createHttpHandler(ctx: HttpContext) {
@@ -110,6 +112,7 @@ export function createHttpHandler(ctx: HttpContext) {
     serveFile,
     publicFile,
     serveIndex,
+    geminiKey,
   } = ctx;
   const servePublic = (res: http.ServerResponse, req: http.IncomingMessage, p: string, cache: boolean | 'revalidate') => {
     const file = publicFile(p);
@@ -279,6 +282,15 @@ export function createHttpHandler(ctx: HttpContext) {
             orchestratorNeedsOwner(missionState()) ? [orchestrator.info!] : [],
           ),
         );
+      }
+      if (p === '/api/live/session') {
+        if (req.method !== 'POST') return send(res, 405, { error: 'Use POST' }, { allow: 'POST' });
+        if (!ownRequest()) return send(res, 403, { error: 'Start a call from the companion or the office itself.' });
+        const key = cfg.geminiLiveKey ?? geminiKey();
+        if (!key) return send(res, 409, { error: 'Calls need a Gemini key. Connect one in ⚙️ Settings → Connections → Gemini.', noKey: true });
+        const body = await readJsonObj(req, 2048);
+        const session = await mintGeminiLiveSession(key, { handle: validResumeHandle(body?.handle) });
+        return 'error' in session ? send(res, 502, session) : send(res, 200, session);
       }
       if (p === '/api/droid-usage' && req.method === 'GET') {
         try {

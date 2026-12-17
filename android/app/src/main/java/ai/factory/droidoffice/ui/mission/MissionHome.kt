@@ -52,6 +52,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 }
 @Composable private fun OrchestratorCard(agent: MissionAgent?, team: List<MissionTeamMember>, blocked: String?, now: Long, selected: Boolean, onOpen: () -> Unit) {
     val catalogue by LocalGraph.current.connection.catalogue.collectAsStateWithLifecycle()
+    val link by LocalGraph.current.connection.link.collectAsStateWithLifecycle()
+    val connected = link.phase == ai.factory.droidoffice.session.Phase.Connected
     val w = agent?.worker
     val state = w?.state ?: WorkerStatus.Idle
     val loud = state == WorkerStatus.NeedsInput
@@ -64,7 +66,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
         Row(verticalAlignment = Alignment.CenterVertically) {
             OrchestratorTile(if (loud) Palette.Danger else OrchestratorTint, animated = blocked == null)
             Column(Modifier.weight(1f).padding(start = 10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) { Text(ORCHESTRATOR_NAME, style = MaterialTheme.typography.titleMedium, maxLines = 1, modifier = Modifier.weight(1f)); Spacer(Modifier.width(6.dp)); if (blocked == null) StatusIcon(state, acked = w?.acked ?: true, tag = Tags.Mission.ORCHESTRATOR_STATUS) }
+                Row(verticalAlignment = Alignment.CenterVertically) { Text(ORCHESTRATOR_NAME, style = MaterialTheme.typography.titleMedium, maxLines = 1, modifier = Modifier.weight(1f)); Spacer(Modifier.width(6.dp)); if (blocked == null) { StatusIcon(state, acked = w?.acked ?: true, tag = Tags.Mission.ORCHESTRATOR_STATUS); Spacer(Modifier.width(8.dp)); ai.factory.droidoffice.ui.voice.CallIconButton(Tags.Mission.ORCHESTRATOR_CALL, enabled = connected, small = true) } }
                 val model = w?.let(Workers::modelId)?.let(catalogue::nameOf)?.let(Models::plainName)
                 val effort = w?.let(Workers::effort)?.takeIf { model != null }
                 val rest = buildList {

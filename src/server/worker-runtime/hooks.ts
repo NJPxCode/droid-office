@@ -26,13 +26,15 @@ type HookContext = {
   beforePrompt?(info: WorkerInfo): string | undefined;
   sessionStart?(info: WorkerInfo): string | undefined;
   beforeStop(info: WorkerInfo): string | undefined;
+  /** Why the office refuses this tool call right now, if it does. */
+  beforeTool?(info: WorkerInfo, tool: string): string | undefined;
   nextTurn(info: WorkerInfo): void;
   delivery: Pick<WorkerDelivery, 'sendLaunchPrompt' | 'takeOutbox'>;
 };
 export const STOP_GRACE_MS = 1200;
 const CANCEL_MS = 3000;
 const COMPACTING = 'Compacting its conversation';
-const ASK_TOOLS = new Set<unknown>(['AskUser', 'AskUserQuestion', 'request_user_input']);
+export const ASK_TOOLS = new Set<unknown>(['AskUser', 'AskUserQuestion', 'request_user_input']);
 export class WorkerHooks {
   constructor(
     private context: HookContext,
@@ -93,8 +95,12 @@ export class WorkerHooks {
         void (notes.push(...this.context.delivery.takeOutbox(w)), (reply = this.hookContext('UserPromptSubmit', notes)));
       }
       this.context.setStatus(w, 'working');
-    } else if (event === 'PreToolUse') this.toolStarted(w, session, report);
-    else if (event === 'PostToolUse') {
+    } else if (event === 'PreToolUse') {
+      const refused = replies && typeof report.tool_name === 'string' ? this.context.beforeTool?.(w.info, report.tool_name) : undefined;
+      // A refused call never runs: it opens no dialog and changes nothing the office tracks.
+      if (refused) reply = JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: officeSays(refused) } });
+      else this.toolStarted(w, session, report);
+    } else if (event === 'PostToolUse') {
       if (w.currentTool && (!report.tool_name || w.currentTool.name === report.tool_name)) void ((w.completedTool = { ...w.currentTool, at: w.hookAt || Date.now() }), (w.currentTool = undefined));
       w.activeTool.delete(session);
       if (report.tool_name === 'TodoWrite') this.noteTodos(w, report.tool_input);

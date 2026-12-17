@@ -50,6 +50,9 @@ mac:
   gatekeeperAssess: false
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
+  # macOS asks for the microphone with this text the first time the owner calls the Orchestrator.
+  extendInfo:
+    NSMicrophoneUsageDescription: Droid Office uses the microphone when you call the Orchestrator by voice.
   # GitHub turns spaces in asset names into dots, which would break the names latest-mac.yml lists.
   artifactName: Droid-Office-${version}-${arch}.${ext}
   target:

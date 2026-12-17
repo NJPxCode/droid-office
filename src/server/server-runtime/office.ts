@@ -961,6 +961,7 @@ export async function startServer(cfg: Config) {
     floorRequest,
     guestOwnerRequest: guestHttp.ownerRequest,
     chatProfile,
+    geminiKey: () => geminiStore.apiKey(),
     remoteMcp: () => remoteMcp,
     tailnetHttps: () => httpsGateway,
     access,
@@ -1119,7 +1120,7 @@ export async function startServer(cfg: Config) {
       telemetry.session(client, 'close', code, reason.toString());
       void (clients.delete(id), floorOf(client)?.chat.leave(client), unregisterGuest?.());
       for (const r of client.phoneSizes?.restores((wid) => workersOf(wid)?.targetSize(wid)) ?? []) workersOf(r.workerId)?.resize(r.workerId, r.size.cols, r.size.rows);
-      void (orchestrator.workers.detachAll(id), automation.disconnect(id));
+      void (orchestrator.workers.detachAll(id), orchestrator.voiceCall(id, false), automation.disconnect(id));
       for (const f of floors.values()) void (f.workers.detachAll(id), f.shell.detach(id), f.cloud.detachAll(id), f.changes.unwatchAll(id));
       void (factory.drop(id), threadWatches.unwatchClient(id), floorsChanged());
     });
@@ -1324,11 +1325,11 @@ export async function startServer(cfg: Config) {
       const error = target.workers.closeSideChat(target.wid);
       return error ? refuse(error) : done(undefined, target.wid);
     };
-    const promptOrchestrator = (m: { prompt: string; images?: string[]; queue?: boolean }) => {
+    const promptOrchestrator = (m: { prompt: string; images?: string[]; queue?: boolean; voice?: boolean; typed?: boolean }) => {
       const images = imageIds(m.images);
       const at = floorOf(c);
       const blocked = c.guest ? orchestrator.blocked()?.why : undefined;
-      const said = orchestrator.prompt(str(m.prompt, 20000), images, m.queue === true, at && { name: at.def.name, dir: at.dir });
+      const said = orchestrator.prompt(str(m.prompt, 20000), images, m.queue === true, at && { name: at.def.name, dir: at.dir }, m.voice === true && !c.guest, m.typed === true);
       const err = blocked !== undefined && said === blocked ? GUEST_ORCHESTRATOR_BLOCKED : said;
       void (orchestrator.workers.unstage(images), warn(c, err), done(err, ORCHESTRATOR_ID));
     };
@@ -2274,6 +2275,11 @@ export async function startServer(cfg: Config) {
         break;
       case 'orchestrator.interrupt':
         done(orchestrator.interrupt() ? undefined : 'The Orchestrator isn’t in the middle of a turn. Nothing was stopped.');
+        break;
+      case 'orchestrator.voice':
+        if (c.guest) return done('Only the owner calls the Orchestrator.');
+        orchestrator.voiceCall(c.id, msg.on === true);
+        done();
         break;
       case 'orchestrator.reset':
         threadWatches.unwatchWorker(ORCHESTRATOR_ID);

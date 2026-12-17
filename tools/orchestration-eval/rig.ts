@@ -645,6 +645,6 @@ export async function createEvalRig(config: EvalWorldConfig, toolsOnly = false) 
     team.onWorker(worker);
     return team.beforeStop(floor.workers.get(callerId)!);
   }
-  return { callerId, fullSystemPrompt, baseSystemPrompt, mcpInstructions, listedTools: listed, allTools, state, calls, contextBreakdown, executeTool, finishHire, close };
+  return { callerId, mcpUrl: url.href, mcpHeaders: headers, fullSystemPrompt, baseSystemPrompt, mcpInstructions, listedTools: listed, allTools, state, calls, contextBreakdown, executeTool, finishHire, close };
 }
 export type EvalRig = Awaited<ReturnType<typeof createEvalRig>>;

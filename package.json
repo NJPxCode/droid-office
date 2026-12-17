@@ -33,6 +33,8 @@
     "typecheck": "bun check -p tsconfig.server.json && bun check -p tsconfig.client.json && bun check -p tsconfig.desktop.json && bun check -p tsconfig.desktop-page.json && npm run typecheck --workspace website",
     "lint": "oxlint --deny-warnings . && biome check --error-on-warnings .",
     "format": "biome format --write .",
+    "eval:voice": "node --import tsx tools/voice-eval/run.ts",
+    "eval:voice-hint": "node --import tsx tools/voice-eval/hint.ts",
     "start": "node bin/droid-office.js",
     "desktop": "npm run build && electron .",
     "package:mac": "npm run build && electron-builder --mac --arm64 --publish never",

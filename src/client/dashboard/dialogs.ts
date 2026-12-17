@@ -1,6 +1,6 @@
 import type { ClientMsg, ServerMsg, WorkerInfo } from '../../shared/protocol';
 import { sshSendHomeCopy } from '../../shared/factory-cloud';
-import type { SettingsPane } from '../../shared/settings-nav';
+import type { SettingsCardTitle, SettingsPane } from '../../shared/settings-nav';
 import { store } from '../state';
 import { modalOpen, toast } from '../ui/dom';
 import { bindSettingsNavigation } from '../ui/settings/navigation';
@@ -96,7 +96,7 @@ export function createDashboardDialogs({ connection, action, canDismiss, goFloor
         );
     });
   }
-  async function showSettings(pane?: SettingsPane) {
+  async function showSettings(pane?: SettingsPane, focusCard?: SettingsCardTitle) {
     if (!connection.abilities.owner) {
       if (pane || !status.authorized || !connection.session) return;
       const { openSharedSettings } = await import('../ui/shared-settings');
@@ -105,7 +105,7 @@ export function createDashboardDialogs({ connection, action, canDismiss, goFloor
     }
     [settingsUi, folderUi] = await Promise.all([settingsUi ?? import('../ui/settings'), folderUi ?? import('../ui/folder-browser')]);
     if (!live()) return;
-    settingsUi.openSettings(net, { first: pane, hireForSetup: hireForWorktreeSetup });
+    settingsUi.openSettings(net, { first: pane, focusCard, hireForSetup: hireForWorktreeSetup });
   }
   bindSettingsNavigation(net, showSettings);
   function hireForWorktreeSetup() {

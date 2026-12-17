@@ -187,6 +187,7 @@ export const GUEST_INBOUND: { readonly [K in ClientMsg['t']]: GuestInbound<Msg<K
   'orchestrator.prompt': write(MISSION, 'prompt'),
   'orchestrator.interrupt': write(MISSION, 'interrupt'),
   'orchestrator.reset': write(MISSION, 'mission'),
+  'orchestrator.voice': NEVER,
   'orchestrator.set': NEVER,
   ping: read({ kind: 'none' }),
 };

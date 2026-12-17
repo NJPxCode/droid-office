@@ -1,0 +1,141 @@
+/* The voice call with the Orchestrator (src/client/voice/call.ts). Above panes and toasts' row, below dialogs. */
+.voice-dock { --voice-level: 0; --voice-tint: var(--success); position: fixed; right: var(--space-5); bottom: 132px; z-index: 45; width: min(380px, calc(100vw - 2 * var(--space-4))); max-height: min(560px, calc(100vh - 132px - var(--space-4))); display: flex; flex-direction: column; overflow: hidden; background: var(--surface-raised); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); box-shadow: var(--shadow-window); color: var(--text); font-size: var(--text-body); outline: none; animation: voice-in 220ms var(--ease); }
+.themed .voice-dock { background: var(--th-pop); backdrop-filter: blur(32px) saturate(1.6); }
+.voice-dock[hidden] { display: none; }
+.voice-dock:focus-visible { border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong)); }
+.voice-dock.placed { right: auto; bottom: auto; max-height: min(560px, calc(100vh - var(--space-4))); }
+@keyframes voice-in { from { opacity: 0; transform: translateY(12px) scale(.98); } }
+/* Phase colors: green while it listens, the text color while Gemini speaks, blue while it works. The accent means only "you're needed". */
+.voice-dock[data-phase='hearing'] { --voice-tint: color-mix(in srgb, var(--success) 70%, white); }
+.voice-dock[data-phase='speaking'] { --voice-tint: color-mix(in srgb, var(--text) 85%, transparent); }
+.voice-dock[data-phase='waiting'] { --voice-tint: var(--accent); }
+.voice-dock[data-phase='working'] { --voice-tint: var(--info); }
+.voice-dock:is([data-phase='connecting'], [data-phase='reconnecting']) { --voice-tint: var(--warning); }
+.voice-dock:is(.muted, .no-mic):is([data-phase='listening'], [data-phase='hearing']) { --voice-tint: var(--warning); }
+.voice-grabber { display: none; }
+/* Header: orb, who and what's happening, and the fold. Dragged to move the dock. */
+.voice-head { display: flex; align-items: center; gap: var(--space-3); min-height: 56px; padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3); cursor: grab; user-select: none; touch-action: none; }
+.voice-dock.dragging { opacity: .94; } .voice-dock.dragging .voice-head { cursor: grabbing; }
+.voice-titles { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.voice-titles b { font-weight: 600; letter-spacing: -.005em; }
+.voice-sub { display: flex; align-items: center; gap: var(--space-1); font-size: var(--text-small); color: var(--text-secondary); white-space: nowrap; overflow: hidden; }
+.voice-phase { color: var(--voice-tint); overflow: hidden; text-overflow: ellipsis; transition: color var(--duration) var(--ease); }
+.voice-time { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--text-tertiary); }
+.voice-dock:not(:has(.voice-time:not(:empty))) .voice-dot { display: none; }
+.voice-orb { position: relative; flex: none; width: 40px; height: 40px; display: grid; place-items: center; }
+.voice-orb-ring { position: absolute; inset: 0; border-radius: 50%; background: var(--voice-tint); opacity: calc(.16 + var(--voice-level) * .5); transform: scale(calc(.8 + var(--voice-level) * .45)); transition: transform 90ms linear, opacity 90ms linear, background var(--duration) var(--ease); }
+.voice-orb-core { position: relative; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--surface); border: 1px solid var(--voice-tint); color: var(--voice-tint); transition: border-color var(--duration) var(--ease), color var(--duration) var(--ease); }
+.voice-dock:is([data-phase='working'], [data-phase='waiting'], [data-phase='connecting'], [data-phase='reconnecting']) .voice-orb-ring { animation: voice-breathe 1.6s ease-in-out infinite; }
+@keyframes voice-breathe { 50% { transform: scale(1.12); opacity: .34; } }
+.voice-mini { display: none; align-items: center; gap: var(--space-2); }
+.voice-fold .icon { transform: rotate(90deg); transition: transform var(--duration) var(--ease); }
+.voice-fold[aria-expanded='false'] .icon { transform: rotate(-90deg); }
+/* Body: what needs the owner, what's being worked on, the transcript, the latest reply, then the type box. */
+.voice-body { flex: 1; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--border); }
+.voice-body > :not(.voice-transcript), .voice-transcript > * { flex: none; }
+/* Cards give way before the type box does: the reply and the question shrink and scroll inside themselves. */
+.voice-body > .voice-hero { flex: 0 1 auto; min-height: 0; overflow: hidden; }
+.voice-body > .voice-needs { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.voice-hero[data-open='true'] .voice-hero-text { max-height: none; flex: 1 1 auto; min-height: 0; padding-bottom: var(--space-3); mask-image: linear-gradient(to bottom, #000 calc(100% - var(--space-5)), transparent); }
+/* An expanded reply takes the transcript's room; Show less brings it back. */
+.voice-dock:not(.asking):has(.voice-hero[data-open='true']) .voice-transcript { display: none; }
+.voice-dock:not(.asking):has(.voice-hero[data-open='true']) .voice-hero { margin-top: var(--space-3); }
+.voice-needs[hidden], .voice-work[hidden], .voice-hero[hidden], .voice-empty[hidden], .voice-needs-options[hidden] { display: none; }
+/* Needs-you is the loudest element: the companion's accent card, like a question in a pane. */
+.voice-needs { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); margin: var(--space-3) var(--space-3) 0; padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 11%, transparent), color-mix(in srgb, var(--accent) 3%, transparent)); }
+.voice-needs-eyebrow { font-family: var(--font-mono); font-size: var(--text-label); text-transform: uppercase; letter-spacing: .04em; color: var(--accent); }
+.voice-needs-question { margin: 0; font-size: 15px; font-weight: 500; line-height: 1.4; color: var(--text); overflow-wrap: anywhere; }
+.voice-needs-options { margin: 0; font-size: var(--text-small); color: var(--text-secondary); }
+.voice-needs-open { margin-top: var(--space-2); }
+.voice-work { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); font-size: var(--text-small); line-height: var(--leading-small); }
+.voice-work-head { display: flex; align-items: center; gap: var(--space-2); color: var(--text); }
+.voice-work-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.voice-work-time { flex: none; font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--info); }
+.voice-work.paused :is(.voice-spinner, .voice-work-time) { display: none; }
+.voice-work.paused .voice-work-head { color: var(--text-secondary); }
+.voice-spinner { flex: none; width: 12px; height: 12px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--info) 30%, transparent); border-top-color: var(--info); animation: voice-spin .9s linear infinite; }
+@keyframes voice-spin { to { transform: rotate(360deg); } }
+.voice-team { margin: 0; padding: 0 0 0 calc(12px + var(--space-2)); list-style: none; display: flex; flex-direction: column; gap: 2px; color: var(--text-secondary); }
+.voice-team:empty { display: none; }
+.voice-team li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.voice-team b { font-weight: 500; color: var(--text); }
+.voice-team-floor, .voice-team-doing { color: var(--text-tertiary); }
+.voice-empty { margin: 0; padding: var(--space-4) var(--space-4) 0; color: var(--text-secondary); font-size: var(--text-small); line-height: var(--leading-small); }
+/* The transcript yields its room first: cards below it shrink only once it is gone. */
+.voice-transcript { flex: 1 1000 auto; min-height: 0; overflow-y: auto; padding: var(--space-3) var(--space-4); display: flex; flex-direction: column; gap: var(--space-2); overscroll-behavior: contain; mask-image: linear-gradient(to bottom, transparent 0, #000 var(--space-3), #000 calc(100% - var(--space-3)), transparent 100%); }
+.voice-transcript:empty { padding: 0; }
+.voice-transcript:not(:empty) { min-height: 0; }
+/* While a question waits on the owner, the last reply steps back to one quiet line. */
+.voice-dock:has(.voice-needs:not([hidden])) .voice-hero { gap: var(--space-1); padding-block: var(--space-2); }
+.voice-dock:has(.voice-needs:not([hidden])) .voice-hero .voice-hero-text { display: -webkit-box; max-height: none; -webkit-line-clamp: 1; line-clamp: 1; overflow: hidden; font-size: var(--text-small); line-height: var(--leading-small); color: var(--text-secondary); }
+.voice-dock:has(.voice-needs:not([hidden])) :is(.voice-more, .voice-thread) { display: none; }
+.voice-line { display: flex; flex-direction: column; gap: 2px; line-height: var(--leading-body); }
+.voice-line.current { display: none; }
+.voice-who { font-family: var(--font-mono); font-size: var(--text-label); text-transform: uppercase; letter-spacing: .04em; color: var(--text-tertiary); }
+.voice-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.voice-line.you { align-items: flex-end; }
+.voice-line.you .voice-text { max-width: 88%; padding: var(--space-1) var(--space-3); border-radius: 12px 12px 4px 12px; background: var(--surface); border: 1px solid var(--border); text-align: left; }
+.voice-line.gemini .voice-text { color: var(--text-secondary); font-size: var(--text-small); line-height: var(--leading-small); }
+.voice-line.note { flex-direction: row; align-items: baseline; gap: var(--space-2); padding-left: var(--space-2); border-left: 2px solid var(--border-strong); font-size: var(--text-small); line-height: var(--leading-small); color: var(--text-secondary); }
+.voice-line.note .voice-who { flex: none; }
+.voice-line.note[data-tone='sent'] { border-left-color: var(--info); } .voice-line.note[data-tone='sent'] .voice-who { color: var(--info); }
+.voice-line.note[data-tone='warn'] { border-left-color: var(--warning); color: var(--warning); } .voice-line.note[data-tone='warn'] .voice-who { color: var(--warning); }
+.voice-line.reply { padding: var(--space-2) var(--space-3); border-radius: var(--radius); background: var(--surface); border: 1px solid var(--border); font-size: var(--text-small); line-height: var(--leading-small); cursor: pointer; }
+.voice-line.reply.folded .voice-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+/* The latest reply: the main content, quiet in color, with an accent rule while Gemini reads it out. */
+.voice-hero { display: flex; flex-direction: column; gap: var(--space-2); margin: 0 var(--space-3) var(--space-3); padding: var(--space-3) var(--space-4); border-radius: var(--radius-lg); background: var(--surface); border: 1px solid var(--border-strong); position: relative; animation: voice-in 200ms var(--ease); }
+.voice-hero::before { content: ''; position: absolute; left: 0; top: var(--space-3); bottom: var(--space-3); width: 2px; border-radius: 0 2px 2px 0; background: var(--voice-tint); opacity: 0; transition: opacity var(--duration) var(--ease); }
+.themed .voice-hero { background: color-mix(in srgb, var(--th-pop) 60%, transparent); }
+.voice-dock.relaying .voice-hero::before { opacity: 1; }
+.voice-hero-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-2)) 0 0; }
+.voice-hero-label { font-family: var(--font-mono); font-size: var(--text-label); text-transform: uppercase; letter-spacing: .04em; color: var(--text-secondary); }
+.voice-hero-text { font-size: 15px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; line-clamp: 6; overflow: hidden; }
+.voice-hero[data-open='true'] .voice-hero-text { display: block; max-height: min(32vh, 280px); overflow-y: auto; overscroll-behavior: contain; }
+.voice-more { align-self: flex-start; margin: calc(-1 * var(--space-1)) 0 calc(-1 * var(--space-1)) calc(-1 * var(--space-2)); }
+.voice-more[hidden] { display: none; }
+.voice-type { display: flex; align-items: center; gap: var(--space-1); padding: 0 var(--space-3) var(--space-3); }
+.voice-transcript:empty + .voice-hero[hidden] + .voice-type, .voice-empty:not([hidden]) ~ .voice-type { padding-top: var(--space-3); }
+.voice-input { flex: 1; min-width: 0; }
+/* Controls: two equal round buttons, hang up filled. */
+.voice-controls { display: flex; align-items: center; justify-content: center; gap: var(--space-5); padding: var(--space-3); border-top: 1px solid var(--border); }
+.btn.icon.voice-round { width: 44px; min-width: 44px; height: 44px; border-radius: 50%; }
+.btn.icon.voice-round.sm { width: 36px; min-width: 36px; height: 36px; }
+.voice-round[aria-pressed='true'] { background: var(--warning-muted); border-color: var(--warning); color: var(--warning); }
+.btn.voice-end, .btn.voice-mini-end { background: var(--danger); border-color: var(--danger); color: #fff; }
+.btn.voice-end:hover:where(:not(:disabled)), .btn.voice-mini-end:hover:where(:not(:disabled)) { background: color-mix(in srgb, var(--danger) 85%, white); border-color: color-mix(in srgb, var(--danger) 85%, white); color: #fff; }
+.voice-dock.no-mic :is(.voice-mute, .voice-mini-mute) { display: none; }
+/* Folded: a pill in the corner with the phase, the clock, mute and hang up. */
+.voice-dock.folded { width: auto; border-radius: 999px; }
+.voice-dock.folded:not(.placed) { bottom: var(--space-5); }
+.voice-dock.folded :is(.voice-body, .voice-controls) { display: none; }
+.voice-dock.folded .voice-head { min-height: 48px; gap: var(--space-2); padding: 6px; }
+.voice-dock.folded .voice-titles { padding-right: var(--space-1); }
+.voice-dock.folded .voice-titles b { display: none; }
+.voice-dock.folded .voice-mini { display: flex; }
+.voice-dock.folded .voice-fold { border-radius: 50%; }
+.voice-dock.folded .voice-orb { width: 36px; height: 36px; } .voice-dock.folded .voice-orb-core { width: 28px; height: 28px; }
+/* Phones: a bottom sheet with a grabber, folded to a pill above the bottom edge. */
+@media (max-width: 560px) {
+  .voice-dock, .voice-dock.placed { left: 0; right: 0; top: auto; bottom: 0; width: auto; max-height: 62dvh; border-radius: 16px 16px 0 0; border-bottom: 0; padding-bottom: env(safe-area-inset-bottom); }
+  .voice-grabber { display: block; flex: none; align-self: center; width: 36px; height: 4px; box-sizing: content-box; padding: 6px 24px 2px; border-radius: 2px; background: var(--border-strong); background-clip: content-box; touch-action: none; }
+  .voice-head { cursor: default; min-height: 52px; }
+  .voice-hero-text { -webkit-line-clamp: 4; line-clamp: 4; }
+  .voice-input { font-size: 16px; }
+  .voice-dock.folded, .voice-dock.folded:not(.placed), .voice-dock.folded.placed { left: var(--space-2); right: var(--space-2); bottom: calc(var(--space-2) + env(safe-area-inset-bottom)); border-radius: 999px; border-bottom: 1px solid var(--border-strong); padding-bottom: 0; }
+  .voice-dock.folded .voice-grabber { display: none; }
+  .voice-dock.folded .voice-titles b { display: block; }
+  /* The folded pill keeps clear of the pane's composer, and the pane's call button keeps the title readable. */
+  body:has(.voice-dock.folded:not([hidden])) .dash-workspace { margin-bottom: calc(52px + 2 * var(--space-2) + env(safe-area-inset-bottom)); }
+  .btn.dash-orc-call { width: var(--control-h-sm); min-width: var(--control-h-sm); padding: 0; justify-content: center; }
+  .dash-orc-call > span { display: none; }
+}
+@media (pointer: coarse) { .voice-dock :is(.voice-fold, .voice-send, .voice-thread, .voice-more, .voice-needs-open) { min-width: 44px; min-height: 44px; } .btn.icon.voice-round.sm { width: 44px; min-width: 44px; height: 44px; } }
+@media (prefers-reduced-motion: reduce) { .voice-dock, .voice-hero, .voice-orb-ring, .voice-spinner { animation: none !important; transition: none !important; } }
+/* The Orchestrator's call buttons: its pane header and its Mission Control row. A call in progress offers hang up in red. */
+.dash-orc-call { gap: var(--space-1); }
+.dash-row-call { position: absolute; right: calc(var(--space-1) + var(--control-h-sm) + var(--space-1)); bottom: var(--space-1); opacity: 0; transition: opacity var(--duration) var(--ease); }
+.dash-row:hover .dash-row-call, .dash-row-call:focus-visible, .dash-row-call.on { opacity: 1; }
+.btn.dash-row-call.on { color: var(--danger); border-color: transparent; }
+/* While the phone shows, the row's meta line stops short of it. */
+.dash-mission-row:has(.dash-row-call.on) .dash-row-meta { padding-right: calc(2 * var(--control-h-sm) + var(--space-2)); }
+@media (hover: none) { .dash-row-call { opacity: 1; } .dash-mission-row:has(.dash-row-call) .dash-row-meta { padding-right: calc(2 * var(--control-h-sm) + var(--space-2)); } }

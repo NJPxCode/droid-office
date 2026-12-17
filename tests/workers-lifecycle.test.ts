@@ -979,3 +979,15 @@ test('switchModel drives /model in a running session, pins the model for a resum
   assert.deepEqual(await workers.switchModel(worker.id, { id: 'gpt-6.1-sol', name: 'GPT-6.1 Sol' }), { error: 'GPT-6.1 Sol is out of quota' }, 'the office’s model gate applies as it does to a hire');
   assert.equal(workers.get(worker.id)?.model, 'custom:droidproxy:gpt-6.1-sol');
 });
+test('a tool the office refuses is denied through the hook and never opens a dialog', async (t) => {
+  const { workers, worker, token } = await liveWorker(t, 'refused-ask');
+  const reply = (event: string, extra: Record<string, unknown> = {}) => workers.hookReply(worker.id, token, event, { session_id: 'refused-ask', hook_event_name: event, ...extra }, HOOK_VERSION);
+  workers.beforeTool = (_info, tool) => (tool === 'AskUser' ? 'Ask in your reply.' : undefined);
+  reply('UserPromptSubmit', { prompt: 'ask me' });
+  assert.deepEqual(JSON.parse(reply('PreToolUse', { tool_name: 'AskUser', tool_input: { questionnaire: '1. [question] red or blue?' } })!), {
+    hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'Droid Office notice:\nAsk in your reply.' },
+  });
+  void (assert.equal(workers.get(worker.id)?.status, 'working'), assert.equal(workers.get(worker.id)?.ask, undefined));
+  reply('PreToolUse', { tool_name: 'Read', tool_input: { file_path: 'a.ts' } });
+  assert.equal(workers.get(worker.id)?.action, 'read', 'other tools run as usual');
+});

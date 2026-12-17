@@ -28,6 +28,9 @@ export type PaneHost = {
   mission(): MissionControlState | undefined;
   openAcross(id: string, floor: string): void;
   resetOrchestrator(): void;
+  /** Starts or ends the voice call with the Orchestrator. */
+  call?(): void;
+  calling?(): boolean;
   settings(pane?: SettingsPane): void;
   changes?(id: string): void;
   toWhiteboard?(workerId: string, path: string, intendedFloor: string): void;
@@ -47,6 +50,8 @@ export type Pane = {
   mode(): PaneMode;
   update(state: PaneState): void;
   paintQuestion(review?: boolean): void;
+  /** Opens the answer sheet for the worker's question, when the pane can answer it. */
+  answerQuestion(): boolean;
   paintPreview(): void;
   reattach(): void;
   focusContent(): void;

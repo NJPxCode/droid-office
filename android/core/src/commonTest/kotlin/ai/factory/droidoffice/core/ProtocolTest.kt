@@ -12,6 +12,15 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 class ProtocolTest {
     @Test
+    fun voiceCallMessagesCarryTheirFlagsAndReceipts() {
+        assertEquals("""{"t":"orchestrator.prompt","prompt":"Fix CI","voice":true,"requestId":"r1"}""", ClientMsg.orchestratorPrompt("Fix CI", voice = true, requestId = "r1"))
+        assertEquals("""{"t":"orchestrator.prompt","prompt":"Fix CI"}""", ClientMsg.orchestratorPrompt("Fix CI"))
+        assertEquals("""{"t":"orchestrator.prompt","prompt":"Fix CI","voice":true,"typed":true}""", ClientMsg.orchestratorPrompt("Fix CI", voice = true, typed = true))
+        assertEquals("""{"t":"orchestrator.voice","on":true}""", ClientMsg.orchestratorVoice(true))
+        assertEquals("""{"t":"orchestrator.interrupt","requestId":"r2"}""", ClientMsg.orchestratorInterrupt("r2"))
+        assertEquals("""{"t":"worker.attach","workerId":"orchestrator","stream":false,"requestId":"r3"}""", ClientMsg.watch(ORCHESTRATOR_ID, "r3"))
+    }
+    @Test
     fun worktreeSetupOffersAnExplicitFloorScopedPlanAndHire() {
         val state = (Protocol.decode("""{"t":"worktreeSetup","state":{"floor":"f1","branch":"trunk","revision":"r1","git":true,"warning":"missing","resolved":{"copy":["/.env"]},"suggestion":{"setup":"(cd ./cli && uv sync)","from":["cli/uv.lock"]},"task":"Test setup"}}""") as ServerMsg.WorktreeSetup).state
         assertEquals("(cd ./cli && uv sync)", state.command)

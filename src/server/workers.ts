@@ -73,6 +73,7 @@ export class WorkerManager {
   droidSettingsFile?: string;
   beforePrompt?: (info: WorkerInfo) => string | undefined;
   beforeStop?: (info: WorkerInfo) => string | undefined;
+  beforeTool?: (info: WorkerInfo, tool: string) => string | undefined;
   subagentContext?: (info: WorkerInfo) => string | undefined;
   nextTurn?: (info: WorkerInfo) => void;
   systemPrompt?: (info: WorkerInfo) => string | undefined;
@@ -170,6 +171,7 @@ export class WorkerManager {
       beforePrompt: (info) => this.beforePrompt?.(info),
       sessionStart: (info) => (plain || info.ssh || this.systemPrompt ? undefined : floorBranchNotice(!!info.worktree, this.trees.selectedBranch())),
       beforeStop: (info) => this.beforeStop?.(info),
+      beforeTool: (info, tool) => this.beforeTool?.(info, tool),
       nextTurn: (info) => this.nextTurn?.(info),
       delivery: this.delivery,
     });

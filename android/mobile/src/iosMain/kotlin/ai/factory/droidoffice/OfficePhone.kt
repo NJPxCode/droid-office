@@ -26,6 +26,8 @@ class AppGraph internal constructor(incoming: MutableStateFlow<Incoming?>) {
     val answers = Answers(connection)
     val visibility = AppVisibility()
     val alerts = Alerts(this, incoming)
+    /** Calls need a native audio path on iOS; until then the Call button stays hidden. */
+    val voice = VoiceCall(scope, connection, null)
     val appVersion = NSBundle.mainBundle.objectForInfoDictionaryKey("CFBundleShortVersionString") as String
     val backgroundConnectionNote = "Keep the office connected briefly after you leave it. iOS pauses the connection when it suspends the app."
     private var backgroundTask = UIBackgroundTaskInvalid

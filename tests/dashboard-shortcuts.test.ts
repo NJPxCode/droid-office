@@ -42,3 +42,7 @@ test('⌘9 selects Auto beside the manual ⌘1–8 layouts, and passes through w
   assert.equal(inDirectory.prevented, false),
   assert.equal(ran.length, 1));
 });
+test('⇧⌘O calls the Orchestrator while ⌘O opens it', () => {
+  void (assert.deepEqual(workspaceCommand(press('O', { metaKey: true, shiftKey: true })), { action: 'call' }), assert.deepEqual(workspaceCommand(press('o')), { action: 'orchestrator' }));
+  assert.equal(workspaceCommand(press('O', { shiftKey: true })), undefined);
+});

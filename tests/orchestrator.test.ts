@@ -272,3 +272,57 @@ test('its team’s news is typed into an Orchestrator at rest, and handed over a
   assert.match(await until(() => r.typed(session)[2], 'the wake note once its turn ended'), /Byte finished its turn without reporting/);
   assert.equal(r.typed(session).length, 3, 'nothing was typed into the turn in progress');
 });
+test('while a companion is on a voice call, the Orchestrator asks its questions in its replies', async (t) => {
+  const o = rig(t);
+  const refused = () => o.orchestrator.workers.beforeTool?.(o.orchestrator.identity()!, 'AskUser');
+  assert.equal(refused(), undefined);
+  o.orchestrator.voiceCall('c1', true);
+  o.orchestrator.voiceCall('c2', true);
+  assert.match(String(refused()), /voice call/);
+  assert.equal(o.orchestrator.workers.beforeTool?.(o.orchestrator.identity()!, 'Read'), undefined);
+  o.orchestrator.voiceCall('c1', false);
+  assert.match(String(refused()), /voice call/, 'another companion is still on a call');
+  o.orchestrator.voiceCall('c2', false);
+  assert.equal(refused(), undefined);
+});
+test('calls watch even a new Orchestrator until the last hangup, independently of the companion terminal', async (t) => {
+  const { orchestrator: o, launched, hook } = rig(t);
+  o.voiceCall('phone', true);
+  assert.equal(o.prompt('List the floors'), undefined);
+  assert.equal(o.info?.open, true, 'the first prompt started a watched session');
+  o.voiceCall('web', true);
+  o.voiceCall('phone', false);
+  assert.equal(o.info?.open, true);
+  const first = await launched(1);
+  hook(first, 'SessionStart');
+  hook(first, 'UserPromptSubmit', { prompt: 'List the floors' });
+  o.voiceCall('web', false);
+  hook(first, 'Stop');
+  await until(() => o.info?.status === 'done', 'completion after hangup');
+  assert.equal(o.info?.acked, false, 'the call did not read the later completion');
+
+  o.voiceCall('web', true);
+  assert.equal(o.info?.acked, true);
+  assert.equal(o.reset(), true);
+  assert.equal(o.info?.open, true, 'a restart keeps the call watching');
+  o.voiceCall('web', false);
+  assert.equal(o.info?.open, false);
+
+  o.workers.attach(ORCHESTRATOR_ID, 'web');
+  o.voiceCall('web', true);
+  o.voiceCall('web', false);
+  assert.equal(o.workers.attach(ORCHESTRATOR_ID, 'other')?.shared, true, 'the terminal kept streaming across the call');
+  o.workers.detach(ORCHESTRATOR_ID, 'other');
+  o.voiceCall('web', true);
+  o.workers.detach(ORCHESTRATOR_ID, 'web');
+  assert.equal(o.info?.open, true, 'closing the pane leaves the call watching');
+  o.voiceCall('web', false);
+  assert.equal(o.info?.open, false);
+});
+test('text typed on a call is guarded like speech but carries no speech hint', async (t) => {
+  const o = rig(t);
+  const first = o.launched(1);
+  assert.equal(o.orchestrator.prompt('List the floors', undefined, false, undefined, true, true), undefined);
+  await first;
+  assert.equal(o.orchestrator.workers.beforePrompt?.(o.orchestrator.identity()!), undefined, 'typed words need no transcription hint');
+});

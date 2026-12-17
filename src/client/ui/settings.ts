@@ -23,7 +23,7 @@ function viewPreferences(pane: 'you' | 'sound' | 'graphics' | 'appearance') {
   return [group(null, setting(`Edit in ${view}`, { desc: desc(how), control: link }))];
 }
 export function openSettings(net: Net, opts: SettingsOptions) {
-  const { first, hireForSetup, office } = opts;
+  const { first, focusCard, hireForSetup, office } = opts;
   const display = office && officeDisplayRows(office);
   const appearance = office ? undefined : appearanceSettings();
   const threadPane = threadRows();
@@ -98,6 +98,12 @@ export function openSettings(net: Net, opts: SettingsOptions) {
       }
   }
   let flashTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Moves focus into a card the caller sent the owner to fix, so the keyboard lands on it, not behind the modal. */
+  const focusIn = (title: string) => {
+    const row = rowByTitle.get(title)?.row;
+    const card = row?.closest<HTMLElement>('.group') ?? row;
+    card?.querySelector<HTMLElement>('input:not([type=hidden]):not(:disabled), button:not(:disabled), a[href]')?.focus({ preventScroll: true });
+  };
   const flashRow = (title: string) => {
     const hit = rowByTitle.get(title);
     if (!hit) return;
@@ -173,6 +179,6 @@ export function openSettings(net: Net, opts: SettingsOptions) {
       void (modelsPane.dispose(), subagentsPane.dispose(), orchestratorPane.dispose(), connectionsPane.dispose(), officePane.dispose(), worktrees.dispose());
     },
   });
-  void (show(first ?? lastPane), close.addEventListener('click', () => modal.close()));
+  void (show(first ?? lastPane), focusCard && requestAnimationFrame(() => (flashRow(focusCard), focusIn(focusCard))), close.addEventListener('click', () => modal.close()));
   display?.character.addEventListener('click', () => void (modal.close(), office?.onCharacter()));
 }

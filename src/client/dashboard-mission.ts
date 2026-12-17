@@ -9,9 +9,19 @@ import { GUEST_ORCHESTRATOR_BLOCKED } from './dashboard-guest';
 import { h, STATUS_LABEL, timeAgo } from './ui/dom';
 import { grokBotLogo, icon, orchestratorIcon } from './ui/icons';
 import { modelBadgeLabel, modelBadgeNode } from './ui/models';
-export type MissionRosterState = { mission: MissionControlState | undefined; floor: string; focused: string; live: boolean; pane(id: string): number; here(id: string): WorkerInfo | undefined; shortcut?: string; owner?: boolean };
-export type MissionRosterHost = { open(id: string): void; split(id: string): void; member(m: MissionTeamMember): void; settings(): void };
-type Row = { wrap: HTMLElement; open: HTMLButtonElement; split?: HTMLButtonElement; key: string };
+export type MissionRosterState = {
+  mission: MissionControlState | undefined;
+  floor: string;
+  focused: string;
+  live: boolean;
+  pane(id: string): number;
+  here(id: string): WorkerInfo | undefined;
+  shortcut?: string;
+  owner?: boolean;
+  calling?: boolean;
+};
+export type MissionRosterHost = { open(id: string): void; split(id: string): void; member(m: MissionTeamMember): void; settings(): void; call?(): void };
+type Row = { wrap: HTMLElement; open: HTMLButtonElement; split?: HTMLButtonElement; call?: HTMLButtonElement; key: string };
 export type MissionSideRow = { id: string; button: HTMLButtonElement; opens: boolean };
 type Block = { el: HTMLElement; toggle: HTMLButtonElement; toggleKey: string; children: HTMLElement };
 const dragsWorker = (button: HTMLButtonElement, id: string) =>
@@ -59,7 +69,8 @@ export function createMissionRoster(el: HTMLElement, host: MissionRosterHost) {
     const open = h('button.dash-row-open', { type: 'button', 'data-worker': id, draggable: 'true', onclick: () => host.open(id) }) as HTMLButtonElement;
     dragsWorker(open, id);
     const split = h('button.btn.icon.sm.ghost.dash-row-split', { type: 'button', title: 'Open in a new pane', onclick: () => host.split(id) }, icon('paneAdd', 13)) as HTMLButtonElement;
-    return (r = { wrap: h('div.dash-row.dash-mission-row', {}, open, split), open, split, key: '' }), rows.set(id, r), r;
+    const call = id === ORCHESTRATOR_ID && host.call ? (h('button.btn.icon.sm.ghost.dash-row-call', { type: 'button', onclick: () => host.call?.() }, icon('phone', 13)) as HTMLButtonElement) : undefined;
+    return (r = { wrap: h('div.dash-row.dash-mission-row', {}, open, ...(call ? [call] : []), split), open, split, call, key: '' }), rows.set(id, r), r;
   }
   function memberRow(m: MissionTeamMember, agent: MissionAgent, s: MissionRosterState): Row {
     const id = `member:${m.id}`;
@@ -107,6 +118,12 @@ export function createMissionRoster(el: HTMLElement, host: MissionRosterHost) {
     void (r.wrap.classList.toggle('on', w.id === s.focused), r.wrap.classList.toggle('attn', orchestrator && w.status === 'needs_input'), r.wrap.classList.toggle('blocked', !!blocked));
     void (r.wrap.classList.toggle('dash-mission-bot', !orchestrator), r.open.setAttribute('aria-current', String(w.id === s.focused)), (r.open.disabled = !s.live));
     if (r.split) r.split.disabled = !s.live;
+    if (r.call) {
+      const on = !!s.calling;
+      void ((r.call.hidden = s.owner === false), (r.call.disabled = !s.live && !on), r.call.classList.toggle('on', on), r.call.setAttribute('aria-pressed', String(on)));
+      const label = on ? 'End the call with the Orchestrator' : 'Call the Orchestrator';
+      if (r.call.title !== label) void ((r.call.title = label), r.call.setAttribute('aria-label', label), r.call.replaceChildren(icon(on ? 'phoneOff' : 'phone', 13)));
+    }
     const team = agent.team;
     const model = w.activeModel ?? w.model;
     const effort = w.activeEffort ?? w.effort;

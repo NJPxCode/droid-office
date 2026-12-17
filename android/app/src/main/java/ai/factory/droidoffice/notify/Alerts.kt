@@ -154,6 +154,7 @@ class Alerts(private val context: Context, scope: CoroutineScope, private val co
                 NotificationChannel(CHANNEL_INPUT, context.getString(R.string.channel_needs_input), NotificationManager.IMPORTANCE_HIGH).apply { description = context.getString(R.string.channel_needs_input_desc) },
                 NotificationChannel(CHANNEL_DONE, context.getString(R.string.channel_done), NotificationManager.IMPORTANCE_DEFAULT).apply { description = context.getString(R.string.channel_done_desc) },
                 NotificationChannel(CHANNEL_CONNECTION, context.getString(R.string.channel_connection), NotificationManager.IMPORTANCE_MIN).apply { description = context.getString(R.string.channel_connection_desc); setShowBadge(false) },
+                NotificationChannel(CHANNEL_CALL, context.getString(R.string.channel_call), NotificationManager.IMPORTANCE_LOW).apply { description = context.getString(R.string.channel_call_desc); setShowBadge(false) },
             ),
         )
     }
@@ -161,6 +162,7 @@ class Alerts(private val context: Context, scope: CoroutineScope, private val co
         const val CHANNEL_INPUT = "needs_input"
         const val CHANNEL_DONE = "done"
         const val CHANNEL_CONNECTION = "connection"
+        const val CHANNEL_CALL = "call"
         const val ACCENT = 0xFFEE6018.toInt()
         fun notificationId(key: String) = 1000 + (key.hashCode() and 0x3fffffff)
     }

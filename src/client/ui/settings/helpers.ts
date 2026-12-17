@@ -76,4 +76,4 @@ export type OfficeSettings = {
   notifier: DesktopNotifier;
   renderer?: { hdr: () => boolean; setHdr: (on: boolean) => void; hdrNote: () => string };
 };
-export type SettingsOptions = { first?: SettingsPane; hireForSetup: () => void; office?: OfficeSettings };
+export type SettingsOptions = { first?: SettingsPane; focusCard?: SettingsCardTitle; hireForSetup: () => void; office?: OfficeSettings };

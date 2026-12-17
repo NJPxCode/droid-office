@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { Readable } from 'node:stream';
 import { WebSocket } from 'ws';
 import type { Floor } from '../src/server/floor.js';
 import type { DevicesStore } from '../src/server/devices.js';
@@ -115,6 +116,31 @@ test('HTTP rejects foreign origins before floor resource dispatch', async () => 
   const { calls, handler } = httpContext();
   const { res, output } = response();
   void (await handler(request('/api/docs', 'GET', 'https://foreign.example'), res), assert.equal(output.status, 403), assert.deepEqual(calls, ['access']));
+});
+test('/api/live/session requires an owner POST and distinguishes a missing key from a failed mint', async (t) => {
+  let key: string | undefined;
+  const { handler } = httpContext({ geminiKey: () => key });
+  const mint = t.mock.method(globalThis, 'fetch', async () => Response.json({ error: { message: `API key not valid: ${key}` } }, { status: 400 }));
+  const hit = async (method: string, origin?: string) => {
+    const { res, output } = response();
+    const req = Object.assign(Readable.from([Buffer.from('{"handle":"not valid"}')]), request('/api/live/session', method, origin));
+    await handler(req, res);
+    return { ...output, body: JSON.parse(output.body) };
+  };
+  const get = await hit('GET');
+  assert.equal(get.status, 405);
+  assert.equal(new Headers(get.headers).get('allow'), 'POST');
+  assert.equal((await hit('POST')).status, 403);
+  const missing = await hit('POST', 'http://localhost:1234');
+  assert.equal(missing.status, 409);
+  assert.equal(missing.body.noKey, true);
+  assert.equal(mint.mock.callCount(), 0);
+  key = 'test-office-key';
+  const failed = await hit('POST', 'http://localhost:1234');
+  assert.equal(failed.status, 502);
+  assert.deepEqual(failed.body, { error: 'Gemini refused the voice session (400): API key not valid: [redacted]' });
+  assert.equal(mint.mock.callCount(), 1);
+  assert.deepEqual(JSON.parse(String(mint.mock.calls[0].arguments[1]?.body)).bidiGenerateContentSetup.sessionResumption, {});
 });
 test('asynchronous extracted floor failures retain the HTTP handler error response', async (t) => {
   const errors = t.mock.method(console, 'error', () => {});
