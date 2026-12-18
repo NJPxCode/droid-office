@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -10,7 +11,7 @@ import { WorkerHooks, STOP_GRACE_MS } from '../src/server/worker-runtime/hooks.j
 import { ServerTerminal } from '../src/server/screen.js';
 import { SCREEN_SETTLE_MS } from '../src/server/droid-screen.js';
 import { WorkerHookSpool, HOOK_VERSION, SSH_REMOTE_DIR } from '../src/server/worker-runtime/hook-transport.js';
-import { WorkerLaunchSettings, buildSshDroidSettings, enforcedAgentArgs, syncDroidProfile, trustedRoots } from '../src/server/worker-runtime/launch-settings.js';
+import { DROID_EXEC_COMMAND, WorkerLaunchSettings, buildSshDroidSettings, enforcedAgentArgs, syncDroidProfile, trustedRoots } from '../src/server/worker-runtime/launch-settings.js';
 import { WorkerStateStore } from '../src/server/worker-runtime/persistence.js';
 import { writePlan } from '../src/server/worktree-setup.js';
 import { midTurn, newWorker, type Worker } from '../src/server/worker-runtime/state.js';
@@ -271,6 +272,35 @@ test('launch settings read current policies each launch, enforce high autonomy, 
   const prompt = settings.systemPromptFile(worker)!;
   void (assert.equal(readFileSync(prompt, 'utf8'), 'system brief\n'), assert.equal(settings.systemPromptText(worker), 'system brief'), (system = undefined), assert.equal(settings.systemPromptFile(worker), undefined));
   void (assert.equal(settings.systemPromptText(worker), undefined), assert.equal(existsSync(prompt), false));
+});
+test('launch settings refuse droid exec in favor of Office MCP while it is on, never for SSH workers', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'worker-droid-exec-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  let tools = true;
+  const settings = new WorkerLaunchSettings(root, { allowTools: () => undefined, denyTask: () => false, officeTools: () => tools, systemPrompt: () => undefined, visitsOn: () => false });
+  type Entry = { matcher?: string; commandRegex?: string; hooks: { command: string }[] };
+  const execHook = (s: { hooks: { PreToolUse: Entry[] } }) => s.hooks.PreToolUse.find((entry) => entry.matcher === 'Execute');
+  const worker = info();
+  const hook = execHook(JSON.parse(readFileSync(settings.droidSettings(worker), 'utf8')));
+  assert.equal(hook?.commandRegex, DROID_EXEC_COMMAND);
+  const reply = JSON.parse(execFileSync('/bin/sh', ['-c', hook!.hooks[0].command], { input: '{}', encoding: 'utf8' }));
+  void (assert.equal(reply.hookSpecificOutput.permissionDecision, 'deny'), assert.match(reply.hookSpecificOutput.permissionDecisionReason, /droid exec.*team_hire.*team_report/));
+  const matches = new RegExp(DROID_EXEC_COMMAND);
+  for (const command of [
+    'droid exec -m claude-haiku-5-5 "review this"',
+    'cd /repo && droid exec --auto high "fix it"',
+    'timeout 600 droid exec -r high "x"',
+    'out=$(droid exec "x")',
+    '~/.local/bin/droid exec "x"',
+    'echo hi;droid  exec\n"x"',
+    'droid exec',
+  ])
+    assert.ok(matches.test(command), command);
+  for (const command of ['droid', 'droid --version', 'rg "droid exec" docs', "grep -n 'droid exec' README.md", 'droid-exec-helper run', 'mydroid exec', 'droid executor']) assert.ok(!matches.test(command), command);
+  worker.ssh = { computerId: 'computer-1', computerName: 'orb' };
+  assert.equal(execHook(JSON.parse(settings.sshDroidSettings(worker))), undefined, 'SSH workers cannot hire, so nothing redirects them');
+  void ((worker.ssh = undefined), (tools = false));
+  assert.equal(execHook(JSON.parse(readFileSync(settings.droidSettings(worker), 'utf8'))), undefined, 'with the Office MCP off there are no office tools to redirect to');
 });
 test('SSH launch settings carry portable user preferences underneath enforced office overrides', (t) => {
   const root = mkdtempSync(path.join(tmpdir(), 'worker-ssh-settings-'));
