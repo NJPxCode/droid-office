@@ -195,7 +195,8 @@ test('/api/voice/stop takes only an owner POST with the office Origin or a paire
   assert.equal((await hit('/api/voice/stop?t=link', 'POST', { name: 'Kai' })).status, 403, 'no Origin');
   assert.equal((await hit('/api/voice/stop?t=link', 'POST', { name: 'Kai' }, 'https://foreign.example')).status, 403, 'another site');
   assert.equal((await hit('/api/voice/stop?d=tok', 'POST', { name: 'Kai' })).status, 403, 'a device token without its header');
-  for (const raw of ['', 'not json']) assert.equal((await hit('/api/voice/stop?t=link', 'POST', raw, 'http://localhost:1234')).status, 400, `an unreadable body (${JSON.stringify(raw)}) never defaults to stopping the Orchestrator`);
+  for (const raw of ['', 'not json', '42', 'null', '[]', '"Kai"', '{"name":123}', '{"floor":["web"]}'])
+    assert.equal((await hit('/api/voice/stop?t=link', 'POST', raw, 'http://localhost:1234')).status, 400, `an unreadable body (${JSON.stringify(raw)}) never defaults to stopping the Orchestrator`);
   assert.deepEqual(stops, [], 'nothing refused was stopped');
   const ok = await hit('/api/voice/stop?t=link', 'POST', { name: ' Kai ', floor: 'web', extra: 1 }, 'http://localhost:1234');
   void (assert.equal(ok.status, 200), assert.deepEqual(ok.body, { stopped: 'Kai', floor: 'web', result: 'I stopped Kai’s current turn on web.' }));

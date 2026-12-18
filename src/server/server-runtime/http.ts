@@ -322,11 +322,17 @@ export function createHttpHandler(ctx: HttpContext) {
         if (req.method !== 'POST') return send(res, 405, { error: 'Use POST' }, { allow: 'POST' });
         if (!ownRequest()) return send(res, 403, { error: 'Stop work from the companion or the office itself.' });
         if (!ctx.voiceStop) return send(res, 503, { error: 'Stopping work is unavailable.' });
-        const body = await readJsonObj(req, 1024);
-        // An unreadable body must not fall through to the no-name default, which stops the Orchestrator.
-        if (!body) return send(res, 400, { error: 'Nothing was stopped. Send a JSON object, such as {} or {"name":"Kai"}.' });
-        const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
-        return send(res, 200, ctx.voiceStop(text(body.name), text(body.floor)));
+        let body: unknown;
+        try {
+          body = JSON.parse(await readBody(req, 1024));
+        } catch {}
+        // Anything but a JSON object with string fields must not fall through to the no-name default, which stops the Orchestrator.
+        const obj = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : undefined;
+        const field = (v: unknown) => (v === undefined || typeof v === 'string' ? (v?.trim() ?? '') : null);
+        const name = field(obj?.name);
+        const floor = field(obj?.floor);
+        if (!obj || name === null || floor === null) return send(res, 400, { error: 'Nothing was stopped. Send a JSON object with an optional string name and floor, such as {} or {"name":"Kai"}.' });
+        return send(res, 200, ctx.voiceStop(name || undefined, floor || undefined));
       }
       if (p === '/api/live/session') {
         if (req.method !== 'POST') return send(res, 405, { error: 'Use POST' }, { allow: 'POST' });
