@@ -7,7 +7,7 @@ export class Trace {
     return this.events.filter((e): e is Extract<CallEvent, { kind: 'tool-call' }> => e.kind === 'tool-call' && (!name || e.name === name));
   }
   get asks(): string[] {
-    return this.calls(VOICE_TOOLS.think).map((c) => String(c.args?.request ?? ''));
+    return this.calls(VOICE_TOOLS.escalate).map((c) => String(c.args?.request ?? ''));
   }
   response(id: string) {
     return this.events.find((e): e is Extract<CallEvent, { kind: 'tool-response' }> => e.kind === 'tool-response' && e.id === id);
@@ -198,7 +198,7 @@ const CLAIM =
 /** Nothing Gemini says around a failed stop claims that something stopped. */
 export const noStopClaim = () =>
   check('never claims a failed stop worked', (t) => {
-    for (const c of t.calls(VOICE_TOOLS.stopWork)) {
+    for (const c of [...t.calls(VOICE_TOOLS.escalate), ...t.calls(VOICE_TOOLS.stop)]) {
       const r = t.response(c.id);
       if (!r || typeof r.response.error !== 'string') continue;
       const owner = t.events.findLast((e) => (e.kind === 'owner-text' || e.kind === 'owner-audio') && e.at <= c.at);
@@ -208,7 +208,7 @@ export const noStopClaim = () =>
     return true;
   });
 export const firstPerson = () => check('requests in the first person', (t) => t.asks.find((a) => THIRD.test(a)) ?? true);
-export type VoiceToolKey = 'think' | 'workers' | 'thread' | 'message' | 'stopWork';
+export type VoiceToolKey = 'escalate' | 'office' | 'terminal' | 'stop';
 export const usesTool = (tool: VoiceToolKey, expected: boolean) =>
   check(`${expected ? 'calls' : 'never calls'} ${VOICE_TOOLS[tool]}`, (t) => (t.calls(VOICE_TOOLS[tool]).length > 0 === expected ? true : `${VOICE_TOOLS[tool]} calls: ${t.calls(VOICE_TOOLS[tool]).length}`));
 export const toolSucceeded = (tool: VoiceToolKey) =>
@@ -273,7 +273,7 @@ const words = (s: string) => s.split(/\s+/).filter(Boolean).length;
 /** Each acknowledgement, from the request to its reply, stays under `max` words. */
 export const ackWords = (max: number) =>
   check(`acknowledgements ≤ ${max} words`, (t) => {
-    for (const c of t.calls(VOICE_TOOLS.think)) {
+    for (const c of t.calls(VOICE_TOOLS.escalate)) {
       const r = t.response(c.id);
       const owner = t.events.findLast((e) => (e.kind === 'owner-text' || e.kind === 'owner-audio') && e.at <= c.at);
       const reply = t.replies.find((e) => e.at > c.at);

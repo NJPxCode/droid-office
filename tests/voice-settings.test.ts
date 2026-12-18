@@ -15,50 +15,41 @@ const tempDir = (t: { after: (fn: () => void) => void }) => {
   return d;
 };
 const error = (r: unknown) => (r as { error?: string }).error ?? '';
-test('a legacy saved file migrates by meaning: a name in off stays off for its group, think is dropped, and a default file keeps both groups on', () => {
-  const migrated = readVoiceSettings({ model: 'gemini-4-live', off: ['ask_orchestrator', 'stop_orchestrator'], thinkingLevel: 'LOW' });
-  assert.deepEqual(migrated, { model: 'gemini-4-live', off: ['message_worker', 'stop_work'], thinkingLevel: 'LOW' });
-  assert.equal(voiceToolOn(migrated, VOICE_TOOLS.workers), true);
-  assert.equal(voiceToolOn(migrated, VOICE_TOOLS.thread), true);
-  assert.equal(voiceToolOn(migrated, VOICE_TOOLS.message), false);
-  assert.equal(voiceToolOn(migrated, VOICE_TOOLS.stopWork), false);
-  assert.deepEqual(readVoiceSettings({ model: 'gemini-live-1', off: [], thinkingLevel: 'HIGH' }).off, []);
-  assert.deepEqual(readVoiceSettings({ off: ['orchestrator_status', 'nope', 'ask_orchestrator'] }).off, ['check_workers', 'read_worker_thread']);
-  assert.deepEqual(readVoiceSettings({ off: ['stop_orchestrator', 'stop_orchestrator'] }).off, ['message_worker', 'stop_work']);
-  assert.deepEqual(readVoiceSettings({ off: ['message_worker', 'read_worker_thread'] }).off, ['read_worker_thread', 'message_worker']);
-});
 test('saved voice settings are read defensively: unknown values fall back and only optional tools stay off', () => {
   assert.deepEqual(defaultVoiceSettings(), { model: 'gemini-live-1', off: [], thinkingLevel: 'HIGH' });
   assert.deepEqual(readVoiceSettings(undefined), defaultVoiceSettings());
-  assert.deepEqual(readVoiceSettings({ model: 'gemini-4-live', off: ['ask_orchestrator', 'nope', 'ask_orchestrator'], thinkingLevel: 'LOW' }), {
+  assert.deepEqual(readVoiceSettings({ model: 'gemini-4-live', off: ['escalate', 'stop_work', 'read_terminal', 'nope', 'check_scrollback'], thinkingLevel: 'LOW' }), {
     model: 'gemini-4-live',
-    off: [],
+    off: ['read_terminal', 'stop_work'],
     thinkingLevel: 'LOW',
   });
-  assert.deepEqual(readVoiceSettings({ model: 'gemini-live-duplex-1', off: 'check_workers', thinkingLevel: 'XHIGH' }), defaultVoiceSettings());
+  assert.equal(voiceToolOn(readVoiceSettings({ off: ['read_terminal'] }), VOICE_TOOLS.office), true);
+  assert.equal(voiceToolOn(readVoiceSettings({ off: ['read_terminal'] }), VOICE_TOOLS.terminal), false);
+  assert.deepEqual(readVoiceSettings({ model: 'gemini-live-duplex-1', off: 'check_office', thinkingLevel: 'XHIGH' }), defaultVoiceSettings());
 });
-test('the tool groups are Workers (status and thread) and Control workers (message and stop), with think_deeper always on', () => {
+test('the tool groups are Check the office, Read worker terminals and Stop active work, with escalate always on', () => {
   assert.deepEqual(
     VOICE_GROUPS.map((g) => [g.id, g.tools]),
     [
-      ['workers', ['check_workers', 'read_worker_thread']],
-      ['control', ['message_worker', 'stop_work']],
+      ['office', ['check_office']],
+      ['terminal', ['read_terminal']],
+      ['stop', ['stop_work']],
     ],
   );
 });
-test('a change sets the model and thinking, turns optional tools on and off, and never turns off think_deeper', () => {
+test('a change sets the model and thinking, turns optional tools on and off, and never turns off escalate', () => {
   const now = defaultVoiceSettings();
-  assert.deepEqual(changeVoiceSettings(now, { tools: { stop_work: false, check_workers: false } }), { ...now, off: ['check_workers', 'stop_work'] });
-  assert.deepEqual(changeVoiceSettings({ ...now, off: ['check_workers'] }, { tools: { check_workers: true }, model: 'gemini-4-live', thinkingLevel: 'MINIMAL' }), {
+  assert.deepEqual(changeVoiceSettings(now, { tools: { stop_work: false, read_terminal: false, check_office: false } }), { ...now, off: ['check_office', 'read_terminal', 'stop_work'] });
+  assert.deepEqual(changeVoiceSettings({ ...now, off: ['check_office'] }, { tools: { check_office: true }, model: 'gemini-4-live', thinkingLevel: 'MINIMAL' }), {
     model: 'gemini-4-live',
     off: [],
     thinkingLevel: 'MINIMAL',
   });
-  assert.match(error(changeVoiceSettings(now, { tools: { think_deeper: false } })), /can’t be turned off/);
-  assert.deepEqual(changeVoiceSettings(now, { tools: { think_deeper: true } }), now);
+  assert.match(error(changeVoiceSettings(now, { tools: { escalate: false } })), /can’t be turned off/);
+  assert.deepEqual(changeVoiceSettings(now, { tools: { escalate: true } }), now);
   assert.match(error(changeVoiceSettings(now, { tools: { hang_up: false } })), /No voice tool named hang_up/);
-  assert.match(error(changeVoiceSettings(now, { tools: { stop_work: 'no' } })), /true or false/);
-  assert.match(error(changeVoiceSettings(now, { tools: ['stop_work'] })), /Send tools/);
+  assert.match(error(changeVoiceSettings(now, { tools: { check_office: 'no' } })), /true or false/);
+  assert.match(error(changeVoiceSettings(now, { tools: ['check_office'] })), /Send tools/);
   assert.match(error(changeVoiceSettings(now, { model: 'gemini-3.1-flash-live-preview' })), /gemini-live-1, gemini-4-live/);
   assert.match(error(changeVoiceSettings(now, { thinkingLevel: 'XHIGH' })), /MINIMAL, LOW, MEDIUM, HIGH/);
 });
@@ -66,26 +57,16 @@ test('the store saves privately, keeps its settings when a change is refused, an
   const d = tempDir(t);
   const store = new VoiceSettingsStore(d);
   assert.deepEqual(store.get(), defaultVoiceSettings());
-  assert.equal(store.change({ model: 'gemini-4-live', tools: { stop_work: false }, thinkingLevel: 'MEDIUM' }), undefined);
-  const saved = { model: 'gemini-4-live', off: ['stop_work'], thinkingLevel: 'MEDIUM' };
+  assert.equal(store.change({ model: 'gemini-4-live', tools: { read_terminal: false }, thinkingLevel: 'MEDIUM' }), undefined);
+  const saved = { model: 'gemini-4-live', off: ['read_terminal'], thinkingLevel: 'MEDIUM' };
   const file = path.join(d, 'voice-settings.json');
   void (assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), saved), assert.equal(statSync(file).mode & 0o777, 0o600));
-  assert.match(store.change({ tools: { think_deeper: false } }) ?? '', /can’t be turned off/);
+  assert.match(store.change({ tools: { escalate: false } }) ?? '', /can’t be turned off/);
   void (assert.deepEqual(store.get(), saved), assert.deepEqual(new VoiceSettingsStore(d).get(), saved));
-  store.get().off.push('check_workers');
-  assert.deepEqual(store.get().off, ['stop_work'], 'callers can’t change the store through what it returns');
+  store.get().off.push('check_office');
+  assert.deepEqual(store.get().off, ['read_terminal'], 'callers can’t change the store through what it returns');
   writeFileSync(file, '{not json');
   assert.deepEqual(new VoiceSettingsStore(d).get(), defaultVoiceSettings());
-});
-test('the store migrates a legacy file on load and writes back only new names', (t) => {
-  const d = tempDir(t);
-  const file = path.join(d, 'voice-settings.json');
-  writeFileSync(file, JSON.stringify({ model: 'gemini-4-live', off: ['ask_orchestrator', 'stop_orchestrator'], thinkingLevel: 'LOW' }));
-  const store = new VoiceSettingsStore(d);
-  assert.deepEqual(store.get(), { model: 'gemini-4-live', off: ['message_worker', 'stop_work'], thinkingLevel: 'LOW' });
-  assert.equal(store.change({ tools: { message_worker: true, stop_work: true } }), undefined);
-  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { model: 'gemini-4-live', off: [], thinkingLevel: 'LOW' });
-  assert.deepEqual(new VoiceSettingsStore(d).get().off, []);
 });
 test('a change that can’t be saved leaves the settings as they were', (t) => {
   const d = tempDir(t);
@@ -94,37 +75,33 @@ test('a change that can’t be saved leaves the settings as they were', (t) => {
   assert.equal(store.change({ model: 'gemini-4-live' }), 'Could not save voice settings to disk.');
   assert.deepEqual(store.get(), defaultVoiceSettings());
 });
-test('a session config prefers the env key, lists only enabled tools with the relay first, and carries model and thinking', () => {
-  const settings = { model: 'gemini-4-live', off: ['check_workers' as VoiceToolName], thinkingLevel: 'LOW' as const };
+test('a session config prefers the env key, lists only enabled tools with escalate first, and carries model and thinking', () => {
+  const settings = { model: 'gemini-4-live', off: ['check_office' as VoiceToolName], thinkingLevel: 'LOW' as const };
   assert.deepEqual(voiceSessionConfig(settings, { env: 'AIzaEnvKey000000000000', office: 'AIzaOfficeKey00000000' }), {
     key: 'AIzaEnvKey000000000000',
     model: 'gemini-4-live',
-    tools: ['think_deeper', 'read_worker_thread', 'message_worker', 'stop_work'],
+    tools: ['escalate', 'read_terminal', 'stop_work'],
     thinkingLevel: 'LOW',
   });
   assert.deepEqual(voiceSessionConfig(settings, { office: 'AIzaOfficeKey00000000' }).key, 'AIzaOfficeKey00000000');
   const none = voiceSessionConfig(defaultVoiceSettings(), {});
   assert.equal('key' in none, false);
-  void (assert.deepEqual(none.tools, ['think_deeper', 'check_workers', 'read_worker_thread', 'message_worker', 'stop_work']), assert.equal(none.thinkingLevel, 'HIGH'));
+  void (assert.deepEqual(none.tools, ['escalate', 'check_office', 'read_terminal', 'stop_work']), assert.equal(none.thinkingLevel, 'HIGH'));
 });
-test('a migrated legacy file declares exactly think_deeper, check_workers and read_worker_thread', () => {
-  const legacy = readVoiceSettings({ model: 'gemini-live-1', off: ['ask_orchestrator', 'stop_orchestrator'], thinkingLevel: 'HIGH' });
-  assert.deepEqual(voiceSessionConfig(legacy, {}).tools, ['think_deeper', 'check_workers', 'read_worker_thread']);
-});
-test('a session config declares only think_deeper when both groups are off', () => {
-  const settings = readVoiceSettings({ off: ['check_workers', 'read_worker_thread', 'message_worker', 'stop_work'] });
-  assert.deepEqual(voiceSessionConfig(settings, {}).tools, ['think_deeper']);
-  const partial: VoiceSessionConfig = voiceSessionConfig({ model: 'gemini-live-1', off: ['message_worker'], thinkingLevel: 'HIGH' }, {});
-  assert.deepEqual(partial.tools, ['think_deeper', 'check_workers', 'read_worker_thread', 'stop_work']);
+test('a session config declares only escalate when every optional tool is off', () => {
+  const settings = readVoiceSettings({ off: ['check_office', 'read_terminal', 'stop_work'] });
+  assert.deepEqual(voiceSessionConfig(settings, {}).tools, ['escalate']);
+  const partial: VoiceSessionConfig = voiceSessionConfig({ model: 'gemini-live-1', off: ['read_terminal'], thinkingLevel: 'HIGH' }, {});
+  assert.deepEqual(partial.tools, ['escalate', 'check_office', 'stop_work']);
 });
 test('a resumed call keeps only a known model, a set of known tools and a known thinking level', () => {
-  assert.deepEqual(voiceResumeConfig({ model: 'gemini-4-live', tools: ['stop_work', 'think_deeper'], thinkingLevel: 'MINIMAL' }), {
+  assert.deepEqual(voiceResumeConfig({ model: 'gemini-4-live', tools: ['stop_work', 'read_terminal', 'escalate'], thinkingLevel: 'MINIMAL' }), {
     model: 'gemini-4-live',
-    tools: ['think_deeper', 'stop_work'],
+    tools: ['escalate', 'read_terminal', 'stop_work'],
     thinkingLevel: 'MINIMAL',
   });
-  assert.deepEqual(voiceResumeConfig({ model: 'gemini-live-duplex-1', tools: ['think_deeper', 'hang_up'], thinkingLevel: 'XHIGH' }), {});
-  assert.deepEqual(voiceResumeConfig({ tools: 'think_deeper', thinkingLevel: 'low' }), {});
+  assert.deepEqual(voiceResumeConfig({ model: 'gemini-live-duplex-1', tools: ['escalate', 'hang_up'], thinkingLevel: 'XHIGH' }), {});
+  assert.deepEqual(voiceResumeConfig({ tools: 'escalate', thinkingLevel: 'low' }), {});
   assert.deepEqual(voiceResumeConfig(undefined), {});
 });
 test('companions see the settings and an env key’s fingerprint, never a key', () => {
@@ -139,9 +116,7 @@ test('a call is recorded on the model its session runs on, whatever Settings say
   const first = ledger.report('client', 'web', { call: 'call-four-live', model: 'gemini-4-live', elapsed: 1000, turns: 1, tokens });
   const later = ledger.report('client', 'web', { call: 'call-four-live', model: 'gemini-live-1', elapsed: 2000, turns: 2, tokens });
   void (assert.equal(first?.model, 'gemini-4-live'), assert.equal(later?.model, 'gemini-4-live', 'a later report doesn’t relabel or reprice the call'));
-  // Gemini 4 Live has no published caching rate: cached text bills at the full input rate, never under.
   assert.equal(later?.cost, LIVE_PRICES['gemini-4-live'].input.audio + LIVE_PRICES['gemini-4-live'].input.text);
-  // A model the office has no rates for keeps its name with the cost unknown; no model at all, or one that isn't a model id, records as the default.
   for (const model of ['gemini-9-live', 'constructor']) {
     const rec = ledger.report('client', 'web', { call: `call-model-${model}`, model, elapsed: 1000, turns: 1, tokens });
     void (assert.equal(rec?.model, model), assert.equal(rec?.cost, undefined, `${model} has no price row`));
@@ -150,7 +125,7 @@ test('a call is recorded on the model its session runs on, whatever Settings say
     assert.equal(ledger.report('client', 'web', { call: `call-model-${String(model).length}${typeof model}`, model, elapsed: 1000, turns: 1, tokens })?.model, GEMINI_LIVE_MODEL, String(model));
 });
 test('Settings finds every voice card in Voice calls, and #settings=calls opens it', () => {
-  for (const q of ['gemini key', 'voice model', 'thinking level', 'stop_work', 'call costs']) assert.equal(searchSettings(q)[0]?.pane, 'voice', q);
+  for (const q of ['gemini key', 'voice model', 'thinking level', 'read_terminal', 'stop_work', 'call costs']) assert.equal(searchSettings(q)[0]?.pane, 'voice', q);
   assert.deepEqual(
     searchSettings('noise gate').map((h) => h.title),
     ['Gemini API'],

@@ -5,7 +5,7 @@ import { LiveCall } from '../tools/voice-eval/live.js';
 import { LiveTurns } from '../src/shared/live-delivery.js';
 
 // The eval logs each response as sent (`{ kind: 'tool-response', ...r }`), so scheduling sits beside `response`.
-const silent = { id: 'old', name: 'think_deeper', response: { result: 'Answered together with the newer request.' }, scheduling: 'SILENT' as const };
+const silent = { id: 'old', name: 'escalate', response: { result: 'Answered together with the newer request.' }, scheduling: 'SILENT' as const };
 
 test('the voice eval does not count a SILENT response as a reply Gemini got to speak', () => {
   const trace = new Trace([{ at: 1, kind: 'tool-response', ...silent }]);

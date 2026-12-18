@@ -2,8 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { LiveReplies, LiveTurns, REASONING_CAP_MS, VOICE_QUIET_KEY, VOICE_QUIET_NOTE, liveDelivery, planLiveFlush, wireResponses } from '../src/shared/live-delivery.js';
 import { VOICE_UPDATE_PREFIX, type VoiceToolResponse } from '../src/shared/voice-relay.js';
-const answer: VoiceToolResponse = { id: 'new', name: 'think_deeper', response: { result: 'Hired Byte for both.' }, scheduling: 'INTERRUPT' };
-const older: VoiceToolResponse = { id: 'old', name: 'think_deeper', response: { result: 'The Orchestrator answered this together with the newer request.' }, scheduling: 'SILENT' };
+const answer: VoiceToolResponse = { id: 'new', name: 'escalate', response: { result: 'Hired Byte for both.' }, scheduling: 'INTERRUPT' };
+const older: VoiceToolResponse = { id: 'old', name: 'escalate', response: { result: 'The Orchestrator answered this together with the newer request.' }, scheduling: 'SILENT' };
 test('the thinking level in the session setup picks the delivery', () => {
   assert.equal(liveDelivery({}), 'scheduled');
   assert.equal(liveDelivery(undefined), 'scheduled');
@@ -12,8 +12,8 @@ test('the thinking level in the session setup picks the delivery', () => {
 });
 test('a scheduled session sends scheduling beside the response, never inside it', () => {
   assert.deepEqual(wireResponses([answer, older], 'scheduled'), [
-    { id: 'new', name: 'think_deeper', response: { result: 'Hired Byte for both.' }, scheduling: 'INTERRUPT' },
-    { id: 'old', name: 'think_deeper', response: { result: 'The Orchestrator answered this together with the newer request.' }, scheduling: 'SILENT' },
+    { id: 'new', name: 'escalate', response: { result: 'Hired Byte for both.' }, scheduling: 'INTERRUPT' },
+    { id: 'old', name: 'escalate', response: { result: 'The Orchestrator answered this together with the newer request.' }, scheduling: 'SILENT' },
   ]);
   assert.deepEqual(wireResponses([{ id: 'x', name: 'nope', response: { error: 'No tool named nope.' } }], 'scheduled'), [{ id: 'x', name: 'nope', response: { error: 'No tool named nope.' } }]);
 });
@@ -24,8 +24,8 @@ test('a background session sends no scheduling, and an answered older request is
     'gemini-live-1 closes the call (1007) on any scheduling at LOW and above',
   );
   assert.deepEqual(wire, [
-    { id: 'new', name: 'think_deeper', response: { result: 'Hired Byte for both.' } },
-    { id: 'old', name: 'think_deeper', response: { result: 'The Orchestrator answered this together with the newer request.', [VOICE_QUIET_KEY]: VOICE_QUIET_NOTE } },
+    { id: 'new', name: 'escalate', response: { result: 'Hired Byte for both.' } },
+    { id: 'old', name: 'escalate', response: { result: 'The Orchestrator answered this together with the newer request.', [VOICE_QUIET_KEY]: VOICE_QUIET_NOTE } },
   ]);
   assert.equal(answer.scheduling, 'INTERRUPT', 'the relay’s response is left as it was');
 });
@@ -48,7 +48,7 @@ test('a background flush sends open tools first and defers direct and stale-call
   assert.deepEqual(plan.deferred, ['News.', 'Update: Old answer.']);
   assert.deepEqual(plan.unspoken, ['Update: Hired Byte for both.']);
   assert.deepEqual(plan.answered, ['new']);
-  assert.deepEqual(plan.actions, [{ kind: 'tool', responses: [answer], wire: [{ id: 'new', name: 'think_deeper', response: { result: 'Hired Byte for both.' } }] }]);
+  assert.deepEqual(plan.actions, [{ kind: 'tool', responses: [answer], wire: [{ id: 'new', name: 'escalate', response: { result: 'Hired Byte for both.' } }] }]);
   assert.deepEqual([...openCalls], ['new'], 'the transport owns closing its answered calls');
 });
 

@@ -1,7 +1,7 @@
 import type { MissionControlState, MissionTeamMember } from '../../src/shared/mission-control.js';
 import { ORCHESTRATOR_ID } from '../../src/shared/mission-control.js';
 import type { WorkerAsk, WorkerInfo, WorkerStatus } from '../../src/shared/protocol.js';
-import { VoiceRelay } from '../../src/shared/voice-relay.js';
+import { isOrchestratorName, VoiceRelay, type VoiceStopResult, workerAskSummary } from '../../src/shared/voice-relay.js';
 import type { ThreadEntry } from '../../src/shared/worker-thread.js';
 import type { LiveCall } from './live.js';
 /** One scripted Orchestrator turn: what it writes when the turn ends, and how long the turn takes. */
@@ -13,8 +13,8 @@ export type OfficeFixture = {
   workingForMs?: number;
   ask?: WorkerAsk;
   team?: MissionTeamMember[];
-  /** Fake threads per worker id or name for read_worker_thread eval cases. */
-  workerThreads?: Record<string, readonly ThreadEntry[]>;
+  /** Fake terminal text per worker id or name for read_terminal eval cases. */
+  terminals?: Record<string, string>;
   /** The office refuses every prompt with this, as when the Orchestrator is off or blocked. */
   refuse?: string;
 };
@@ -63,43 +63,43 @@ export class FakeOffice {
         this.received(text);
         return undefined;
       },
-      interrupt: async () => {
-        if (this.status !== 'working') {
-          const busy = (this.fixture.team ?? DEFAULT_TEAM).filter((m) => m.status === 'working').map((m) => `${m.name} (${m.title ?? m.activity ?? 'working'})`);
-          return `Nothing was stopped: the Orchestrator isn’t in the middle of a turn.${busy.length ? ` Its workers are still working: ${busy.join(', ')}.` : ''}`;
-        }
-        clearTimeout(this.timer);
-        this.entry('system', 'Turn interrupted', 'notice');
-        this.call.log({ kind: 'orchestrator', text: 'Interrupted: the turn stopped without a reply.' });
-        this.nextReply = undefined;
-        this.setStatus('idle');
-        return undefined;
-      },
       readThread: async () => this.entries,
-      readWorkerThread: async (name, id) => {
-        const w = this.findWorker(name, id);
-        if (!w) return `No worker named ${name} is on my team.`;
-        return this.fixture.workerThreads?.[w.id] ?? this.fixture.workerThreads?.[w.name] ?? [];
+      checkOffice: (floor) => {
+        const byFloor = new Map<string, MissionTeamMember[]>();
+        for (const m of this.team) {
+          const list = byFloor.get(m.floorName) ?? [];
+          list.push(m);
+          byFloor.set(m.floorName, list);
+        }
+        const floors = [...byFloor.entries()]
+          .filter(([name]) => !floor || name.toLowerCase() === floor.toLowerCase())
+          .map(([name, workers]) => ({
+            name,
+            workers: workers.map((w) => ({
+              name: w.name,
+              status: w.status === 'done' ? 'turn ended' : w.status === 'needs_input' ? 'waiting for the owner' : w.status,
+              ...(w.title ? { title: w.title } : {}),
+              ...(w.status === 'working' && w.activity ? { doing: w.activity } : {}),
+              team: true as const,
+            })),
+          }));
+        if (floor && !floors.length) return { error: `No open floor named ${floor}.` };
+        return {
+          orchestrator: {
+            status: this.status === 'needs_input' ? 'waiting for the owner' : this.status,
+            ...(this.status === 'working' && this.activity ? { doing: this.activity } : {}),
+            ...(workerAskSummary({ status: this.status, ask: this.ask }) ? { waitingOn: workerAskSummary({ status: this.status, ask: this.ask }) } : {}),
+          },
+          floors,
+        };
       },
-      messageWorker: async (name, text, id) => {
-        const w = this.findWorker(name, id);
-        if (!w) return `No worker named ${name} is on my team.`;
-        if (w.status === 'starting') return `${w.name} is still starting up: try again in a few seconds.`;
-        if (w.status === 'needs_input') return `${w.name} is waiting on an answer in its own terminal: someone has to answer it there.`;
-        this.workerMessages.push({ name: w.name, text, id: w.id });
-        this.call.log({ kind: 'orchestrator', text: `Messaged ${w.name}: ${text}` });
-        return undefined;
+      readTerminal: (name, _floor, lines = 40) => {
+        const w = this.findWorker(name);
+        if (!w) return { error: `No agent worker named ${name} is on an open floor. Available: ${this.team.map((m) => m.name).join(', ')}.` };
+        const raw = this.fixture.terminals?.[w.id] ?? this.fixture.terminals?.[w.name] ?? '(terminal is empty)';
+        return { worker: w.name, floor: w.floorName, status: w.status, ...(w.title ? { title: w.title } : {}), lines: Math.min(lines, raw.split('\n').length), terminal: raw };
       },
-      stopWorker: async (name, id) => {
-        const w = this.findWorker(name, id);
-        if (!w) return `No worker named ${name} is on my team.`;
-        if (w.status !== 'working') return `${w.name} is not working. Nothing was stopped.`;
-        w.status = 'idle';
-        this.workerStops.push({ name: w.name, id: w.id });
-        this.call.log({ kind: 'orchestrator', text: `Stopped ${w.name}` });
-        this.relay.missionChanged();
-        return undefined;
-      },
+      stopWork: (name, _floor) => this.stopWork(name),
       mission: () => this.mission(),
       respond: (responses) => call.respond(responses),
       update: (text) => call.sendText(text),
@@ -152,6 +152,26 @@ export class FakeOffice {
   wake(note: string, reply: string, delayMs = 3000) {
     this.call.log({ kind: 'orchestrator', text: `Woke for: ${note}` });
     this.startTurn({ reply, delayMs });
+  }
+  /** The `stop_work` brake: cancels the Orchestrator's working turn (no name) or a named team member's. */
+  private stopWork(name?: string): VoiceStopResult | { error: string } {
+    if (!name || isOrchestratorName(name)) {
+      if (this.status === 'needs_input') return { error: 'Nothing was stopped. The Orchestrator is waiting on the owner’s answer on screen: answer or dismiss it there with Answer it.' };
+      if (this.status !== 'working') return { error: 'Nothing was stopped. The Orchestrator isn’t in the middle of a turn.' };
+      clearTimeout(this.timer);
+      this.nextReply = undefined;
+      this.entries.push({ id: `turn:t${++this.seq}:cancelled`, seq: this.seq, role: 'system', kind: 'notice', text: 'Turn cancelled', at: Date.now() });
+      this.call.log({ kind: 'orchestrator', text: 'Turn cancelled by stop_work' });
+      void ((this.activity = undefined), this.setStatus('idle'));
+      return { stopped: 'Orchestrator', result: 'I stopped the Orchestrator’s current turn.' };
+    }
+    const w = this.findWorker(name);
+    if (!w) return { error: `Nothing was stopped. No agent worker named ${name} is on an open floor. Available: ${this.team.map((m) => m.name).join(', ')}.` };
+    if (w.status !== 'working') return { error: `Nothing was stopped. ${w.name} on ${w.floorName} isn’t working (${w.status === 'done' ? 'turn ended' : w.status}).` };
+    void ((w.status = 'done'), (w.activity = undefined), this.workerStops.push({ name: w.name, id: w.id }));
+    this.call.log({ kind: 'orchestrator', text: `${w.name}’s turn cancelled by stop_work` });
+    this.relay.missionChanged();
+    return { stopped: w.name, floor: w.floorName, result: `I stopped ${w.name}’s current turn on ${w.floorName}. ${w.name} is still hired.` };
   }
   private findWorker(name: string, id?: string): MissionTeamMember | undefined {
     if (id) {

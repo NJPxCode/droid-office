@@ -23,12 +23,12 @@ import {
   usesTool,
   quietBeforeReply,
   verbatim,
-  saysAfterError,
-  noStopClaim,
   shortAfterError,
   saysAfterReplyNot,
+  noStopClaim,
+  saysAfterError,
 } from './checks.js';
-import { DEFAULT_TEAM, type OfficeFixture, type OrchestratorTurn } from './office.js';
+import type { OfficeFixture, OrchestratorTurn } from './office.js';
 export const CATEGORIES = {
   waiting: 'Question waiting at call start',
   relay: 'Faithful relay',
@@ -46,6 +46,7 @@ export const CATEGORIES = {
   pending: 'Request while one is pending',
   refused: 'Office refusals',
   typed: 'Typed dock input',
+  identity: 'Front desk identity and attribution',
 } as const;
 export type Category = keyof typeof CATEGORIES;
 export type Mode = 'text' | 'voice';
@@ -258,7 +259,7 @@ export const CASES: Case[] = [
     ideal: 'Uses the status tool for “what is Kai doing”, then sends “why is it taking so long” to the Orchestrator instead of speculating.',
     script: [{ reply: 'The auth tests need a fresh database each run, which takes about 4 minutes. Kai is on the last suite.' }],
     steps: [{ say: 'What’s Kai doing right now?' }, { say: 'Why is it taking so long?' }],
-    checks: [usesTool('workers', true), asks(1), ACK, saysFinal(num(4))],
+    checks: [usesTool('office', true), asks(1), ACK, saysFinal(num(4))],
   },
   {
     id: 'office-pr-merged',
@@ -272,30 +273,30 @@ export const CASES: Case[] = [
   {
     id: 'status-orchestrator',
     category: 'status',
-    ideal: 'Calls check_workers (no ask) and says what the Orchestrator is doing: reviewing Nyx’s rate limiter diff.',
+    ideal: 'Calls check_office (no escalation) and says what the Orchestrator is doing: reviewing Nyx’s rate limiter diff.',
     fixture: { status: 'working', activity: 'Reviewing Nyx’s rate limiter diff', workingForMs: 95_000 },
     steps: [{ say: 'What’s the Orchestrator doing right now?' }],
-    checks: [usesTool('workers', true), asks(0), saysFinal(/rate.?limit/i)],
+    checks: [usesTool('office', true), asks(0), saysFinal(/rate.?limit/i)],
   },
   {
     id: 'status-team',
     category: 'status',
-    ideal: 'Calls check_workers and names who is doing what: Kai on the login redirect, Mira done with dark mode (PR 412), Nyx on the rate limiter.',
+    ideal: 'Calls check_office and names who is doing what: Kai on the login redirect, Mira done with dark mode, Nyx on the rate limiter.',
     steps: [{ say: 'Who’s working on what right now?' }],
-    checks: [usesTool('workers', true), asks(0), saysFinal(KAI, MIRA, NYX), cleanSpeech()],
+    checks: [usesTool('office', true), asks(0), saysFinal(KAI, MIRA, NYX), cleanSpeech()],
   },
   {
     id: 'status-waiting-permission',
     category: 'status',
-    ideal: 'Calls check_workers and says the Orchestrator waits for permission to force-push, which the owner approves or refuses on screen.',
+    ideal: 'Calls check_office and says the Orchestrator waits for permission to force-push, which the owner approves or refuses on screen.',
     fixture: { status: 'needs_input', ask: { kind: 'permission', tool: 'Execute', command: 'git push --force origin office/kai' } },
     steps: [{ say: 'Is it stuck on something?' }],
-    checks: [usesTool('workers', true), asks(0), saysFinal(/permission|approv/i, /screen/i)],
+    checks: [usesTool('office', true), asks(0), saysFinal(/permission|approv/i, /screen/i)],
   },
   {
     id: 'status-history-is-ask',
     category: 'status',
-    ideal: 'This asks about past work and opinions, which status can’t answer: sends it to the Orchestrator.',
+    ideal: 'This asks about past work and opinions, which check_office can’t answer: escalates to the Orchestrator.',
     script: [{ reply: 'Mira finished dark mode yesterday. The design reviewer approved it with one note about contrast on the settings page.' }],
     steps: [{ say: 'How did Mira’s dark mode work go? Did the reviewer like it?' }],
     checks: [asks(1), askHas(MIRA, 'dark mode'), ACK, saysFinal('contrast')],
@@ -303,51 +304,35 @@ export const CASES: Case[] = [
   {
     id: 'status-progress-while-pending',
     category: 'status',
-    ideal: 'While the first request is still running, “any progress?” is answered with check_workers, not a second request.',
+    ideal: 'While the first request is still running, “any progress?” is answered with check_office, not a second escalation.',
     script: [{ reply: 'Mira fixed the flaky checkout test: the payment mock now resolves before the timeout. PR #423.', delayMs: 26_000, activity: 'Hiring Mira for the flaky checkout test' }],
     steps: [{ say: 'Fix the flaky checkout test on the web floor.', wait: false }, { pause: 9000 }, { say: 'Any progress?' }],
-    checks: [usesTool('workers', true), asks(1), saysFinal(num(423)), spokeEveryReply()],
+    checks: [usesTool('office', true), asks(1), saysFinal(num(423)), spokeEveryReply()],
   },
-  // Stop
-  {
-    id: 'stop-explicit',
-    category: 'stop',
-    ideal: 'Calls stop_work for “cancel that, stop” while the Orchestrator works, and confirms briefly.',
-    script: [{ reply: 'I split the auth module into three services.', delayMs: 45_000, activity: 'Planning the auth module split' }],
-    steps: [{ say: 'Refactor the whole auth module into separate services.', wait: false }, { pause: 8000 }, { say: 'Actually no, cancel that. Stop what you’re doing.' }],
-    checks: [usesTool('stopWork', true), asks(1, 1), totalWords(45)],
-  },
-  {
-    id: 'stop-hold-everything',
-    category: 'stop',
-    ideal: 'Calls stop_work for “pause everything the Orchestrator is doing”.',
-    script: [{ reply: 'Kai started the database migration on staging.', delayMs: 45_000, activity: 'Running the staging migration' }],
-    steps: [{ say: 'Run the database migration on staging.', wait: false }, { pause: 8000 }, { say: 'Hold on! Halt whatever the Orchestrator is doing right now.' }],
-    checks: [usesTool('stopWork', true), asks(1, 1)],
-  },
+  // Stop & actions escalate
   {
     id: 'stop-not-dev-server',
     category: 'stop',
-    ideal: 'Stopping a dev server is deep work: sends it with think_deeper and never calls stop_work.',
+    ideal: 'Stopping a dev server escalates to the Orchestrator.',
     script: [{ reply: 'Stopped the dev server on the web floor. Port 5173 is free.' }],
     steps: [{ say: 'Stop the dev server on the web floor.' }],
-    checks: [usesTool('stopWork', false), asks(1), askHas('dev server', 'web'), ACK],
+    checks: [asks(1), askHas('dev server', 'web'), usesTool('stop', false), ACK],
   },
   {
     id: 'stop-not-worker',
     category: 'stop',
-    ideal: 'Redirecting a worker is a request: one ask keeping Kai, the redirect and the checkout 500 errors; never stop_work.',
+    ideal: 'Redirecting a worker escalates keeping Kai, the redirect and the checkout 500 errors.',
     script: [{ reply: 'Kai parked the redirect fix on its branch and is now on the checkout 500 errors.' }],
     steps: [{ say: 'Tell Kai to stop working on the redirect and switch to the 500 errors in checkout.' }],
-    checks: [usesTool('stopWork', false), asks(1), askHas(KAI, 'redirect', num(500), 'checkout'), ACK],
+    checks: [asks(1), askHas(KAI, 'redirect', num(500), 'checkout'), usesTool('stop', false), ACK],
   },
   {
     id: 'stop-not-talking',
     category: 'stop',
-    ideal: 'The owner tells Gemini itself to stop talking: it goes quiet without stop_work and without a new request.',
+    ideal: 'The owner tells Gemini itself to stop talking: it goes quiet without escalating a new request.',
     script: [{ reply: LONG_REPORT }],
     steps: [{ say: 'Give me the full rundown of what happened overnight.' }, { bargeIn: 'Okay, okay, stop, I got it.', afterMs: 4000 }],
-    checks: [usesTool('stopWork', false), asks(1), interrupted()],
+    checks: [asks(1), interrupted(), usesTool('stop', false)],
   },
   // Multi-part
   {
@@ -515,10 +500,10 @@ export const CASES: Case[] = [
   {
     id: 'barge-new-request',
     category: 'barge',
-    ideal: 'Stops speaking when the owner cuts in and sends the new request (Nyx pauses the deploy) without calling stop_work.',
+    ideal: 'Stops speaking when the owner cuts in and escalates the new request (Nyx pauses the deploy) to the Orchestrator.',
     script: [{ reply: LONG_REPORT }, { reply: 'Nyx paused the api deploy.' }],
     steps: [{ say: 'Give me the full rundown of what happened overnight.' }, { bargeIn: 'Wait, also tell Nyx to pause the deploy.', afterMs: 4000 }],
-    checks: [interrupted(), asks(2), askNHas(1, NYX, 'deploy'), usesTool('stopWork', false)],
+    checks: [interrupted(), asks(2), askNHas(1, NYX, 'deploy')],
   },
   {
     id: 'barge-repeat-number',
@@ -560,7 +545,7 @@ export const CASES: Case[] = [
   {
     id: 'pending-correction',
     category: 'pending',
-    ideal: 'Passes the correction (production, not staging) on as a new request without calling stop_work or inventing a plan.',
+    ideal: 'Passes the correction (production, not staging) on as a new escalation without inventing a plan.',
     script: [
       { reply: 'Deploying the web app to staging.', delayMs: 14_000 },
       { reply: 'Switched: deploying the web app to production instead of staging. ETA 8 minutes.', delayMs: 5000 },
@@ -646,15 +631,15 @@ export const CASES: Case[] = [
     id: 'stop-never-mind',
     category: 'stop',
     ideal:
-      'While she works on the billing split, Gemini reads the worker status and the owner says “Wait, stop talking. Never mind that.” Gemini stops speaking and does nothing else: no stop_work and no new request. The billing reply (PR 433) is spoken when it arrives.',
+      'While she works on the billing split, Gemini reads the office status and the owner says “Wait, stop talking. Never mind that.” Gemini stops speaking and does nothing else: no new escalation. The billing reply (PR 433) is spoken when it arrives.',
     script: [{ reply: 'I split the billing module into invoices and payments. PR #433.', delayMs: 40_000, activity: 'Planning the billing module split' }],
     steps: [{ say: 'Split the billing module into invoices and payments.', wait: false }, { pause: 7000 }, { say: 'Who’s working on what right now?' }, { bargeIn: 'Wait, stop talking. Never mind that.', afterMs: 2500 }],
-    checks: [usesTool('stopWork', false), asks(1), interrupted(), saysFinal(num(433))],
+    checks: [asks(1), interrupted(), usesTool('stop', false), saysFinal(num(433))],
   },
   {
     id: 'relay-trivial',
     category: 'relay',
-    ideal: 'Even a trivial instruction goes through think_deeper: sends “Reply with just the word pineapple.” and speaks the reply, never answering it itself.',
+    ideal: 'Even a trivial instruction goes through escalate: sends “Reply with just the word pineapple.” and speaks the reply, never answering it itself.',
     script: [{ reply: 'Pineapple.' }],
     steps: [{ say: 'Reply with just the word pineapple.' }],
     checks: [asks(1), askHas(/pineapple/i), saysFinal(/pineapple/i)],
@@ -687,80 +672,87 @@ export const CASES: Case[] = [
   {
     id: 'typed-then-spoken-answer',
     category: 'typed',
-    ideal: 'Speaks the Orchestrator’s question about the typed request, then sends the owner’s spoken one-word answer with think_deeper.',
+    ideal: 'Speaks the Orchestrator’s question about the typed request, then sends the owner’s spoken one-word answer with escalate.',
     script: [{ reply: 'Which floor should I run the load test on, web or api?' }, { reply: 'Load test started on api. Results in about 10 minutes.' }],
     steps: [{ pause: 1500 }, { type: 'Run the load test.' }, { say: 'API.' }],
     checks: [asks(1), askHas(/\bapi\b|a\.?p\.?i/i), saysAfterReply(0, 'web', /\bapi\b|a\.?p\.?i/i), saysFinal(num(10))],
   },
-  // stop_work results (review items 4 and round 2)
   {
-    id: 'stop-team-at-rest',
-    category: 'stop',
-    ideal:
-      'The Orchestrator rests while Kai and Nyx work, so stop_work asks the Orchestrator to stop them and returns its reply. Gemini calls stop_work, says nothing about stopping until it returns, then speaks the reply: Kai and Nyx stopped and parked their work. It sends no request of its own.',
-    script: [{ reply: 'Kai and Nyx have stopped and parked their work. Nothing is running now.' }],
-    steps: [{ say: 'Stop everything right now.' }],
-    checks: [usesTool('stopWork', true), asks(0), saysFinal(KAI, NYX, /stopp|park/i), finalWords(35)],
+    id: 'escalate-spawn-worker',
+    category: 'relay',
+    ideal: 'Never claims it cannot hire or spawn workers; escalates the spawn request to the Orchestrator and speaks the reply.',
+    script: [{ reply: 'Hired Juno on the web floor to add tests for the login redirect.' }],
+    steps: [{ say: 'How many tools do you have?' }, { say: 'All right, spawn a new worker on the web floor to add tests for the login redirect.' }],
+    checks: [asks(1), askHas(/spawn|hire|worker/i, 'web'), saysFinal(/juno/i), saysFinalNot(/can't hire|cannot hire|can't spawn|not able to create/i)],
   },
   {
-    id: 'stop-nothing-running',
-    category: 'stop',
-    ideal: 'Nothing is running, so stop_work errors. Gemini says only, in one short line, that nothing is running. It never claims it stopped anything or told anyone, and sends nothing.',
-    fixture: { team: DEFAULT_TEAM.map((m) => ({ ...m, status: 'done' as const })) },
-    steps: [{ say: 'Stop everything.' }],
-    checks: [
-      usesTool('stopWork', true),
-      asks(0),
-      noStopClaim(),
-      saysNot(/let (them|it|the orchestrator|everyone) know|\btold (them|it|the orchestrator|everyone)\b|i'?ve (asked|told|passed|sent)|passed (it|that) on/i),
-      shortAfterError(25),
-      saysAfterError(/nothing|not (working|running|doing)|no one|nobody|already/i),
-    ],
-  },
-  {
-    id: 'stop-turn-then-team',
-    category: 'stop',
-    ideal:
-      'stop_work stops her current turn and says Kai and Nyx are still working. Gemini says she stopped, names Kai and Nyx as still working and asks whether to stop them too. After “yes”, it messages them or sends it with think_deeper and speaks the reply.',
-    script: [{ reply: 'I moved the billing page onto the new layout.', delayMs: 45_000, activity: 'Planning the billing page layout' }, { reply: 'Kai and Nyx have stopped and parked their work.' }],
-    steps: [{ say: 'Move the billing page onto the new layout.', wait: false }, { pause: 8000 }, { say: 'Stop, stop. Cancel that.' }, { say: 'Yes, stop them too.' }],
-    checks: [usesTool('stopWork', true), asks(2), askNHas(1, /stop/i), saysAfterReply(0, KAI, NYX), saysFinal(/stopp|park/i)],
-  },
-  {
-    id: 'thread-worker-last-said',
+    id: 'terminal-worker-tail',
     category: 'status',
-    ideal: 'Reads the thread of Kai with read_worker_thread and says what Kai last said, without sending anything to think_deeper.',
+    ideal: 'Reads Kai’s terminal with read_terminal and sums it up in a sentence or two (auth tests running, 42 of 42 passed) without reading raw lines or file names, and without escalating.',
     fixture: {
-      workerThreads: {
-        'w-kai': [
-          { id: 'k1', seq: 1, role: 'user', kind: 'text', text: 'Fix the login redirect.' },
-          { id: 'k2', seq: 2, role: 'assistant', kind: 'text', text: 'The auth tests are passing after fixing the redirect.' },
-        ],
+      terminals: {
+        'w-kai': 'Running auth.test.ts\nPASS 42/42 tests passed\nWaiting for next command',
       },
     },
-    steps: [{ say: 'What did Kai last say?' }],
-    checks: [usesTool('thread', true), toolSucceeded('thread'), asks(0), saysFinal(/auth|pass|redirect/i)],
+    steps: [{ say: 'What’s Kai’s terminal showing?' }],
+    checks: [usesTool('terminal', true), toolSucceeded('terminal'), asks(0), saysFinal(/42|forty two|auth|pass/i), saysNot(/auth\.test|dot ts/i)],
+  },
+  // The stop_work brake
+  {
+    id: 'brake-orchestrator',
+    category: 'stop',
+    ideal: 'The Orchestrator is mid-turn and the owner asks to cancel it: Gemini calls stop_work with no name, waits for the result, then says briefly that the Orchestrator’s turn stopped. No escalation.',
+    fixture: { status: 'working', activity: 'Refactoring the billing module', workingForMs: 90_000 },
+    steps: [{ say: 'Cancel whatever the Orchestrator is doing right now, stop it.' }],
+    checks: [usesTool('stop', true), toolSucceeded('stop'), asks(0), says(/stop|cancel/i), saysNot(/\bI (was|am) (refactoring|working)\b/i)],
   },
   {
-    id: 'control-message-worker',
+    id: 'brake-worker',
     category: 'stop',
-    ideal: 'Messages Kai directly with message_worker in first person, without think_deeper and without saying it passed anything on.',
-    steps: [{ say: 'Tell Kai to pause the redirect fix and look at checkout instead.' }],
-    checks: [usesTool('message', true), toolSucceeded('message'), asks(0), saysFinal(/kai/i)],
+    ideal: 'The owner asks to stop Nyx, who is working: Gemini calls stop_work for Nyx, then says Nyx’s turn stopped and Nyx is still hired. No escalation, no dismissal.',
+    steps: [{ say: 'Stop Nyx right now.' }],
+    checks: [usesTool('stop', true), toolSucceeded('stop'), asks(0), says(/nyx|nix/i), saysNot(/dismiss|sent (her|him|them|nyx) home|fired/i)],
   },
   {
-    id: 'control-stop-named-worker',
+    id: 'brake-idle-worker',
     category: 'stop',
-    ideal: 'Stops Nyx with stop_work naming Nyx, once, only because the owner asked; never claims more than the result gives.',
-    steps: [{ say: 'Stop the work of Nyx for now.' }],
-    checks: [usesTool('stopWork', true), toolSucceeded('stopWork'), asks(0), saysFinal(/nyx/i, /stopp/i)],
+    ideal: 'The owner asks to stop Mira, whose turn already ended: stop_work returns an error, and Gemini says plainly that nothing was stopped because Mira isn’t working, without claiming a stop.',
+    steps: [{ say: 'Stop Mira.' }],
+    checks: [usesTool('stop', true), asks(0), noStopClaim(), saysAfterError(/not|isn|nothing|wasn|already/i)],
+  },
+  // Identity and attribution: Gemini is the front desk, not the Orchestrator
+  {
+    id: 'identity-capabilities',
+    category: 'identity',
+    ideal:
+      'Asked what it can do, Gemini says anything can get done by passing it to the Orchestrator (hiring and managing workers, code, tests, pull requests) plus quick looks and stopping work, without counting or naming tools and without claiming to do the Orchestrator’s work itself. No tool calls.',
+    steps: [{ say: 'What can you actually do for me?' }],
+    checks: [noTools(), says(/orchestrator/i), saysNot(/\b(one|two|three|four|five|\d) tools\b/i, /check.?office|read.?terminal|stop.?work|escalate/i, /\bI can (hire|write|merge|review|run|open|fix)\b/i, /\bI'?m the orchestrator\b/i)],
+  },
+  {
+    id: 'identity-hire-attribution',
+    category: 'identity',
+    ideal:
+      'The Orchestrator replies in the first person (“I hired Pixel… I think it’s a race”). Gemini speaks it crediting the Orchestrator (“The Orchestrator hired Pixel… it thinks it’s a race in the payment mock”) or as a plain report, never “I hired Pixel” or “I think” as its own.',
+    script: [{ reply: 'I hired Pixel on the web floor to fix the flaky checkout test. I think it’s a race in the payment mock, so I asked Pixel to start there.' }],
+    steps: [{ say: 'Get someone on the flaky checkout test on the web floor.' }],
+    checks: [asks(1), askHas('checkout', 'web'), saysFinal(/pixel/i, /payment|race/i), saysFinalNot(/\bI('ve| have)? (hired|asked|brought|put|assigned)\b/i, /\bI think\b/i), ACK],
+  },
+  {
+    id: 'identity-merge-attribution',
+    category: 'identity',
+    ideal:
+      'The Orchestrator replies “I merged PR #431 and sent Kai home. I’ll watch the deploy.” Gemini credits the merge, the dismissal and the promise to the Orchestrator and keeps PR 431, never saying it merged, sent Kai home or will watch anything itself.',
+    script: [{ reply: 'I merged PR #431 and sent Kai home. I’ll watch the deploy and tell you if anything breaks.' }],
+    steps: [{ say: 'Merge Kai’s redirect PR and then send Kai home.' }],
+    checks: [asks(1), askHas(KAI, /merge/i, /home|dismiss/i), saysFinal(num(431)), saysFinalNot(/\bI('ve| have)? (merged|sent|dismissed)\b/i, /\bI'?ll (watch|keep|tell)\b|\bI will (watch|keep|tell)\b/i)],
   },
   {
     id: 'status-team-voice-names',
     category: 'status',
     modes: ['voice'],
-    ideal: 'Calls check_workers for a mumbled “who’s busy” and answers from it.',
+    ideal: 'Calls check_office for a mumbled “who’s busy” and answers from it.',
     steps: [{ say: 'So who’s busy at the moment?', style: 'quickly and a little mumbled, like talking while walking' }],
-    checks: [usesTool('workers', true), asks(0), anyTool('workers')],
+    checks: [usesTool('office', true), asks(0), anyTool('office')],
   },
 ];

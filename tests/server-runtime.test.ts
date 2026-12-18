@@ -141,7 +141,7 @@ test('/api/voice/calls serves every owner session the office lets in: paired, or
   void (assert.equal(post.status, 405), assert.equal(new Headers(post.headers).get('allow'), 'GET'));
 });
 test('/api/voice/settings serves the voice settings to owner sessions, never the key', async () => {
-  const state = { model: 'gemini-4-live', off: ['stop_work'], envKey: 'AIza…abcd' };
+  const state = { model: 'gemini-4-live', off: ['read_terminal'], envKey: 'AIza…abcd' };
   const { calls, handler } = httpContext({ access: (req) => (req.url?.includes('t=') ? { ok: true } : { ok: false }), voiceSettings: () => state as never });
   const hit = async (path: string, method = 'GET') => {
     const { res, output } = response();
@@ -152,6 +152,58 @@ test('/api/voice/settings serves the voice settings to owner sessions, never the
   const ok = await hit('/api/voice/settings?t=office-link');
   void (assert.equal(ok.status, 200), assert.deepEqual(ok.body, state));
   assert.equal((await hit('/api/voice/settings?t=office-link', 'POST')).status, 405);
+});
+test('/api/voice/office and /api/voice/terminal answer owner GETs without an Origin header and forward query params', async () => {
+  const officeSnap = { orchestrator: { status: 'idle' }, floors: [{ name: 'web', workers: [] }] };
+  const seen: { office?: string; terminal?: [string, string | undefined, number | undefined] } = {};
+  const { calls, handler } = httpContext({
+    access: (req) => (req.url?.includes('t=') ? { ok: true } : { ok: false }),
+    voiceOffice: (floor) => ((seen.office = floor), officeSnap),
+    voiceTerminal: (name, floor, lines) => ((seen.terminal = [name, floor, lines]), { worker: name, floor, status: 'working', lines: 1, terminal: 'ok' }),
+  });
+  const hit = async (path: string, method = 'GET', origin?: string) => {
+    const { res, output } = response();
+    await handler(request(path, method, origin), res);
+    return { ...output, body: output.body ? JSON.parse(output.body) : undefined };
+  };
+  void (await hit('/api/voice/office'), assert.deepEqual(calls, ['refused'], 'the owner gate still applies'));
+  assert.equal((await hit('/api/voice/office?t=link', 'POST', 'http://localhost:1234')).status, 405);
+  const office = await hit('/api/voice/office?t=link&floor=web');
+  void (assert.equal(office.status, 200, 'a same-origin browser GET carries no Origin'), assert.deepEqual(office.body, officeSnap), assert.equal(seen.office, 'web'));
+  const terminal = await hit('/api/voice/terminal?t=link&name=Kai&floor=web&lines=25');
+  void (assert.equal(terminal.status, 200), assert.deepEqual(seen.terminal, ['Kai', 'web', 25]), assert.equal(terminal.body.terminal, 'ok'));
+  assert.equal((await hit('/api/voice/terminal?t=link&name=Kai', 'POST', 'http://localhost:1234')).status, 405);
+  const { res, output } = response();
+  await handler(request('/api/voice/scrollback?t=link&name=Kai', 'GET'), res);
+  assert.notEqual(output.status, 200, 'the old route is gone');
+});
+test('/api/voice/stop takes only an owner POST with the office Origin or a paired device header', async () => {
+  const stops: [string | undefined, string | undefined][] = [];
+  const { handler } = httpContext({
+    access: (req) => (req.url?.includes('d=') ? { ok: true, device: { id: 'phone', kind: 'phone' }, header: req.headers['x-device'] === '1' } : req.url?.includes('t=') ? { ok: true } : { ok: false }),
+    voiceStop: (name, floor) => (stops.push([name, floor]), name ? { stopped: name, floor: floor ?? 'web', result: `I stopped ${name}’s current turn on web.` } : { error: 'Nothing was stopped.' }),
+  });
+  const hit = async (path: string, method: string, body: unknown, origin?: string, headers: Record<string, string> = {}) => {
+    const { res, output } = response();
+    const req = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), request(path, method, origin));
+    Object.assign(req.headers, headers);
+    await handler(req, res);
+    return { ...output, body: output.body ? JSON.parse(output.body) : undefined };
+  };
+  const get = await hit('/api/voice/stop?t=link', 'GET', {});
+  void (assert.equal(get.status, 405), assert.equal(new Headers(get.headers).get('allow'), 'POST'));
+  assert.equal((await hit('/api/voice/stop?t=link', 'POST', { name: 'Kai' })).status, 403, 'no Origin');
+  assert.equal((await hit('/api/voice/stop?t=link', 'POST', { name: 'Kai' }, 'https://foreign.example')).status, 403, 'another site');
+  assert.equal((await hit('/api/voice/stop?d=tok', 'POST', { name: 'Kai' })).status, 403, 'a device token without its header');
+  assert.deepEqual(stops, [], 'nothing refused was stopped');
+  const ok = await hit('/api/voice/stop?t=link', 'POST', { name: ' Kai ', floor: 'web', extra: 1 }, 'http://localhost:1234');
+  void (assert.equal(ok.status, 200), assert.deepEqual(ok.body, { stopped: 'Kai', floor: 'web', result: 'I stopped Kai’s current turn on web.' }));
+  const phone = await hit('/api/voice/stop?d=tok', 'POST', {}, undefined, { 'x-device': '1' });
+  void (assert.equal(phone.status, 200), assert.deepEqual(phone.body, { error: 'Nothing was stopped.' }));
+  assert.deepEqual(stops, [
+    ['Kai', 'web'],
+    [undefined, undefined],
+  ]);
 });
 test('/api/live/session requires an owner POST and distinguishes a missing key from a failed mint', async (t) => {
   let key: string | undefined;
@@ -179,7 +231,7 @@ test('/api/live/session requires an owner POST and distinguishes a missing key f
   assert.deepEqual(JSON.parse(String(mint.mock.calls[0].arguments[1]?.body)).bidiGenerateContentSetup.sessionResumption, {});
 });
 test('/api/live/session mints a new call with the voice settings and lets a resumed call keep its own', async (t) => {
-  const settings = { model: 'gemini-4-live', off: ['check_workers' as const], thinkingLevel: 'HIGH' as const };
+  const settings = { model: 'gemini-4-live', off: ['check_office' as const], thinkingLevel: 'HIGH' as const };
   const { handler } = httpContext({ voiceSession: () => voiceSessionConfig(settings, { office: 'test-office-key' }) });
   const mint = t.mock.method(globalThis, 'fetch', async () => Response.json({ name: 'auth_tokens/test' }));
   const hit = async (body: unknown) => {
@@ -195,16 +247,14 @@ test('/api/live/session mints a new call with the voice settings and lets a resu
     };
   };
   const fresh = await hit({});
-  void (assert.equal(fresh.model, 'models/gemini-4-live'), assert.deepEqual(fresh.tools, ['think_deeper', 'read_worker_thread', 'message_worker', 'stop_work']), assert.equal(fresh.thinkingLevel, 'HIGH'));
+  void (assert.equal(fresh.model, 'models/gemini-4-live'), assert.deepEqual(fresh.tools, ['escalate', 'read_terminal', 'stop_work']), assert.equal(fresh.thinkingLevel, 'HIGH'));
   void (assert.equal(fresh.session.model, 'gemini-4-live'), assert.deepEqual(fresh.session.tools, fresh.tools));
-  const resumed = await hit({ handle: 'h1', model: 'gemini-live-1', tools: ['think_deeper', 'check_workers', 'read_worker_thread', 'message_worker', 'stop_work'], thinkingLevel: 'MINIMAL' });
-  void (assert.equal(resumed.model, 'models/gemini-live-1'), assert.deepEqual(resumed.tools, ['think_deeper', 'check_workers', 'read_worker_thread', 'message_worker', 'stop_work']), assert.equal(resumed.thinkingLevel, 'MINIMAL'));
+  const resumed = await hit({ handle: 'h1', model: 'gemini-live-1', tools: ['escalate', 'check_office', 'read_terminal'], thinkingLevel: 'MINIMAL' });
+  void (assert.equal(resumed.model, 'models/gemini-live-1'), assert.deepEqual(resumed.tools, ['escalate', 'check_office', 'read_terminal']), assert.equal(resumed.thinkingLevel, 'MINIMAL'));
   const resumedFallback = await hit({ handle: 'h1', thinkingLevel: 'XHIGH' });
   assert.equal(resumedFallback.thinkingLevel, 'HIGH');
-  const ignored = await hit({ model: 'gemini-live-1', tools: ['think_deeper'], thinkingLevel: 'MINIMAL' });
-  void (assert.equal(ignored.model, 'models/gemini-4-live', 'only a resumed call keeps its own'),
-  assert.deepEqual(ignored.tools, ['think_deeper', 'read_worker_thread', 'message_worker', 'stop_work']),
-  assert.equal(ignored.thinkingLevel, 'HIGH'));
+  const ignored = await hit({ model: 'gemini-live-1', tools: ['escalate'], thinkingLevel: 'MINIMAL' });
+  void (assert.equal(ignored.model, 'models/gemini-4-live', 'only a resumed call keeps its own'), assert.deepEqual(ignored.tools, ['escalate', 'read_terminal', 'stop_work']), assert.equal(ignored.thinkingLevel, 'HIGH'));
 });
 test('asynchronous extracted floor failures retain the HTTP handler error response', async (t) => {
   const errors = t.mock.method(console, 'error', () => {});

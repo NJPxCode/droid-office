@@ -19,6 +19,7 @@ import { readGpuStats } from '../gpu-stats.js';
 import { mintGeminiLiveSession, validResumeHandle } from '../gemini-live.js';
 import { createDroidUsage } from '../droid-usage.js';
 import type { VoiceCallsState } from '../../shared/voice-cost.js';
+import type { VoiceOfficeSnapshot, VoiceStopResult, VoiceTerminalResult } from '../../shared/voice-relay.js';
 import type { VoiceSettingsState } from '../../shared/voice-settings.js';
 import { voiceResumeConfig, type VoiceSessionConfig } from '../voice-settings.js';
 import { hireSessions } from '../hire-sessions.js';
@@ -79,6 +80,9 @@ type HttpContext = {
   voiceSession(): VoiceSessionConfig;
   voiceSettings(): VoiceSettingsState;
   voiceCalls(): VoiceCallsState;
+  voiceOffice?(floor?: string): VoiceOfficeSnapshot | { error: string };
+  voiceTerminal?(name: string, floor?: string, lines?: number): VoiceTerminalResult | { error: string };
+  voiceStop?(name?: string, floor?: string): VoiceStopResult | { error: string };
 };
 const PUBLIC_NO_CACHE = new Set(['/favicon.svg', '/factory-glyph.svg', '/manifest.webmanifest', '/dashboard.webmanifest']);
 export function createHttpHandler(ctx: HttpContext) {
@@ -297,6 +301,30 @@ export function createHttpHandler(ctx: HttpContext) {
       if (p === '/api/voice/settings') {
         if (req.method !== 'GET') return send(res, 405, { error: 'Use GET' }, { allow: 'GET' });
         return send(res, 200, voiceSettings());
+      }
+      // Read-only like /api/voice/calls: browsers send no Origin on a same-origin GET, so the owner gate alone decides.
+      if (p === '/api/voice/office') {
+        if (req.method !== 'GET') return send(res, 405, { error: 'Use GET' }, { allow: 'GET' });
+        if (!ctx.voiceOffice) return send(res, 503, { error: 'Office status is unavailable.' });
+        const floor = url.searchParams.get('floor') ?? undefined;
+        return send(res, 200, ctx.voiceOffice(floor));
+      }
+      if (p === '/api/voice/terminal') {
+        if (req.method !== 'GET') return send(res, 405, { error: 'Use GET' }, { allow: 'GET' });
+        if (!ctx.voiceTerminal) return send(res, 503, { error: 'Worker terminals are unavailable.' });
+        const name = url.searchParams.get('name') ?? '';
+        const floor = url.searchParams.get('floor') ?? undefined;
+        const rawLines = url.searchParams.get('lines');
+        const lines = rawLines !== null && rawLines !== '' ? Number(rawLines) : undefined;
+        return send(res, 200, ctx.voiceTerminal(name, floor, Number.isFinite(lines) ? lines : undefined));
+      }
+      if (p === '/api/voice/stop') {
+        if (req.method !== 'POST') return send(res, 405, { error: 'Use POST' }, { allow: 'POST' });
+        if (!ownRequest()) return send(res, 403, { error: 'Stop work from the companion or the office itself.' });
+        if (!ctx.voiceStop) return send(res, 503, { error: 'Stopping work is unavailable.' });
+        const body = await readJsonObj(req, 1024);
+        const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+        return send(res, 200, ctx.voiceStop(text(body?.name), text(body?.floor)));
       }
       if (p === '/api/live/session') {
         if (req.method !== 'POST') return send(res, 405, { error: 'Use POST' }, { allow: 'POST' });
