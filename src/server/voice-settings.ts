@@ -19,7 +19,7 @@ import {
 export type VoiceSessionConfig = {
   key?: string;
   model: string;
-  /** Gemini tools to declare, in declaration order. Always includes `ask_orchestrator`. */
+  /** Gemini tools to declare, in declaration order. Always includes `think_deeper`. */
   tools: VoiceToolName[];
   /** Gemini Live's `generationConfig.thinkingConfig.thinkingLevel`. */
   thinkingLevel: VoiceThinkingLevel;

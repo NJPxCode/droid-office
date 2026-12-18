@@ -121,7 +121,7 @@ export const SETTINGS_CARDS = [
   { pane: 'voice', title: 'Gemini API key', keywords: 'gemini api key google aistudio connect replace disconnect live voice call calls DROID_OFFICE_GEMINI_LIVE_KEY env' },
   { pane: 'voice', title: 'Voice model', keywords: 'gemini live model voice call calls talk microphone gemini-live-1 gemini-4-live' },
   { pane: 'voice', title: 'Voice model thinking', keywords: 'gemini live thinking level effort reasoning minimal low medium high voice call' },
-  { pane: 'voice', title: 'Voice tools', keywords: 'gemini live tools ask_orchestrator orchestrator_status stop_orchestrator status stop voice call on off' },
+  { pane: 'voice', title: 'Voice tools', keywords: 'gemini live tools think_deeper check_workers read_worker_thread message_worker stop_work workers control status thread message stop voice call on off' },
   { pane: 'voice', title: 'Voice call costs', keywords: 'gemini live voice call calls cost costs spend price usage tokens history today week month' },
   { pane: 'office', title: 'Workspace folder', keywords: 'workspace folder projects elevator floors git look for' },
   { pane: 'office', title: 'Outside', keywords: 'outside sky weather clock time city' },
