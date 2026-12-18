@@ -1,4 +1,5 @@
 import type { WorkerStatus } from '../../shared/protocol.js';
+import { parseUsageLimitScreen } from '../../shared/limit-auto-continue.js';
 import { clipText } from './text.js';
 import type { WorkerRetryStatus } from './types.js';
 const AT_REST = /\? for help/;
@@ -49,6 +50,8 @@ export function inspectTerminalRetry(rows: readonly string[] | undefined, status
         const m = re.exec(recent[i]);
         if (m) return { retrying: false, detail: clipText(m[0], 160) };
       }
+    const limitHit = parseUsageLimitScreen(rows);
+    if (limitHit && (status !== 'working' || limitHit.kind === 'standard_menu')) return { retrying: false, detail: clipText(limitHit.detail, 160) };
   }
   return undefined;
 }

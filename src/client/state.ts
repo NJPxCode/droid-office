@@ -43,6 +43,7 @@ import { defaultVoiceSettings, type VoiceSettingsState } from '../shared/voice-s
 import { emptySetupState, type SetupState } from '../shared/setup';
 import { emptySubscriptionsState, type SubscriptionsState } from '../shared/subscriptions';
 import { teamOf } from '../shared/team';
+import { DEFAULT_LIMIT_AUTO_CONTINUE, type LimitAutoContinueState } from '../shared/limit-auto-continue';
 import { missionAgent, type MissionControlState } from '../shared/mission-control';
 import type { Visit } from '../shared/visits';
 import type { WorktreeSetupState } from '../shared/worktree-setup';
@@ -68,6 +69,7 @@ export type Topic =
   | 'sky'
   | 'leaveOnMerge'
   | 'freshMain'
+  | 'limitAutoContinue'
   | 'shellIntegration'
   | 'telemetry'
   | 'subagents'
@@ -240,6 +242,7 @@ export class Store {
   sky: SkyState | null = null;
   leaveOnMerge: LeaveOnMergeState = { on: false };
   freshMain: FreshMainState = { on: true };
+  limitAutoContinue: LimitAutoContinueState = { ...DEFAULT_LIMIT_AUTO_CONTINUE };
   shellIntegration: ShellIntegrationState = { on: true };
   telemetry?: TelemetryState;
   subagents: SubagentsState = { ...SUBAGENT_DEFAULTS };
@@ -328,6 +331,7 @@ export class Store {
         if (msg.jukebox) this.setJukebox(msg.jukebox);
         this.leaveOnMerge = msg.leaveOnMerge ?? { on: false };
         this.freshMain = msg.freshMain ?? { on: true };
+        this.limitAutoContinue = msg.limitAutoContinue ?? { ...DEFAULT_LIMIT_AUTO_CONTINUE };
         this.shellIntegration = msg.shellIntegration ?? { on: true };
         this.subagents = msg.subagents ?? { ...SUBAGENT_DEFAULTS };
         this.bundledSkills = msg.bundledSkills ?? { on: true, disabled: [], skills: [] };
@@ -357,6 +361,7 @@ export class Store {
           'jukebox',
           'leaveOnMerge',
           'freshMain',
+          'limitAutoContinue',
           'shellIntegration',
           'subagents',
           'bundledSkills',
@@ -543,6 +548,10 @@ export class Store {
       case 'freshMain':
         this.freshMain = msg.state;
         this.emit('freshMain');
+        break;
+      case 'limitAutoContinue':
+        this.limitAutoContinue = msg.state;
+        this.emit('limitAutoContinue');
         break;
       case 'shellIntegration':
         this.shellIntegration = msg.state;

@@ -2,7 +2,7 @@ import { emptyLimits, type FactoryLimitsState, type FactoryLimitWindows } from '
 import type { FactoryApi } from './api.js';
 import { HttpError, SliceFeature, badRequest, type FactoryRoute, type FeatureHost } from './feature.js';
 export const LIMITS_RECHECK_MS = 10_000;
-export type LimitsOptions = { hostedWorkers?: () => boolean; now?: () => number };
+export type LimitsOptions = { hostedWorkers?: () => boolean; now?: () => number; onLimits?: (limits: FactoryLimitsState) => void };
 const obj = (v: unknown): Record<string, unknown> => {
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('Factory returned unreadable billing limits.');
   return v as Record<string, unknown>;
@@ -66,7 +66,10 @@ export class LimitsFeature extends SliceFeature<'limits'> {
   async poll(api: FactoryApi): Promise<void> {
     const gen = this.generation;
     const raw = await api.limits();
-    if (gen === this.generation) this.set(limitsOf(raw, (this.opts.now ?? Date.now)()));
+    if (gen === this.generation) {
+      const next = limitsOf(raw, (this.opts.now ?? Date.now)());
+      void (this.set(next), this.opts.onLimits?.(next));
+    }
   }
   override reset() {
     this.generation++;

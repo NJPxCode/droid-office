@@ -15,6 +15,13 @@ export const factoryBalance = (s: FactoryLimitsState): string => `$${(s.extraUsa
 export const factoryReset = (w: UsageWindow, now: number): string =>
   w.resetsAt === null ? (w.usedPercent === 0 ? 'Window not started' : 'Reset time not reported') : w.resetsAt <= now ? 'Reset due · awaiting update' : `Resets in ${durationWords(w.resetsAt - now)}`;
 export const factoryLimitsSummary = (s: FactoryLimitsState): string => `Extra Usage ${factoryBalance(s)} · Overage: ${s.overagePreference ? OVERAGE_LABELS[s.overagePreference] : 'Not selected'}`;
+export function autoContinueSummary(): string {
+  const s = store.limitAutoContinue;
+  const fallback = s.droidCoreFallback === 'block' ? 'Block Droid Core fallback' : 'Allow Droid Core fallback';
+  if (!s.on) return `Auto-continue: Off · ${fallback}`;
+  const resume = s.droidCoreFallback === 'block' ? 'resume on Standard' : s.resumeOn === 'standard' ? 'resume on Standard' : s.resumeOn === 'core' ? 'resume on Droid Core' : 'resume on either reset';
+  return `Auto-continue: On (${resume}) · ${fallback}`;
+}
 export function factoryLimitsNote(factory: FactoryState): string | null {
   const s = factory.limits;
   if (!factory.connection.connected) return 'Connect a Factory API key in Settings → Connections to read limits.';
@@ -57,6 +64,7 @@ export function factoryLimitsView(factory: FactoryState, now: number): HTMLEleme
       }),
     ),
     h('p.factory-limit-summary', {}, factoryLimitsSummary(s)),
+    h('small', {}, autoContinueSummary()),
   );
   if (!s.extraUsageAllowed) nodes.push(h('small', {}, 'Extra Usage is not enabled for this organization.'));
   return nodes;
@@ -72,7 +80,7 @@ export function factoryLimitsPanel(): { element: HTMLElement; dispose(): void } 
   const paint = () => {
     const { connection, limits: s } = store.factory;
     const now = Date.now();
-    const next = JSON.stringify([connection, s, Math.floor(now / 30_000)]);
+    const next = JSON.stringify([connection, s, store.limitAutoContinue, Math.floor(now / 30_000)]);
     if (next !== drawn) void ((drawn = next), body.replaceChildren(...factoryLimitsView(store.factory, now)));
     const online = connection.connected && !connection.rejected;
     const writable = online && factoryLimitsActive(s) && s.canManageOverage;
@@ -102,8 +110,8 @@ export function factoryLimitsPanel(): { element: HTMLElement; dispose(): void } 
       }
     })();
   });
-  const [off, unwatch, timer] = [store.on('factory', paint), watchFactory('limits'), setInterval(paint, 30_000)];
-  return paint(), { element, dispose: () => void (off(), unwatch(), clearInterval(timer)) };
+  const [off, offAuto, unwatch, timer] = [store.on('factory', paint), store.on('limitAutoContinue', paint), watchFactory('limits'), setInterval(paint, 30_000)];
+  return paint(), { element, dispose: () => void (off(), offAuto(), unwatch(), clearInterval(timer)) };
 }
 export function openFactoryLimits() {
   const panel = factoryLimitsPanel();

@@ -1,3 +1,4 @@
+import { DEFAULT_LIMIT_AUTO_CONTINUE, type DroidCoreFallbackPolicy, type LimitAutoContinueSettings, type LimitResumeTier } from '../../../shared/limit-auto-continue';
 import { DEFAULT_ORCHESTRATOR_SETTINGS, type OrchestratorSettings } from '../../../shared/mission-control';
 import { SUBAGENT_MAX_PER_LEAD, type AgentChoice, type SubagentSettings } from '../../../shared/protocol';
 import { ORCHESTRATOR_MODEL_CHANGE, orchestratorStarted } from '../../mission';
@@ -154,6 +155,63 @@ export function workersRows(net: Net) {
     labels.meta.textContent = s.on ? `On · ${modelName} · every ${s.intervalSeconds} s` : 'Off';
   };
   paintLabels();
+  const limitSettings = (): LimitAutoContinueSettings => ({
+    on: store.limitAutoContinue?.on ?? DEFAULT_LIMIT_AUTO_CONTINUE.on,
+    droidCoreFallback: store.limitAutoContinue?.droidCoreFallback ?? DEFAULT_LIMIT_AUTO_CONTINUE.droidCoreFallback,
+    resumeOn: store.limitAutoContinue?.resumeOn ?? DEFAULT_LIMIT_AUTO_CONTINUE.resumeOn,
+  });
+  const sendLimitSettings = (patch: Partial<LimitAutoContinueSettings>) => net.send({ t: 'limitAutoContinue.set', settings: { ...limitSettings(), ...patch } });
+  const autoContinueNote = desc();
+  const autoContinueOn = toggle(
+    'Auto-continue on usage limits',
+    () => limitSettings().on,
+    (on) => sendLimitSettings({ on }),
+  );
+  const coreFallbackNote = desc();
+  const coreFallback = radios<DroidCoreFallbackPolicy>(
+    'Droid Core fallback',
+    [
+      ['allow', 'Allow'],
+      ['block', 'Block'],
+    ] as const,
+    () => limitSettings().droidCoreFallback,
+    (droidCoreFallback) => sendLimitSettings({ droidCoreFallback }),
+  );
+  const resumeOnNote = desc();
+  const resumeOn = radios<LimitResumeTier>(
+    'Restart paused workers when',
+    [
+      ['either', 'Either resets'],
+      ['standard', 'Standard resets'],
+      ['core', 'Droid Core resets'],
+    ] as const,
+    () => limitSettings().resumeOn,
+    (resumeOn) => sendLimitSettings({ resumeOn }),
+  );
+  const resumeOnRow = nest(card('Restart paused workers when', { desc: resumeOnNote, control: resumeOn.row }));
+  const paintLimits = () => {
+    const s = limitSettings();
+    const factoryConnected = store.factory.connection.connected && !store.factory.connection.rejected;
+    void (autoContinueOn.paint(), coreFallback.paint(), resumeOn.paint());
+    autoContinueNote.textContent = s.on
+      ? factoryConnected
+        ? 'On. When a native Factory worker hits a usage limit, the office watches Factory billing limits and sends “continue” once quota resets or Extra Usage is added.'
+        : 'On (timer fallback). Connect a Factory API key in Connections for live limit tracking; otherwise the office waits for Droid’s reported reset countdown.'
+      : 'Off. When a native Factory worker hits a usage limit, it stays paused until you reply.';
+    coreFallbackNote.textContent =
+      s.droidCoreFallback === 'block'
+        ? 'Block. If Standard quota runs out and Droid drops a Standard worker down to Droid Core mid-run, the office interrupts it and holds it on its Standard model until Standard resets.'
+        : 'Allow. If Standard quota runs out mid-run, Droid can drop down to a Droid Core model and keep working.';
+    const showResumeOn = s.on && s.droidCoreFallback === 'allow';
+    resumeOnRow.classList.toggle('hidden', !showResumeOn);
+    resumeOnNote.textContent =
+      s.resumeOn === 'standard'
+        ? 'For Standard workers (even if they dropped down to Droid Core), wait until Standard resets, switch back to their Standard model, and send “continue”.'
+        : s.resumeOn === 'core'
+          ? 'For workers that dropped down to Droid Core (or started on it), send “continue” as soon as Droid Core resets. Workers still on Standard wait for Standard.'
+          : 'Send “continue” as soon as either Standard or Droid Core resets. If Standard resets first for a worker that dropped down, it switches back to its Standard model first.';
+  };
+  paintLimits();
   const offs = [
     store.on('leaveOnMerge', paintLeave),
     store.on('freshMain', paintFresh),
@@ -162,6 +220,8 @@ export function workersRows(net: Net) {
     store.on('bundledSkills', paintBundledSkills),
     store.on('subagents', paintReview),
     store.on('workerLabels', paintLabels),
+    store.on('limitAutoContinue', paintLimits),
+    store.on('factory', paintLimits),
   ];
   return {
     groups: [
@@ -171,6 +231,7 @@ export function workersRows(net: Net) {
         card('Worker limit', { desc: limitNote, control: limitRow }),
         card('Workers whose pull request merged', { desc: leaveNote, control: leave.row }),
       ),
+      group('Usage limits', card('Auto-continue on usage limits', { desc: autoContinueNote, control: autoContinueOn.el }), card('Droid Core fallback', { desc: coreFallbackNote, control: coreFallback.row }), resumeOnRow),
       group(
         'Guidance',
         card('Prompts', { desc: promptsNote, control: promptsOpen }),

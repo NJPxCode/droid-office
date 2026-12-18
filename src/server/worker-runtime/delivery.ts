@@ -1,3 +1,4 @@
+import type { WorkerInfo } from '../../shared/protocol.js';
 import { withImages } from '../../shared/drops.js';
 import { CTRL_ENTER, wantsCsiEnter } from '../../shared/csi-enter.js';
 import { readDroidPending, showsAs } from '../../shared/droid-queue.js';
@@ -13,9 +14,11 @@ import { truncate } from './activity.js';
 type DeliveryContext = {
   get(id: string): Worker | undefined;
   closing(): boolean;
+  changing(id: string): boolean;
   persist(): void;
   update(worker: Worker): void;
   notePrompt(worker: Worker, text: string): void;
+  onManualPrompt?(info: WorkerInfo): void;
   resume(id: string, text: string): string | undefined;
   drops: Pick<DropStore, 'adopt'>;
 };
@@ -33,14 +36,18 @@ export class WorkerDelivery {
   private isAsking(w: Worker): boolean {
     return w.info.status === 'needs_input' || (!!w.term && w.info.kind === 'agent' && readDroidScreen(screenRows(w.term)) === 'asking');
   }
-  prompt(id: string, text: string, images?: readonly string[], queue = false, avoidMenu = false): string | undefined {
+  prompt(id: string, text: string, images?: readonly string[], queue = false, options?: { avoidMenu?: boolean; internal?: boolean }): string | undefined {
+    const { avoidMenu = false, internal = false } = options ?? {};
     const w = this.context.get(id);
     if (!w) return 'No such worker';
     if (!w.pty) return 'Worker is not running';
+    if (w.rewind) return `${w.info.name} is rewinding its conversation`;
+    if (this.context.changing(id)) return `${w.info.name} is changing a setting. Try again in a moment.`;
     if (avoidMenu && this.isAsking(w)) return `${w.info.name} is waiting on an answer in its own terminal. Nothing was sent.`;
     const typed = text.replace(/\r\n?/g, '\n').trim();
     const clean = images?.length ? withImages(typed, this.context.drops.adopt(id, images)) : typed;
     if (!clean) return 'Empty prompt';
+    if (!internal) this.context.onManualPrompt?.(w.info);
     const side = w.term && w.info.kind === 'agent' ? readSideChat(screenRows(w.term)) : undefined;
     const question = side ? sideQuestion(clean) : undefined;
     if (question) this.typeIn(w, question, '\r', false, undefined, avoidMenu);
@@ -103,6 +110,8 @@ export class WorkerDelivery {
   async urgentPrompt(id: string, text: string, images?: readonly string[]): Promise<{ error?: string; interrupted?: boolean }> {
     const w = this.context.get(id);
     if (!w) return { error: 'No such worker' };
+    if (w.rewind) return { error: `${w.info.name} is rewinding its conversation` };
+    if (this.context.changing(id)) return { error: `${w.info.name} is changing a setting. Try again in a moment.` };
     if (w.info.status === 'starting') return { error: `${w.info.name} is still starting up: try again in a few seconds` };
     if (w.info.status === 'needs_input') return { error: `${w.info.name} is waiting on an answer in its own terminal (${w.info.activity ?? 'a prompt'}): someone has to answer it there` };
     if (!w.pty) {
@@ -355,6 +364,10 @@ export class WorkerDelivery {
   flushOutbox(w: Worker) {
     void (clearTimeout(w.outboxTimer), (w.outboxTimer = undefined));
     if (!w.outbox.length || w.launchPrompt || this.context.closing() || this.context.get(w.info.id) !== w || !w.pty) return;
+    if (w.rewind || this.context.changing(w.info.id)) {
+      void ((w.outboxTimer = setTimeout(() => this.flushOutbox(w), 250)), w.outboxTimer.unref());
+      return;
+    }
     if (w.info.status !== 'done' && w.info.status !== 'idle') return;
     const wait = (w.info.lastInputAt ?? 0) + NOTICE_TYPING_MS - Date.now();
     if (wait > 0) {

@@ -1,6 +1,7 @@
 import { rmSync } from 'node:fs';
 import path from 'node:path';
-import type { WorkerAsk, WorkerInfo, WorkerStatus } from '../../shared/protocol.js';
+import type { AgentEffort, WorkerAsk, WorkerInfo, WorkerStatus } from '../../shared/protocol.js';
+import type { WorkerLimitPause } from '../../shared/limit-auto-continue.js';
 import { withImages } from '../../shared/drops.js';
 import { type Worktrees, describeWork, type WorktreeCleanup, type WorktreeRef } from '../worktrees.js';
 import { withoutReminders } from '../../shared/prompts.js';
@@ -18,7 +19,18 @@ type LifecycleDependencies = {
   readonly adopt: (
     w: Worker,
     adopted: Adopted,
-    saved: { ptyId: string; status: WorkerStatus; acked: boolean; waitingSince?: number | undefined; ask?: WorkerAsk | undefined; launchPrompt?: { text: string; at: number } | undefined; outbox?: string[] | undefined },
+    saved: {
+      ptyId: string;
+      status: WorkerStatus;
+      acked: boolean;
+      waitingSince?: number | undefined;
+      ask?: WorkerAsk | undefined;
+      launchPrompt?: { text: string; at: number } | undefined;
+      outbox?: string[] | undefined;
+      limitPause?: WorkerLimitPause | undefined;
+      limitPauseHitAt?: number | undefined;
+      limitPauseRestoreEffort?: AgentEffort | undefined;
+    },
   ) => void;
   readonly asleep: (info: WorkerInfo) => boolean | undefined;
   readonly briefed: (w: Worker, prompt: string | undefined) => string | undefined;
@@ -95,6 +107,7 @@ export function createLifecycle(ctx: LifecycleDependencies) {
     const modelError = w.info.kind === 'agent' ? ctx.modelGate(w.info.activeModel ?? w.info.model) : undefined;
     if (modelError) return modelError;
     if (ctx.checkLost(w, true)) return lostMessage(w.info);
+    void (delete w.info.limitPause, delete w.limitPauseHitAt, delete w.limitPauseRestoreEffort);
     void (clockWork(w.info, 'starting'), (w.info.status = 'starting'), (w.info.exitCode = undefined));
     const text = images?.length ? withImages(prompt ?? '', ctx.drops.adopt(id, images)) : prompt;
     const first = w.info.sessionId ? text : ctx.briefed(w, text);

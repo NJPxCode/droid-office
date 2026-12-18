@@ -1,6 +1,7 @@
 package ai.factory.droidoffice.core
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -192,6 +193,24 @@ class ProtocolTest {
         assertEquals(mapOf("custom:droidproxy:gpt-6.1-sol" to ModelAvailability.SignedOut("codex")), (Protocol.decode(withSubs) as ServerMsg.Welcome).availability)
         val msg = Protocol.decode("""{"t":"subscriptions","state":{"availability":{"custom:droidproxy:gpt-6.1-sol":{"state":"ok"}}}}""") as ServerMsg.Subscriptions
         assertEquals(mapOf("custom:droidproxy:gpt-6.1-sol" to ModelAvailability.Ok), msg.availability)
+    }
+    @Test
+    fun readsAndEncodesLimitAutoContinueSettings() {
+        val withLimit = welcome.replace(
+            """"pulls":""",
+            """"limitAutoContinue":{"on":true,"droidCoreFallback":"block","resumeOn":"standard","by":"Nik","at":1763000000000},"pulls":""",
+        )
+        val w = Protocol.decode(withLimit) as ServerMsg.Welcome
+        assertEquals(LimitAutoContinueState(on = true, droidCoreFallback = "block", resumeOn = "standard", by = "Nik", at = 1763000000000L), w.limitAutoContinue)
+        val update = Protocol.decode("""{"t":"limitAutoContinue","state":{"on":false,"droidCoreFallback":"allow","resumeOn":"either"}}""") as ServerMsg.LimitAutoContinue
+        assertEquals(LimitAutoContinueState(on = false, droidCoreFallback = "allow", resumeOn = "either"), update.state)
+        val encoded = OfficeJson.parseToJsonElement(ClientMsg.limitAutoContinueSet(on = true, droidCoreFallback = "block", resumeOn = "standard", requestId = "r1")).jsonObject
+        assertEquals("limitAutoContinue.set", encoded["t"]?.jsonPrimitive?.content)
+        assertEquals("r1", encoded["requestId"]?.jsonPrimitive?.content)
+        val settings = encoded["settings"]!!.jsonObject
+        assertEquals(true, settings["on"]?.jsonPrimitive?.booleanOrNull)
+        assertEquals("block", settings["droidCoreFallback"]?.jsonPrimitive?.content)
+        assertEquals("standard", settings["resumeOn"]?.jsonPrimitive?.content)
     }
     @Test
     fun readsACloudWorker() {

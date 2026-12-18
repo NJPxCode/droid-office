@@ -22,14 +22,17 @@ function deliveryRig(t: TestContext) {
   const calls: string[] = [];
   let current = worker;
   let closing = false;
+  let changing = false;
   let resumeError: string | undefined;
   worker.pty = { id: 'pty', pid: 1, write: (data) => writes.push(data), resize() {}, kill() {}, onData() {}, onExit() {} };
   const delivery = new WorkerDelivery({
     get: (id) => (id === current.info.id ? current : undefined),
     closing: () => closing,
+    changing: () => changing,
     persist: () => calls.push('persist'),
     update: () => calls.push('update'),
     notePrompt: (_worker, text) => calls.push(`prompt:${text}`),
+    onManualPrompt: () => calls.push('manualPrompt'),
     resume: () => resumeError,
     drops: { adopt: () => [] },
   });
@@ -43,6 +46,9 @@ function deliveryRig(t: TestContext) {
     },
     close() {
       closing = true;
+    },
+    setChanging(next: boolean) {
+      changing = next;
     },
     failResume(error: string) {
       resumeError = error;
@@ -465,14 +471,42 @@ test('a closed worker state store cannot overwrite successor state except for it
 test('avoidMenu delivery refuses an open menu and aborts Enter if a menu opens during the 120 ms paste delay', (t) => {
   const { worker, writes, delivery } = deliveryRig(t);
   worker.info.status = 'needs_input';
-  assert.match(String(delivery.prompt(worker.info.id, 'Pause', undefined, false, true)), /waiting on an answer/);
+  assert.match(String(delivery.prompt(worker.info.id, 'Pause', undefined, false, { avoidMenu: true })), /waiting on an answer/);
   assert.deepEqual(writes, []);
   worker.info.status = 'idle';
-  assert.equal(delivery.prompt(worker.info.id, 'Pause', undefined, false, true), undefined);
+  assert.equal(delivery.prompt(worker.info.id, 'Pause', undefined, false, { avoidMenu: true }), undefined);
   assert.deepEqual(writes, ['\x1b[200~Pause\x1b[201~']);
   // Menu opens during the 120 ms window before Enter.
   worker.info.status = 'needs_input';
   t.mock.timers.tick(120);
   assert.deepEqual(writes, ['\x1b[200~Pause\x1b[201~', '\x15'], 'Enter is never sent while a menu is open');
   assert.deepEqual(worker.outbox, ['Pause'], 'the message is preserved in the outbox for after the menu closes');
+});
+test('delivery refuses prompts while a setting drive is active and persistence preserves limitPause', async (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'worker-limit-persist-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { worker, writes, calls, delivery, setChanging } = deliveryRig(t);
+  worker.info.status = 'done';
+  setChanging(true);
+  assert.match(delivery.prompt(worker.info.id, 'hello') ?? '', /changing a setting/);
+  assert.match((await delivery.urgentPrompt(worker.info.id, 'urgent')).error ?? '', /changing a setting/);
+  assert.deepEqual(writes, []);
+  setChanging(false);
+  assert.equal(delivery.prompt(worker.info.id, 'hello'), undefined);
+  assert.equal(calls.filter((c) => c === 'manualPrompt').length, 1);
+  assert.equal(delivery.prompt(worker.info.id, 'continue', undefined, false, { internal: true }), undefined);
+  assert.equal(calls.filter((c) => c === 'manualPrompt').length, 1);
+
+  const context = { deskless: false, cols: 136, rows: 39, color: '#ff8a5b', buildingKnown: () => false, heldDesk: () => false };
+  const store = new WorkerStateStore(root, context);
+  worker.info.limitPause = { tier: 'standard', reason: 'core_blocked', resetsAt: 99_999_999, restoreModel: 'claude-opus-5-5', autoContinue: true };
+  worker.limitPauseHitAt = 50_000;
+  worker.limitPauseRestoreEffort = 'high';
+  store.save([worker], { closing: false, stopping: false, onShutdown: false });
+  const restored = new Map<string, Worker>();
+  store.restore(restored);
+  const saved = restored.get(worker.info.id)?.saved;
+  assert.deepEqual(saved?.limitPause, worker.info.limitPause);
+  assert.equal(saved?.limitPauseHitAt, 50_000);
+  assert.equal(saved?.limitPauseRestoreEffort, 'high');
 });

@@ -29,6 +29,8 @@ enum class Effort(val wire: String, val label: String) {
     val isPermission: Boolean get() = kind == "permission" && !tool.isNullOrBlank()
 }
 @Serializable data class TeamBadge(val id: String = "", val role: String = "", val leadName: String = "")
+@Serializable data class WorkerLimitPause(val tier: String = "standard", val reason: String = "limit_hit", val resetsAt: Long? = null, val restoreModel: String? = null, val autoContinue: Boolean = false)
+@Serializable data class LimitAutoContinueState(val on: Boolean = false, val droidCoreFallback: String = "allow", val resumeOn: String = "either", val by: String? = null, val at: Long? = null)
 @Serializable data class WorkerInfo(
     val id: String, val kind: String = "agent", val remote: Boolean = false, val model: String? = null,
     val effort: String? = null, val activeModel: String? = null, val activeEffort: String? = null,
@@ -39,7 +41,7 @@ enum class Effort(val wire: String, val label: String) {
     val exitCode: Int? = null, val cols: Int = 80, val rows: Int = 24, val open: Boolean = false,
     val activity: String? = null, val ask: WorkerAsk? = null, val action: String? = null, val task: WorkerTask? = null,
     val todos: TodoProgress? = null, val lastInputAt: Long? = null, val lead: String? = null, val team: TeamBadge? = null,
-    val workedMs: Long? = null, val workingSince: Long? = null, val cloud: CloudRef? = null, val ssh: SshRef? = null,
+    val workedMs: Long? = null, val workingSince: Long? = null, val limitPause: WorkerLimitPause? = null, val cloud: CloudRef? = null, val ssh: SshRef? = null,
     val lost: JsonObject? = null,
 ) {
     val state: WorkerStatus get() = WorkerStatus.of(status)
@@ -96,9 +98,10 @@ data class Run(val text: String, val fg: Int = -1, val bg: Int = -1, val flags: 
 data class FloorView(val floor: String?, val project: ProjectInfo?, val workers: List<WorkerInfo>, val pulls: GhPulls)
 @Serializable data class FloorRoster(val floor: String = "", val workers: List<WorkerInfo> = emptyList(), val pulls: List<GhPull> = emptyList())
 sealed interface ServerMsg {
-    data class Welcome(val connection: String, val arrival: Arrival, val floors: List<FloorInfo>, val version: String, val view: FloorView, val availability: Map<String, ModelAvailability> = emptyMap(), val subscriptions: SubscriptionState? = null, val hiddenModels: Set<String> = emptySet(), val hideNativeModels: Boolean = false, val workerAnswerMultiSelect: Boolean = false, val threadActions: Boolean = false, val factory: FactoryState? = null, val missionControl: MissionControlState? = null, val building: List<FloorRoster>? = null, val labelsOn: Boolean = false) : ServerMsg
+    data class Welcome(val connection: String, val arrival: Arrival, val floors: List<FloorInfo>, val version: String, val view: FloorView, val availability: Map<String, ModelAvailability> = emptyMap(), val subscriptions: SubscriptionState? = null, val hiddenModels: Set<String> = emptySet(), val hideNativeModels: Boolean = false, val workerAnswerMultiSelect: Boolean = false, val threadActions: Boolean = false, val factory: FactoryState? = null, val missionControl: MissionControlState? = null, val building: List<FloorRoster>? = null, val labelsOn: Boolean = false, val limitAutoContinue: LimitAutoContinueState? = null) : ServerMsg
     data class ActionResult(val requestId: String, val ok: Boolean, val error: String?) : ServerMsg
     data class WorkerLabels(val on: Boolean) : ServerMsg
+    data class LimitAutoContinue(val state: LimitAutoContinueState) : ServerMsg
     data class HiddenModels(val ids: Set<String>, val hideNative: Boolean = false) : ServerMsg
     data class Factory(val state: FactoryState) : ServerMsg
     data class Subscriptions(val availability: Map<String, ModelAvailability>, val state: SubscriptionState? = null) : ServerMsg
@@ -156,11 +159,13 @@ object Protocol {
             workerAnswerMultiSelect = o.bool("workerAnswerMultiSelect") == true, threadActions = o.bool("threadActions") == true,
             factory = FactoryCloud.parse(o["factory"]), missionControl = MissionControl.parse(o["missionControl"]),
             building = building(o["building"]), labelsOn = o.obj("workerLabels")?.obj("settings")?.bool("on") == true,
+            limitAutoContinue = decodeObj(o.obj("limitAutoContinue")),
         )
         "floor.enter" -> ServerMsg.FloorEnter(o.obj("arrival")?.let { OfficeJson.decodeFromJsonElement<Arrival>(it) } ?: Arrival(), floorView(o))
         "floors" -> ServerMsg.Floors(decodeList(o["floors"]))
         "worktreeSetup" -> ServerMsg.WorktreeSetup(OfficeJson.decodeFromJsonElement(o.getValue("state")))
         "workerLabels" -> ServerMsg.WorkerLabels(o.obj("state")?.obj("settings")?.bool("on") == true)
+        "limitAutoContinue" -> decodeObj<LimitAutoContinueState>(o.obj("state"))?.let(ServerMsg::LimitAutoContinue) ?: ServerMsg.Ignored(t)
         "missionControl" -> MissionControl.parse(o["state"])?.let(ServerMsg::MissionControl) ?: ServerMsg.Ignored(t)
         "building.worker" -> o.str("floor")?.takeIf { it.isNotBlank() }?.let { ServerMsg.BuildingWorker(it, OfficeJson.decodeFromJsonElement(o.getValue("worker"))) } ?: ServerMsg.Ignored(t)
         "building.remove" -> {
@@ -320,6 +325,10 @@ object ClientMsg {
     }
     fun floorGo(floor: String) = obj("floor.go") { put("floor", floor) }
     fun floorReorder(floor: String, before: String?) = obj("floor.reorder") { put("floor", floor); put("before", before?.let(::JsonPrimitive) ?: JsonNull) }
+    fun limitAutoContinueSet(on: Boolean, droidCoreFallback: String, resumeOn: String, requestId: String? = null) = obj("limitAutoContinue.set") {
+        requestId?.let { put("requestId", it) }
+        put("settings", buildJsonObject { put("on", on); put("droidCoreFallback", droidCoreFallback); put("resumeOn", resumeOn) })
+    }
     fun ping(at: Long) = obj("ping") { put("at", at) }
     private inline fun obj(t: String, crossinline body: JsonObjectBuilder.() -> Unit): String = buildJsonObject { put("t", t); body() }.toString()
 }

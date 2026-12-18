@@ -1,4 +1,4 @@
-import type { AgentEffort, WorkerInfo } from '../../shared/protocol.js';
+import { isAgentEffort, type AgentEffort, type WorkerInfo } from '../../shared/protocol.js';
 import { driveDroidRewind, type RewindDriveResult, type RewindDriveTarget, type RewindRestore } from '../worker-rewind.js';
 import { driveDroidSetting, type DroidSetting } from '../worker-settings.js';
 import { readLiveScreen } from '../../shared/thread-live.js';
@@ -15,7 +15,11 @@ type SessionSettingsDependencies = {
 };
 export function createSessionSettings(ctx: SessionSettingsDependencies) {
   const settingDrives = new Set<string>();
-  async function setting(id: string, want: DroidSetting): Promise<string | undefined> {
+  function recordModel(w: Worker, modelId: string, effort: AgentEffort | undefined, preserveBase = false) {
+    if (!preserveBase) void ((w.info.model = modelId), (w.info.effort = effort));
+    void ((w.info.activeModel = modelId), (w.info.activeEffort = effort), ctx.emitUpdate(w), ctx.persist());
+  }
+  async function setting(id: string, want: DroidSetting, modelId?: string): Promise<string | undefined> {
     const w = ctx.workers.get(id);
     if (!w) return 'No such worker';
     if (w.info.kind !== 'agent' || w.info.cloud || w.info.remote) return `${w.info.name} has no local Droid session to change`;
@@ -23,15 +27,18 @@ export function createSessionSettings(ctx: SessionSettingsDependencies) {
     if (w.rewind) return `${w.info.name} is rewinding its conversation`;
     if (w.info.status === 'starting') return `${w.info.name} is still starting up: try again in a few seconds`;
     if (w.info.status === 'needs_input') return `${w.info.name} is waiting on an answer in its terminal. Answer it first.`;
+    if (w.inFlight.size > 0 || w.info.status === 'working') return `${w.info.name} is busy right now. Try again in a moment.`;
     if (settingDrives.has(id)) return `${w.info.name} is already changing a setting`;
     settingDrives.add(id);
     try {
-      return await driveDroidSetting({ write: (data) => w.pty?.write(data), rows: () => (w.term ? screenRows(w.term) : undefined) }, want);
+      const error = await driveDroidSetting({ write: (data) => w.pty?.write(data), rows: () => (w.term ? screenRows(w.term) : undefined) }, want);
+      if (!error && want.setting === 'model' && modelId) recordModel(w, modelId, isAgentEffort(want.effort) ? want.effort : undefined);
+      return error;
     } finally {
       settingDrives.delete(id);
     }
   }
-  async function switchModel(id: string, model: { id: string; name: string }, effort?: AgentEffort): Promise<{ applied: 'now' | 'next_launch' } | { error: string }> {
+  async function switchModel(id: string, model: { id: string; name: string }, effort?: AgentEffort, preserveBase = false): Promise<{ applied: 'now' | 'next_launch' } | { error: string }> {
     const w = ctx.workers.get(id);
     if (!w) return { error: 'No such worker' };
     if (w.info.kind !== 'agent' || w.info.cloud || w.info.remote) return { error: `${w.info.name} has no local Droid session to change` };
@@ -42,7 +49,7 @@ export function createSessionSettings(ctx: SessionSettingsDependencies) {
       return error ? { error } : { applied: 'next_launch' };
     }
     const error = await ctx.driveSetting(id, { setting: 'model', name: model.name, ...(effort ? { effort } : {}) });
-    return error ? { error } : ((w.info.model = model.id), (w.info.effort = effort), (w.info.activeModel = model.id), (w.info.activeEffort = effort), ctx.emitUpdate(w), ctx.persist(), { applied: 'now' });
+    return error ? { error } : (recordModel(w, model.id, effort, preserveBase), { applied: 'now' });
   }
   function closeSideChat(id: string): string | undefined {
     const w = ctx.workers.get(id);

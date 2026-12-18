@@ -1,4 +1,4 @@
-import { access, readFile, readdir } from 'node:fs/promises';
+import { access, readFile, readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { isAgentEffort, type AgentEffort } from '../shared/protocol.js';
@@ -19,15 +19,25 @@ const exists = (file: string) =>
   );
 export class DroidSessionReader {
   private files = new Map<string, string>();
+  private cache = new Map<string, { stamp: string; value: DroidSessionModel | undefined }>();
   constructor(private root: string = DROID_SESSIONS_DIR) {}
   async read(sessionId: string, cwd: string, transcript?: string): Promise<DroidSessionModel | undefined> {
     if (!SESSION_ID.test(sessionId)) return undefined;
     const file = (await this.beside(sessionId, transcript)) ?? (await this.find(sessionId, cwd));
     if (!file) return undefined;
     try {
-      return sessionModel(await readFile(file, 'utf8'));
+      const st = await stat(file);
+      const stamp = `${st.ino}:${st.size}:${st.mtimeMs}`;
+      const hit = this.cache.get(file);
+      if (hit?.stamp === stamp) return hit.value;
+      const value = sessionModel(await readFile(file, 'utf8'));
+      if (this.cache.size >= 256) {
+        const oldest = this.cache.keys().next().value;
+        if (oldest !== undefined) this.cache.delete(oldest);
+      }
+      return this.cache.set(file, { stamp, value }), value;
     } catch {
-      return undefined;
+      return this.cache.delete(file), undefined;
     }
   }
   private async beside(sessionId: string, transcript: string | undefined): Promise<string | undefined> {

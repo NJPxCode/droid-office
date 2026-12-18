@@ -1,4 +1,5 @@
 import type { FactoryState } from '../../shared/factory.js';
+import type { FactoryLimitsState } from '../../shared/factory-limits.js';
 import { isFactoryFeature } from '../../shared/factory.js';
 import type { ClientMsg, ServerMsg } from '../../shared/protocol.js';
 import { CiFeature } from './ci.js';
@@ -21,6 +22,7 @@ export type MountOptions = {
   cloud?: Parameters<typeof mountCloud>[1];
   officeSessions?: () => OfficeSessionRef[];
   hostedWorkers?: () => boolean;
+  onLimits?: (limits: FactoryLimitsState) => void;
   wiki?: Pick<WikiOptions, 'floors' | 'runner'>;
 };
 export function mountFactory(opts: MountOptions) {
@@ -28,17 +30,17 @@ export function mountFactory(opts: MountOptions) {
   const registry = new FactoryRegistry({ link: office, broadcast: opts.broadcast, toast: opts.toast });
   void (registry.register((h) => new ComputersFeature(h)), registry.register((h) => new EnvironmentsFeature(h)));
   void (registry.register((h) => new SessionsFeature(h, { dataDir: opts.dataDir, officeSessions: opts.officeSessions })), registry.register((h) => new CiFeature(h)));
-  registry.register((h) => new LimitsFeature(h, { hostedWorkers: opts.hostedWorkers }));
+  registry.register((h) => new LimitsFeature(h, { hostedWorkers: opts.hostedWorkers, onLimits: opts.onLimits }));
   const wiki = registry.register((h) => new WikiFeature(h, { ...opts.wiki, key: () => office.key(), fetchImpl: opts.fetchImpl, base: opts.base })) as WikiFeature;
   const cloud = opts.cloud && mountCloud(registry, { ...opts.cloud, key: () => office.key() });
   void ((office.onChange = () => (registry.connectionChanged(), cloud?.feature.connectionChanged())), registry.start(), void office.check());
   let rechecking: Promise<void> | undefined;
   let recheckedAt: number | undefined;
-  const recheckLimits = (): Promise<void> => {
+  const recheckLimits = (force = false): Promise<void> => {
     if (!office.client()) return Promise.resolve();
     if (rechecking) return rechecking;
     const now = Date.now();
-    return recheckedAt !== undefined && now - recheckedAt < LIMITS_RECHECK_MS ? Promise.resolve() : ((recheckedAt = now), (rechecking = registry.recheck('limits').finally(() => (rechecking = undefined))));
+    return !force && recheckedAt !== undefined && now - recheckedAt < LIMITS_RECHECK_MS ? Promise.resolve() : ((recheckedAt = now), (rechecking = registry.recheck('limits').finally(() => (rechecking = undefined))));
   };
   const message = (client: string, who: string, msg: FactoryMsg, reply: (msg: ServerMsg) => void) => {
     if (msg.t === 'factory.connect') {

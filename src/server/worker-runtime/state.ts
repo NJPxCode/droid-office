@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import type { WorkerAsk, WorkerInfo, WorkerStatus } from '../../shared/protocol.js';
+import type { AgentEffort, WorkerAsk, WorkerInfo, WorkerStatus } from '../../shared/protocol.js';
+import type { WorkerLimitPause } from '../../shared/limit-auto-continue.js';
 import { stripKittyPlaceholders } from '../../shared/kitty.js';
 import type { TerminalCheckpoint } from '../../shared/terminal-snapshot.js';
 import type { ActiveToolCall, SentPendingMessage } from '../worker-queue.js';
@@ -21,6 +22,7 @@ export type Worker = {
   needsKeyframe: boolean;
   termSeq: number;
   screenParse?: { term: ServerTerminal; seq: number; state: DroidScreen | undefined };
+  screenModel?: string;
   hookToken: string;
   bootBlocked?: boolean;
   launchPrompt?: { text: string; at: number };
@@ -47,7 +49,20 @@ export type Worker = {
   screenSeen?: { state: DroidScreen; since: number };
   failStreak: number;
   taskEpoch: number;
-  saved?: { ptyId: string; status: WorkerStatus; acked: boolean; waitingSince?: number; ask?: WorkerAsk; launchPrompt?: { text: string; at: number }; outbox?: string[] };
+  saved?: {
+    ptyId: string;
+    status: WorkerStatus;
+    acked: boolean;
+    waitingSince?: number;
+    ask?: WorkerAsk;
+    launchPrompt?: { text: string; at: number };
+    outbox?: string[];
+    limitPause?: WorkerLimitPause;
+    limitPauseHitAt?: number;
+    limitPauseRestoreEffort?: AgentEffort;
+  };
+  limitPauseHitAt?: number;
+  limitPauseRestoreEffort?: AgentEffort;
   interrupted?: boolean;
   unsaved?: boolean;
   rebuilding?: boolean;
