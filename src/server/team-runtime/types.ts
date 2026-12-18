@@ -35,6 +35,7 @@ export type TeamWorkers = {
   dismiss?(id: string, pruneWorktree: boolean, keepBranch: boolean): Promise<{ note?: string; error?: string }>;
   tail(id: string, lines: number): string | undefined;
   runtime?(id: string): WorkerRuntimeSnapshot | undefined;
+  awaitingBackground?(id: string): boolean;
   setTask(id: string, task: WorkerTask): void;
   fetchStart?(lead: string, from?: string): Promise<void> | undefined;
 };

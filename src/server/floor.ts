@@ -228,6 +228,7 @@ export class Floor {
     );
     this.branchInfo = { baseBranch: this.workers.baseBranch, selectedBranch: this.workers.selectedBranch };
     this.workers.onTrace = (info, d) => ctx.trace?.(this, info, d);
+    this.workers.onBackgroundHold = (info) => this.team.leadRested(info.id);
     this.worktreeSetup = new FloorSetup(this.id, this.project, ctx.prompts, () => this.workers.worktreeStart());
     const own = this.workers;
     const ownNames = () => own.list().map((w) => w.name.replace(/ 🐚$/, ''));
@@ -298,6 +299,7 @@ export class Floor {
         dismiss: (id, pruneWorktree, keepBranch) => workers.dismissTeam(id, pruneWorktree, keepBranch),
         tail: (id, lines) => workers.tail(id, lines),
         runtime: (id) => workers.runtime(id),
+        awaitingBackground: (id) => workers.awaitingBackground(id) || Boolean(ctx.building?.awaitingBackground?.(id)),
         setTask: (id, task) => workers.setTask(id, task),
         fetchStart: (lead, from) => workers.fetchStart(lead, from),
       },

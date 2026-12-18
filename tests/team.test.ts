@@ -37,6 +37,10 @@ class Fake implements TeamWorkers {
   gone?: (id: string) => void;
   tails = new Map<string, string>();
   fetched = 0;
+  background = new Set<string>();
+  awaitingBackground(id: string) {
+    return this.background.has(id);
+  }
   starts: [string, string | undefined][] = [];
   refuse?: string;
   switchModel?: TeamWorkers['switchModel'];
@@ -773,6 +777,15 @@ test('telemetry traces nudges held while the lead works and the one delivered wh
   for (const [lead, d] of traces) assert.deepEqual([lead, d.event, d.outcome, d.reason, d.news], ['lead', 'nudge', 'held', 'lead working', 1]);
   void (traces.splice(0), r.set('lead', 'done'), await sleep(40));
   void (assert.equal(r.fake.prompts.length, 1), assert.deepEqual(traces, [['lead', { event: 'nudge', outcome: 'delivered', news: 1, check: false }]]));
+});
+test('a lead that ended its turn and only waits on background work still gets its team news', async (t) => {
+  const traces: Record<string, unknown>[] = [];
+  const r = rig(t, { trace: (_lead, d) => void traces.push(d) });
+  void (await r.call('lead', { action: 'hire', task: 'a' }), r.set('sub1', 'working'), r.set('lead', 'working'));
+  void (await r.call('sub1', { action: 'report', text: 'Done' }), r.set('sub1', 'done'), await sleep(40), assert.equal(r.fake.prompts.length, 0));
+  void (r.fake.background.add('lead'), r.team.leadRested('lead'), await sleep(40));
+  void (assert.equal(r.fake.prompts.length, 1), assert.match(r.fake.prompts[0][1], /Pixel reported back\./));
+  assert.deepEqual(traces.at(-1), { event: 'nudge', outcome: 'delivered', news: 1, check: false, background: true });
 });
 test('a lead at rest is woken once per batch of news, and a busy one when it comes to rest', async (t) => {
   const r = rig(t);

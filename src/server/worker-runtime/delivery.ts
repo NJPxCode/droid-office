@@ -54,7 +54,7 @@ export class WorkerDelivery {
     else {
       const ctrlEnter = queue && wantsCsiEnter(w.info.kind);
       const queuedTurn = ctrlEnter && w.info.status === 'working';
-      const pendingGroup = w.info.kind === 'agent' && w.info.status === 'working' ? (queuedTurn ? 'queued' : 'steering') : undefined;
+      const pendingGroup = w.info.kind === 'agent' && w.info.status === 'working' && w.backgroundAt === undefined ? (queuedTurn ? 'queued' : 'steering') : undefined;
       if (queuedTurn) w.queued++;
       const submit = ctrlEnter ? CTRL_ENTER : '\r';
       if (side) void (w.pty.write('\x1b'), setTimeout(() => this.typeIn(w, clean, submit, queuedTurn, pendingGroup, avoidMenu), 150));
@@ -345,7 +345,8 @@ export class WorkerDelivery {
   notice(id: string, text: string, images?: readonly string[]): boolean {
     const w = this.context.get(id);
     const typed = text.replace(/\r\n?/g, '\n').trim();
-    if (!w?.pty || (!typed && !images?.length) || w.info.kind !== 'agent' || w.info.status !== 'working' || w.bootBlocked || w.hookVersion < HOOK_VERSION) return false;
+    // A worker held only by background work has ended its turn: no next step would carry the notice.
+    if (!w?.pty || (!typed && !images?.length) || w.info.kind !== 'agent' || w.info.status !== 'working' || w.backgroundAt !== undefined || w.bootBlocked || w.hookVersion < HOOK_VERSION) return false;
     const clean = images?.length ? withImages(typed, this.context.drops.adopt(id, images)) : typed;
     return !clean ? false : (w.outbox.push(clean), this.context.persist(), true);
   }

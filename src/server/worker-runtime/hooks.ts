@@ -35,6 +35,8 @@ type HookContext = {
   delivery: Pick<WorkerDelivery, 'sendLaunchPrompt' | 'takeOutbox'>;
   /** Office decisions with no status change of their own, for local telemetry. */
   trace?(worker: Worker, d: Record<string, unknown>): void;
+  /** The worker ended its turn and now waits only for a background Execute's result. */
+  backgroundHeld?(worker: Worker): void;
 };
 type BackgroundCheck = 'stop' | 'idle_prompt' | 'screen';
 export const STOP_GRACE_MS = 1200;
@@ -172,7 +174,7 @@ export class WorkerHooks {
     if (jobs.length) {
       const first = w.backgroundAt === undefined;
       w.backgroundAt = now;
-      if (first) void (this.context.update(w), this.context.trace?.(w, { event: 'background', phase: 'held', via, jobs }));
+      if (first) void (this.context.update(w), this.context.trace?.(w, { event: 'background', phase: 'held', via, jobs }), this.context.backgroundHeld?.(w));
       return true;
     }
     // The command disappears before its result opens the wake turn.

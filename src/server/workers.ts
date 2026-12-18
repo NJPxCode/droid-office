@@ -94,6 +94,7 @@ export class WorkerManager {
   beforeLaunch?: () => void;
   onSetup?: (info: WorkerInfo, phase: 'start' | 'done', failures: number, key?: string) => void;
   onTrace?: (info: WorkerInfo, d: Record<string, unknown>) => void;
+  onBackgroundHold?: (info: WorkerInfo) => void;
   private get forge(): Forge {
     return this.pulls.forge ?? 'github';
   }
@@ -192,6 +193,7 @@ export class WorkerManager {
       nextTurn: (info) => this.nextTurn?.(info),
       delivery: this.delivery,
       trace: (w, d) => this.onTrace?.(w.info, d),
+      backgroundHeld: (w) => this.onBackgroundHold?.(w.info),
     });
     this.spool = new WorkerHookSpool(dataDir, { get: (id) => this.workers.get(id), workers: () => this.workers.values(), accept: (w, event, payload, from) => this.hooks.accept(w, event, payload, from) });
     const workerState = { workers: this.workers, emitUpdate: this.emitUpdate.bind(this), persist: this.persist.bind(this) };
@@ -690,6 +692,11 @@ export class WorkerManager {
   legacyHooks(id: string): boolean {
     const w = this.workers.get(id);
     return !!w?.pty && w.hookAt > 0 && w.hookVersion < HOOK_VERSION;
+  }
+  /** The worker ended its turn and waits only for a background Execute's result. */
+  awaitingBackground(id: string): boolean {
+    const w = this.workers.get(id);
+    return w?.info.status === 'working' && w.backgroundAt !== undefined;
   }
   tell(id: string, text: string): string | undefined {
     return this.notice(id, text) ? undefined : this.prompt(id, text);

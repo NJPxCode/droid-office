@@ -4,7 +4,7 @@ import type { WorkerInfo } from '../shared/protocol.js';
 import { workerActivity } from '../shared/status.js';
 export const isBuildingAgent = (w: Pick<WorkerInfo, 'id' | 'remote'> | undefined): boolean => !!w && (!!w.remote || w.id === ORCHESTRATOR_ID);
 export const MISSION_CONTROL_DOOR = { x: (GLASS_ROOM.door.x0 + GLASS_ROOM.door.x1) / 2, z: GLASS_ROOM.minZ } as const;
-export type BuildingAgents = { identity(id: string): WorkerInfo | undefined; known(id: string): boolean; tell(id: string, text: string, floor: string): string | undefined };
+export type BuildingAgents = { identity(id: string): WorkerInfo | undefined; known(id: string): boolean; tell(id: string, text: string, floor: string): string | undefined; awaitingBackground?(id: string): boolean };
 export const missionTeam = (floors: readonly { id: string; def: { name: string }; workers: { list(): WorkerInfo[] } }[], lead: string): MissionTeamMember[] =>
   floors
     .flatMap((f) =>

@@ -393,6 +393,10 @@ export async function startServer(cfg: Config) {
     identity: (id) => (id === ORCHESTRATOR_ID ? orchestrator.identity() : remoteWorkers.identity(id)),
     known: (id) => id === ORCHESTRATOR_ID || !!remoteWorkers.identity(id),
     tell: (id, text, floor) => (id === ORCHESTRATOR_ID ? orchestrator.tell(text) : remoteOffice.tell(id, text, floor)),
+    awaitingBackground: (id) => id === ORCHESTRATOR_ID && orchestrator.workers.awaitingBackground(id),
+  };
+  orchestrator.workers.onBackgroundHold = (info) => {
+    for (const f of floors.values()) f.team.leadRested(info.id);
   };
   const missionState = (): MissionControlState => {
     const open = [...floors.values()];

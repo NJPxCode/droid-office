@@ -70,6 +70,13 @@ test('queued submissions are tracked only after the submit key, and a launch pro
   void (assert.equal(worker.launchPrompt, undefined), assert.equal(calls.filter((call) => call === 'persist').length, 1), t.mock.timers.tick(120));
   assert.deepEqual(writes.slice(2), ['\x1b[200~restart message\x1b[201~', '\r']);
 });
+test('a worker held only by background work takes a notice as a new turn, not a steer', (t) => {
+  const { worker, writes, delivery } = deliveryRig(t);
+  worker.hookVersion = HOOK_VERSION;
+  void (assert.equal(delivery.notice(worker.info.id, 'mid-turn note'), true), assert.deepEqual(worker.outbox, ['mid-turn note']), (worker.outbox = []), (worker.backgroundAt = Date.now()));
+  void (assert.equal(delivery.notice(worker.info.id, 'team news'), false), assert.deepEqual(worker.outbox, []), assert.equal(delivery.prompt(worker.info.id, 'team news'), undefined), t.mock.timers.tick(120));
+  void (assert.deepEqual(writes, ['\x1b[200~team news\x1b[201~', '\r']), assert.deepEqual(worker.sentQueue, []));
+});
 test('urgent promotion restores removed notices in their original order when resume fails', async (t) => {
   const { worker, delivery, failResume } = deliveryRig(t);
   void ((worker.pty = undefined), worker.outbox.push('first notice', 'second notice'), failResume('worktree is missing'));
@@ -109,6 +116,7 @@ function hookRig(t: TestContext, opts: { beforePrompt?: () => string | undefined
       nextTurn: () => calls.push('nextTurn'),
       delivery: rig.delivery,
       trace: (_w, d) => void traces.push(d),
+      backgroundHeld: () => calls.push('backgroundHeld'),
     },
     pending && ((session, now) => (pending(session, now) ? [{ pid: 4242, toolUseId: 'execute-id', startTime: now - 1000 }] : [])),
   );
@@ -203,13 +211,14 @@ test('an owed Execute wake survives Stop, quiet screen checks and idle notificat
   assert.equal(worker.info.status, 'done');
 });
 test('telemetry traces a Stop blocked for team news and a background hold that the wake turn ends', (t) => {
-  const { worker, send, traces } = hookRig(t, { pending: () => true });
+  const { worker, send, traces, calls } = hookRig(t, { pending: () => true });
   const term = new ServerTerminal({ cols: 80, rows: 8 });
   void (t.after(() => term.dispose()), term.write('? for help'), (worker.term = term));
   send('Stop');
   assert.deepEqual(traces, [{ event: 'stop', outcome: 'blocked', notes: 1, reminder: true }]);
   void (send('Stop', { stop_hook_active: true }), t.mock.timers.tick(STOP_GRACE_MS));
   void (assert.equal(worker.info.status, 'working'), assert.deepEqual([traces[1]?.event, traces[1]?.phase, traces[1]?.via], ['background', 'held', 'stop']));
+  void (t.mock.timers.tick(1000), assert.equal(calls.filter((c) => c === 'backgroundHeld').length, 1, 'once per hold'));
   send('UserPromptSubmit', { prompt: 'Background command finished' });
   void (assert.deepEqual(traces.slice(2), [{ event: 'background', phase: 'cleared', via: 'hook', hook: 'UserPromptSubmit' }]), assert.equal(worker.backgroundAt, undefined));
 });
