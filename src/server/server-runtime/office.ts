@@ -612,6 +612,7 @@ export async function startServer(cfg: Config) {
     mgr.onWorkerRemoved = (id) => limitAutoContinue?.onWorkerRemoved(id);
     limitAutoContinue?.attachManager(key, floorId, mgr.limitManager());
   };
+  const findCatalogModel = (pred: (m: { id: string; displayName: string; custom?: boolean }) => boolean) => droidModels.peek()?.models.find(pred) ?? readDroidModels().models.find(pred);
   limitAutoContinue = new LimitAutoContinueCoordinator({
     settings: () => limitAutoContinuePrefs.settings,
     factory: () => factory.state(),
@@ -623,10 +624,9 @@ export async function startServer(cfg: Config) {
     },
     modelIdByName: (name) => {
       const lower = name.trim().toLowerCase();
-      const cat = droidModels.peek() ?? readDroidModels();
-      return cat.models.find((m) => m.displayName.toLowerCase() === lower)?.id ?? readDroidModels().models.find((m) => m.displayName.toLowerCase() === lower)?.id;
+      return findCatalogModel((m) => m.displayName.toLowerCase() === lower)?.id;
     },
-    isCustomModel: (id) => Boolean((droidModels.peek() ?? readDroidModels()).models.find((m) => m.id === id)?.custom || readDroidModels().models.find((m) => m.id === id)?.custom),
+    isCustomModel: (id) => Boolean(findCatalogModel((m) => m.id === id)?.custom),
     toast: (floorId, text, level = 'info', workerId) => {
       if (floorId) toastFloor(floors.get(floorId), text, level, workerId);
       else toastAll(text, level);
@@ -1484,7 +1484,8 @@ export async function startServer(cfg: Config) {
         const error = await target.workers.setting(target.wid, want, m.setting === 'model' ? value : undefined);
         if (!error && m.setting === 'model') {
           const info = target.workers.get(target.wid);
-          if (info) limitAutoContinue?.onManualModelSwitch(info.id === ORCHESTRATOR_ID ? ORCHESTRATOR_ID : (workerFloor(info.id)?.id ?? ''), info, value, isAgentEffort(effort) ? effort : undefined);
+          const managerKey = info ? (info.id === ORCHESTRATOR_ID ? ORCHESTRATOR_ID : workerFloor(info.id)?.id) : undefined;
+          if (info && managerKey) limitAutoContinue?.onManualModelSwitch(managerKey, info, value, isAgentEffort(effort) ? effort : undefined);
         }
         return threadWatches.notifyWorker(target.wid), error ? refuse(error) : done(undefined, target.wid);
       })().catch((err: unknown) => refuse(err instanceof Error ? err.message : String(err)));
