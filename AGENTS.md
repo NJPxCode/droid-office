@@ -1,3 +1,5 @@
+I am the only user of Droid Office.
+
 # Droid Office
 
 A 3D browser and Mac office where one owner hires Droid workers at desks and works in their live PTYs, backed by a Node server, a Vite/three.js client, and web and Android companions.
