@@ -15,7 +15,7 @@ import {
   type LimitAutoContinueSettings,
   type WorkerLimitPause,
 } from '../src/shared/limit-auto-continue.js';
-import type { WorkerInfo } from '../src/shared/protocol.js';
+import type { AgentEffort, WorkerInfo } from '../src/shared/protocol.js';
 const BASE_NOW = Date.parse('2026-12-17T19:30:00Z');
 function makeFactory(overrides: Partial<FactoryState['limits']> = {}, connected = true): FactoryState {
   const f = emptyFactoryState();
@@ -73,7 +73,16 @@ const LIMIT_SCREEN_CORE = [
   '╰────────────────────────────────────────────────────────────────────╯',
   '[⏱ 5s, context: 12%] ? for help',
 ];
-function createHarness(opts: { settings?: LimitAutoContinueSettings; factory?: FactoryState; switchError?: string } = {}) {
+function createHarness(
+  opts: {
+    settings?: LimitAutoContinueSettings;
+    factory?: FactoryState;
+    switchError?: string | (() => string | undefined);
+    onSwitchModel?: (id: string, model: { id: string; name: string }, effort?: AgentEffort) => Promise<{ applied: 'now' | 'next_launch' } | { error: string }>;
+    canResume?: (id: string) => boolean;
+    onAnswerMenu?: (id: string, choice: number) => void;
+  } = {},
+) {
   let now = BASE_NOW;
   let settings = opts.settings ?? { on: true, droidCoreFallback: 'allow', resumeOn: 'either' };
   let factory = opts.factory ?? makeFactory();
@@ -84,6 +93,7 @@ function createHarness(opts: { settings?: LimitAutoContinueSettings; factory?: F
   let coordinator: LimitAutoContinueCoordinator;
   const manager: LimitWorkerManager = {
     listSnapshots: () => [...workers.values()],
+    ...(opts.canResume ? { canResume: opts.canResume } : {}),
     cancelTurn: (id) => {
       actions.push(`cancel:${id}`);
       const w = workers.get(id);
@@ -105,7 +115,9 @@ function createHarness(opts: { settings?: LimitAutoContinueSettings; factory?: F
     },
     switchModel: async (id, model, effort) => {
       actions.push(`switch:${id}:${model.id}:${effort ?? ''}`);
-      if (opts.switchError) return { error: opts.switchError };
+      if (opts.onSwitchModel) return opts.onSwitchModel(id, model, effort);
+      const err = typeof opts.switchError === 'function' ? opts.switchError() : opts.switchError;
+      if (err) return { error: err };
       const w = workers.get(id);
       if (w) void ((w.info.model = model.id), (w.info.activeModel = model.id), (w.info.effort = effort), (w.info.activeEffort = effort));
       return { applied: 'now' };
@@ -116,6 +128,7 @@ function createHarness(opts: { settings?: LimitAutoContinueSettings; factory?: F
     },
     answerMenu: async (id, _menu, choice) => {
       actions.push(`answer:${id}:${choice}`);
+      opts.onAnswerMenu?.(id, choice);
       return undefined;
     },
     setLimitPause: (id, pause: WorkerLimitPause | undefined, activity?: string) => {
@@ -237,8 +250,8 @@ test('coordinator auto-continues native Droid Core worker when limit resets, and
   const h = createHarness();
   const coreWorker = makeWorker('pixel', { model: 'glm-5.3-flash', activeModel: 'glm-5.3-flash' });
   const proxyWorker = makeWorker('proxy', { model: 'custom:droidproxy:gpt-6.1-sol', activeModel: 'custom:droidproxy:gpt-6.1-sol' });
-  h.addWorker({ info: coreWorker, running: true, hasActiveTool: false, screenRows: LIMIT_SCREEN_CORE });
-  h.addWorker({ info: proxyWorker, running: true, hasActiveTool: false, screenRows: LIMIT_SCREEN_CORE });
+  h.addWorker({ info: coreWorker, hasActiveTool: false, screenRows: LIMIT_SCREEN_CORE });
+  h.addWorker({ info: proxyWorker, hasActiveTool: false, screenRows: LIMIT_SCREEN_CORE });
   // Both models exhausted right after hit
   const exhausted = makeFactory({
     fetchedAt: BASE_NOW + 1000,
@@ -272,7 +285,7 @@ test('coordinator auto-continues native Droid Core worker when limit resets, and
 test('blocking Droid Core fallback interrupts downgraded run, holds for Standard reset, and restores Standard model before continue', async () => {
   const h = createHarness({ settings: { on: true, droidCoreFallback: 'block', resumeOn: 'either' } });
   const w = makeWorker('bolt', { status: 'working', model: 'claude-opus-5-5', activeModel: 'claude-opus-5-5' });
-  h.addWorker({ info: w, running: true, hasActiveTool: false, screenRows: ['⛬ Working...'] });
+  h.addWorker({ info: w, hasActiveTool: false, screenRows: ['⛬ Working...'] });
   h.coordinator.onTurnStart('f1', w, 'implement feature');
   // Mid-run, Standard runs out and Droid drops activeModel down to glm-5.3-flash
   const stdExhausted = makeFactory({
@@ -310,7 +323,7 @@ test('blocking Droid Core fallback interrupts downgraded run, holds for Standard
 test('intentional Droid Core worker is never blocked by droidCoreFallback: block', () => {
   const h = createHarness({ settings: { on: true, droidCoreFallback: 'block', resumeOn: 'either' } });
   const w = makeWorker('core-worker', { status: 'working', model: 'glm-5.3-flash', activeModel: 'glm-5.3-flash' });
-  h.addWorker({ info: w, running: true, hasActiveTool: false, screenRows: ['⛬ Working...'] });
+  h.addWorker({ info: w, hasActiveTool: false, screenRows: ['⛬ Working...'] });
   h.coordinator.onTurnStart('f1', w, 'run lint');
   h.observe();
   assert.deepEqual(h.actions, []);
@@ -321,7 +334,7 @@ test('allow Droid Core fallback respects resumeOn: either vs standard vs core af
   // 1. resumeOn: 'standard' waits for Standard even when Core resets first
   const hStd = createHarness({ settings: { on: true, droidCoreFallback: 'allow', resumeOn: 'standard' } });
   const w1 = makeWorker('sparky', { model: 'claude-opus-5-5', activeModel: 'claude-opus-5-5' });
-  hStd.addWorker({ info: w1, running: true, hasActiveTool: false, screenRows: LIMIT_SCREEN_CORE });
+  hStd.addWorker({ info: w1, hasActiveTool: false, screenRows: LIMIT_SCREEN_CORE });
   hStd.coordinator.onTurnStart('f1', w1, 'build app');
   const bothOut = makeFactory({
     fetchedAt: BASE_NOW + 1000,
@@ -359,7 +372,7 @@ test('allow Droid Core fallback respects resumeOn: either vs standard vs core af
   // 2. resumeOn: 'either' resumes immediately on Core if Core comes back first!
   const hEither = createHarness({ settings: { on: true, droidCoreFallback: 'allow', resumeOn: 'either' } });
   const w2 = makeWorker('echo', { model: 'claude-opus-5-5', activeModel: 'claude-opus-5-5' });
-  hEither.addWorker({ info: w2, running: true, hasActiveTool: false, screenRows: LIMIT_SCREEN_CORE });
+  hEither.addWorker({ info: w2, hasActiveTool: false, screenRows: LIMIT_SCREEN_CORE });
   hEither.coordinator.onTurnStart('f1', w2, 'build app');
   hEither.setFactory(bothOut);
   w2.activeModel = 'glm-5.3-flash';
@@ -373,7 +386,7 @@ test('allow Droid Core fallback respects resumeOn: either vs standard vs core af
 test('enabling auto-continue picks up a worker already resting at a limit screen', async () => {
   const h = createHarness({ settings: { on: false, droidCoreFallback: 'allow', resumeOn: 'either' } });
   const w = makeWorker('gizmo', { model: 'glm-5.3-flash', activeModel: 'glm-5.3-flash' });
-  h.addWorker({ info: w, running: true, hasActiveTool: false, screenRows: LIMIT_SCREEN_CORE });
+  h.addWorker({ info: w, hasActiveTool: false, screenRows: LIMIT_SCREEN_CORE });
   h.observe();
   assert.equal(w.limitPause?.autoContinue, false);
   assert.deepEqual(h.actions, []);
@@ -387,7 +400,7 @@ test('enabling auto-continue picks up a worker already resting at a limit screen
 test('manual input clears limit pause and caps consecutive no-progress retries unless progress happened', async () => {
   const h = createHarness();
   const w = makeWorker('rivet', { model: 'glm-5.3-flash', activeModel: 'glm-5.3-flash' });
-  h.addWorker({ info: w, running: true, hasActiveTool: false, screenRows: LIMIT_SCREEN_CORE });
+  h.addWorker({ info: w, hasActiveTool: false, screenRows: LIMIT_SCREEN_CORE });
   h.coordinator.onTurnStart('f1', w, 'start');
   h.observe();
   assert.ok(w.limitPause);
@@ -438,7 +451,7 @@ test('standard_menu cancels under block policy and selects Switch to Droid Core 
   };
   const hBlock = createHarness({ settings: { on: true, droidCoreFallback: 'block', resumeOn: 'either' } });
   const w1 = makeWorker('b1', { status: 'needs_input', model: 'claude-opus-5-5', activeModel: 'claude-opus-5-5' });
-  hBlock.addWorker({ info: w1, running: true, hasActiveTool: false, screenRows: ['Your standard credit limits are exhausted. Choose how to continue:', '❯ 1. Switch to Droid Core'], menu });
+  hBlock.addWorker({ info: w1, hasActiveTool: false, screenRows: ['Your standard credit limits are exhausted. Choose how to continue:', '❯ 1. Switch to Droid Core'], menu });
   hBlock.coordinator.onTurnStart('f1', w1, 'work');
   w1.status = 'needs_input';
   hBlock.observe();
@@ -448,7 +461,7 @@ test('standard_menu cancels under block policy and selects Switch to Droid Core 
 
   const hAllow = createHarness({ settings: { on: true, droidCoreFallback: 'allow', resumeOn: 'either' } });
   const w2 = makeWorker('a1', { status: 'needs_input', model: 'claude-opus-5-5', activeModel: 'claude-opus-5-5' });
-  hAllow.addWorker({ info: w2, running: true, hasActiveTool: false, screenRows: ['Your standard credit limits are exhausted. Choose how to continue:', '❯ 1. Switch to Droid Core'], menu });
+  hAllow.addWorker({ info: w2, hasActiveTool: false, screenRows: ['Your standard credit limits are exhausted. Choose how to continue:', '❯ 1. Switch to Droid Core'], menu });
   hAllow.coordinator.onTurnStart('f1', w2, 'work');
   w2.status = 'needs_input';
   hAllow.observe();
@@ -458,7 +471,7 @@ test('standard_menu cancels under block policy and selects Switch to Droid Core 
 test('switchModel failure aborts auto-continue instead of sending continue on blocked Droid Core', async () => {
   const h = createHarness({ settings: { on: true, droidCoreFallback: 'block', resumeOn: 'standard' }, switchError: 'picker failed' });
   const w = makeWorker('mote', { status: 'working', model: 'claude-opus-5-5', activeModel: 'glm-5.3-flash' });
-  h.addWorker({ info: w, running: true, hasActiveTool: false, screenRows: ['⛬ Thinking...'] });
+  h.addWorker({ info: w, hasActiveTool: false, screenRows: ['⛬ Thinking...'] });
   h.coordinator.onTurnStart('f1', w, 'task');
   h.observe();
   const reset = BASE_NOW + 60_000;
@@ -477,7 +490,7 @@ test('resumeOn: core waits for Droid Core even if Standard resets first, and ins
 
   const h = createHarness({ settings: { on: true, droidCoreFallback: 'allow', resumeOn: 'core' } });
   const w = makeWorker('nova', { model: 'claude-opus-5-5', activeModel: 'claude-opus-5-5' });
-  h.addWorker({ info: w, running: true, hasActiveTool: false, screenRows: LIMIT_SCREEN_CORE });
+  h.addWorker({ info: w, hasActiveTool: false, screenRows: LIMIT_SCREEN_CORE });
   h.coordinator.onTurnStart('f1', w, 'task');
   const bothOut = makeFactory({
     fetchedAt: BASE_NOW + 1000,
@@ -509,5 +522,436 @@ test('resumeOn: core waits for Droid Core even if Standard resets first, and ins
   h.setFactory(makeFactory({ fetchedAt: coreBack }));
   await new Promise((r) => setTimeout(r, 10));
   assert.deepEqual(h.actions, ['prompt:nova:continue']);
+  h.coordinator.stop();
+});
+test('parseResetDelayMs handles hrs, mins, secs plurals and parseUsageLimitScreen guards menus and assistant prose', () => {
+  assert.equal(parseResetDelayMs('2 hrs 15 mins 30 secs'), (2 * 3600 + 15 * 60 + 30) * 1000);
+  assert.equal(parseResetDelayMs('1 hr 1 min 1 sec'), (3600 + 60 + 1) * 1000);
+
+  // Live standard_menu dialogs with blank lines and footer are accepted.
+  const menuBlankLine = parseUsageLimitScreen(['Your standard credit limits are exhausted. Choose how to continue:', '', '❯ 1. Switch to Droid Core', '  2. Enable Extra Usage']);
+  assert.equal(menuBlankLine?.kind, 'standard_menu');
+  assert.equal(menuBlankLine?.tier, 'standard');
+
+  const menuWithFooter = parseUsageLimitScreen(['Your standard credit limits are exhausted. Choose how to continue:', '', '❯ 1. Switch to Droid Core', '  2. Enable Extra Usage', '', '↑↓ to navigate · Enter to confirm · Esc to cancel']);
+  assert.equal(menuWithFooter?.kind, 'standard_menu');
+  assert.equal(menuWithFooter?.tier, 'standard');
+
+  // standard_menu text inside completed tool output or older transcript above newer reply/input box is rejected.
+  assert.equal(
+    parseUsageLimitScreen([
+      '   Execute cat menu.txt',
+      '    ↳ Your standard credit limits are exhausted. Choose how to continue:',
+      '      ❯ 1. Switch to Droid Core',
+      '      2. Enable Extra Usage',
+      '╭────╮',
+      '│ >  │',
+      '╰────╯',
+      '? for help',
+    ]),
+    undefined,
+  );
+  assert.equal(parseUsageLimitScreen(['   Execute cat menu.txt', '    ↳ Output:', '      Your standard credit limits are exhausted. Choose how to continue:', '      ❯ 1. Switch to Droid Core']), undefined);
+  assert.equal(
+    parseUsageLimitScreen([
+      'Your standard credit limits are exhausted. Choose how to continue:',
+      '❯ 1. Switch to Droid Core',
+      '  2. Enable Extra Usage',
+      '> continue',
+      '⛬ Back online and working now.',
+      '╭────╮',
+      '│ >  │',
+      '╰────╯',
+      '? for help',
+    ]),
+    undefined,
+  );
+  assert.equal(parseUsageLimitScreen(['⛬ The prompt said:', '', 'Your standard credit limits are exhausted. Choose how to continue:', '╭────╮', '│ >  │', '╰────╯', '? for help']), undefined);
+
+  // Assistant prose mentioning 402 + usage/quota/subscription or usage_limit_reached (even across blank/wrapped lines) is rejected.
+  assert.equal(parseUsageLimitScreen(['⛬ I checked the logs and saw this response:', '', '402 usage quota exceeded for the account.', '╭────╮', '│ >  │', '╰────╯', '? for help']), undefined);
+  assert.equal(parseUsageLimitScreen(['⛬ The server previously returned usage_limit_reached and 402', 'subscription quota exhausted before we retried.', '╭────╮', '│ >  │', '╰────╯', '? for help']), undefined);
+
+  // Droid error-prefixed lines and standalone Droid limit lines still match.
+  assert.equal(parseUsageLimitScreen(['● 402 Usage quota exceeded', '╭────╮', '│ >  │', '╰────╯', '? for help'])?.kind, 'limit_hit');
+  assert.equal(parseUsageLimitScreen(['Error: usage_limit_reached', '╭────╮', '│ >  │', '╰────╯', '? for help'])?.kind, 'limit_hit');
+  assert.equal(parseUsageLimitScreen(['402 Subscription quota reached', '╭────╮', '│ >  │', '╰────╯', '? for help'])?.kind, 'limit_hit');
+  assert.equal(parseUsageLimitScreen(['Usage is exhausted for the model request.', '╭────╮', '│ >  │', '╰────╯', '? for help'])?.kind, 'limit_hit');
+});
+test('canResume() === false and onWorkerHalted clear limitPause and do not auto-resume exited workers', async () => {
+  let resumable = true;
+  const h = createHarness({ canResume: () => resumable });
+  const w1 = makeWorker('halted-can-resume', { model: 'glm-5.3-flash', activeModel: 'glm-5.3-flash' });
+  const w2 = makeWorker('halted-explicit', { model: 'glm-5.3-flash', activeModel: 'glm-5.3-flash' });
+  h.addWorker({ info: w1, hasActiveTool: false, screenRows: LIMIT_SCREEN_CORE });
+  h.addWorker({ info: w2, hasActiveTool: false, screenRows: LIMIT_SCREEN_CORE });
+  const exhausted = makeFactory({
+    fetchedAt: BASE_NOW + 1000,
+    limits: {
+      standard: makeFactory().limits.limits.standard,
+      core: {
+        fiveHour: { usedPercent: 100, windowEnd: new Date(BASE_NOW + 50 * 60_000).toISOString(), secondsRemaining: 3000 },
+        weekly: { usedPercent: 10, windowEnd: '2026-12-22T00:00:00Z', secondsRemaining: 360000 },
+        monthly: { usedPercent: 5, windowEnd: '2027-01-01T00:00:00Z', secondsRemaining: 1200000 },
+      },
+    },
+  });
+  h.setFactory(exhausted);
+  h.coordinator.onTurnStart('f1', w1);
+  h.coordinator.onTurnStart('f1', w2);
+  h.observe();
+  assert.ok(w1.limitPause);
+  assert.ok(w2.limitPause);
+
+  // Worker 2 is explicitly halted; worker 1 loses resume eligibility (e.g. Orchestrator turned off) and both exit.
+  w1.status = 'exited';
+  w2.status = 'exited';
+  h.coordinator.onWorkerHalted('f1', w2.id);
+  assert.equal(w2.limitPause, undefined);
+
+  resumable = false;
+  h.observe();
+  assert.equal(w1.limitPause, undefined);
+
+  // When quota returns, neither exited worker is auto-resumed.
+  const reset = BASE_NOW + 50 * 60_000 + 2000;
+  h.setNow(reset);
+  h.setFactory(makeFactory({ fetchedAt: reset }));
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(h.actions, []);
+  h.coordinator.stop();
+});
+test('switchModel failure backs off for 30s across observe ticks and increments retry count', async () => {
+  let failSwitch = true;
+  const h = createHarness({
+    settings: { on: true, droidCoreFallback: 'block', resumeOn: 'standard' },
+    switchError: () => (failSwitch ? 'picker failed' : undefined),
+  });
+  const w = makeWorker('backoff', { status: 'working', model: 'claude-opus-5-5', activeModel: 'glm-5.3-flash' });
+  h.addWorker({ info: w, hasActiveTool: false, screenRows: ['⛬ Thinking...'] });
+  h.coordinator.onTurnStart('f1', w);
+  h.observe();
+
+  const reset = BASE_NOW + 60_000;
+  h.setNow(reset);
+  h.setFactory(makeFactory({ fetchedAt: reset }));
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(h.actions, ['cancel:backoff', 'switch:backoff:claude-opus-5-5:']);
+
+  // Repeated observe() ticks within 30s backoff must not re-drive switchModel.
+  for (const offset of [1000, 10_000, 29_000]) {
+    h.setNow(reset + offset);
+    h.observe();
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.deepEqual(h.actions, ['cancel:backoff', 'switch:backoff:claude-opus-5-5:']);
+
+  // After 30s backoff elapses, next observe() retries switchModel; 2nd failure sets another 30s backoff.
+  h.setNow(reset + 30_000);
+  h.observe();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(h.actions, ['cancel:backoff', 'switch:backoff:claude-opus-5-5:', 'switch:backoff:claude-opus-5-5:']);
+
+  h.setNow(reset + 59_000);
+  h.observe();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(h.actions, ['cancel:backoff', 'switch:backoff:claude-opus-5-5:', 'switch:backoff:claude-opus-5-5:']);
+
+  // Once switchModel recovers after the second 30s backoff, it switches and sends continue.
+  failSwitch = false;
+  h.setNow(reset + 60_000);
+  h.observe();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(h.actions, ['cancel:backoff', 'switch:backoff:claude-opus-5-5:', 'switch:backoff:claude-opus-5-5:', 'switch:backoff:claude-opus-5-5:', 'prompt:backoff:continue']);
+  h.coordinator.stop();
+});
+test('disabling settings.on while switchModel is awaiting aborts without sending continue and resets resuming', async () => {
+  let resolveSwitch!: (res: { applied: 'now' }) => void;
+  let switchCalls = 0;
+  const h = createHarness({
+    settings: { on: true, droidCoreFallback: 'block', resumeOn: 'either' },
+    onSwitchModel: async (id, model) => {
+      switchCalls++;
+      if (switchCalls === 1) {
+        return new Promise<{ applied: 'now' }>((resolve) => {
+          resolveSwitch = resolve;
+        });
+      }
+      const w = h.workers.get(id);
+      if (w) void ((w.info.model = model.id), (w.info.activeModel = model.id));
+      return { applied: 'now' };
+    },
+  });
+  const w = makeWorker('gate', { status: 'working', model: 'claude-opus-5-5', activeModel: 'glm-5.3-flash' });
+  h.addWorker({ info: w, hasActiveTool: false, screenRows: ['⛬ Working...'] });
+  h.coordinator.onTurnStart('f1', w);
+  h.observe();
+
+  const reset = BASE_NOW + 60_000;
+  h.setNow(reset);
+  h.setFactory(makeFactory({ fetchedAt: reset }));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(switchCalls, 1);
+
+  // Disable auto-continue while switchModel is still awaiting.
+  h.setSettings({ on: false, droidCoreFallback: 'block', resumeOn: 'either' });
+  resolveSwitch({ applied: 'now' });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(h.actions, ['cancel:gate', 'switch:gate:claude-opus-5-5:']);
+  assert.equal(w.limitPause?.autoContinue, false);
+
+  // Re-enabling auto-continue works immediately because paused.resuming was reset to false.
+  h.setSettings({ on: true, droidCoreFallback: 'block', resumeOn: 'either' });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(h.actions, ['cancel:gate', 'switch:gate:claude-opus-5-5:', 'switch:gate:claude-opus-5-5:', 'prompt:gate:continue']);
+  assert.equal(w.limitPause, undefined);
+  h.coordinator.stop();
+});
+test('live screenModelId overrides stale info.activeModel for mid-run Core block and restore switch', async () => {
+  const h = createHarness({ settings: { on: true, droidCoreFallback: 'block', resumeOn: 'either' } });
+  const w = makeWorker('screen-ovr', { status: 'working', model: 'claude-opus-5-5', activeModel: 'claude-opus-5-5' });
+  const snap: LimitManagedWorker = {
+    info: w,
+    hasActiveTool: false,
+    screenRows: ['⛬ Working...', 'ready  GLM-5.3-Flash', '╭────╮', '│ >  │', '╰────╯', '[context: 10%] ? for help'],
+  };
+  h.addWorker(snap);
+  h.coordinator.onTurnStart('f1', w);
+  const stdExhausted = makeFactory({
+    fetchedAt: BASE_NOW + 1000,
+    limits: {
+      standard: {
+        fiveHour: { usedPercent: 100, windowEnd: new Date(BASE_NOW + 30 * 60_000).toISOString(), secondsRemaining: 1800 },
+        weekly: { usedPercent: 10, windowEnd: '2026-12-22T00:00:00Z', secondsRemaining: 360000 },
+        monthly: { usedPercent: 10, windowEnd: '2027-01-01T00:00:00Z', secondsRemaining: 1200000 },
+      },
+      core: makeFactory().limits.limits.core,
+    },
+  });
+  h.setFactory(stdExhausted);
+
+  // Even though w.activeModel is stale 'claude-opus-5-5', live screen shows GLM-5.3-Flash -> blocked!
+  h.observe();
+  assert.deepEqual(h.actions, ['cancel:screen-ovr']);
+  assert.equal(w.limitPause?.reason, 'core_blocked');
+  assert.equal(w.limitPause?.restoreModel, 'claude-opus-5-5');
+
+  // Even with stale w.activeModel === 'claude-opus-5-5', live screenModelId still forces switch back before continue.
+  const stdReset = BASE_NOW + 30 * 60_000 + 2000;
+  h.setNow(stdReset);
+  h.setFactory(makeFactory({ fetchedAt: stdReset }));
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(h.actions, ['cancel:screen-ovr', 'switch:screen-ovr:claude-opus-5-5:', 'prompt:screen-ovr:continue']);
+  h.coordinator.stop();
+});
+test('standard_menu Switch to Droid Core without Factory API key completes answerMenu and resumes on Core', async () => {
+  const menu = {
+    question: 'Your standard credit limits are exhausted. Choose how to continue:',
+    choices: [
+      { number: 1, label: 'Switch to Droid Core' },
+      { number: 2, label: 'Enable Extra Usage' },
+    ],
+    pointer: 0,
+    freeText: false,
+  };
+  let workerRef!: WorkerInfo;
+  const h = createHarness({
+    factory: makeFactory({}, false),
+    onAnswerMenu: () => {
+      workerRef.status = 'done';
+      workerRef.activeModel = 'glm-5.3-flash';
+    },
+  });
+  workerRef = makeWorker('nokey', { status: 'needs_input', model: 'claude-opus-5-5', activeModel: 'claude-opus-5-5' });
+  h.addWorker({
+    info: workerRef,
+    hasActiveTool: false,
+    screenRows: ['Your standard credit limits are exhausted. Choose how to continue:', '❯ 1. Switch to Droid Core'],
+    menu,
+  });
+  h.coordinator.onTurnStart('f1', workerRef);
+  workerRef.status = 'needs_input';
+  h.observe();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(h.actions, ['answer:nokey:1', 'prompt:nokey:continue']);
+  assert.equal(workerRef.limitPause, undefined);
+  h.coordinator.stop();
+});
+test('standard_menu when both tiers are exhausted dismisses with Escape and switches to Core if Core resets first', async () => {
+  const menu = {
+    question: 'Your standard credit limits are exhausted. Choose how to continue:',
+    choices: [
+      { number: 1, label: 'Switch to Droid Core' },
+      { number: 2, label: 'Enable Extra Usage' },
+    ],
+    pointer: 0,
+    freeText: false,
+  };
+  const bothOut = makeFactory({
+    fetchedAt: BASE_NOW + 1000,
+    limits: {
+      standard: {
+        fiveHour: { usedPercent: 100, windowEnd: new Date(BASE_NOW + 60 * 60_000).toISOString(), secondsRemaining: 3600 },
+        weekly: { usedPercent: 10, windowEnd: '2026-12-22T00:00:00Z', secondsRemaining: 360000 },
+        monthly: { usedPercent: 10, windowEnd: '2027-01-01T00:00:00Z', secondsRemaining: 1200000 },
+      },
+      core: {
+        fiveHour: { usedPercent: 100, windowEnd: new Date(BASE_NOW + 20 * 60_000).toISOString(), secondsRemaining: 1200 },
+        weekly: { usedPercent: 10, windowEnd: '2026-12-22T00:00:00Z', secondsRemaining: 360000 },
+        monthly: { usedPercent: 5, windowEnd: '2027-01-01T00:00:00Z', secondsRemaining: 1200000 },
+      },
+    },
+  });
+  const h = createHarness({ settings: { on: true, droidCoreFallback: 'allow', resumeOn: 'either' }, factory: bothOut });
+  const w = makeWorker('both-menu', { status: 'needs_input', model: 'claude-opus-5-5', activeModel: 'claude-opus-5-5' });
+  h.addWorker({
+    info: w,
+    hasActiveTool: false,
+    screenRows: ['Your standard credit limits are exhausted. Choose how to continue:', '❯ 1. Switch to Droid Core'],
+    menu,
+  });
+  h.coordinator.onTurnStart('f1', w);
+  w.status = 'needs_input';
+  h.observe();
+  assert.deepEqual(h.actions, ['write:both-menu:"\\u001b"']);
+  assert.equal(w.limitPause?.reason, 'limit_hit');
+
+  // After Escape dismisses the menu, worker settles at done; when Core resets first, switch to Core before continue.
+  w.status = 'done';
+  const coreFirst = BASE_NOW + 20 * 60_000 + 2000;
+  h.setNow(coreFirst);
+  h.setFactory(makeFactory({ ...bothOut.limits, fetchedAt: coreFirst, limits: { standard: bothOut.limits.limits.standard, core: makeFactory().limits.limits.core } }));
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(h.actions, ['write:both-menu:"\\u001b"', 'switch:both-menu:glm-5.3-flash:', 'prompt:both-menu:continue']);
+  assert.equal(w.model, 'glm-5.3-flash');
+  h.coordinator.stop();
+});
+test('resumeOn: core with droidCoreFallback: block still recovers core_blocked worker on Standard when Standard resets', async () => {
+  const h = createHarness({ settings: { on: true, droidCoreFallback: 'block', resumeOn: 'core' } });
+  const w = makeWorker('block-core-pref', { status: 'working', model: 'claude-opus-5-5', activeModel: 'claude-opus-5-5' });
+  h.addWorker({ info: w, hasActiveTool: false, screenRows: ['⛬ Working...'] });
+  h.coordinator.onTurnStart('f1', w);
+  const stdExhausted = makeFactory({
+    fetchedAt: BASE_NOW + 1000,
+    limits: {
+      standard: {
+        fiveHour: { usedPercent: 100, windowEnd: new Date(BASE_NOW + 30 * 60_000).toISOString(), secondsRemaining: 1800 },
+        weekly: { usedPercent: 10, windowEnd: '2026-12-22T00:00:00Z', secondsRemaining: 360000 },
+        monthly: { usedPercent: 10, windowEnd: '2027-01-01T00:00:00Z', secondsRemaining: 1200000 },
+      },
+      core: makeFactory().limits.limits.core,
+    },
+  });
+  h.setFactory(stdExhausted);
+  w.activeModel = 'glm-5.3-flash';
+  h.observe();
+  assert.deepEqual(h.actions, ['cancel:block-core-pref']);
+  assert.equal(w.limitPause?.reason, 'core_blocked');
+
+  // Core has quota, but blocked worker waits for Standard.
+  h.setNow(BASE_NOW + 60_000);
+  h.setFactory(makeFactory({ ...stdExhausted.limits, fetchedAt: BASE_NOW + 60_000 }));
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(h.actions, ['cancel:block-core-pref']);
+
+  // Standard resets: switches back to Claude Opus 5.5 and sends continue despite resumeOn: 'core'.
+  const stdReset = BASE_NOW + 30 * 60_000 + 2000;
+  h.setNow(stdReset);
+  h.setFactory(makeFactory({ fetchedAt: stdReset }));
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(h.actions, ['cancel:block-core-pref', 'switch:block-core-pref:claude-opus-5-5:', 'prompt:block-core-pref:continue']);
+  h.coordinator.stop();
+});
+test('unhandled standard_menu (missing menu or no Core option) pauses, toasts, and rechecks only once per turn', () => {
+  // Missing menu object
+  const hMissing = createHarness({ settings: { on: true, droidCoreFallback: 'allow', resumeOn: 'either' } });
+  const w1 = makeWorker('missing-menu', { status: 'needs_input', model: 'claude-opus-5-5', activeModel: 'claude-opus-5-5' });
+  hMissing.addWorker({
+    info: w1,
+    hasActiveTool: false,
+    screenRows: ['Your standard credit limits are exhausted. Choose how to continue:', '❯ 1. Switch to Droid Core'],
+  });
+  hMissing.coordinator.onTurnStart('f1', w1);
+  w1.status = 'needs_input';
+  hMissing.observe();
+  hMissing.observe();
+  hMissing.observe();
+  assert.equal(hMissing.rechecks, 1);
+  assert.equal(hMissing.toasts.length, 1);
+  assert.deepEqual(hMissing.actions, []);
+  assert.equal(w1.limitPause?.reason, 'limit_hit');
+  hMissing.coordinator.stop();
+
+  // Menu present without a Switch to Droid Core option
+  const hNoCore = createHarness({ settings: { on: true, droidCoreFallback: 'allow', resumeOn: 'either' } });
+  const w2 = makeWorker('nocore-menu', { status: 'needs_input', model: 'claude-opus-5-5', activeModel: 'claude-opus-5-5' });
+  hNoCore.addWorker({
+    info: w2,
+    hasActiveTool: false,
+    screenRows: ['Your standard credit limits are exhausted. Choose how to continue:', '❯ 1. Enable Extra Usage'],
+    menu: {
+      question: 'Your standard credit limits are exhausted. Choose how to continue:',
+      choices: [{ number: 1, label: 'Enable Extra Usage' }],
+      pointer: 0,
+      freeText: false,
+    },
+  });
+  hNoCore.coordinator.onTurnStart('f1', w2);
+  w2.status = 'needs_input';
+  hNoCore.observe();
+  hNoCore.observe();
+  hNoCore.observe();
+  assert.equal(hNoCore.rechecks, 1);
+  assert.equal(hNoCore.toasts.length, 1);
+  assert.deepEqual(hNoCore.actions, ['write:nocore-menu:"\\u001b"']);
+  assert.equal(w2.limitPause?.reason, 'limit_hit');
+  hNoCore.coordinator.stop();
+});
+test('manual model switch (onManualModelSwitch) is preserved across observe ticks even before info.model updates', async () => {
+  const h = createHarness({ settings: { on: true, droidCoreFallback: 'block', resumeOn: 'either' } });
+  const w = makeWorker('manual-sw', { status: 'working', model: 'claude-opus-5-5', activeModel: 'claude-opus-5-5' });
+  const snap: LimitManagedWorker = {
+    info: w,
+    hasActiveTool: false,
+    screenRows: ['⛬ Working...', 'ready  Claude Opus 5.5', '╭────╮', '│ >  │', '╰────╯', '[context: 10%] ? for help'],
+  };
+  h.addWorker(snap);
+  h.coordinator.onTurnStart('f1', w);
+  h.observe();
+
+  // User manually switches to Droid Core; info.model still holds the old 'claude-opus-5-5' for several ticks.
+  h.coordinator.onManualModelSwitch('f1', w, 'glm-5.3-flash', 'high');
+  w.activeModel = 'glm-5.3-flash';
+  snap.screenRows = ['⛬ Working...', 'ready  GLM-5.3-Flash', '╭────╮', '│ >  │', '╰────╯', '[context: 10%] ? for help'];
+  h.observe();
+  h.observe();
+  assert.deepEqual(h.actions, []);
+  assert.equal(w.limitPause, undefined);
+
+  // If the manual Core run hits a Core limit (under allow policy), it resumes on Core without restoring the old Standard model.
+  h.setSettings({ on: true, droidCoreFallback: 'allow', resumeOn: 'either' });
+  const coreOut = makeFactory({
+    fetchedAt: BASE_NOW + 1000,
+    limits: {
+      standard: makeFactory().limits.limits.standard,
+      core: {
+        fiveHour: { usedPercent: 100, windowEnd: new Date(BASE_NOW + 50 * 60_000).toISOString(), secondsRemaining: 3000 },
+        weekly: { usedPercent: 10, windowEnd: '2026-12-22T00:00:00Z', secondsRemaining: 360000 },
+        monthly: { usedPercent: 5, windowEnd: '2027-01-01T00:00:00Z', secondsRemaining: 1200000 },
+      },
+    },
+  });
+  h.setFactory(coreOut);
+  w.status = 'done';
+  snap.screenRows = LIMIT_SCREEN_CORE;
+  h.observe();
+  assert.equal(w.limitPause?.tier, 'core');
+  assert.equal(w.limitPause?.restoreModel, undefined);
+
+  const coreReset = BASE_NOW + 50 * 60_000 + 2000;
+  h.setNow(coreReset);
+  h.setFactory(makeFactory({ fetchedAt: coreReset }));
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(h.actions, ['prompt:manual-sw:continue']);
   h.coordinator.stop();
 });

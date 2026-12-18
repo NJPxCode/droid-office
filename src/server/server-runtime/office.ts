@@ -603,11 +603,12 @@ export async function startServer(cfg: Config) {
   });
   const cloud = factory.cloud!;
   const attachLimitManager = (key: string, floorId: string | null, mgr: WorkerManager) => {
-    mgr.onTurnStart = (info, prompt) => limitAutoContinue?.onTurnStart(key, info, prompt);
+    mgr.onTurnStart = (info) => limitAutoContinue?.onTurnStart(key, info);
     mgr.onTurnProgress = (info) => limitAutoContinue?.onTurnProgress(key, info);
     mgr.onManualInput = (info) => limitAutoContinue?.onManualInput(key, info);
     mgr.onManualModelSwitch = (info, modelId, effort) => limitAutoContinue?.onManualModelSwitch(key, info, modelId, effort);
     mgr.onObserve = () => limitAutoContinue?.observeManager(key);
+    mgr.onWorkerHalted = (id) => limitAutoContinue?.onWorkerHalted(key, id);
     mgr.onWorkerRemoved = (id) => limitAutoContinue?.onWorkerRemoved(id);
     limitAutoContinue?.attachManager(key, floorId, mgr.limitManager());
   };
@@ -1480,7 +1481,7 @@ export async function startServer(cfg: Config) {
           if (!name) return refuse('That model is not one Droid offers here.');
           want = { setting: 'model', name, ...(effort ? { effort } : {}) };
         }
-        const error = await target.workers.setting(target.wid, want);
+        const error = await target.workers.setting(target.wid, want, m.setting === 'model' ? value : undefined);
         if (!error && m.setting === 'model') {
           const info = target.workers.get(target.wid);
           if (info) limitAutoContinue?.onManualModelSwitch(info.id === ORCHESTRATOR_ID ? ORCHESTRATOR_ID : (workerFloor(info.id)?.id ?? ''), info, value, isAgentEffort(effort) ? effort : undefined);

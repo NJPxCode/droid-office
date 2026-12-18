@@ -25,7 +25,7 @@ type HookContext = {
   notePrompt(worker: Worker, text: string): void;
   /** Context for the submission Droid is about to run; `prompt` is its text as submitted. */
   beforePrompt?(info: WorkerInfo, prompt: string | undefined): string | undefined;
-  onTurnStart?(info: WorkerInfo, prompt: string | undefined): void;
+  onTurnStart?(info: WorkerInfo): void;
   onTurnProgress?(info: WorkerInfo): void;
   sessionStart?(info: WorkerInfo): string | undefined;
   beforeStop(info: WorkerInfo): string | undefined;
@@ -91,7 +91,7 @@ export class WorkerHooks {
         const said = withoutReminders(prompt) || prompt;
         void ((w.info.activity = truncate(said, 80)), this.context.notePrompt(w, said));
       }
-      this.context.onTurnStart?.(w.info, typeof report.prompt === 'string' ? report.prompt : undefined);
+      this.context.onTurnStart?.(w.info);
       if (replies) {
         const notes: string[] = [];
         const reminder = this.context.beforePrompt?.(w.info, typeof report.prompt === 'string' ? report.prompt : undefined);

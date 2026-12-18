@@ -40,9 +40,9 @@ export function parseResetDelayMs(text: string): number | undefined {
   let matched = false;
   for (const [re, unit] of [
     [/(\d+)\s*d(?:ays?)?\b/gi, 86_400_000],
-    [/(\d+)\s*h(?:ours?|r)?\b/gi, 3_600_000],
-    [/(\d+)\s*m(?:in(?:utes?)?)?\b/gi, 60_000],
-    [/(\d+)\s*s(?:ec(?:onds?)?)?\b/gi, 1000],
+    [/(\d+)\s*h(?:ours?|rs?)?\b/gi, 3_600_000],
+    [/(\d+)\s*m(?:in(?:utes?)?|ins?)?\b/gi, 60_000],
+    [/(\d+)\s*s(?:ec(?:onds?)?|ecs?)?\b/gi, 1000],
   ] as const) {
     for (const m of text.matchAll(re)) {
       const n = Number(m[1]);
@@ -58,37 +58,80 @@ export type UsageLimitScreenHit = {
   coreModelName?: string;
   detail: string;
 };
-const TOOL_OUTPUT_OR_BOUNDARY = /^ {2,}↳|^ {0,3}│ {2}↳|^ {2,}\.\.\. \d+ more, Ctrl\+O|^ {0,3}[>›] |^⛬(?:\s|$)/;
+const ASSISTANT_MESSAGE_RE = /^⛬(?:\s|$)/;
+const TOOL_OUTPUT_HEAD_RE = /^ {2,}↳|^ {0,3}│ {2}↳/;
+const TOOL_OUTPUT_CONT_RE = /^(?: {6}| {0,3}│ {4})/;
+const TOOL_OUTPUT_OR_BOUNDARY = /^ {2,}↳|^ {0,3}│ {2}↳|^ {2,}\.\.\. \d+ more, Ctrl\+O|^ {0,3}[>›] |^⛬(?:\s|$)|^ {0,3}╭ |^ {0,3}╰─|^ {0,3}Thinking:\s*$/;
+const DROID_ERROR_PREFIX_RE = /^(?:[●•✕✗!⚠]\s+|(?:API\s*)?Error(?::\s*|\s+)|\{\s*"error"\s*:)/i;
+const MENU_CHOICE_RE = /^[>❯›▸▶→●◉\s]*[1-9][.)]\s+\S/;
+const MENU_FOOTER_RE = /^(?:↑↓|←\/|Space\/Enter|Enter\b|Esc(?:ape)?\b|Press\b)[^\r\n]*(?:\bEnter\b|\bEsc(?:ape)?\b|\bselect\b|\bconfirm\b|\bcancel\b|\bexit\b|\bskip\b|\bclose\b|\bnavigate\b)/i;
 const REACHED_LIMIT_RE = /You've reached your (?:(?:5-hour|weekly|monthly)\s+)?(?:(Droid Core|Standard)\s+)?usage limit(?:\s*\(resets in ([^)]+)\))?\.?/i;
 const RECHECK_LINE_RE = /This is re-checked on every message, so if your limit was raised or has reset, send another message to continue\./i;
 const STANDARD_MENU_RE = /Your standard credit limits are exhausted\.?\s*Choose how to continue:/i;
 const SWITCHED_CORE_RE = /Switched to Droid Core \(([^)]+)\)\.\s*You can retry your message\./i;
 const NEED_CORE_SWITCH_RE = /Switch to a Droid Core model\.\s*Then you can retry your message\./i;
 const RETRY_EXTRA_USAGE_RE = /Using Extra Usage for this session\.\s*Retry your message to continue\./i;
-const GENERIC_EXHAUSTED_RE = /(?:Usage is exhausted for the model request\.?|\busage_limit_reached\b[^\r\n]*|(?:\b402\b[^\r\n]*(?:exhaust|usage|quota|subscription)|(?:usage|quota|subscription)[^\r\n]*\b402\b))/i;
+const PREFIXED_EXHAUSTED_RE =
+  /^(?:[●•✕✗!⚠]\s+|(?:API\s*)?Error(?::\s*|\s+)|\{\s*"error"\s*:)[^\r\n]*(?:Usage is exhausted for the model request\.?|\busage_limit_reached\b[^\r\n]*|\b402\b[^\r\n]*(?:exhaust|usage|quota|subscription)|(?:exhaust|usage|quota|subscription)[^\r\n]*\b402\b)/i;
+const STANDALONE_EXHAUSTED_RE = /^(?:Usage is exhausted for the model request\.?$|402\s+[^\r\n]*(?:exhaust|usage|quota|subscription))/i;
 const clip = (s: string, max = 180) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
+function readContiguousBlock(lines: readonly string[], fromEnd: number, limit = 14): { lines: string[]; start: number } {
+  const out: string[] = [];
+  let start = fromEnd + 1;
+  for (let i = fromEnd; i >= 0 && out.length < limit; i--) {
+    const line = lines[i]!;
+    if (!line.trim()) break;
+    if (TOOL_OUTPUT_OR_BOUNDARY.test(line)) break;
+    out.unshift(line.trim());
+    start = i;
+  }
+  return { lines: out, start };
+}
+function collectStandardMenuBlock(transcript: readonly string[], block: readonly string[], blockStart: number): { lines: string[]; start: number } {
+  let choices = block;
+  let choicesStart = blockStart;
+  if (block.length <= 2 && MENU_FOOTER_RE.test(block.join(' ')) && blockStart >= 2 && !transcript[blockStart - 1]!.trim() && transcript[blockStart - 2]!.trim()) {
+    const aboveFooter = readContiguousBlock(transcript, blockStart - 2);
+    if (aboveFooter.lines.some((line) => MENU_CHOICE_RE.test(line))) {
+      choices = aboveFooter.lines;
+      choicesStart = aboveFooter.start;
+    }
+  }
+  const choicesJoined = choices.join(' ').replace(/\s+/g, ' ');
+  if (STANDARD_MENU_RE.test(choicesJoined)) return { lines: [...choices], start: choicesStart };
+  if (choices.some((line) => MENU_CHOICE_RE.test(line)) && choicesStart >= 2 && !transcript[choicesStart - 1]!.trim() && transcript[choicesStart - 2]!.trim()) {
+    const heading = readContiguousBlock(transcript, choicesStart - 2, 6);
+    if (heading.lines.length) return { lines: [...heading.lines, ...choices], start: heading.start };
+  }
+  return { lines: [...block], start: blockStart };
+}
+function followsAssistantMessage(transcript: readonly string[], startIdx: number): boolean {
+  for (let i = startIdx - 1; i >= 0; i--) {
+    const line = transcript[i]!;
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    if (ASSISTANT_MESSAGE_RE.test(line)) return true;
+    if (TOOL_OUTPUT_OR_BOUNDARY.test(line) || DROID_ERROR_PREFIX_RE.test(trimmed)) return false;
+  }
+  return false;
+}
 export function parseUsageLimitScreen(rows: readonly string[] | undefined): UsageLimitScreenHit | undefined {
   if (!rows?.length) return undefined;
-  const fullJoined = rows
-    .map((r) => r.trim())
-    .filter(Boolean)
-    .slice(-24)
-    .join(' ')
-    .replace(/\s+/g, ' ');
-  const menuMatch = STANDARD_MENU_RE.exec(fullJoined);
-  if (menuMatch) return { kind: 'standard_menu', tier: 'standard', detail: clip(menuMatch[0]) };
   const transcript = readLiveScreen(rows).transcript;
-  const block: string[] = [];
-  for (let i = transcript.length - 1; i >= 0 && block.length < 14; i--) {
-    const line = transcript[i];
-    if (!line.trim()) {
-      if (block.length) break;
-      continue;
-    }
-    if (TOOL_OUTPUT_OR_BOUNDARY.test(line)) break;
-    block.unshift(line.trim());
-  }
+  let end = transcript.length - 1;
+  while (end >= 0 && !transcript[end]!.trim()) end--;
+  if (end < 0) return undefined;
+  const { lines: block, start: blockStart } = readContiguousBlock(transcript, end);
   if (!block.length) return undefined;
+  if (blockStart > 0 && TOOL_OUTPUT_HEAD_RE.test(transcript[blockStart - 1]!) && transcript.slice(blockStart, end + 1).every((line) => TOOL_OUTPUT_CONT_RE.test(line))) {
+    return undefined;
+  }
+  const menu = collectStandardMenuBlock(transcript, block, blockStart);
+  const menuJoined = menu.lines.join(' ').replace(/\s+/g, ' ');
+  const menuMatch = STANDARD_MENU_RE.exec(menuJoined);
+  if (menuMatch && (menu.lines.some((line) => MENU_CHOICE_RE.test(line)) || !followsAssistantMessage(transcript, menu.start))) {
+    return { kind: 'standard_menu', tier: 'standard', detail: clip(menuMatch[0]) };
+  }
   const joined = block.join(' ').replace(/\s+/g, ' ');
   const reached = REACHED_LIMIT_RE.exec(joined);
   if (reached) {
@@ -109,8 +152,11 @@ export function parseUsageLimitScreen(rows: readonly string[] | undefined): Usag
   if (needCore) return { kind: 'need_core_switch', tier: 'standard', detail: clip(needCore[0]) };
   const extra = RETRY_EXTRA_USAGE_RE.exec(joined);
   if (extra) return { kind: 'retry_extra_usage', tier: 'standard', detail: clip(extra[0]) };
-  const generic = GENERIC_EXHAUSTED_RE.exec(joined);
-  if (generic) return { kind: 'limit_hit', detail: clip(generic[0]) };
+  const assistantProse = followsAssistantMessage(transcript, blockStart);
+  for (const line of block) {
+    const generic = PREFIXED_EXHAUSTED_RE.exec(line) ?? (!assistantProse ? STANDALONE_EXHAUSTED_RE.exec(line) : null);
+    if (generic) return { kind: 'limit_hit', detail: clip(generic[0]) };
+  }
   return undefined;
 }
 export type LimitSnapshot = {

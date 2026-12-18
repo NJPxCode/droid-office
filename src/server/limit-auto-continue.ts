@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Menu } from '../shared/asks.js';
-import { factoryModelTier, type FactoryModelTier } from '../shared/factory-limits.js';
+import { factoryLimitsActive, factoryModelTier, type FactoryModelTier } from '../shared/factory-limits.js';
 import type { FactoryState } from '../shared/factory.js';
 import {
   DEFAULT_LIMIT_AUTO_CONTINUE,
@@ -23,8 +23,10 @@ const FILE_NAME = 'limit-auto-continue.json';
 const MAX_NO_PROGRESS_RETRIES = 3;
 const AUTO_PROMPT_GRACE_MS = 8000;
 const RESET_GRACE_MS = 2500;
+const SWITCH_FAILURE_BACKOFF_MS = 30_000;
 const MAX_TIMER_MS = 12 * 3_600_000;
 const SWITCH_CORE_CHOICE_RE = /switch to droid core/i;
+const hasActiveFactoryLimits = (factory: FactoryState): boolean => factory.connection.connected && !factory.connection.rejected && !factory.limits.error && factory.limits.fetchedAt !== null && factoryLimitsActive(factory.limits);
 export class LimitAutoContinuePreferences {
   private saved?: Required<LimitAutoContinueState>;
   private file: string;
@@ -62,13 +64,13 @@ export class LimitAutoContinuePreferences {
 }
 export type LimitManagedWorker = {
   info: WorkerInfo;
-  running: boolean;
   hasActiveTool: boolean;
   screenRows?: readonly string[];
   menu?: Menu;
 };
 export type LimitWorkerManager = {
   listSnapshots(): LimitManagedWorker[];
+  canResume?(id: string): boolean;
   cancelTurn(id: string): boolean;
   prompt(id: string, text: string, images?: readonly string[], queue?: boolean): string | undefined;
   resume(id: string, prompt?: string): string | undefined;
@@ -91,12 +93,15 @@ type PausedEntry = {
   resuming?: boolean;
   toasted?: boolean;
   menuHandled?: boolean;
+  menuPending?: boolean;
+  retryAfter?: number;
 };
 type WorkerTracker = {
   workerId: string;
   managerKey: string;
   intendedModel?: string;
   intendedEffort?: AgentEffort;
+  lastInfoModel?: string;
   turnSeq: number;
   hadProgressInTurn: boolean;
   consecutiveAutoContinues: number;
@@ -144,7 +149,7 @@ export class LimitAutoContinueCoordinator {
     for (const t of this.trackers.values()) if (t.paused && t.consecutiveAutoContinues < MAX_NO_PROGRESS_RETRIES) return true;
     return false;
   }
-  onTurnStart(key: string, info: WorkerInfo, _prompt?: string) {
+  onTurnStart(key: string, info: WorkerInfo) {
     if (this.stopped || info.kind !== 'agent' || info.cloud || info.remote) return;
     const t = this.ensureTracker(key, info);
     const now = this.now();
@@ -192,6 +197,14 @@ export class LimitAutoContinueCoordinator {
     this.trackers.delete(id);
     this.scheduleResetTimer();
   }
+  onWorkerHalted(key: string, id: string) {
+    const t = this.trackers.get(id);
+    if (!t || t.managerKey !== key || !t.paused) return;
+    t.paused = undefined;
+    t.blockingTurnSeq = undefined;
+    this.managers.get(key)?.manager.setLimitPause(id, undefined);
+    this.scheduleResetTimer();
+  }
   onSettingsChanged() {
     if (this.stopped) return;
     const settings = this.opts.settings();
@@ -236,9 +249,12 @@ export class LimitAutoContinueCoordinator {
     return t;
   }
   private refreshIntendedModel(t: WorkerTracker, info: WorkerInfo, screenModelId?: string) {
-    if (info.model && !this.opts.isCustomModel(info.model) && isNativeFactoryModel(info.model)) {
-      void ((t.intendedModel = info.model), (t.intendedEffort = info.effort));
-      return;
+    if (info.model !== t.lastInfoModel) {
+      t.lastInfoModel = info.model;
+      if (info.model && !this.opts.isCustomModel(info.model) && isNativeFactoryModel(info.model)) {
+        void ((t.intendedModel = info.model), (t.intendedEffort = info.effort));
+        return;
+      }
     }
     if (!t.intendedModel) {
       const candidate = info.activeModel ?? screenModelId ?? this.opts.defaultModel();
@@ -252,11 +268,22 @@ export class LimitAutoContinueCoordinator {
     return this.opts.modelIdByName(modelOnScreen(shown).name);
   }
   private effectiveModel(info: WorkerInfo, t: WorkerTracker, screenModelId?: string): string | undefined {
-    return info.activeModel ?? screenModelId ?? info.model ?? t.intendedModel ?? this.opts.defaultModel();
+    return screenModelId ?? info.activeModel ?? info.model ?? t.intendedModel ?? this.opts.defaultModel();
+  }
+  private clearDisabledPause(manager: LimitWorkerManager, t: WorkerTracker, id: string): boolean {
+    if (!manager.canResume || manager.canResume(id)) return false;
+    if (t.paused) {
+      t.paused.resuming = false;
+      t.paused = undefined;
+      t.blockingTurnSeq = undefined;
+      manager.setLimitPause(id, undefined);
+    }
+    return true;
   }
   private inspectWorker(key: string, floorId: string | null, manager: LimitWorkerManager, snap: LimitManagedWorker) {
     const { info } = snap;
     const t = this.ensureTracker(key, info);
+    if (this.clearDisabledPause(manager, t, info.id)) return;
     const settings = this.opts.settings();
     const now = this.now();
     if (t.autoContinuePendingUntil !== undefined && now <= t.autoContinuePendingUntil) return;
@@ -299,7 +326,7 @@ export class LimitAutoContinueCoordinator {
       const factory = this.opts.factory();
       const coreReset = earliestExhaustedReset(factory, 'core', now);
       if (coreChoice && !coreReset && menu) {
-        t.paused = {
+        const paused: PausedEntry = {
           turnSeq: t.turnSeq,
           reason: 'switched_core',
           hitTier: 'core',
@@ -308,9 +335,20 @@ export class LimitAutoContinueCoordinator {
           hitAt: now,
           snapshot: captureLimitSnapshot(factory, now),
           menuHandled: true,
+          menuPending: true,
         };
+        t.paused = paused;
         void manager.answerMenu(info.id, menu, coreChoice.number).then((err) => {
-          if (err && t.paused) t.paused.menuHandled = false;
+          if (this.stopped || t.paused !== paused) return;
+          paused.menuPending = false;
+          if (err) {
+            t.paused = undefined;
+            return;
+          }
+          const latestSettings = this.opts.settings();
+          manager.setLimitPause(info.id, this.workerPauseInfo(paused, latestSettings), this.pauseActivity(paused, latestSettings));
+          if (this.opts.factory().connection.connected) void this.opts.recheckLimits(true);
+          this.evaluateAll();
         });
         return;
       }
@@ -325,6 +363,7 @@ export class LimitAutoContinueCoordinator {
         hitAt: now,
         parsedResetAt: earliestExhaustedReset(factory, 'standard', now),
         snapshot: captureLimitSnapshot(factory, now),
+        menuHandled: true,
       });
       return;
     }
@@ -405,11 +444,13 @@ export class LimitAutoContinueCoordinator {
         if (t.managerKey !== key || !t.paused) continue;
         const snap = snaps.get(t.workerId);
         if (!snap) continue;
+        if (this.clearDisabledPause(entry.manager, t, snap.info.id)) continue;
         if (!settings.on) {
           entry.manager.setLimitPause(t.workerId, this.workerPauseInfo(t.paused, settings), this.pauseActivity(t.paused, settings));
           continue;
         }
-        if (t.paused.resuming || t.consecutiveAutoContinues >= MAX_NO_PROGRESS_RETRIES) continue;
+        if (t.paused.resuming || t.paused.menuPending || t.consecutiveAutoContinues >= MAX_NO_PROGRESS_RETRIES) continue;
+        if (t.paused.retryAfter !== undefined && now < t.paused.retryAfter) continue;
         if (snap.info.status !== 'done' && snap.info.status !== 'idle' && snap.info.status !== 'exited') continue;
         if (snap.info.ask) continue;
         const targetTier = this.pickReadyTier(t.paused, settings, factory, now);
@@ -417,17 +458,26 @@ export class LimitAutoContinueCoordinator {
           entry.manager.setLimitPause(t.workerId, this.workerPauseInfo(t.paused, settings), this.pauseActivity(t.paused, settings));
           continue;
         }
-        void this.resumeWorker(entry.floorId, entry.manager, t, snap.info, targetTier);
+        void this.resumeWorker(entry.floorId, entry.manager, t, snap, targetTier);
       }
     }
     this.scheduleResetTimer();
   }
-  private pickReadyTier(paused: PausedEntry, settings: LimitAutoContinueSettings, factory: FactoryState, now: number): FactoryModelTier | undefined {
-    const stdModel = paused.restoreModel ?? paused.pausedModel;
-    const coreModel = factoryModelTier({ id: paused.pausedModel }) === 'core' ? paused.pausedModel : 'glm-5.3-flash';
+  private coreModelFor(paused: PausedEntry): string {
+    return !this.opts.isCustomModel(paused.pausedModel) && factoryModelTier({ id: paused.pausedModel }) === 'core' ? paused.pausedModel : 'glm-5.3-flash';
+  }
+  private tierEligibility(paused: PausedEntry, settings: LimitAutoContinueSettings) {
+    const forceStandard = paused.reason === 'core_blocked' || settings.droidCoreFallback === 'block';
+    const allowStandard = Boolean(paused.restoreModel || paused.hitTier === 'standard') && (forceStandard || settings.resumeOn === 'either' || settings.resumeOn === 'standard' || !paused.droppedToCore);
     const allowCore =
-      settings.droidCoreFallback === 'allow' && (paused.droppedToCore || paused.hitTier === 'core') && paused.reason !== 'core_blocked' && (settings.resumeOn === 'either' || settings.resumeOn === 'core' || !paused.restoreModel);
-    const allowStandard = Boolean(paused.restoreModel || paused.hitTier === 'standard') && (settings.resumeOn === 'either' || settings.resumeOn === 'standard' || !paused.droppedToCore);
+      paused.reason !== 'core_blocked' && settings.droidCoreFallback === 'allow' && (paused.droppedToCore || paused.hitTier === 'core') && (settings.resumeOn === 'either' || settings.resumeOn === 'core' || !paused.restoreModel);
+    return { allowStandard, allowCore };
+  }
+  private pickReadyTier(paused: PausedEntry, settings: LimitAutoContinueSettings, factory: FactoryState, now: number): FactoryModelTier | undefined {
+    if (paused.menuPending) return undefined;
+    const stdModel = paused.restoreModel ?? paused.pausedModel;
+    const coreModel = this.coreModelFor(paused);
+    const { allowStandard, allowCore } = this.tierEligibility(paused, settings);
 
     if (allowStandard) {
       const std = canResumeTier({
@@ -442,6 +492,9 @@ export class LimitAutoContinueCoordinator {
       if (std.ready) return 'standard';
     }
     if (allowCore) {
+      if (paused.reason === 'switched_core' && paused.hitTier === 'core' && paused.parsedResetAt === undefined && settings.resumeOn !== 'standard' && !hasActiveFactoryLimits(factory)) {
+        return 'core';
+      }
       const core = canResumeTier({
         tier: 'core',
         modelId: coreModel,
@@ -455,25 +508,46 @@ export class LimitAutoContinueCoordinator {
     }
     return undefined;
   }
-  private async resumeWorker(floorId: string | null, manager: LimitWorkerManager, t: WorkerTracker, info: WorkerInfo, tier: FactoryModelTier) {
+  private async resumeWorker(floorId: string | null, manager: LimitWorkerManager, t: WorkerTracker, snap: LimitManagedWorker, tier: FactoryModelTier) {
     const paused = t.paused;
-    if (!paused || paused.resuming) return;
+    const { info } = snap;
+    if (!paused || paused.resuming || paused.menuPending) return;
+    if (this.clearDisabledPause(manager, t, info.id)) return;
+    const screenModel = this.screenModelId(snap.screenRows);
     paused.resuming = true;
     try {
       const restoreId = paused.restoreModel;
-      const currentId = info.activeModel ?? info.model;
+      const currentId = screenModel ?? info.activeModel ?? info.model;
+      const currentTier = currentId && !this.opts.isCustomModel(currentId) ? factoryModelTier({ id: currentId }) : undefined;
+      const switchTarget =
+        tier === 'standard' && restoreId && currentId !== restoreId ? { id: restoreId, effort: paused.restoreEffort } : tier === 'core' && currentTier !== 'core' ? { id: this.coreModelFor(paused), effort: undefined } : undefined;
       let switchedToName: string | undefined;
-      if (tier === 'standard' && restoreId && currentId !== restoreId) {
-        const name = (await this.opts.modelName(restoreId)) ?? restoreId;
-        const switched = await manager.switchModel(info.id, { id: restoreId, name }, paused.restoreEffort);
+      if (switchTarget) {
+        const name = (await this.opts.modelName(switchTarget.id)) ?? switchTarget.id;
+        const switched = await manager.switchModel(info.id, { id: switchTarget.id, name }, switchTarget.effort);
         if ('error' in switched) {
-          paused.resuming = false;
-          this.opts.toast(floorId, `⚠️ Could not switch ${info.name} back to ${name} before continuing: ${switched.error}`, 'warn', info.id);
+          if (t.paused === paused) {
+            t.consecutiveAutoContinues++;
+            paused.retryAfter = this.now() + SWITCH_FAILURE_BACKOFF_MS;
+            paused.resuming = false;
+            if (!this.stopped) {
+              this.opts.toast(floorId, `⚠️ Could not switch ${info.name}${tier === 'standard' ? ' back' : ''} to ${name} before continuing: ${switched.error}`, 'warn', info.id);
+            }
+          }
           return;
         }
         switchedToName = name;
       }
-      if (this.stopped || t.paused !== paused) return;
+      const latestSettings = this.opts.settings();
+      if (this.stopped || t.paused !== paused || !latestSettings.on) {
+        if (t.paused === paused) paused.resuming = false;
+        return;
+      }
+      if (this.clearDisabledPause(manager, t, info.id)) return;
+      if (this.pickReadyTier(paused, latestSettings, this.opts.factory(), this.now()) !== tier) {
+        paused.resuming = false;
+        return;
+      }
       t.consecutiveAutoContinues++;
       t.autoContinuePendingUntil = this.now() + AUTO_PROMPT_GRACE_MS;
       t.screenClearedTurnSeq = t.turnSeq;
@@ -484,14 +558,21 @@ export class LimitAutoContinueCoordinator {
         t.autoContinuePendingUntil = undefined;
         t.consecutiveAutoContinues = Math.max(0, t.consecutiveAutoContinues - 1);
         t.paused = { ...paused, resuming: false };
-        manager.setLimitPause(info.id, this.workerPauseInfo(t.paused, this.opts.settings()), this.pauseActivity(t.paused, this.opts.settings()));
+        manager.setLimitPause(info.id, this.workerPauseInfo(t.paused, latestSettings), this.pauseActivity(t.paused, latestSettings));
         this.opts.toast(floorId, `⚠️ Could not auto-continue ${info.name}: ${err}`, 'warn', info.id);
         return;
       }
-      const notice = switchedToName ? `▶️ Standard limits restored — switched ${info.name} back to ${switchedToName} and sent “continue”` : `▶️ ${tier === 'core' ? 'Droid Core' : 'Standard'} limits restored — sent “continue” to ${info.name}`;
+      const tierLabel = tier === 'core' ? 'Droid Core' : 'Standard';
+      const notice = switchedToName
+        ? `▶️ ${tierLabel} limits restored — switched ${info.name}${tier === 'standard' ? ' back' : ''} to ${switchedToName} and sent “continue”`
+        : `▶️ ${tierLabel} limits restored — sent “continue” to ${info.name}`;
       this.opts.toast(floorId, notice, 'info', info.id);
     } catch {
-      if (t.paused === paused) paused.resuming = false;
+      if (t.paused === paused) {
+        t.consecutiveAutoContinues++;
+        paused.retryAfter = this.now() + SWITCH_FAILURE_BACKOFF_MS;
+        paused.resuming = false;
+      }
     } finally {
       this.scheduleResetTimer();
     }
@@ -508,12 +589,15 @@ export class LimitAutoContinueCoordinator {
     let earliest: number | undefined;
     for (const t of this.trackers.values()) {
       const p = t.paused;
-      if (!p || p.resuming || t.consecutiveAutoContinues >= MAX_NO_PROGRESS_RETRIES) continue;
+      if (!p || p.resuming || p.menuPending || t.consecutiveAutoContinues >= MAX_NO_PROGRESS_RETRIES) continue;
+      const { allowStandard, allowCore } = this.tierEligibility(p, settings);
       const candidates: number[] = [];
+      const minWait = p.retryAfter !== undefined && p.retryAfter > now ? p.retryAfter : 0;
       const stdReset = earliestExhaustedReset(factory, 'standard', now) ?? (p.hitTier === 'standard' ? p.parsedResetAt : undefined);
       const coreReset = earliestExhaustedReset(factory, 'core', now) ?? (p.hitTier === 'core' ? p.parsedResetAt : undefined);
-      if (stdReset !== undefined && (settings.resumeOn !== 'core' || !p.droppedToCore)) candidates.push(stdReset);
-      if (coreReset !== undefined && settings.droidCoreFallback === 'allow' && (p.droppedToCore || p.hitTier === 'core') && settings.resumeOn !== 'standard') candidates.push(coreReset);
+      if (stdReset !== undefined && allowStandard) candidates.push(Math.max(stdReset, minWait));
+      if (coreReset !== undefined && allowCore) candidates.push(Math.max(coreReset, minWait));
+      if (minWait > 0 && !candidates.length) candidates.push(minWait);
       for (const c of candidates) if (earliest === undefined || c < earliest) earliest = c;
     }
     if (earliest === undefined) {

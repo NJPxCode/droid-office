@@ -77,11 +77,12 @@ export class WorkerManager {
   beforePrompt?: (info: WorkerInfo, prompt: string | undefined) => string | undefined;
   beforeStop?: (info: WorkerInfo) => string | undefined;
   beforeTool?: (info: WorkerInfo, tool: string) => string | undefined;
-  onTurnStart?: (info: WorkerInfo, prompt: string | undefined) => void;
+  onTurnStart?: (info: WorkerInfo) => void;
   onTurnProgress?: (info: WorkerInfo) => void;
   onManualInput?: (info: WorkerInfo) => void;
   onManualModelSwitch?: (info: WorkerInfo, modelId: string, effort: AgentEffort | undefined) => void;
   onObserve?: () => void;
+  onWorkerHalted?: (id: string) => void;
   onWorkerRemoved?: (id: string) => void;
   /** The owner deleted these pending messages (`undefined`: cleared all of them). */
   queueCleared?: (id: string, cleared: readonly QueuedMessageItem[] | undefined) => void;
@@ -180,7 +181,7 @@ export class WorkerManager {
       tool: (id, refresh) => this.events.tool?.(id, refresh),
       notePrompt: (w, text) => this.turns.notePrompt(w, text),
       beforePrompt: (info, prompt) => this.beforePrompt?.(info, prompt),
-      onTurnStart: (info, prompt) => this.onTurnStart?.(info, prompt),
+      onTurnStart: (info) => this.onTurnStart?.(info),
       onTurnProgress: (info) => this.onTurnProgress?.(info),
       sessionStart: (info) => (plain || info.ssh || this.systemPrompt ? undefined : floorBranchNotice(!!info.worktree, this.trees.selectedBranch())),
       beforeStop: (info) => this.beforeStop?.(info),
@@ -522,7 +523,9 @@ export class WorkerManager {
     return this.seating.spawnDeskless(id, name, color, by, prompt, model, effort, images);
   }
   halt(id: string): boolean {
-    return this.lifecycle.halt(id);
+    const ok = this.lifecycle.halt(id);
+    if (ok) this.onWorkerHalted?.(id);
+    return ok;
   }
   forget(id: string): boolean {
     const ok = this.lifecycle.forget(id);
@@ -642,8 +645,8 @@ export class WorkerManager {
       (info) => this.events.update(info),
     );
   }
-  setting(id: string, want: DroidSetting): Promise<string | undefined> {
-    return this.sessionSettings.setting(id, want);
+  setting(id: string, want: DroidSetting, modelId?: string): Promise<string | undefined> {
+    return this.sessionSettings.setting(id, want, modelId);
   }
   async switchModel(id: string, model: { id: string; name: string }, effort?: AgentEffort, internal = false): Promise<{ applied: 'now' | 'next_launch' } | { error: string }> {
     const res = await this.sessionSettings.switchModel(id, model, effort);
@@ -724,11 +727,14 @@ export class WorkerManager {
       listSnapshots: (): LimitManagedWorker[] =>
         [...this.workers.values()].map((w) => ({
           info: w.info,
-          running: !!w.pty,
           hasActiveTool: w.activeTool.size > 0 || !!w.currentTool,
           ...(w.term ? { screenRows: screenRows(w.term) } : {}),
           ...(w.info.status === 'needs_input' ? { menu: this.screenMenu(w.info.id) } : {}),
         })),
+      canResume: (id) => {
+        const w = this.workers.get(id);
+        return Boolean(w && !this.asleep?.(w.info));
+      },
       cancelTurn: (id) => this.cancelTurn(id),
       prompt: (id, text, images, queue) => this.prompt(id, text, images, queue),
       resume: (id, prompt) => this.resume(id, prompt),
