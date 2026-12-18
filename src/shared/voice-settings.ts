@@ -38,7 +38,8 @@ export const VOICE_TOOL_DEFS: readonly VoiceToolDef[] = [
   {
     name: VOICE_TOOLS.stop,
     label: 'Stop active work',
-    description: 'An emergency brake: cancels the active turn of the Orchestrator or a named agent worker on any open floor, even while the Orchestrator waits on its team or on you. It never dismisses anyone. Off, stop requests escalate.',
+    description:
+      'An emergency brake: cancels the active turn of the Orchestrator or a named agent worker on any open floor; a named worker can be stopped even while the Orchestrator waits on its team or on you. It never dismisses anyone. Off, stop requests escalate.',
   },
 ];
 export const OPTIONAL_VOICE_TOOLS: readonly VoiceToolName[] = VOICE_TOOL_DEFS.filter((t) => !t.always).map((t) => t.name);

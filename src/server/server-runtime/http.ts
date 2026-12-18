@@ -323,8 +323,10 @@ export function createHttpHandler(ctx: HttpContext) {
         if (!ownRequest()) return send(res, 403, { error: 'Stop work from the companion or the office itself.' });
         if (!ctx.voiceStop) return send(res, 503, { error: 'Stopping work is unavailable.' });
         const body = await readJsonObj(req, 1024);
+        // An unreadable body must not fall through to the no-name default, which stops the Orchestrator.
+        if (!body) return send(res, 400, { error: 'Nothing was stopped. Send a JSON object, such as {} or {"name":"Kai"}.' });
         const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
-        return send(res, 200, ctx.voiceStop(text(body?.name), text(body?.floor)));
+        return send(res, 200, ctx.voiceStop(text(body.name), text(body.floor)));
       }
       if (p === '/api/live/session') {
         if (req.method !== 'POST') return send(res, 405, { error: 'Use POST' }, { allow: 'POST' });

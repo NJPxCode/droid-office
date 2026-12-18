@@ -214,7 +214,7 @@ type Pending = { id?: string; name?: string; text: string; since: number; at: nu
  */
 type CallTurn = { role: 'owner' | 'gemini' | 'tool'; text: string; at: number; claim?: object };
 /** The escalation context and the transcript turns it carries, removed once the Orchestrator accepts the request. */
-export type EscalationContext = { context: string; count: number; turns: readonly CallTurn[] };
+export type EscalationContext = { context: string; turns: readonly CallTurn[] };
 /** How long a request may wait while the Orchestrator rests without taking it. */
 const UNTAKEN_MS = 90_000;
 /** How long call transcript entries stay relevant for an escalation. */
@@ -393,7 +393,7 @@ export class VoiceRelay {
     const claim = {};
     for (const t of turns) t.claim = claim;
     const context = [...head, ...(lines.length ? [title, ...lines] : []), tail].join('\n');
-    return { context, count: turns.length, turns };
+    return { context, turns };
   }
   toolCall(calls: readonly VoiceToolCall[]) {
     if (this.closed) return;

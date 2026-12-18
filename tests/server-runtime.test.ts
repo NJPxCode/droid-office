@@ -185,7 +185,7 @@ test('/api/voice/stop takes only an owner POST with the office Origin or a paire
   });
   const hit = async (path: string, method: string, body: unknown, origin?: string, headers: Record<string, string> = {}) => {
     const { res, output } = response();
-    const req = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), request(path, method, origin));
+    const req = Object.assign(Readable.from([Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))]), request(path, method, origin));
     Object.assign(req.headers, headers);
     await handler(req, res);
     return { ...output, body: output.body ? JSON.parse(output.body) : undefined };
@@ -195,6 +195,7 @@ test('/api/voice/stop takes only an owner POST with the office Origin or a paire
   assert.equal((await hit('/api/voice/stop?t=link', 'POST', { name: 'Kai' })).status, 403, 'no Origin');
   assert.equal((await hit('/api/voice/stop?t=link', 'POST', { name: 'Kai' }, 'https://foreign.example')).status, 403, 'another site');
   assert.equal((await hit('/api/voice/stop?d=tok', 'POST', { name: 'Kai' })).status, 403, 'a device token without its header');
+  for (const raw of ['', 'not json']) assert.equal((await hit('/api/voice/stop?t=link', 'POST', raw, 'http://localhost:1234')).status, 400, `an unreadable body (${JSON.stringify(raw)}) never defaults to stopping the Orchestrator`);
   assert.deepEqual(stops, [], 'nothing refused was stopped');
   const ok = await hit('/api/voice/stop?t=link', 'POST', { name: ' Kai ', floor: 'web', extra: 1 }, 'http://localhost:1234');
   void (assert.equal(ok.status, 200), assert.deepEqual(ok.body, { stopped: 'Kai', floor: 'web', result: 'I stopped Kai’s current turn on web.' }));
