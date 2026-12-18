@@ -327,8 +327,8 @@ const TASK_DENY = toolDecision(
   'deny',
   "Droid Office refuses Droid's built-in Task tool. If you may hire, delegate with team_hire (Office MCP): the subagent gets its own desk, terminal and worktree the owner can watch. Otherwise do the work yourself.",
 );
-/** Droid's `commandRegex` for Execute calls: `droid exec` after whitespace, shell punctuation or a path. A quoted search such as `rg "droid exec"` does not match. */
-export const DROID_EXEC_COMMAND = '(^|[\\s;&|(`/])droid\\s+exec(\\s|$)';
+/** Droid's `commandRegex` for Execute calls: `droid exec` after whitespace, shell punctuation or a path (quoted paths included). A quoted search such as `rg "droid exec"` does not match. */
+const DROID_EXEC_COMMAND = '(^|[\\s;&|(`/])droid["\']?\\s+exec(\\s|$)';
 const DROID_EXEC_DENY = toolDecision(
   'deny',
   'Droid Office refuses `droid exec`: a headless Droid has no desk, terminal or report the owner can see. If you may hire, delegate with team_hire (Office MCP; pick a model from team_models, worktree: false for read-only work): the subagent gets its own desk and terminal, and its report comes back through the office. Otherwise ask your lead with team_report (question: true), or do the work yourself.',

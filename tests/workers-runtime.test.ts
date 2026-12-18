@@ -11,7 +11,7 @@ import { WorkerHooks, STOP_GRACE_MS } from '../src/server/worker-runtime/hooks.j
 import { ServerTerminal } from '../src/server/screen.js';
 import { SCREEN_SETTLE_MS } from '../src/server/droid-screen.js';
 import { WorkerHookSpool, HOOK_VERSION, SSH_REMOTE_DIR } from '../src/server/worker-runtime/hook-transport.js';
-import { DROID_EXEC_COMMAND, WorkerLaunchSettings, buildSshDroidSettings, enforcedAgentArgs, syncDroidProfile, trustedRoots } from '../src/server/worker-runtime/launch-settings.js';
+import { WorkerLaunchSettings, buildSshDroidSettings, enforcedAgentArgs, syncDroidProfile, trustedRoots } from '../src/server/worker-runtime/launch-settings.js';
 import { WorkerStateStore } from '../src/server/worker-runtime/persistence.js';
 import { writePlan } from '../src/server/worktree-setup.js';
 import { midTurn, newWorker, type Worker } from '../src/server/worker-runtime/state.js';
@@ -282,16 +282,16 @@ test('launch settings refuse droid exec in favor of Office MCP while it is on, n
   const execHook = (s: { hooks: { PreToolUse: Entry[] } }) => s.hooks.PreToolUse.find((entry) => entry.matcher === 'Execute');
   const worker = info();
   const hook = execHook(JSON.parse(readFileSync(settings.droidSettings(worker), 'utf8')));
-  assert.equal(hook?.commandRegex, DROID_EXEC_COMMAND);
   const reply = JSON.parse(execFileSync('/bin/sh', ['-c', hook!.hooks[0].command], { input: '{}', encoding: 'utf8' }));
   void (assert.equal(reply.hookSpecificOutput.permissionDecision, 'deny'), assert.match(reply.hookSpecificOutput.permissionDecisionReason, /droid exec.*team_hire.*team_report/));
-  const matches = new RegExp(DROID_EXEC_COMMAND);
+  const matches = new RegExp(hook!.commandRegex!);
   for (const command of [
     'droid exec -m claude-haiku-5-5 "review this"',
     'cd /repo && droid exec --auto high "fix it"',
     'timeout 600 droid exec -r high "x"',
     'out=$(droid exec "x")',
     '~/.local/bin/droid exec "x"',
+    '"/opt/Tools and Apps/bin/droid" exec --help',
     'echo hi;droid  exec\n"x"',
     'droid exec',
   ])
