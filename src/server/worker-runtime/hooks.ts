@@ -25,6 +25,8 @@ type HookContext = {
   notePrompt(worker: Worker, text: string): void;
   /** Context for the submission Droid is about to run; `prompt` is its text as submitted. */
   beforePrompt?(info: WorkerInfo, prompt: string | undefined): string | undefined;
+  onTurnStart?(info: WorkerInfo, prompt: string | undefined): void;
+  onTurnProgress?(info: WorkerInfo): void;
   sessionStart?(info: WorkerInfo): string | undefined;
   beforeStop(info: WorkerInfo): string | undefined;
   /** Why the office refuses this tool call right now, if it does. */
@@ -82,13 +84,14 @@ export class WorkerHooks {
       void ((w.rewindFork = undefined), (w.info.sessionId = session), (w.pendingFork = undefined), w.subSessions.clear(), w.lastTool.clear(), (w.currentTool = undefined), (w.completedTool = undefined), w.activeTool.clear());
       void ((w.bootBlocked = false), (w.settingUp = false), (w.queued = 0), (w.sentQueue = []), (w.info.activity = undefined), this.context.setStatus(w, 'idle'), this.context.delivery.sendLaunchPrompt(w));
     } else if (event === 'UserPromptSubmit') {
-      void ((w.bootBlocked = false), (w.currentTool = undefined), (w.info.action = undefined));
+      void ((w.bootBlocked = false), (w.currentTool = undefined), (w.info.action = undefined), delete w.info.limitPause);
       if (typeof report.prompt === 'string') {
         // A team hire's first submission wraps the assignment in Office instructions.
         const prompt = w.info.lead && !w.info.activity && w.info.prompt && report.prompt.includes(w.info.prompt) ? w.info.prompt : report.prompt;
         const said = withoutReminders(prompt) || prompt;
         void ((w.info.activity = truncate(said, 80)), this.context.notePrompt(w, said));
       }
+      this.context.onTurnStart?.(w.info, typeof report.prompt === 'string' ? report.prompt : undefined);
       if (replies) {
         const notes: string[] = [];
         const reminder = this.context.beforePrompt?.(w.info, typeof report.prompt === 'string' ? report.prompt : undefined);
@@ -100,12 +103,12 @@ export class WorkerHooks {
       const refused = replies && typeof report.tool_name === 'string' ? this.context.beforeTool?.(w.info, report.tool_name) : undefined;
       // A refused call never runs: it opens no dialog and changes nothing the office tracks.
       if (refused) reply = JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: officeSays(refused) } });
-      else this.toolStarted(w, session, report);
+      else void (this.toolStarted(w, session, report), this.context.onTurnProgress?.(w.info), this.context.refreshModel(w));
     } else if (event === 'PostToolUse') {
       if (w.currentTool && (!report.tool_name || w.currentTool.name === report.tool_name)) void ((w.completedTool = { ...w.currentTool, at: w.hookAt || Date.now() }), (w.currentTool = undefined));
       w.activeTool.delete(session);
       if (report.tool_name === 'TodoWrite') this.noteTodos(w, report.tool_input);
-      void (this.noteOutcome(w, report, false), this.refreshAfter(w, report));
+      void (this.noteOutcome(w, report, false), this.refreshAfter(w, report), this.context.onTurnProgress?.(w.info), this.context.refreshModel(w));
       if (w.hookVersion < HOOK_VERSION && w.asking && w.asking.session !== session && report.tool_name === 'Task') this.context.setStatus(w, 'working');
       else this.toolFinished(w, session, report);
       if (replies && w.outbox.length) reply = this.hookContext('PostToolUse', this.context.delivery.takeOutbox(w));

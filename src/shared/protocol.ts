@@ -10,6 +10,7 @@ import type { GeminiConnectionState } from './gemini-decisions.js';
 import type { GuestSession } from './guest-links.js';
 import type { JiraBoardState, JiraFloorState } from './jira.js';
 import type { JukeboxState } from './jukebox.js';
+import type { LimitAutoContinueSettings, LimitAutoContinueState, WorkerLimitPause } from './limit-auto-continue.js';
 import type { MissionControlState, OrchestratorSettings } from './mission-control.js';
 import type { PipelineDetail, PipelinesState } from './pipelines.js';
 import type { PromptId } from './prompts.js';
@@ -86,6 +87,7 @@ export type WorkerInfo = {
   team?: TeamBadge;
   workedMs?: number;
   workingSince?: number;
+  limitPause?: WorkerLimitPause;
   cloud?: CloudWorker;
   ssh?: SshWorker;
 };
@@ -396,6 +398,7 @@ type ClientMessage =
   | { t: 'floor.remove'; floor: string; addedAt: number }
   | { t: 'leaveOnMerge.set'; on: boolean }
   | { t: 'freshMain.set'; on: boolean }
+  | { t: 'limitAutoContinue.set'; settings: LimitAutoContinueSettings }
   | { t: 'shellIntegration.set'; on: boolean }
   | { t: 'subagents.set'; settings: SubagentSettings }
   | { t: 'bundledSkills.set'; on?: boolean; disabled?: string[]; reviewModel?: string | null }
@@ -465,6 +468,7 @@ export type ServerMsg =
       jukebox: JukeboxState;
       leaveOnMerge: LeaveOnMergeState;
       freshMain: FreshMainState;
+      limitAutoContinue?: LimitAutoContinueState;
       shellIntegration: ShellIntegrationState;
       subagents: SubagentsState;
       bundledSkills?: BundledSkillsState;
@@ -534,6 +538,7 @@ export type ServerMsg =
   | { t: 'sky'; state: SkyState }
   | { t: 'leaveOnMerge'; state: LeaveOnMergeState }
   | { t: 'freshMain'; state: FreshMainState }
+  | { t: 'limitAutoContinue'; state: LimitAutoContinueState }
   | { t: 'shellIntegration'; state: ShellIntegrationState }
   | { t: 'subagents'; state: SubagentsState }
   | { t: 'bundledSkills'; state: BundledSkillsState }

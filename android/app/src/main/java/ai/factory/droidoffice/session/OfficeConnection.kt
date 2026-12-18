@@ -83,6 +83,8 @@ private data class SessionEnd(val welcomed: Boolean, val reason: String, val unp
     val subscriptions = _subscriptions.asStateFlow()
     private val _factory = MutableStateFlow<ai.factory.droidoffice.core.FactoryState?>(null)
     val factory = _factory.asStateFlow()
+    private val _limitAutoContinue = MutableStateFlow<LimitAutoContinueState?>(null)
+    val limitAutoContinue = _limitAutoContinue.asStateFlow()
     private val _catalogue = MutableStateFlow<ModelCatalogue?>(null)
     private val availabilityClock = _link.transformLatest { link -> emit(nowMs()); if (link.phase != Phase.Connected) return@transformLatest; while (true) { delay(30_000); emit(nowMs()) } }
     val availability: StateFlow<Map<String, ModelAvailability>> = combine(_availability, _factory, _catalogue, availabilityClock) { proxy, factoryState, catalogue, now -> ai.factory.droidoffice.core.FactoryLimits.mergeAvailability(proxy, factoryState, catalogue?.models.orEmpty().map { it.id to it.custom }, now) }.stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyMap())
@@ -188,6 +190,7 @@ private data class SessionEnd(val welcomed: Boolean, val reason: String, val unp
     suspend fun appRelease(): Result<String> { val (base, auth) = current ?: return Result.failure(IllegalStateException("Connect to your office to check for app updates.")); return api.appRelease(base, auth) }
     suspend fun hostUpdate(officeId: String, action: HostUpdateAction? = null, version: String? = null): Result<HostUpdateState> { val target = targetForOffice(officeId, "Open its host update view again.").getOrElse { return Result.failure(it) }; return api.hostUpdate(target.base, target.auth, action, version) }
     suspend fun factoryOverage(officeId: String, preference: String): Result<Unit> { val target = targetForOffice(officeId, "Open Subscriptions again.").getOrElse { return Result.failure(it) }; return api.factoryOverage(target.base, target.auth, preference) }
+    fun setLimitAutoContinue(on: Boolean, droidCoreFallback: String, resumeOn: String): Boolean = send(ClientMsg.limitAutoContinueSet(on, droidCoreFallback, resumeOn))
     private fun targetForOffice(officeId: String, reopenHint: String): Result<OfficeEndpoint<OfficeAuth>> {
         val endpoint = current ?: return Result.failure(IllegalStateException("Not connected to the office"))
         return endpoint.forOffice(officeId, store.snapshot.value.active?.id)?.let { Result.success(it) } ?: Result.failure(IllegalStateException("The active office changed. $reopenHint"))
@@ -236,6 +239,7 @@ private data class SessionEnd(val welcomed: Boolean, val reason: String, val unp
             _hideNativeModels.value = false
             _subscriptions.value = null
             _factory.value = null
+            _limitAutoContinue.value = null
             _availability.value = emptyMap()
             _link.value = Link()
             _data.value = OfficeData()
@@ -247,6 +251,7 @@ private data class SessionEnd(val welcomed: Boolean, val reason: String, val unp
             _hideNativeModels.value = false
             _subscriptions.value = null
             _factory.value = null
+            _limitAutoContinue.value = null
             _availability.value = emptyMap()
             _data.value = OfficeData(officeId = office.id)
             _screens.value = emptyMap()
@@ -336,12 +341,14 @@ private data class SessionEnd(val welcomed: Boolean, val reason: String, val unp
                 _hideNativeModels.value = msg.hideNativeModels
                 _subscriptions.value = msg.subscriptions
                 _factory.value = msg.factory
+                _limitAutoContinue.value = msg.limitAutoContinue
                 enter(officeId, msg.view, msg.floors, msg.version, keepOffFloorScreens = false)
                 msg.view.project?.name?.ifBlank { null }?.let { p -> scope.launch { store.update(officeId) { it.copy(project = p) } } }
             }
             is ServerMsg.FloorEnter -> { whiteboard.enter(msg.view.floor); enter(officeId, msg.view, null, null, keepOffFloorScreens = true); msg.view.floor?.let { f -> scope.launch { store.update(officeId) { it.copy(lastFloor = f, project = msg.view.project?.name?.ifBlank { null } ?: it.project) } } } }
             is ServerMsg.HiddenModels -> { _hiddenModels.value = msg.ids; _hideNativeModels.value = msg.hideNative }
             is ServerMsg.Factory -> _factory.value = msg.state
+            is ServerMsg.LimitAutoContinue -> _limitAutoContinue.value = msg.state
             is ServerMsg.Floors -> _data.update { val valid = msg.floors.map(FloorInfo::id).toSet(); it.copy(floors = msg.floors, buildingWorkers = it.buildingWorkers.filterKeys(valid::contains), buildingPulls = it.buildingPulls.filterKeys(valid::contains)) }
             is ServerMsg.WorktreeSetup -> _data.update { if (msg.state.floor == it.floorId) it.copy(worktreeSetup = msg.state) else it }
             is ServerMsg.Subscriptions -> { _availability.value = msg.availability; _subscriptions.value = msg.state }

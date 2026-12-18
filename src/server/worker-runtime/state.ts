@@ -21,6 +21,7 @@ export type Worker = {
   needsKeyframe: boolean;
   termSeq: number;
   screenParse?: { term: ServerTerminal; seq: number; state: DroidScreen | undefined };
+  screenModel?: string;
   hookToken: string;
   bootBlocked?: boolean;
   launchPrompt?: { text: string; at: number };

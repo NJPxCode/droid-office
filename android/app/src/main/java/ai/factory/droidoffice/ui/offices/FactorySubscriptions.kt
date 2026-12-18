@@ -5,6 +5,7 @@ import ai.factory.droidoffice.ui.components.*
 import ai.factory.droidoffice.ui.theme.Palette
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -16,6 +17,7 @@ import kotlinx.coroutines.launch
 @Composable internal fun FactorySubscriptions(now: Long) {
     val connection = LocalGraph.current.connection
     val factory by connection.factory.collectAsStateWithLifecycle()
+    val autoContinue by connection.limitAutoContinue.collectAsStateWithLifecycle()
     val data by connection.data.collectAsStateWithLifecycle()
     val link by connection.link.collectAsStateWithLifecycle()
     val officeId = data.officeId
@@ -25,11 +27,11 @@ import kotlinx.coroutines.launch
     var error by remember(officeId) { mutableStateOf<String?>(null) }
     var result by remember(officeId) { mutableStateOf<String?>(null) }
     var pickedTier by rememberSaveable(officeId) { mutableStateOf<String?>(null) }
-    val s = factory ?: return
-    val l = s.limits
-    if (!FactoryLimits.connected(s)) return
-    val active = FactoryLimits.active(l)
-    Column(Modifier.fillMaxWidth().panel().padding(14.dp).tagged(Tags.Subscriptions.FACTORY), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val s = factory
+    if (s != null && FactoryLimits.connected(s)) {
+        val l = s.limits
+        val active = FactoryLimits.active(l)
+        Column(Modifier.fillMaxWidth().panel().padding(14.dp).tagged(Tags.Subscriptions.FACTORY), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Eyebrow("Factory limits & overage")
         if (!active) {
             Text(
@@ -64,10 +66,77 @@ import kotlinx.coroutines.launch
                 }
             } else Text("Only a Factory billing administrator can change the overage preference", style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary)
         }
-        l.error?.let { Text(it, color = Palette.Warning, modifier = Modifier.tagged(Tags.Subscriptions.FACTORY_ERROR)) }
-        error?.let { Text(it, color = Palette.Warning, modifier = Modifier.tagged(Tags.Subscriptions.FACTORY_RESULT)) }
-        if (error == null) result?.let { Text(it, color = Palette.TextSecondary, modifier = Modifier.tagged(Tags.Subscriptions.FACTORY_RESULT)) }
-        if (busy) Text("Saving overage preference…", style = MaterialTheme.typography.bodySmall)
+            l.error?.let { Text(it, color = Palette.Warning, modifier = Modifier.tagged(Tags.Subscriptions.FACTORY_ERROR)) }
+            error?.let { Text(it, color = Palette.Warning, modifier = Modifier.tagged(Tags.Subscriptions.FACTORY_RESULT)) }
+            if (error == null) result?.let { Text(it, color = Palette.TextSecondary, modifier = Modifier.tagged(Tags.Subscriptions.FACTORY_RESULT)) }
+            if (busy) Text("Saving overage preference…", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    autoContinue?.let { cfg ->
+        val online = connection.connected && link.phase == ai.factory.droidoffice.session.Phase.Connected
+        Column(Modifier.fillMaxWidth().panel().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Eyebrow("Auto-continue on limits")
+            Row(
+                Modifier.fillMaxWidth()
+                    .toggleable(value = cfg.on, enabled = online, role = androidx.compose.ui.semantics.Role.Switch) { next -> connection.setLimitAutoContinue(next, cfg.droidCoreFallback, cfg.resumeOn) }
+                    .tagged(Tags.Subscriptions.AUTO_CONTINUE)
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Auto-continue on usage limits", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        if (cfg.on) "Sends \"continue\" automatically once Factory limits reset or Extra Usage is added."
+                        else "Workers stay paused on usage limits until you reply.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Palette.TextSecondary,
+                    )
+                }
+                Switch(checked = cfg.on, onCheckedChange = null, enabled = online)
+            }
+            Text("Droid Core fallback", style = MaterialTheme.typography.titleSmall)
+            listOf(
+                "allow" to "Allow · let Droid drop down to Droid Core mid-run",
+                "block" to "Block · interrupt and hold on Standard until reset",
+            ).forEach { (mode, label) ->
+                Row(
+                    Modifier.fillMaxWidth()
+                        .selectable(cfg.droidCoreFallback == mode, enabled = online, role = Role.RadioButton) {
+                            if (cfg.droidCoreFallback != mode) connection.setLimitAutoContinue(cfg.on, mode, cfg.resumeOn)
+                        }
+                        .tagged(Tags.Subscriptions.coreFallback(mode))
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    RadioButton(selected = cfg.droidCoreFallback == mode, onClick = null, enabled = online)
+                    Text(label, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            if (cfg.on && cfg.droidCoreFallback == "allow") {
+                Text("Restart paused workers when", style = MaterialTheme.typography.titleSmall)
+                listOf(
+                    "either" to "Either resets (Standard or Droid Core)",
+                    "standard" to "Standard resets (switch back to Standard)",
+                    "core" to "Droid Core resets",
+                ).forEach { (mode, label) ->
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .selectable(cfg.resumeOn == mode, enabled = online, role = Role.RadioButton) {
+                                if (cfg.resumeOn != mode) connection.setLimitAutoContinue(cfg.on, cfg.droidCoreFallback, mode)
+                            }
+                            .tagged(Tags.Subscriptions.resumeOn(mode))
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        RadioButton(selected = cfg.resumeOn == mode, onClick = null, enabled = online)
+                        Text(label, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+        }
     }
     confirm?.let { preference -> AlertDialog(
             onDismissRequest = { confirm = null },

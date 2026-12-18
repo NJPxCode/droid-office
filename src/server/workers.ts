@@ -1,5 +1,7 @@
+import { isDeepStrictEqual } from 'node:util';
 import { rmSync } from 'node:fs';
 import path from 'node:path';
+import { menuKeys } from '../shared/asks.js';
 import type { AgentChoice, AgentEffort, GhPull, TerminalHit, WorkerInfo, WorkerKind, WorkerTask } from '../shared/protocol.js';
 import type { TerminalSnapshot } from '../shared/terminal-snapshot.js';
 import type { SshWorker } from '../shared/factory-cloud.js';
@@ -48,6 +50,7 @@ import { createSessionLaunch } from './worker-runtime/session-launch.js';
 import { createWorkerTurns } from './worker-runtime/worker-turns.js';
 import { createSessionSettings, rewindSession } from './worker-runtime/session-settings.js';
 import { DEFAULT_COLS, DEFAULT_ROWS, COLORS, type HookEnv, type RepoSource, type OpenedPr, type WorkerEvents, type WorkerHolds } from './worker-runtime/contracts.js';
+import type { LimitManagedWorker, LimitWorkerManager } from './limit-auto-continue.js';
 export { DEFAULT_COLS, DEFAULT_ROWS, NAMES, COLORS, MAX_REPOS, CARRY_ON_PROMPT, type HookEnv, type RepoSource, type OpenedPr, type WorkerEvents } from './worker-runtime/contracts.js';
 export { workspaceNames } from './worker-runtime/workspace.js';
 export { relatedBlock, withRelated } from './worker-runtime/pr-workflow.js';
@@ -74,6 +77,12 @@ export class WorkerManager {
   beforePrompt?: (info: WorkerInfo, prompt: string | undefined) => string | undefined;
   beforeStop?: (info: WorkerInfo) => string | undefined;
   beforeTool?: (info: WorkerInfo, tool: string) => string | undefined;
+  onTurnStart?: (info: WorkerInfo, prompt: string | undefined) => void;
+  onTurnProgress?: (info: WorkerInfo) => void;
+  onManualInput?: (info: WorkerInfo) => void;
+  onManualModelSwitch?: (info: WorkerInfo, modelId: string, effort: AgentEffort | undefined) => void;
+  onObserve?: () => void;
+  onWorkerRemoved?: (id: string) => void;
   /** The owner deleted these pending messages (`undefined`: cleared all of them). */
   queueCleared?: (id: string, cleared: readonly QueuedMessageItem[] | undefined) => void;
   subagentContext?: (info: WorkerInfo) => string | undefined;
@@ -171,6 +180,8 @@ export class WorkerManager {
       tool: (id, refresh) => this.events.tool?.(id, refresh),
       notePrompt: (w, text) => this.turns.notePrompt(w, text),
       beforePrompt: (info, prompt) => this.beforePrompt?.(info, prompt),
+      onTurnStart: (info, prompt) => this.onTurnStart?.(info, prompt),
+      onTurnProgress: (info) => this.onTurnProgress?.(info),
       sessionStart: (info) => (plain || info.ssh || this.systemPrompt ? undefined : floorBranchNotice(!!info.worktree, this.trees.selectedBranch())),
       beforeStop: (info) => this.beforeStop?.(info),
       beforeTool: (info, tool) => this.beforeTool?.(info, tool),
@@ -324,7 +335,17 @@ export class WorkerManager {
       startFailed: (...args) => this.terminal.startFailed(...args),
       trees: this.trees,
     });
-    this.turns = createWorkerTurns({ ...workerState, cwd: (...args) => this.cwd(...args), delivery: this.delivery, droidSessions, events: this.events, hooks: this.hooks, syncBranch: (...args) => this.workspace.syncBranch(...args) });
+    this.turns = createWorkerTurns({
+      ...workerState,
+      cwd: (...args) => this.cwd(...args),
+      delivery: this.delivery,
+      droidSessions,
+      events: this.events,
+      hooks: this.hooks,
+      onManualInput: (info) => this.onManualInput?.(info),
+      onObserve: () => this.onObserve?.(),
+      syncBranch: (...args) => this.workspace.syncBranch(...args),
+    });
     this.sessionSettings = createSessionSettings({ ...workerState, driveSetting: (id, want) => this.setting(id, want), choose: (...args) => this.choose(...args), modelGate: (model) => this.modelGate?.(model) });
     void (this.state.restore(this.workers), this.scrollback.prune(new Set(this.workers.keys())), this.spool.prune(), this.drops.prune(new Set([...this.workers.keys(), OFFICE_SHELL_ID])));
     for (const w of this.workers.values()) this.turns.refreshDroidModel(w);
@@ -504,7 +525,9 @@ export class WorkerManager {
     return this.lifecycle.halt(id);
   }
   forget(id: string): boolean {
-    return this.lifecycle.forget(id);
+    const ok = this.lifecycle.forget(id);
+    if (ok) this.onWorkerRemoved?.(id);
+    return ok;
   }
   choose(id: string, model: string | undefined, effort: AgentEffort | undefined): string | undefined {
     const w = this.workers.get(id);
@@ -552,8 +575,9 @@ export class WorkerManager {
   dismissTeam(id: string, pruneWorktree: boolean, keepBranch: boolean): Promise<{ note?: string; error?: string }> {
     return this.lifecycle.dismissTeam(id, pruneWorktree, keepBranch);
   }
-  kill(id: string, cleanup?: WorktreeCleanup, landed?: string, landedRepos?: Record<string, string | undefined>, shot = false): Promise<{ note?: string; error?: string }> {
-    return this.lifecycle.kill(id, cleanup, landed, landedRepos, shot);
+  async kill(id: string, cleanup?: WorktreeCleanup, landed?: string, landedRepos?: Record<string, string | undefined>, shot = false): Promise<{ note?: string; error?: string }> {
+    const result = await this.lifecycle.kill(id, cleanup, landed, landedRepos, shot);
+    return this.onWorkerRemoved?.(id), result;
   }
   holdsWork(id: string, landed?: string, landedRepos?: Record<string, string | undefined>): Promise<boolean> {
     return this.workspace.holdsWork(id, landed, landedRepos);
@@ -621,8 +645,13 @@ export class WorkerManager {
   setting(id: string, want: DroidSetting): Promise<string | undefined> {
     return this.sessionSettings.setting(id, want);
   }
-  switchModel(id: string, model: { id: string; name: string }, effort?: AgentEffort): Promise<{ applied: 'now' | 'next_launch' } | { error: string }> {
-    return this.sessionSettings.switchModel(id, model, effort);
+  async switchModel(id: string, model: { id: string; name: string }, effort?: AgentEffort, internal = false): Promise<{ applied: 'now' | 'next_launch' } | { error: string }> {
+    const res = await this.sessionSettings.switchModel(id, model, effort);
+    if (!internal && !('error' in res)) {
+      const w = this.workers.get(id);
+      if (w) this.onManualModelSwitch?.(w.info, model.id, effort);
+    }
+    return res;
   }
   closeSideChat(id: string): string | undefined {
     return this.sessionSettings.closeSideChat(id);
@@ -689,6 +718,41 @@ export class WorkerManager {
   }
   fullScreen(id: string): ScreenFrame | undefined {
     return this.terminal.fullScreen(id);
+  }
+  limitManager(): LimitWorkerManager {
+    return {
+      listSnapshots: (): LimitManagedWorker[] =>
+        [...this.workers.values()].map((w) => ({
+          info: w.info,
+          running: !!w.pty,
+          hasActiveTool: w.activeTool.size > 0 || !!w.currentTool,
+          ...(w.term ? { screenRows: screenRows(w.term) } : {}),
+          ...(w.info.status === 'needs_input' ? { menu: this.screenMenu(w.info.id) } : {}),
+        })),
+      cancelTurn: (id) => this.cancelTurn(id),
+      prompt: (id, text, images, queue) => this.prompt(id, text, images, queue),
+      resume: (id, prompt) => this.resume(id, prompt),
+      switchModel: (id, model, effort) => this.switchModel(id, model, effort, true),
+      write: (id, data) => this.write(id, data),
+      answerMenu: async (id, menu, choice) => {
+        const w = this.workers.get(id);
+        const picked = menu.choices.find((c) => c.number === choice);
+        if (!w?.pty || !picked) return 'Menu option is unavailable.';
+        w.pty.write(menuKeys(menu, picked));
+        return undefined;
+      },
+      setLimitPause: (id, pause, activity) => {
+        const w = this.workers.get(id);
+        if (!w) return;
+        const nextPause = pause ? { ...pause } : undefined;
+        const nextActivity = activity ?? w.info.activity;
+        if (isDeepStrictEqual(w.info.limitPause, nextPause) && w.info.activity === nextActivity) return;
+        if (nextPause) w.info.limitPause = nextPause;
+        else delete w.info.limitPause;
+        if (activity !== undefined) w.info.activity = activity;
+        this.emitUpdate(w);
+      },
+    };
   }
   fullScreens() {
     return this.terminal.fullScreens();

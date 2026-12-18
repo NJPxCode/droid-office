@@ -40,6 +40,7 @@ import { JiraOffice } from '../jira.js';
 import { Jukebox } from '../jukebox.js';
 import { bearerToken, hostHeader, isGuestRequest, isLocalRequest, lanAllowed, lanIPv4s, lanTokenOk, loopbackHost, mintLanToken, reboundLoopback, tailscaleIPv4s } from '../lan.js';
 import { LeaveOnMerge } from '../leave-on-merge.js';
+import { LimitAutoContinueCoordinator, LimitAutoContinuePreferences } from '../limit-auto-continue.js';
 import { LocalDaemon } from '../local-daemon.js';
 import { MAX_WORKER_LIMIT, Machine, parseWorkerLimit } from '../machine.js';
 import { createOfficeMcp, syncOfficeMcpConnection } from '../office-mcp/index.js';
@@ -82,6 +83,7 @@ import { GUEST_WS_PROTOCOL, guestFloorIds } from '../../shared/guest-links.js';
 import { GUEST_ORCHESTRATOR_BLOCKED, guestSeesChat, guestSeesFloor, type GuestNamed } from '../../shared/guest-policy.js';
 import { STREAM } from '../../shared/jukebox.js';
 import { elevatorSpot, nextFreeSeat, streetBelow } from '../../shared/layout.js';
+import { normalizeLimitAutoContinueSettings } from '../../shared/limit-auto-continue.js';
 import { ORCHESTRATOR_ID, ORCHESTRATOR_NAME, type MissionControlState, type OrchestratorSettings } from '../../shared/mission-control.js';
 import { OFFICE_SHELL_ID } from '../../shared/office-shell.js';
 import { NO_PIPELINES } from '../../shared/pipelines.js';
@@ -320,6 +322,7 @@ export async function startServer(cfg: Config) {
   sky.start();
   const leaveOnMerge = new LeaveOnMerge(cfg.dataDir, (state) => broadcast({ t: 'leaveOnMerge', state }));
   const freshMain = new FreshMain(cfg.dataDir, (state) => broadcast({ t: 'freshMain', state }));
+  const limitAutoContinuePrefs = new LimitAutoContinuePreferences(cfg.dataDir, (state) => broadcast({ t: 'limitAutoContinue', state }));
   const shellIntegration = new SavedSwitch(cfg.dataDir, 'shell-integration.json', true, (state) => broadcast({ t: 'shellIntegration', state }));
   const prompts = new OfficePrompts(cfg.dataDir, (state) => (broadcast({ t: 'prompts', state }), missionChanged()));
   for (const problem of removeBundledSkills(cfg.skillsDir)) console.warn(problem);
@@ -566,11 +569,13 @@ export async function startServer(cfg: Config) {
     : undefined;
   const jira = new JiraOffice(cfg.dataDir);
   const allWorkers = () => [...[...floors.values()].flatMap((f) => f.everyone()), ...orchestrator.workers.list()];
+  let limitAutoContinue: LimitAutoContinueCoordinator | undefined;
   const factory = mountFactory({
     dataDir: cfg.dataDir,
     broadcast: (state) => broadcast({ t: 'factory', state }),
     toast: toastAll,
     hostedWorkers: () => {
+      if (limitAutoContinue?.hasPausedWorkers()) return true;
       const active = allWorkers().filter((w) => w.kind === 'agent' && (w.status === 'working' || w.status === 'starting'));
       if (!active.length) return false;
       const settings = readDroidModels();
@@ -580,6 +585,7 @@ export async function startServer(cfg: Config) {
         return Boolean(id && factoryModelTier(settings.models.find((m) => m.id === id && m.custom) ?? models.models.find((m) => m.id === id) ?? { id }));
       });
     },
+    onLimits: () => limitAutoContinue?.onLimitsUpdated(),
     cloud: {
       floors: () =>
         [...floors.values()].map((f) => ({ id: f.id, name: f.def.name, repo: f.def.repo, branch: () => (f.plain ? undefined : f.workers.baseBranch), cloud: f.cloud, unstage: (ids: readonly string[]) => f.workers.unstage(ids) })),
@@ -596,6 +602,36 @@ export async function startServer(cfg: Config) {
     wiki: { floors: () => [...floors.values()].map((f) => ({ id: f.id, dir: f.dir, repo: f.def.repo, name: f.def.name })), runner: { command: () => agentPath, env: childEnv } },
   });
   const cloud = factory.cloud!;
+  const attachLimitManager = (key: string, floorId: string | null, mgr: WorkerManager) => {
+    mgr.onTurnStart = (info, prompt) => limitAutoContinue?.onTurnStart(key, info, prompt);
+    mgr.onTurnProgress = (info) => limitAutoContinue?.onTurnProgress(key, info);
+    mgr.onManualInput = (info) => limitAutoContinue?.onManualInput(key, info);
+    mgr.onManualModelSwitch = (info, modelId, effort) => limitAutoContinue?.onManualModelSwitch(key, info, modelId, effort);
+    mgr.onObserve = () => limitAutoContinue?.observeManager(key);
+    mgr.onWorkerRemoved = (id) => limitAutoContinue?.onWorkerRemoved(id);
+    limitAutoContinue?.attachManager(key, floorId, mgr.limitManager());
+  };
+  limitAutoContinue = new LimitAutoContinueCoordinator({
+    settings: () => limitAutoContinuePrefs.settings,
+    factory: () => factory.state(),
+    recheckLimits: (force) => factory.recheckLimits(force),
+    defaultModel: () => readDroidModels().defaultModel ?? droidModels.peek()?.defaultModel,
+    modelName: async (id) => {
+      const cat = droidModels.peek() ?? (await droidModels.get().catch(() => undefined));
+      return cat?.models.find((m) => m.id === id)?.displayName ?? readDroidModels().models.find((m) => m.id === id)?.displayName;
+    },
+    modelIdByName: (name) => {
+      const lower = name.trim().toLowerCase();
+      const cat = droidModels.peek() ?? readDroidModels();
+      return cat.models.find((m) => m.displayName.toLowerCase() === lower)?.id ?? readDroidModels().models.find((m) => m.displayName.toLowerCase() === lower)?.id;
+    },
+    isCustomModel: (id) => Boolean((droidModels.peek() ?? readDroidModels()).models.find((m) => m.id === id)?.custom || readDroidModels().models.find((m) => m.id === id)?.custom),
+    toast: (floorId, text, level = 'info', workerId) => {
+      if (floorId) toastFloor(floors.get(floorId), text, level, workerId);
+      else toastAll(text, level);
+    },
+  });
+  attachLimitManager(ORCHESTRATOR_ID, null, orchestrator.workers);
   const holds = new Set<string>();
   const computerInUse = (cid: string) => [...floors.values()].flatMap((f) => f.everyone()).find((w) => w.ssh?.computerId === cid || w.cloud?.computerId === cid);
   const computerConflict = (cid: string) => {
@@ -838,7 +874,7 @@ export async function startServer(cfg: Config) {
           floor.refreshSetup();
         }
       };
-      void (floors.set(def.id, floor), syncDroidSettings(), remoteOffice.syncWatches());
+      void (floors.set(def.id, floor), attachLimitManager(def.id, def.id, floor.workers), syncDroidSettings(), remoteOffice.syncWatches());
       for (const w of floor.everyone()) {
         telemetry.worker(floor.id, w);
         broadcast({ t: 'building.worker', floor: floor.id, worker: w });
@@ -939,7 +975,7 @@ export async function startServer(cfg: Config) {
       } else sendTo(c, { t: 'toast', text: `🛗 ${who} took ${name} off the building`, level: 'info' });
     }
     for (const w of floor.everyone()) threadWatches.unwatchWorker(w.id);
-    void (floors.delete(floor.id), floorActivity.forget(floor.id), whiteboardPresent.dropFloor(floor.id), remoteOffice.syncWatches(), floor.shutdown(), floorsChanged(), missionChanged());
+    void (limitAutoContinue?.detachManager(floor.id), floors.delete(floor.id), floorActivity.forget(floor.id), whiteboardPresent.dropFloor(floor.id), remoteOffice.syncWatches(), floor.shutdown(), floorsChanged(), missionChanged());
   };
   const images = new ImageProxy();
   const staticFiles = createStaticFiles(hotReload);
@@ -1124,6 +1160,7 @@ export async function startServer(cfg: Config) {
       jukebox: jukebox.state(),
       leaveOnMerge: leaveOnMerge.state(),
       freshMain: freshMain.state(),
+      limitAutoContinue: limitAutoContinuePrefs.state(),
       shellIntegration: shellIntegration.state(),
       subagents: subagents.state(),
       bundledSkills: bundledSkills.state(),
@@ -1444,6 +1481,10 @@ export async function startServer(cfg: Config) {
           want = { setting: 'model', name, ...(effort ? { effort } : {}) };
         }
         const error = await target.workers.setting(target.wid, want);
+        if (!error && m.setting === 'model') {
+          const info = target.workers.get(target.wid);
+          if (info) limitAutoContinue?.onManualModelSwitch(info.id === ORCHESTRATOR_ID ? ORCHESTRATOR_ID : (workerFloor(info.id)?.id ?? ''), info, value, isAgentEffort(effort) ? effort : undefined);
+        }
         return threadWatches.notifyWorker(target.wid), error ? refuse(error) : done(undefined, target.wid);
       })().catch((err: unknown) => refuse(err instanceof Error ? err.message : String(err)));
     };
@@ -2117,6 +2158,18 @@ export async function startServer(cfg: Config) {
         for (const f of floors.values()) f.refreshSetup();
         break;
       }
+      case 'limitAutoContinue.set': {
+        const next = normalizeLimitAutoContinueSettings(msg.settings);
+        if (!next) return stop('Invalid usage limit auto-continue settings.');
+        const prev = limitAutoContinuePrefs.settings;
+        if (next.on === prev.on && next.droidCoreFallback === prev.droidCoreFallback && next.resumeOn === prev.resumeOn) return done();
+        limitAutoContinuePrefs.set(next, who);
+        limitAutoContinue?.onSettingsChanged();
+        if (next.on !== prev.on) toastAll(next.on ? `⏳ ${who} enabled auto-continue when Factory usage limits restore` : `⏸️ ${who} turned off auto-continue on usage limits`);
+        else if (next.droidCoreFallback !== prev.droidCoreFallback) toastAll(next.droidCoreFallback === 'block' ? `🛡️ ${who} blocked mid-run Droid Core fallback` : `🔄 ${who} allowed mid-run Droid Core fallback`);
+        done();
+        break;
+      }
       case 'telemetry.batch':
         telemetry.batch(c, msg.events);
         break;
@@ -2509,7 +2562,15 @@ export async function startServer(cfg: Config) {
     void ((closed = true), threadWatches.close(), voiceSessions.closeAll('The office is shutting down.'));
     const labelsStopped = workerLabels.stop();
     void (hostUpdates.dispose(), stopClientTimers(), clearTimeout(floorsTimer), transport.clearOffFloorScreens(), upgrader.stop());
-    void (void hotReload.stop().catch((err) => console.error('droid-office: source reload cleanup:', err)), machine.stop(), sky.stop(), factory.stop(), gemini.stop(), setup.stop(), subscriptions.stop(), benchmarks.stop());
+    void (void hotReload.stop().catch((err) => console.error('droid-office: source reload cleanup:', err)),
+    machine.stop(),
+    sky.stop(),
+    factory.stop(),
+    gemini.stop(),
+    setup.stop(),
+    subscriptions.stop(),
+    benchmarks.stop(),
+    limitAutoContinue?.stop());
     for (const f of floors.values()) f.shutdown(keep);
     void (floorActivity.flush(), orchestrator.shutdown(keep));
     if (localDaemon)
