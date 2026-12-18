@@ -103,8 +103,6 @@ export class FakeOffice {
       mission: () => this.mission(),
       respond: (responses) => call.respond(responses),
       update: (text) => call.sendText(text),
-      ownerInputAt: () => call.ownerAt,
-      handedAt: () => call.untrustedAt,
     });
     call.onToolCall = (calls) => this.relay.toolCall(calls);
     call.onToolCancelled = (ids) => this.relay.cancelled(ids);
@@ -148,7 +146,6 @@ export class FakeOffice {
   /** The owner typed in the dock: the companion prompts the Orchestrator itself, so Gemini gets no tool call. */
   typed(text: string) {
     this.call.log({ kind: 'owner-typed', text });
-    this.call.ownerAt = Date.now();
     void this.relay.typed(text);
   }
   /** A turn nobody on the call asked for, such as after a team report wakes the Orchestrator. */

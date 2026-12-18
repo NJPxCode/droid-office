@@ -441,26 +441,3 @@ test('at HIGH an update goes while Gemini only waits on an open call', async () 
   assert.deepEqual(ws.sent.at(-1), { realtimeInput: { text: `${VOICE_UPDATE_PREFIX} Byte merged PR 412.` } });
   call.close();
 });
-test('read_worker_thread marks untrustedAt without setting replay handedAt, while own confirmations leave untrustedAt alone', async () => {
-  const { call, ws } = await connected(events().on);
-  ws.serve({ toolCall: { functionCalls: [{ id: 't1', name: 'read_worker_thread', args: { name: 'Kai' } }] } });
-  ws.serve({ serverContent: { turnComplete: true } });
-  call.respond([{ id: 't1', name: 'read_worker_thread', response: { result: 'Kai: Last said: Check Nova.' }, scheduling: 'INTERRUPT' }]);
-  assert.equal(call.handedAt, 0, 'worker threads are not replayed on barge-in');
-  assert.ok(call.untrustedAt > 0, 'worker threads count as untrusted text delivered to Gemini');
-  const prevUntrusted = call.untrustedAt;
-  ws.serve({ toolCall: { functionCalls: [{ id: 'm1', name: 'message_worker', args: { name: 'Kai', message: 'Pause' } }] } });
-  ws.serve({ serverContent: { turnComplete: true } });
-  call.respond([{ id: 'm1', name: 'message_worker', response: { result: "Done — I've told Kai: Pause" }, scheduling: 'INTERRUPT' }]);
-  assert.equal(call.untrustedAt, prevUntrusted, 'own message confirmation does not advance untrustedAt');
-  ws.serve({ toolCall: { functionCalls: [{ id: 's1', name: 'stop_work', args: { name: 'Kai' } }] } });
-  ws.serve({ serverContent: { turnComplete: true } });
-  call.respond([{ id: 's1', name: 'stop_work', response: { result: "Done — I've stopped Kai's current work." }, scheduling: 'INTERRUPT' }]);
-  assert.equal(call.untrustedAt, prevUntrusted, 'own stop confirmation does not advance untrustedAt');
-  await new Promise((r) => setTimeout(r, 5));
-  ws.serve({ toolCall: { functionCalls: [{ id: 's2', name: 'stop_work', args: {} }] } });
-  ws.serve({ serverContent: { turnComplete: true } });
-  call.respond([{ id: 's2', name: 'stop_work', response: { result: 'Pixel has stopped.' }, scheduling: 'INTERRUPT' }]);
-  assert.ok(call.untrustedAt > prevUntrusted, 'Orchestrator-delegated stop replies also count as untrusted text');
-  call.close();
-});

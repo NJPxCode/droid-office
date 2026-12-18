@@ -1,4 +1,4 @@
-import { VOICE_EARLIER_PREFIX, VOICE_TOOLS, VOICE_UPDATE_PREFIX, type VoiceToolResponse } from './voice-relay.js';
+import { VOICE_EARLIER_PREFIX, VOICE_UPDATE_PREFIX, type VoiceToolResponse } from './voice-relay.js';
 /**
  * How replies reach Gemini Live, set by the session's thinking level.
  * - `scheduled` (MINIMAL or no level): each response says when Gemini speaks it (`INTERRUPT`, `SILENT`), and
@@ -36,13 +36,6 @@ export function wireResponses(responses: readonly VoiceToolResponse[], delivery:
   });
 }
 
-const LOCAL_STOP_PREFIX = /^(Done — |Stopped my current turn\.|I am already stopping my team\.)/;
-/** True when a tool response delivers external/untrusted words (Orchestrator reply or worker thread) rather than our own confirmation or status snapshot. */
-export function carriesUntrustedContent(r: Pick<VoiceToolResponse, 'name' | 'response' | 'scheduling'>): boolean {
-  if (r.scheduling === 'SILENT' || typeof r.response.result !== 'string') return false;
-  if (r.name === VOICE_TOOLS.think || r.name === VOICE_TOOLS.thread) return true;
-  return r.name === VOICE_TOOLS.stopWork && !LOCAL_STOP_PREFIX.test(r.response.result);
-}
 export type LiveOutgoing = { kind: 'text'; text: string } | { kind: 'tool'; responses: VoiceToolResponse[] };
 export type LiveFlushAction = { kind: 'text'; text: string } | { kind: 'tool'; responses: VoiceToolResponse[]; wire: WireFunctionResponse[] };
 /** One transport-independent outbox flush: what to send, defer, and keep unspoken. */

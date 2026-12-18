@@ -1,7 +1,7 @@
 import WebSocket from 'ws';
 import { mintGeminiLiveSession } from '../../src/server/gemini-live.js';
 import type { VoiceThinkingLevel } from '../../src/shared/voice-settings.js';
-import { carriesUntrustedContent, LiveReplies, LiveTurns, liveDelivery, planLiveFlush, type LiveOutgoing } from '../../src/shared/live-delivery.js';
+import { LiveReplies, LiveTurns, liveDelivery, planLiveFlush, type LiveOutgoing } from '../../src/shared/live-delivery.js';
 import { VOICE_TOOLS, VOICE_UPDATE_PREFIX, type VoiceToolCall, type VoiceToolResponse } from '../../src/shared/voice-relay.js';
 // The same endpoint the companions use: an ephemeral token can only open the setup it was minted for.
 const ENDPOINT = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained';
@@ -50,12 +50,8 @@ export class LiveCall {
   private outbox: LiveOutgoing[] = [];
   /** When the outbox's oldest item was queued. */
   private queuedAt = 0;
-  /** When the owner last spoke or typed, for the relay's ownerInputAt. */
-  ownerAt = 0;
   /** When a reply or update last actually reached Gemini, for replay/read-back matching. */
   handedAt = 0;
-  /** When untrusted words (an Orchestrator reply/update or worker thread) last actually reached Gemini. */
-  untrustedAt = 0;
   /** When the owner's words were last heard, and what was handed over but not yet heard spoken. */
   private heardAt = 0;
   /** The owner spoke and Gemini hasn't answered yet: its answer may be the owner's request, which goes before any reply. */
@@ -129,7 +125,7 @@ export class LiveCall {
     let bytes = 0;
     for (const part of sc.modelTurn?.parts ?? []) if (part.inlineData?.data && String(part.inlineData.mimeType ?? '').startsWith('audio/')) bytes += Buffer.from(part.inlineData.data, 'base64').length;
     if (bytes) void ((this.speakingNow = true), this.mergeAudio(bytes / 48_000));
-    if (sc.inputTranscription?.text) void ((this.ownerAt = Date.now()), this.stream('heard', sc.inputTranscription.text));
+    if (sc.inputTranscription?.text) this.stream('heard', sc.inputTranscription.text);
     if (sc.outputTranscription?.text) this.stream('said', sc.outputTranscription.text);
     if (sc.turnComplete || sc.interrupted) this.speakingNow = false;
     if (sc.turnComplete) this.log({ kind: 'turn-complete' });
@@ -160,7 +156,6 @@ export class LiveCall {
     }
     if (plan.sentTool || plan.unspoken.length) void (this.turns.handed(Date.now()), this.replies.handed(plan.unspoken, this.turns.delivery));
     if (plan.unspoken.length) this.handedAt = Date.now();
-    if (plan.actions.some((a) => a.kind === 'text' || a.responses.some(carriesUntrustedContent))) this.untrustedAt = Date.now();
     this.lastActivity = Date.now();
     if (this.outbox.length) this.flush();
   }
@@ -183,7 +178,7 @@ export class LiveCall {
   /** The owner's words as text, standing in for a perfect transcript of their speech. */
   say(text: string) {
     this.log({ kind: 'owner-text', text });
-    this.ownerAt = this.ownerDoneAt = this.lastActivity = Date.now();
+    this.ownerDoneAt = this.lastActivity = Date.now();
     // Stands in for finished speech: the transport treats it as words just heard.
     void ((this.heardAt = Date.now()), (this.unanswered = true));
     this.send({ realtimeInput: { text } });

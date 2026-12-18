@@ -496,9 +496,6 @@ test('a hosted call runs check_workers, read_worker_thread, message_worker and s
   await settle();
   assert.deepEqual(reads, [['kai-1', undefined, true]]);
   assert.match(answerFor('c4'), /Building it now\./);
-  // message_worker and stop_work need the owner's own words since the relay last handed Gemini text.
-  g.serve({ serverContent: { inputTranscription: { text: 'Tell Kai to pause' } } });
-  await settle();
   g.serve({ toolCall: { functionCalls: [{ id: 'c5', name: 'message_worker', args: { name: 'Kai', message: 'Pause and report status' } }] } });
   g.serve({ serverContent: { turnComplete: true } });
   await settle();

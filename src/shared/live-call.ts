@@ -1,6 +1,6 @@
 import { VOICE_TOOLS, VOICE_UPDATE_PREFIX, type VoiceToolCall, type VoiceToolResponse } from './voice-relay.js';
 import type { LiveUsageMetadata } from './voice-cost.js';
-import { carriesUntrustedContent, LiveReplies, LiveTurns, liveDelivery, planLiveFlush, type LiveDelivery, type LiveOutgoing } from './live-delivery.js';
+import { LiveReplies, LiveTurns, liveDelivery, planLiveFlush, type LiveDelivery, type LiveOutgoing } from './live-delivery.js';
 const SETUP_MS = 15_000;
 /** How long after the owner's last heard word they may still be talking: replies wait that long. */
 const HEARING_MS = 1_200;
@@ -74,10 +74,8 @@ export class LiveCall {
   private talkingSince = 0;
   /** Settles a connection still setting up, so hanging up mid-setup ends it at once. */
   private abort?: (why: string) => void;
-  /** When a reply or update last actually reached Gemini (ms), for replay and read-back matching. */
+  /** When a reply or update last actually reached Gemini (ms). */
   handedAt = 0;
-  /** When untrusted words (an Orchestrator reply/update or worker thread) last actually reached Gemini (ms). */
-  untrustedAt = 0;
   /** When the owner's words were last heard: a reply handed over mid-sentence is lost under them. */
   private heardAt = 0;
   /** The owner spoke and Gemini hasn't answered yet: its answer may be the owner's request, which goes before any reply. */
@@ -220,7 +218,6 @@ export class LiveCall {
     // A flush that hands nothing over (a stale response dropped) must not start a wait or forget what is unspoken.
     if (plan.sentTool || plan.unspoken.length) void (this.turns.handed(Date.now()), this.replies.handed(plan.unspoken, this.turns.delivery));
     if (plan.unspoken.length) this.handedAt = Date.now();
-    if (plan.actions.some((a) => a.kind === 'text' || a.responses.some(carriesUntrustedContent))) this.untrustedAt = Date.now();
     if (this.outbox.length) this.flush();
   }
   /** Base64 16 kHz mono PCM16 from the owner's microphone. */

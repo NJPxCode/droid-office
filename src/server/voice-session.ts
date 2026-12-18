@@ -260,7 +260,6 @@ export class VoiceSession {
   private link: 'connecting' | 'live' | 'reconnecting' = 'connecting';
   private startedAt = 0;
   private done = false;
-  private ownerAt = 0;
   private heardAt = 0;
   private voiceAt = 0;
   private loudFrom = 0;
@@ -316,7 +315,7 @@ export class VoiceSession {
           this.speakingUntil = Math.max(now, this.speakingUntil) + (pcm.length / 2 / VOICE_SPEAKER_RATE) * 1000;
           this.peer.audio(pcm);
         },
-        heard: (words) => void ((this.heardAt = this.ownerAt = this.now()), this.peer.send({ t: 'heard', text: words })),
+        heard: (words) => void ((this.heardAt = this.now()), this.peer.send({ t: 'heard', text: words })),
         // While Gemini reads out a reply or question the dock shows, its words would only repeat it: the whole turn
         // that starts once the transport hands it over.
         said: (words) => {
@@ -360,8 +359,6 @@ export class VoiceSession {
       respond: (responses) => live.respond(responses),
       update: (words) => live.sendText(words),
       tools: () => tools,
-      ownerInputAt: () => this.ownerAt,
-      handedAt: () => live.untrustedAt,
       event: (e) => this.relayEvent(e),
       now: () => this.now(),
     });
@@ -416,7 +413,6 @@ export class VoiceSession {
     if (m?.t !== 'type') return;
     const words = m.text.trim().slice(0, 4000);
     if (!words || !this.relay || !this.startedAt) return;
-    this.ownerAt = this.now();
     void this.relay.typed(words);
   }
   missionChanged(state: MissionControlState | undefined) {

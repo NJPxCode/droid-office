@@ -138,7 +138,6 @@ export function createVoiceCall(host: CallHost) {
   let loudFrom = 0;
   let voiceAt = 0;
   let heardAt = 0;
-  let ownerAt = 0;
   let noMic = false;
   /** Gemini is reading out a reply or question the dock already shows: its words don't repeat it in the transcript. */
   let relaying: 'reply' | 'question' | undefined;
@@ -215,7 +214,7 @@ export function createVoiceCall(host: CallHost) {
           return announce('Answer the question above first.');
         }
         // The owner's words show at once, sent or not; Gemini's sentence in progress carries on.
-        void ((ownerAt = Date.now()), (input.value = ''), delete open.you, (pinned = true));
+        void ((input.value = ''), delete open.you, (pinned = true));
         addLine('you', text, 'You · typed').el.dataset.tone = 'sent';
         void relay.typed(text);
       },
@@ -538,7 +537,6 @@ export function createVoiceCall(host: CallHost) {
     meter = new LiveUsageMeter();
     minted = undefined;
     workingSince = 0;
-    ownerAt = 0;
     voiceAt = 0;
     noMic = false;
     relaying = relayDue = undefined;
@@ -563,7 +561,7 @@ export function createVoiceCall(host: CallHost) {
         listeners.forEach((fn) => fn()));
       },
       audio: (pcm) => speaker?.play(pcm),
-      heard: (text) => void ((heardAt = ownerAt = Date.now()), (pinned = true), stream('you', text)),
+      heard: (text) => void ((heardAt = Date.now()), (pinned = true), stream('you', text)),
       // While Gemini reads out a reply or question the dock shows, its words would only repeat it: the whole turn
       // that starts once the transport hands it over.
       said: (text) => {
@@ -605,8 +603,6 @@ export function createVoiceCall(host: CallHost) {
       respond: (responses) => live.respond(responses),
       update: (text) => live.sendText(text),
       tools: () => live.session?.tools ?? declaredVoiceTools(live.session?.setup),
-      ownerInputAt: () => ownerAt,
-      handedAt: () => live.untrustedAt,
       event: relayEvent,
     });
     try {
