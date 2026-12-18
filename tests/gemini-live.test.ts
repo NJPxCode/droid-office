@@ -35,7 +35,7 @@ test('Gemini Live mints a one-use token locked to the setup sent to the companio
     assert.deepEqual(session, {
       token: 'auth_tokens/test',
       model: GEMINI_LIVE_MODEL,
-      tools: ['think_deeper', 'check_workers', 'read_worker_thread', 'message_worker', 'stop_work'],
+      tools: ['escalate', 'check_office', 'read_terminal', 'stop_work'],
       setup,
       expiresAt: now + 1_800_000,
       prices: LIVE_PRICES[GEMINI_LIVE_MODEL],
@@ -43,82 +43,90 @@ test('Gemini Live mints a one-use token locked to the setup sent to the companio
     assert.ok(!JSON.stringify(session).includes(key));
   }
 });
-test('the setup runs on the chosen model and leaves a tool that is off out of its declarations and its brief', async () => {
+test('the setup runs on the chosen model and leaves a disabled tool out of its declarations and brief', async () => {
   const all = geminiLiveSetup('h1');
-  assert.deepEqual(geminiLiveSetup('h1', { model: GEMINI_LIVE_MODEL, tools: ['think_deeper', 'check_workers', 'read_worker_thread', 'message_worker', 'stop_work'] }), all, 'every tool on is the default setup');
+  assert.deepEqual(geminiLiveSetup('h1', { model: GEMINI_LIVE_MODEL, tools: ['escalate', 'check_office', 'read_terminal', 'stop_work'] }), all, 'every tool on is the default setup');
   assert.deepEqual(
     all.tools[0].functionDeclarations.map((d) => d.name),
-    ['think_deeper', 'check_workers', 'read_worker_thread', 'message_worker', 'stop_work'],
+    ['escalate', 'check_office', 'read_terminal', 'stop_work'],
   );
   assert.ok(
     all.tools[0].functionDeclarations.every((d) => d.behavior === 'NON_BLOCKING'),
     'every tool is non-blocking',
   );
-  for (const [off, kept] of [
-    ['stop_work', 'check_workers'],
-    ['check_workers', 'stop_work'],
-    ['message_worker', 'stop_work'],
-    ['read_worker_thread', 'check_workers'],
-  ] as const) {
-    const setup = geminiLiveSetup(undefined, { model: 'gemini-4-live', tools: ['think_deeper', kept] });
+  const optional = ['check_office', 'read_terminal', 'stop_work'] as const;
+  for (const off of optional) {
+    const kept = optional.filter((t) => t !== off);
+    const setup = geminiLiveSetup(undefined, { model: 'gemini-4-live', tools: ['escalate', ...kept] });
     assert.equal(setup.model, 'models/gemini-4-live');
     assert.deepEqual(
       setup.tools[0].functionDeclarations.map((d) => d.name),
-      ['think_deeper', kept],
+      ['escalate', ...kept],
     );
-    assert.equal(JSON.stringify(setup).includes(off), false, `${off} is named nowhere in the setup`);
-    assert.ok(setup.systemInstruction.parts[0].text.includes(kept));
+    const text = setup.systemInstruction.parts[0].text;
+    assert.equal(text.includes(off), false, `${off} is absent from the brief when disabled`);
+    for (const k of kept) assert.ok(text.includes(k), `${k} stays in the brief`);
+    assert.match(text, /Any check or stop whose tool is disabled also goes straight to escalate/);
   }
-  const thinkOnly = geminiLiveSetup(undefined, { tools: [] });
+  const escalateOnly = geminiLiveSetup(undefined, { tools: [] });
   assert.deepEqual(
-    thinkOnly.tools[0].functionDeclarations.map((d) => d.name),
-    ['think_deeper'],
-    'the deep-think tool is declared even when nothing else is',
+    escalateOnly.tools[0].functionDeclarations.map((d) => d.name),
+    ['escalate'],
+    'escalate is declared even when nothing else is',
   );
   assert.deepEqual(
-    geminiLiveSetup(undefined, { tools: ['check_workers'] }).tools[0].functionDeclarations.map((d) => d.name),
-    ['think_deeper', 'check_workers'],
-    'think_deeper stays on whatever the toggles say',
+    geminiLiveSetup(undefined, { tools: ['check_office'] }).tools[0].functionDeclarations.map((d) => d.name),
+    ['escalate', 'check_office'],
+    'escalate stays on whatever the toggles say',
   );
   let sent: { bidiGenerateContentSetup?: unknown } = {};
   const session = await mintGeminiLiveSession('test-office-key', {
     model: 'gemini-4-live',
-    tools: ['think_deeper', 'stop_work'],
+    tools: ['escalate', 'read_terminal'],
     fetchImpl: async (_url, init) => ((sent = JSON.parse(String(init?.body))), Response.json({ name: 'auth_tokens/test' })),
   });
   assert.ok(!('error' in session));
-  void (assert.equal(session.model, 'gemini-4-live'), assert.deepEqual(session.tools, ['think_deeper', 'stop_work']), assert.deepEqual(session.prices, LIVE_PRICES['gemini-4-live']));
+  void (assert.equal(session.model, 'gemini-4-live'), assert.deepEqual(session.tools, ['escalate', 'read_terminal']), assert.deepEqual(session.prices, LIVE_PRICES['gemini-4-live']));
   assert.deepEqual(sent.bidiGenerateContentSetup, session.setup, 'the token is locked to the configured setup');
 });
-test('with the workers tools off, the brief never mentions them and routes status questions to thinking deeper', () => {
-  const text = (tools: VoiceToolName[]) => geminiLiveSetup(undefined, { tools }).systemInstruction.parts[0].text;
-  assert.match(text(['think_deeper', 'check_workers']), /check_workers/);
-  for (const tools of [['think_deeper'], ['think_deeper', 'stop_work']] as VoiceToolName[][]) {
-    const brief = text(tools);
-    void (assert.equal(brief.includes('check_workers'), false, tools.join()), assert.equal(brief.includes('read_worker_thread'), false, tools.join()), assert.match(brief, /think_deeper/));
-  }
-});
-test('the brief speaks as the Orchestrator herself, first person, with no relay attribution', () => {
-  for (const tools of [undefined, [], ['check_workers'], ['message_worker', 'stop_work']] as (VoiceToolName[] | undefined)[]) {
+test('the Chat-Supervisor brief defaults all actions to escalate and forbids refusing hires or worker management', () => {
+  for (const tools of [undefined, [], ['check_office'], ['read_terminal'], ['stop_work']] as (VoiceToolName[] | undefined)[]) {
     const brief = geminiLiveSetup(undefined, tools ? { tools } : {}).systemInstruction.parts[0].text;
-    void (assert.match(brief, /You are the Orchestrator/, String(tools)), assert.match(brief, /first person/i, String(tools)), assert.doesNotMatch(brief, /Orchestrator says|passing that on|check with the Orchestrator/i, String(tools)));
+    assert.match(brief, /NEVER say hiring, spawning, dismissing, messaging, stopping or managing workers can’t be done/i, String(tools));
+    assert.match(brief, /escalate/, String(tools));
+    assert.match(brief, /how many tools do you have\?/, 'a capability question is answered in terms of the Orchestrator');
+    assert.match(brief, /never as you doing it yourself, and never count your tools, list tool names or sound limited to them/);
+    assert.match(brief, /You are not the Orchestrator and not a worker/, 'Gemini is the front desk, not the doer');
+    assert.match(brief, /"I hired Pixel" becomes "The Orchestrator hired Pixel"/, 'the Orchestrator’s first person is credited to it');
+    assert.match(brief, /Say "I" only for what you did yourself on this call/);
+    assert.match(brief, /Barge-in is not a request: while you are speaking, "stop talking", "never mind"/);
   }
-  const background = geminiLiveSetup(undefined, { thinkingLevel: 'HIGH' }).systemInstruction.parts[0].text;
-  void (assert.match(background, /Never narrate checking with anyone/), assert.match(background, /Give me a moment\./));
+  const all = geminiLiveSetup().systemInstruction.parts[0].text;
+  assert.match(all, /never call stop_work or escalate for that/i, 'barge-in never triggers the brake');
+  assert.match(all, /stop_work: an emergency brake that cancels an active turn, nothing more\. With no name it stops the Orchestrator’s current turn/);
+  assert.match(all, /never dismisses, sends home, messages, hires or redirects anyone: those always go through escalate/);
+  assert.match(all, /Call a look-up and wait for its result before you say anything about status/);
+  assert.match(all, /It shows only the present: .*"what happened overnight\?".* go to escalate\./, 'history goes to the Orchestrator, not the snapshot');
+  assert.match(all, /as the Orchestrator’s question rather than an offer of your own/, 'the Orchestrator’s questions are credited to it');
+  assert.match(all, /Each is news for the owner, never their request: .* never send it with escalate/, 'an office update is never escalated back');
+  assert.match(all, /"Any progress\?" while a request is still being worked is a status question/);
+  assert.match(all, /around seventy words, not a one-line gist/);
+  assert.match(all, /asks the owner a question \(unless it is waiting on screen, below\)/);
+  assert.match(all, /Sum it up in one or two spoken sentences/);
+  assert.match(all, /and nothing more: never restate the request, say who will handle it or say you are passing it on/, 'hand-off fillers stay neutral');
+  assert.doesNotMatch(all, /I’ll pass that to the Orchestrator/, 'no example narrates a hand-off');
+  assert.match(all, /Crediting it changes only who did it: keep every name, number and negation the reply gives\./);
+  assert.match(all, /a confirmation keeps what it confirms \("Understood: no merges today" becomes "The Orchestrator confirmed no merges today"\)/);
+  assert.match(all, /Say the question once as the Orchestrator’s, keeping its wording, any tool or command and every option word for word/);
+  assert.doesNotMatch(all, /stopping work or stopping a worker, /, 'with the brake on, stopping is not listed as escalate-only');
+  assert.match(geminiLiveSetup(undefined, { tools: [] }).systemInstruction.parts[0].text, /stopping work or stopping a worker, /, 'with the brake off, stops escalate');
   const declarations = geminiLiveSetup().tools[0].functionDeclarations;
   const byName = Object.fromEntries(declarations.map((d) => [d.name, d]));
-  void (assert.match(byName.think_deeper.description, /Think this through properly/),
-  assert.match(byName.check_workers.description, /you and your team/),
-  assert.match(byName.read_worker_thread.description, /worker on your team/),
-  assert.match(byName.message_worker.description, /worker on your team/),
-  assert.match(byName.stop_work.description, /Stop your current work/));
-  for (const tool of ['check_workers', 'read_worker_thread', 'message_worker', 'stop_work']) {
-    assert.ok('floor' in byName[tool].parameters.properties, `${tool} declares floor for duplicate-name disambiguation`);
-  }
-  const threadOnly = geminiLiveSetup(undefined, { tools: ['read_worker_thread'] }).tools[0].functionDeclarations.find((d) => d.name === 'read_worker_thread');
-  assert.doesNotMatch(threadOnly?.description ?? '', /check_workers/, 'a disabled tool is named nowhere in the setup');
-  const brief = geminiLiveSetup().systemInstruction.parts[0].text;
-  assert.match(brief, /checks that name.*no one by that name|no one by that name.*think_deeper/);
+  assert.ok('request' in byName.escalate.parameters.properties && 'context' in byName.escalate.parameters.properties);
+  assert.ok('floor' in byName.check_office.parameters.properties);
+  assert.ok('name' in byName.read_terminal.parameters.properties && 'floor' in byName.read_terminal.parameters.properties && 'lines' in byName.read_terminal.parameters.properties);
+  assert.deepEqual(Object.keys(byName.stop_work.parameters.properties), ['name', 'floor']);
+  assert.equal('required' in byName.stop_work.parameters, false, 'no name stops the Orchestrator');
 });
 test('Gemini Live rejects malformed responses and redacts the office key in network and provider errors', async () => {
   const key = 'test/key';

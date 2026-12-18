@@ -1,55 +1,59 @@
 import { ORCHESTRATOR_ID, type MissionControlState } from '../../shared/mission-control';
 import type { ClientMsg, ServerMsg } from '../../shared/protocol';
-import { activityWords, declaredVoiceTools, VoiceRelay, type VoiceMessageResult, type VoiceRelayEvent } from '../../shared/voice-relay';
+import { activityWords, declaredVoiceTools, VoiceRelay, type VoiceOfficeSnapshot, type VoiceRelayEvent, type VoiceStopResult, type VoiceTerminalResult } from '../../shared/voice-relay';
 import { formatCost, LiveUsageMeter, voiceCostAt, type LiveModelPrices, type LiveUsageMetadata, type VoiceTokens } from '../../shared/voice-cost';
 import { stillWorkingLabel } from '../../shared/voice-wire';
 import type { ThreadEntry } from '../../shared/worker-thread';
 import type { Net } from '../net';
+import { withToken } from '../token';
 import { h, toast } from '../ui/dom';
 import { icon } from '../ui/icons';
 import { read, remember } from '../dashboard/storage';
 import { level, Mic, Speaker, type MicError } from './audio';
 import { LiveCall, LiveCallError } from './live';
 const DOCK_KEY = 'droid-office:voice-dock';
-/** A team worker's id on the Orchestrator's team, by name (case-insensitive); undefined when no such worker is on her team. */
-export function teamWorkerId(state: MissionControlState | undefined, name: string): string | undefined {
-  const wanted = name.trim().toLowerCase();
-  return state?.orchestrator.team.find((m) => m.name.trim().toLowerCase() === wanted)?.id;
+/** Fetches the read-only office snapshot (`check_office`) from the office's owner-only endpoint. */
+export async function fetchVoiceOffice(floor?: string, fetchImpl: typeof fetch = fetch): Promise<VoiceOfficeSnapshot | { error: string }> {
+  const q = floor?.trim() ? `?floor=${encodeURIComponent(floor.trim())}` : '';
+  try {
+    const res = await fetchImpl(withToken(`/api/voice/office${q}`), { credentials: 'same-origin', cache: 'no-store' });
+    const body = (await res.json().catch(() => undefined)) as VoiceOfficeSnapshot | { error?: string } | undefined;
+    if (!res.ok) return { error: (body && 'error' in body && typeof body.error === 'string' && body.error) || `The office answered ${res.status}.` };
+    return (body as VoiceOfficeSnapshot | { error: string }) ?? { error: 'The office returned an empty snapshot.' };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : 'Couldn’t reach the office.' };
+  }
 }
-type TeamRequest = (msg: ClientMsg) => Promise<{ ok: boolean; error?: string; note?: string }>;
-/** The worker a voice call acts on: the relay's resolved id, checked against her team, or the name resolved here. */
-function voiceWorkerId(state: MissionControlState | undefined, name: string, id?: string): string | undefined {
-  if (id && state?.orchestrator.team.some((m) => m.id === id)) return id;
-  return teamWorkerId(state, name);
+/** Fetches a worker's trailing terminal lines (`read_terminal`) from the office's owner-only endpoint. */
+export async function fetchVoiceTerminal(name: string, floor?: string, lines?: number, fetchImpl: typeof fetch = fetch): Promise<VoiceTerminalResult | { error: string }> {
+  const params = new URLSearchParams({ name });
+  if (floor?.trim()) params.set('floor', floor.trim());
+  if (lines !== undefined) params.set('lines', String(lines));
+  try {
+    const res = await fetchImpl(withToken(`/api/voice/terminal?${params.toString()}`), { credentials: 'same-origin', cache: 'no-store' });
+    const body = (await res.json().catch(() => undefined)) as VoiceTerminalResult | { error?: string } | undefined;
+    if (!res.ok) return { error: (body && 'error' in body && typeof body.error === 'string' && body.error) || `The office answered ${res.status}.` };
+    return (body as VoiceTerminalResult | { error: string }) ?? { error: 'The office returned an empty terminal.' };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : 'Couldn’t reach the office.' };
+  }
 }
-/** Messages a team worker through the guarded voice protocol; an honest refusal when the name is off her team. */
-export async function promptTeamWorker(request: TeamRequest, state: MissionControlState | undefined, name: string, text: string, id?: string): Promise<VoiceMessageResult> {
-  const workerId = voiceWorkerId(state, name, id);
-  if (!workerId) return `No worker named ${name.trim() || 'that'} is on my team.`;
-  const r = await request({ t: 'voice.prompt', workerId, prompt: text.slice(0, 20000) });
-  if (!r.ok) return r.error ?? 'The office refused it.';
-  return r.note ? { note: r.note } : undefined;
-}
-/** Stops a team worker's turn through the guarded voice protocol; an honest refusal when the name is off her team. */
-export async function stopTeamWorker(request: TeamRequest, state: MissionControlState | undefined, name: string, id?: string): Promise<string | undefined> {
-  const workerId = voiceWorkerId(state, name, id);
-  if (!workerId) return `No worker named ${name.trim() || 'that'} is on my team.`;
-  const r = await request({ t: 'voice.stop', workerId });
-  return r.ok ? undefined : (r.error ?? 'The office refused it.');
-}
-/** One page of a worker's Thread over the companion protocol; the office's refusal is the rejection. */
-export function fetchWorkerThreadPage(net: Pick<Net, 'onMessage' | 'send'>, workerId: string, before?: number): Promise<Extract<ServerMsg, { t: 'thread.snapshot' }>> {
-  const request = `voice-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => void (off(), reject(new Error('The office didn’t send the thread.'))), 10_000);
-    const off = net.onMessage((m: ServerMsg) => {
-      if (m.t !== 'thread.snapshot' || m.workerId !== workerId || m.request !== request) return;
-      void (clearTimeout(timer), off());
-      if (m.error) reject(new Error(m.error));
-      else resolve(m);
+/** Cancels the active turn of the Orchestrator (no name) or a named agent worker (`stop_work`). */
+export async function postVoiceStop(name?: string, floor?: string, fetchImpl: typeof fetch = fetch): Promise<VoiceStopResult | { error: string }> {
+  try {
+    const res = await fetchImpl(withToken('/api/voice/stop'), {
+      method: 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...(name ? { name } : {}), ...(floor ? { floor } : {}) }),
     });
-    if (!net.send({ t: 'thread.read', workerId, request, ...(before !== undefined ? { before } : {}) })) void (clearTimeout(timer), off(), reject(new Error('Disconnected from the office.')));
-  });
+    const body = (await res.json().catch(() => undefined)) as VoiceStopResult | { error?: string } | undefined;
+    if (!res.ok) return { error: `Nothing was stopped. ${(body && 'error' in body && typeof body.error === 'string' && body.error) || `The office answered ${res.status}.`}` };
+    return (body as VoiceStopResult | { error: string }) ?? { error: 'Nothing was stopped. The office returned no answer.' };
+  } catch (err) {
+    return { error: `Nothing was stopped. ${err instanceof Error ? err.message : 'Couldn’t reach the office.'}` };
+  }
 }
 export type CallHost = {
   net: Net;
@@ -363,7 +367,6 @@ export function createVoiceCall(host: CallHost) {
     } else if (e.kind === 'refused') note(e.text, 'warn');
     else if (e.kind === 'replied') void (setHero(e.text, e.update), closeTurn(), (relayDue = readingDue('reply')));
     else if (e.kind === 'asking') relayDue = readingDue('question');
-    else if (e.kind === 'stopped') note('Stopped the Orchestrator’s turn.', 'warn');
     else if (e.kind === 'working') workingSince = Date.now();
     paint();
   }
@@ -562,16 +565,17 @@ export function createVoiceCall(host: CallHost) {
         listeners.forEach((fn) => fn()));
       },
       audio: (pcm) => speaker?.play(pcm),
-      heard: (text) => void ((heardAt = Date.now()), (pinned = true), stream('you', text)),
+      heard: (text) => void ((heardAt = Date.now()), (pinned = true), relay?.heard(text), stream('you', text)),
       // While Gemini reads out a reply or question the dock shows, its words would only repeat it: the whole turn
       // that starts once the transport hands it over.
       said: (text) => {
         if (relayDue && live.handedAt >= relayDue.at) void ((relaying = relayDue.what), (relayDue = undefined), paint());
-        if (!relaying) stream('gemini', text);
+        if (!relaying) void (relay?.said(text), stream('gemini', text));
       },
-      turnEnded: () => void (meter.turnEnded(), reportUsage(), closeTurn(), relaying && ((relaying = undefined), paint())),
+      turnEnded: () => void (relay?.turnEnded(), meter.turnEnded(), reportUsage(), closeTurn(), relaying && ((relaying = undefined), paint())),
       interrupted: () => {
         speaker?.interrupt();
+        relay?.turnEnded();
         // A barge-in before Gemini read a word sends the reply again: only that re-send is its reading.
         if (relayDue && !relaying) relayDue.at = Date.now() + 1;
       },
@@ -587,19 +591,10 @@ export function createVoiceCall(host: CallHost) {
     relay = new VoiceRelay({
       // Typed text is the owner's exact words: only speech carries the hint about transcription slips.
       prompt: (text, typed, voiceContext) => action({ t: 'orchestrator.prompt', prompt: text, voice: true, ...(typed ? { typed } : {}), ...(voiceContext ? { voiceContext } : {}) }),
-      interrupt: () => action({ t: 'orchestrator.interrupt' }),
       readThread,
-      readWorkerThread: async (name, id) => {
-        const workerId = voiceWorkerId(host.mission(), name, id);
-        if (!workerId) return `No worker named ${name} is on my team.`;
-        try {
-          return (await fetchWorkerThreadPage(host.net, workerId)).entries;
-        } catch (err) {
-          return err instanceof Error ? err.message : String(err);
-        }
-      },
-      messageWorker: (name, text, id) => promptTeamWorker((m) => host.net.request(m), host.mission(), name, text, id),
-      stopWorker: (name, id) => stopTeamWorker((m) => host.net.request(m), host.mission(), name, id),
+      checkOffice: (floor) => fetchVoiceOffice(floor),
+      readTerminal: (name, floor, lines) => fetchVoiceTerminal(name, floor, lines),
+      stopWork: (name, floor) => postVoiceStop(name, floor),
       mission: host.mission,
       respond: (responses) => live.respond(responses),
       update: (text) => live.sendText(text),

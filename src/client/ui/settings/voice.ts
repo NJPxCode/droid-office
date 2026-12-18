@@ -94,7 +94,7 @@ export function voiceRows(net: Net) {
     'span.stack.tight',
     {},
     h('small', {}, `${VOICE_THINKING_NOTE} A change applies from the next call. `, h('a', { href: VOICE_THINKING_SOURCE, target: '_blank', rel: 'noopener noreferrer' }, 'Thinking in the Live API')),
-    h('small.setting-meta', {}, 'This is Gemini’s thinking before it speaks. Deep work goes to the real Orchestrator behind think_deeper, on its own model and effort, and I speak its answer as my own. ', orchestratorRuns),
+    h('small.setting-meta', {}, 'This is Gemini’s thinking before it speaks. Actions and deep work escalate to the Orchestrator on its own model and effort, and Gemini speaks its answer back. ', orchestratorRuns),
   );
   const thinkDef = VOICE_TOOL_DEFS.find((t) => t.always) ?? VOICE_TOOL_DEFS[0];
   const think = toggle({
@@ -137,7 +137,7 @@ export function voiceRows(net: Net) {
         'What I can do on a call',
         card('Voice tools', {
           desc: desc(
-            'On a call I am the Orchestrator: I check on my team, message them and stop their work myself, and hand deep work to the real Orchestrator behind think_deeper. A group that is off leaves its tools out of the call’s setup and brief, and those questions go through think_deeper instead. A change applies from the next call.',
+            'On a call Gemini Live handles live speech, two optional read-only checks (the whole office and worker terminals) and an optional emergency brake that stops active work, and escalates every other action and deeper question to the Orchestrator with recent call context. Switching a tool off routes those requests through escalate instead. A change applies from the next call.',
           ),
           below: [h('div.stack', {}, think, ...groups.map((g) => g.el))],
         }),

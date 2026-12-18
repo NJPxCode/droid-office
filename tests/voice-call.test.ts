@@ -5,85 +5,46 @@ import { buildSync } from 'esbuild';
 import { browserStatus, closeBrowser, launchBrowser, newIsolatedContext } from '../src/server/whiteboard-browser.js';
 import { geminiLiveSetup } from '../src/server/gemini-live.js';
 import { VOICE_TOOLS } from '../src/shared/voice-relay.js';
-import { fetchWorkerThreadPage, promptTeamWorker, stopTeamWorker, teamWorkerId } from '../src/client/voice/call.ts';
-import type { MissionControlState } from '../src/shared/mission-control.js';
-import type { ClientMsg } from '../src/shared/protocol.js';
+import { fetchVoiceOffice, fetchVoiceTerminal, postVoiceStop } from '../src/client/voice/call.ts';
 
-const mission = {
-  orchestrator: {
-    settings: { on: true },
-    choice: {},
-    team: [
-      { id: 'kai-id', name: 'Kai', floor: 'f1', floorName: 'Office', status: 'working' },
-      { id: 'pixel-id', name: 'Pixel', floor: 'f1', floorName: 'Office', status: 'idle' },
-    ],
-    agent: { worker: { id: 'orchestrator', name: 'Orchestrator', status: 'idle', createdAt: 1, sessionId: 's1' }, team: [] },
-  },
-  bots: [],
-} as unknown as MissionControlState;
-
-test('the web call resolves team workers by name, case-insensitively, against the Orchestrator team', () => {
-  assert.equal(teamWorkerId(mission, 'Kai'), 'kai-id');
-  assert.equal(teamWorkerId(mission, 'kai'), 'kai-id');
-  assert.equal(teamWorkerId(mission, ' PIXEL '), 'pixel-id');
-  assert.equal(teamWorkerId(mission, 'Nobody'), undefined);
-  assert.equal(teamWorkerId(undefined, 'Kai'), undefined);
-});
-
-test('the web call messages and stops a team worker through the guarded voice protocol, refusing names off the team', async () => {
-  const sent: ClientMsg[] = [];
-  const request = async (m: ClientMsg) => {
-    sent.push(m);
-    return { ok: true };
-  };
-  assert.equal(await promptTeamWorker(request, mission, 'kai', 'Pause and report', 'kai-id'), undefined);
-  assert.deepEqual(sent, [{ t: 'voice.prompt', workerId: 'kai-id', prompt: 'Pause and report' }]);
-  assert.equal(await stopTeamWorker(request, mission, 'Kai', 'kai-id'), undefined);
-  assert.deepEqual(sent.at(-1), { t: 'voice.stop', workerId: 'kai-id' });
-  assert.match(String(await promptTeamWorker(request, mission, 'Nobody', 'Hi')), /Nobody/);
-  assert.match(String(await stopTeamWorker(request, mission, 'Nobody')), /Nobody/);
-  assert.equal(sent.length, 2, 'an unknown name sends nothing');
-  const refused = async (_m: ClientMsg) => ({ ok: false, error: 'Kai is not running. Nothing was stopped.' });
-  assert.match(String(await stopTeamWorker(refused, mission, 'Kai', 'kai-id')), /Nothing was stopped/);
-  const queued = async (_m: ClientMsg) => ({ ok: true, note: "Queued for Kai, who is running a command (22s) and won't see it until that finishes unless you stop them first." });
-  assert.deepEqual(await promptTeamWorker(queued, mission, 'Kai', 'Check logs', 'kai-id'), {
-    note: "Queued for Kai, who is running a command (22s) and won't see it until that finishes unless you stop them first.",
-  });
-});
-
-test('the web call reads a team worker’s thread page and surfaces the office’s refusal', async () => {
-  const readers = new Set<(m: never) => void>();
-  const sent: ClientMsg[] = [];
-  const net = {
-    onMessage(fn: (m: never) => void) {
-      readers.add(fn);
-      return () => readers.delete(fn);
-    },
-    send(m: ClientMsg) {
-      sent.push(m);
-      const reply =
-        (m as { workerId?: string; request?: string }).workerId === 'kai-id'
-          ? { t: 'thread.snapshot', workerId: 'kai-id', request: (m as { request?: string }).request, sessionId: 'kai-1', hasMore: false, entries: [{ id: '1', seq: 1, role: 'user', kind: 'text', text: 'Build it' }] }
-          : {
-              t: 'thread.snapshot',
-              workerId: (m as { workerId?: string }).workerId,
-              request: (m as { request?: string }).request,
-              entries: [],
-              hasMore: false,
-              error: 'Thread is available only for office-owned Droid workers with a session on this floor.',
-            };
-      queueMicrotask(() => readers.forEach((fn) => fn(reply as never)));
-      return true;
-    },
-  };
-  const page = await fetchWorkerThreadPage(net, 'kai-id');
-  assert.equal(page.sessionId, 'kai-1');
-  assert.equal(page.entries[0].text, 'Build it');
+test('the web call reads the office and worker terminals and stops work through the owner voice endpoints', async () => {
+  const urls: string[] = [];
+  const okFetch = (async (url: string | URL | Request) => {
+    const s = String(url);
+    urls.push(s);
+    if (s.startsWith('/api/voice/office')) return Response.json({ orchestrator: { status: 'idle' }, floors: [{ name: 'Office', workers: [] }] });
+    return Response.json({ worker: 'Kai', floor: 'Office', status: 'working', lines: 30, terminal: 'tests pass' });
+  }) as typeof fetch;
+  const snap = await fetchVoiceOffice('Office', okFetch);
+  assert.ok(!('error' in snap));
+  assert.equal(snap.floors[0].name, 'Office');
+  const term = await fetchVoiceTerminal('Kai', 'Office', 30, okFetch);
+  assert.ok(!('error' in term));
+  assert.equal(term.terminal, 'tests pass');
+  assert.deepEqual(urls, ['/api/voice/office?floor=Office', '/api/voice/terminal?name=Kai&floor=Office&lines=30']);
+  const failFetch = (async () => Response.json({ error: 'Read office status from the companion or the office itself.' }, { status: 403 })) as typeof fetch;
+  assert.deepEqual(await fetchVoiceOffice(undefined, failFetch), { error: 'Read office status from the companion or the office itself.' });
+  const netErr = (async () => {
+    throw new Error('offline');
+  }) as typeof fetch;
+  assert.deepEqual(await fetchVoiceTerminal('Kai', undefined, undefined, netErr), { error: 'offline' });
+  const posts: RequestInit[] = [];
+  const stopFetch = (async (url: string | URL | Request, init?: RequestInit) => {
+    void (urls.push(String(url)), posts.push(init ?? {}));
+    return Response.json({ stopped: 'Kai', floor: 'Office', result: 'I stopped Kai’s current turn on Office.' });
+  }) as typeof fetch;
+  assert.deepEqual(await postVoiceStop('Kai', 'Office', stopFetch), { stopped: 'Kai', floor: 'Office', result: 'I stopped Kai’s current turn on Office.' });
+  await postVoiceStop(undefined, undefined, stopFetch);
+  assert.deepEqual(urls.slice(-2), ['/api/voice/stop', '/api/voice/stop']);
   assert.deepEqual(
-    sent.map((m) => m.t),
-    ['thread.read'],
+    posts.map((p) => [p.method, p.body]),
+    [
+      ['POST', '{"name":"Kai","floor":"Office"}'],
+      ['POST', '{}'],
+    ],
   );
-  await assert.rejects(fetchWorkerThreadPage(net, 'missing-id'), /available only for/);
+  assert.deepEqual(await postVoiceStop('Kai', undefined, failFetch), { error: 'Nothing was stopped. Read office status from the companion or the office itself.' });
+  assert.deepEqual(await postVoiceStop(undefined, undefined, netErr), { error: 'Nothing was stopped. offline' });
 });
 
 const browser = browserStatus();
@@ -181,7 +142,7 @@ test('the call starts audio on the click, watches separately from the terminal a
   await page.evaluate('offline = true');
   await page.locator('.voice-end').click();
   await page.evaluate('offline = false; reconnect()');
-  const replayed = (await page.evaluate('usage.slice(' + sent + ')')) as { call: string; elapsed: number; duration?: number }[];
+  const replayed = (await page.evaluate(`usage.slice(${sent})`)) as { call: string; elapsed: number; duration?: number }[];
   assert.equal(replayed.length, 1, 'one final report after the reconnect');
   const final = replayed[0];
   assert.ok(final.duration !== undefined && final.duration >= 0 && final.elapsed >= final.duration, JSON.stringify(final));
@@ -300,7 +261,7 @@ test('at HIGH the dock keeps Gemini’s filler and earlier answers in the transc
   await ctx.route('**/*', (route) => route.abort());
   await ctx.route('http://localhost/', (route) => route.fulfill({ contentType: 'text/html', body: '<button id="call">Call</button><div id="toasts"></div>' }));
   const highSetup = geminiLiveSetup(undefined, { thinkingLevel: 'HIGH' });
-  await ctx.route('http://localhost/api/live/session', (route) => route.fulfill({ json: { token: 'test', model: 'gemini-live-1', tools: [VOICE_TOOLS.think], setup: highSetup, expiresAt: Date.now() + 60_000 } }));
+  await ctx.route('http://localhost/api/live/session', (route) => route.fulfill({ json: { token: 'test', model: 'gemini-live-1', tools: [VOICE_TOOLS.escalate], setup: highSetup, expiresAt: Date.now() + 60_000 } }));
   let geminiSend: ((m: unknown) => void) | undefined;
   await ctx.routeWebSocket('**/*', (ws) => {
     geminiSend = (m) => ws.send(JSON.stringify(m));
@@ -355,7 +316,7 @@ test('at HIGH the dock keeps Gemini’s filler and earlier answers in the transc
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
   await page.locator('#call').click();
   await page.getByText('Mic off · type to talk').waitFor({ timeout: 3000 });
-  geminiSend!({ toolCall: { functionCalls: [{ id: 'c1', name: VOICE_TOOLS.think, args: { request: 'Is Pixel done?' } }] } });
+  geminiSend!({ toolCall: { functionCalls: [{ id: 'c1', name: VOICE_TOOLS.escalate, args: { request: 'Is Pixel done?' } }] } });
   await page.waitForTimeout(50);
   await page.evaluate("window.finishTurn('Yes, Pixel is done.')");
   await page.locator('.voice-hero-text', { hasText: 'Yes, Pixel is done.' }).waitFor({ timeout: 3000 });

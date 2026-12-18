@@ -191,8 +191,6 @@ export const GUEST_INBOUND: { readonly [K in ClientMsg['t']]: GuestInbound<Msg<K
   'orchestrator.voice': NEVER,
   'voice.usage': NEVER,
   'voice.settings': NEVER,
-  'voice.prompt': NEVER,
-  'voice.stop': NEVER,
   'orchestrator.set': NEVER,
   ping: read({ kind: 'none' }),
 };

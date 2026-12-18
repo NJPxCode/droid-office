@@ -20,54 +20,50 @@ export const isVoiceModel = (id: unknown): id is string => typeof id === 'string
 export type VoiceToolDef = { name: VoiceToolName; label: string; description: string /** Why it can't be turned off. */; always?: string };
 export const VOICE_TOOL_DEFS: readonly VoiceToolDef[] = [
   {
-    name: VOICE_TOOLS.think,
-    label: 'Think deeper through the Orchestrator',
-    description: 'Hands a request, question or decision to the real Orchestrator and speaks its reply as my own answer.',
-    always: 'Always on: it is how deep work happens on a call. Without it I could only chat and check on workers.',
+    name: VOICE_TOOLS.escalate,
+    label: 'Escalate to the Orchestrator',
+    description: 'Hands every action, decision and deeper question to the Orchestrator with recent call context, and speaks its reply back.',
+    always: 'Always on: it is how actions and deep work happen on a call.',
   },
   {
-    name: VOICE_TOOLS.workers,
-    label: 'Check what my team is doing',
-    description: 'Answers “who’s working?” and “any progress?” at once, without disturbing anyone. Off, those questions go through think_deeper.',
+    name: VOICE_TOOLS.office,
+    label: 'Check the office',
+    description: 'Lists every open floor, every worker’s status, title card and current activity, plus the Orchestrator’s status. Off, those questions escalate.',
   },
   {
-    name: VOICE_TOOLS.thread,
-    label: 'Read a worker’s thread',
-    description: 'Reads what a worker on my team has said and done, in recent activity and its last words. Off, those questions go through think_deeper.',
+    name: VOICE_TOOLS.terminal,
+    label: 'Read worker terminals',
+    description: 'Reads the latest plain-text terminal lines of an agent worker on any floor, or the Orchestrator, for Gemini to sum up. Off, those questions escalate.',
   },
   {
-    name: VOICE_TOOLS.message,
-    label: 'Message a worker',
-    description: 'Sends a worker on my team a message when you ask by voice. Off, that goes through think_deeper.',
-  },
-  {
-    name: VOICE_TOOLS.stopWork,
-    label: 'Stop work',
-    description: 'Stops my current turn, or a named worker’s turn, when you ask by voice. Off, stop requests go through think_deeper.',
+    name: VOICE_TOOLS.stop,
+    label: 'Stop active work',
+    description:
+      'An emergency brake: cancels the active turn of the Orchestrator or a named agent worker on any open floor; a named worker can be stopped even while the Orchestrator waits on its team or on you. It never dismisses anyone. Off, stop requests escalate.',
   },
 ];
 export const OPTIONAL_VOICE_TOOLS: readonly VoiceToolName[] = VOICE_TOOL_DEFS.filter((t) => !t.always).map((t) => t.name);
-/** The two switchable groups the owner chooses between: looking at workers, and changing what they do. think_deeper is always on. */
+/** Switchable tools on a voice call. `escalate` is always on. */
 export const VOICE_GROUPS: readonly { id: string; label: string; description: string; tools: readonly VoiceToolName[] }[] = [
   {
-    id: 'workers',
-    label: 'Worker status and threads',
-    description: 'Check what my team is doing and read their threads.',
-    tools: [VOICE_TOOLS.workers, VOICE_TOOLS.thread],
+    id: 'office',
+    label: 'Check the office',
+    description: 'List every open floor, worker status, title card and activity without waiting on the Orchestrator.',
+    tools: [VOICE_TOOLS.office],
   },
   {
-    id: 'control',
-    label: 'Message and stop workers',
-    description: 'Message a worker on my team, or stop their work, when you ask.',
-    tools: [VOICE_TOOLS.message, VOICE_TOOLS.stopWork],
+    id: 'terminal',
+    label: 'Read worker terminals',
+    description: 'Read the latest terminal lines of any agent worker on any floor and sum them up.',
+    tools: [VOICE_TOOLS.terminal],
+  },
+  {
+    id: 'stop',
+    label: 'Stop active work',
+    description: 'Cancel the active turn of the Orchestrator or a named worker right away. Never dismisses anyone.',
+    tools: [VOICE_TOOLS.stop],
   },
 ];
-/** Legacy tool names from saved files written before the Orchestrator persona: which new tools each one used to cover. */
-const LEGACY_VOICE_TOOLS: Record<string, readonly string[]> = {
-  ask_orchestrator: [],
-  orchestrator_status: [VOICE_TOOLS.workers, VOICE_TOOLS.thread],
-  stop_orchestrator: [VOICE_TOOLS.message, VOICE_TOOLS.stopWork],
-};
 /** Gemini Live's `thinkingLevel`: how much Gemini reasons before it speaks. It is Gemini's own thinking, not the Orchestrator's. */
 export type VoiceThinkingLevel = 'MINIMAL' | 'LOW' | 'MEDIUM' | 'HIGH';
 export const VOICE_THINKING_LEVELS: readonly { level: VoiceThinkingLevel; label: string }[] = [
@@ -86,17 +82,11 @@ export type VoiceSettingsState = VoiceSettings & { envKey?: string };
 export const defaultVoiceSettings = (): VoiceSettings => ({ model: DEFAULT_VOICE_MODEL, off: [], thinkingLevel: DEFAULT_VOICE_THINKING });
 /** Tools a group switches together stay in step: a group reads on when every tool in it is on, off when any is off. */
 export const voiceGroupOn = (s: Pick<VoiceSettings, 'off'>, tools: readonly VoiceToolName[]) => tools.every((t) => voiceToolOn(s, t));
-/**
- * Reads saved settings: anything unknown falls back to its default, and only tools that can be turned off stay off.
- * A legacy file's `off` list keeps its meaning: a name in it was switched off, so its new group stays off (a legacy
- * status tool switched the Workers group off, a legacy stop tool the Control group), and the old relay name is
- * dropped because think_deeper is always on. A name already in `off` is kept as written, so one half of a group
- * can stay off through a change while the group toggle still reads off.
- */
+/** Reads saved settings: unknown model, thinking level or tool names fall back cleanly to defaults. */
 export function readVoiceSettings(raw: unknown): VoiceSettings {
   const o = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   const saved = Array.isArray(o.off) ? (o.off as unknown[]) : [];
-  const off = OPTIONAL_VOICE_TOOLS.filter((t) => saved.includes(t) || saved.some((n) => typeof n === 'string' && (LEGACY_VOICE_TOOLS[n]?.includes(t) ?? false)));
+  const off = OPTIONAL_VOICE_TOOLS.filter((t) => saved.includes(t));
   return { model: isVoiceModel(o.model) ? o.model : DEFAULT_VOICE_MODEL, off, thinkingLevel: isVoiceThinkingLevel(o.thinkingLevel) ? o.thinkingLevel : DEFAULT_VOICE_THINKING };
 }
 export type VoiceSettingsChange = { model?: unknown; tools?: unknown; thinkingLevel?: unknown };
