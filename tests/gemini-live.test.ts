@@ -113,6 +113,10 @@ test('the Chat-Supervisor brief defaults all actions to escalate and forbids ref
   assert.match(all, /around seventy words, not a one-line gist/);
   assert.match(all, /asks the owner a question \(unless it is waiting on screen, below\)/);
   assert.match(all, /Sum it up in one or two spoken sentences/);
+  assert.match(all, /and nothing more: never restate the request, say who will handle it or say you are passing it on/, 'hand-off fillers stay neutral');
+  assert.doesNotMatch(all, /I’ll pass that to the Orchestrator/, 'no example narrates a hand-off');
+  assert.match(all, /a confirmation keeps what it confirms ("Understood: no merges today" becomes "The Orchestrator confirmed no merges today")/);
+  assert.match(all, /Say the question once as the Orchestrator’s, keeping its wording, any tool or command and every option word for word/);
   assert.doesNotMatch(all, /stopping work or stopping a worker, /, 'with the brake on, stopping is not listed as escalate-only');
   assert.match(geminiLiveSetup(undefined, { tools: [] }).systemInstruction.parts[0].text, /stopping work or stopping a worker, /, 'with the brake off, stops escalate');
   const declarations = geminiLiveSetup().tools[0].functionDeclarations;
