@@ -34,6 +34,10 @@ function actionDetails(msg: ClientMsg, shell: boolean) {
       return { sourceWorker: msg.workerId, length: lengthOf(msg.prompt) };
     case 'worker.prompt':
       return shell ? { message: msg } : { length: lengthOf(msg.prompt) };
+    case 'voice.prompt':
+      return { length: lengthOf(msg.prompt) };
+    case 'voice.stop':
+      return {};
     case 'orchestrator.prompt':
       return { length: lengthOf(msg.prompt) };
     case 'worker.answer':

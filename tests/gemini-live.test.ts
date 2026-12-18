@@ -112,6 +112,10 @@ test('the brief speaks as the Orchestrator herself, first person, with no relay 
   assert.match(byName.read_worker_thread.description, /worker on your team/),
   assert.match(byName.message_worker.description, /worker on your team/),
   assert.match(byName.stop_work.description, /Stop your current work/));
+  const threadOnly = geminiLiveSetup(undefined, { tools: ['read_worker_thread'] }).tools[0].functionDeclarations.find((d) => d.name === 'read_worker_thread');
+  assert.doesNotMatch(threadOnly?.description ?? '', /check_workers/, 'a disabled tool is named nowhere in the setup');
+  const brief = geminiLiveSetup().systemInstruction.parts[0].text;
+  assert.match(brief, /checks that name.*no one by that name|no one by that name.*think_deeper/);
 });
 test('Gemini Live rejects malformed responses and redacts the office key in network and provider errors', async () => {
   const key = 'test/key';

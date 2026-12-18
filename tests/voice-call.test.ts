@@ -30,21 +30,21 @@ test('the web call resolves team workers by name, case-insensitively, against th
   assert.equal(teamWorkerId(undefined, 'Kai'), undefined);
 });
 
-test('the web call messages and stops a team worker through the companion protocol, refusing names off the team', async () => {
+test('the web call messages and stops a team worker through the guarded voice protocol, refusing names off the team', async () => {
   const sent: ClientMsg[] = [];
   const request = async (m: ClientMsg) => {
     sent.push(m);
     return { ok: true };
   };
-  assert.equal(await promptTeamWorker(request, mission, 'kai', 'Pause and report'), undefined);
-  assert.deepEqual(sent, [{ t: 'worker.prompt', workerId: 'kai-id', prompt: 'Pause and report' }]);
-  assert.equal(await stopTeamWorker(request, mission, 'Kai'), undefined);
-  assert.deepEqual(sent.at(-1), { t: 'worker.interrupt', workerId: 'kai-id' });
+  assert.equal(await promptTeamWorker(request, mission, 'kai', 'Pause and report', 'kai-id'), undefined);
+  assert.deepEqual(sent, [{ t: 'voice.prompt', workerId: 'kai-id', prompt: 'Pause and report' }]);
+  assert.equal(await stopTeamWorker(request, mission, 'Kai', 'kai-id'), undefined);
+  assert.deepEqual(sent.at(-1), { t: 'voice.stop', workerId: 'kai-id' });
   assert.match(String(await promptTeamWorker(request, mission, 'Nobody', 'Hi')), /Nobody/);
   assert.match(String(await stopTeamWorker(request, mission, 'Nobody')), /Nobody/);
   assert.equal(sent.length, 2, 'an unknown name sends nothing');
   const refused = async (_m: ClientMsg) => ({ ok: false, error: 'Kai is not running. Nothing was stopped.' });
-  assert.match(String(await stopTeamWorker(refused, mission, 'Kai')), /Nothing was stopped/);
+  assert.match(String(await stopTeamWorker(refused, mission, 'Kai', 'kai-id')), /Nothing was stopped/);
 });
 
 test('the web call reads a team worker’s thread page and surfaces the office’s refusal', async () => {
@@ -296,7 +296,7 @@ test('at HIGH the dock keeps Gemini’s filler and earlier answers in the transc
   await ctx.route('**/*', (route) => route.abort());
   await ctx.route('http://localhost/', (route) => route.fulfill({ contentType: 'text/html', body: '<button id="call">Call</button><div id="toasts"></div>' }));
   const highSetup = geminiLiveSetup(undefined, { thinkingLevel: 'HIGH' });
-  await ctx.route('http://localhost/api/live/session', (route) => route.fulfill({ json: { token: 'test', model: 'gemini-live-1', tools: [VOICE_TOOLS.ask], setup: highSetup, expiresAt: Date.now() + 60_000 } }));
+  await ctx.route('http://localhost/api/live/session', (route) => route.fulfill({ json: { token: 'test', model: 'gemini-live-1', tools: [VOICE_TOOLS.think], setup: highSetup, expiresAt: Date.now() + 60_000 } }));
   let geminiSend: ((m: unknown) => void) | undefined;
   await ctx.routeWebSocket('**/*', (ws) => {
     geminiSend = (m) => ws.send(JSON.stringify(m));
@@ -351,7 +351,7 @@ test('at HIGH the dock keeps Gemini’s filler and earlier answers in the transc
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
   await page.locator('#call').click();
   await page.getByText('Mic off · type to talk').waitFor({ timeout: 3000 });
-  geminiSend!({ toolCall: { functionCalls: [{ id: 'c1', name: VOICE_TOOLS.ask, args: { request: 'Is Pixel done?' } }] } });
+  geminiSend!({ toolCall: { functionCalls: [{ id: 'c1', name: VOICE_TOOLS.think, args: { request: 'Is Pixel done?' } }] } });
   await page.waitForTimeout(50);
   await page.evaluate("window.finishTurn('Yes, Pixel is done.')");
   await page.locator('.voice-hero-text', { hasText: 'Yes, Pixel is done.' }).waitFor({ timeout: 3000 });

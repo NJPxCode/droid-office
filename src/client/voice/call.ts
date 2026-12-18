@@ -17,18 +17,23 @@ export function teamWorkerId(state: MissionControlState | undefined, name: strin
   return state?.orchestrator.team.find((m) => m.name.trim().toLowerCase() === wanted)?.id;
 }
 type TeamRequest = (msg: ClientMsg) => Promise<{ ok: boolean; error?: string }>;
-/** Messages a team worker through the companion protocol; an honest refusal when the name is off her team. */
-export async function promptTeamWorker(request: TeamRequest, state: MissionControlState | undefined, name: string, text: string): Promise<string | undefined> {
-  const id = teamWorkerId(state, name);
-  if (!id) return `No worker named ${name.trim() || 'that'} is on my team.`;
-  const r = await request({ t: 'worker.prompt', workerId: id, prompt: text.slice(0, 20000) });
+/** The worker a voice call acts on: the relay's resolved id, checked against her team, or the name resolved here. */
+function voiceWorkerId(state: MissionControlState | undefined, name: string, id?: string): string | undefined {
+  if (id && state?.orchestrator.team.some((m) => m.id === id)) return id;
+  return teamWorkerId(state, name);
+}
+/** Messages a team worker through the guarded voice protocol; an honest refusal when the name is off her team. */
+export async function promptTeamWorker(request: TeamRequest, state: MissionControlState | undefined, name: string, text: string, id?: string): Promise<string | undefined> {
+  const workerId = voiceWorkerId(state, name, id);
+  if (!workerId) return `No worker named ${name.trim() || 'that'} is on my team.`;
+  const r = await request({ t: 'voice.prompt', workerId, prompt: text.slice(0, 20000) });
   return r.ok ? undefined : (r.error ?? 'The office refused it.');
 }
-/** Stops a team worker's turn through the companion protocol; an honest refusal when the name is off her team. */
-export async function stopTeamWorker(request: TeamRequest, state: MissionControlState | undefined, name: string): Promise<string | undefined> {
-  const id = teamWorkerId(state, name);
-  if (!id) return `No worker named ${name.trim() || 'that'} is on my team.`;
-  const r = await request({ t: 'worker.interrupt', workerId: id });
+/** Stops a team worker's turn through the guarded voice protocol; an honest refusal when the name is off her team. */
+export async function stopTeamWorker(request: TeamRequest, state: MissionControlState | undefined, name: string, id?: string): Promise<string | undefined> {
+  const workerId = voiceWorkerId(state, name, id);
+  if (!workerId) return `No worker named ${name.trim() || 'that'} is on my team.`;
+  const r = await request({ t: 'voice.stop', workerId });
   return r.ok ? undefined : (r.error ?? 'The office refused it.');
 }
 /** One page of a worker's Thread over the companion protocol; the office's refusal is the rejection. */
@@ -576,17 +581,17 @@ export function createVoiceCall(host: CallHost) {
       prompt: (text, typed) => action({ t: 'orchestrator.prompt', prompt: text, voice: true, ...(typed ? { typed } : {}) }),
       interrupt: () => action({ t: 'orchestrator.interrupt' }),
       readThread,
-      readWorkerThread: async (name) => {
-        const id = teamWorkerId(host.mission(), name);
-        if (!id) return `No worker named ${name} is on my team.`;
+      readWorkerThread: async (name, id) => {
+        const workerId = voiceWorkerId(host.mission(), name, id);
+        if (!workerId) return `No worker named ${name} is on my team.`;
         try {
-          return (await fetchWorkerThreadPage(host.net, id)).entries;
+          return (await fetchWorkerThreadPage(host.net, workerId)).entries;
         } catch (err) {
           return err instanceof Error ? err.message : String(err);
         }
       },
-      messageWorker: (name, text) => promptTeamWorker((m) => host.net.request(m), host.mission(), name, text),
-      stopWorker: (name) => stopTeamWorker((m) => host.net.request(m), host.mission(), name),
+      messageWorker: (name, text, id) => promptTeamWorker((m) => host.net.request(m), host.mission(), name, text, id),
+      stopWorker: (name, id) => stopTeamWorker((m) => host.net.request(m), host.mission(), name, id),
       mission: host.mission,
       respond: (responses) => live.respond(responses),
       update: (text) => live.sendText(text),

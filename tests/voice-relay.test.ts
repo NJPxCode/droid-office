@@ -9,6 +9,7 @@ import {
   VOICE_UPDATE_PREFIX,
   VoiceRelay,
   activityWords,
+  condenseWorkerThread,
   declaredVoiceTools,
   orchestratorReply,
   orchestratorStatus,
@@ -35,8 +36,9 @@ function rig(start?: WorkerStatus, bots: MissionControlState['bots'] = [], tools
   const events: VoiceRelayEvent[] = [];
   let interrupts = 0;
   let refuse: string | undefined;
-  const workerMessages: { name: string; text: string }[] = [];
-  const workerStops: string[] = [];
+  const workerMessages: { name: string; text: string; id?: string }[] = [];
+  const workerStops: { name: string; id?: string }[] = [];
+  const workerThreadReads: { name: string; id?: string }[] = [];
   let workerThread: readonly ThreadEntry[] | string | undefined;
   let workerMessageRefusal: string | undefined;
   let workerStopRefusal: string | undefined;
@@ -53,9 +55,9 @@ function rig(start?: WorkerStatus, bots: MissionControlState['bots'] = [], tools
     prompt: async (text, typed) => (prompts.push(text), typedFlags.push(!!typed), refuse),
     interrupt: async () => void interrupts++,
     readThread: async () => entries,
-    readWorkerThread: async () => workerThread,
-    messageWorker: async (name, text) => (workerMessages.push({ name, text }), workerMessageRefusal),
-    stopWorker: async (name) => (workerStops.push(name), workerStopRefusal),
+    readWorkerThread: async (name, id) => (workerThreadReads.push({ name, id }), workerThread),
+    messageWorker: async (name, text, id) => (workerMessages.push({ name, text, id }), workerMessageRefusal),
+    stopWorker: async (name, id) => (workerStops.push({ name, id }), workerStopRefusal),
     mission,
     respond: (r) => responses.push(...r),
     update: (text) => updates.push(text),
@@ -77,6 +79,7 @@ function rig(start?: WorkerStatus, bots: MissionControlState['bots'] = [], tools
     interrupts: () => interrupts,
     workerMessages,
     workerStops,
+    workerThreadReads,
     typedFlags,
     events,
     flush,
@@ -811,8 +814,8 @@ test('disabled or undeclared tools get an error response without executing', asy
     { id: 'a1', name: VOICE_TOOLS.think, args: { request: 'List the floors' } },
   ]);
   await r.flush();
-  assert.equal(r.interrupts(), 0, 'disabled stop_orchestrator does not interrupt');
-  assert.deepEqual(r.prompts, ['List the floors'], 'enabled ask_orchestrator still runs');
+  assert.equal(r.interrupts(), 0, 'disabled stop_work does not interrupt');
+  assert.deepEqual(r.prompts, ['List the floors'], 'enabled think_deeper still runs');
   assert.equal(
     r.events.some((e) => e.kind === 'stopped'),
     false,
@@ -827,7 +830,7 @@ test('disabled or undeclared tools get an error response without executing', asy
   const none = rig('working', [], () => []);
   none.relay.toolCall([{ id: 'a2', name: VOICE_TOOLS.think, args: { request: 'Hello' } }]);
   await none.flush();
-  assert.deepEqual(none.prompts, [], 'empty tool set blocks ask_orchestrator too');
+  assert.deepEqual(none.prompts, [], 'empty tool set blocks think_deeper too');
   assert.match(String(none.responses[0]?.response.error), /think_deeper.*disabled/i);
   assert.doesNotMatch(String(none.responses[0]?.response.error), /Use think_deeper/);
 
@@ -854,6 +857,7 @@ test('read_worker_thread condenses a team worker thread to recent activity and t
   await r.flush();
   const result = String(r.responses[0]?.response.result);
   void (assert.match(result, /Byte/), assert.match(result, /Found 41 docs so far\./), assert.ok(result.length < 1200));
+  assert.deepEqual(r.workerThreadReads, [{ name: 'Byte', id: 'byte-1' }], 'the resolved worker id reaches the host');
   r.setWorkerThread('That worker is not on your team.');
   r.relay.toolCall([{ id: 't2', name: VOICE_TOOLS.thread, args: { name: 'Byte' } }]);
   await r.flush();
@@ -863,13 +867,21 @@ test('read_worker_thread condenses a team worker thread to recent activity and t
   await r.flush();
   assert.match(String(r.responses.at(-1)?.response.error), /no worker named Nova on my team/i);
 });
+test('condenseWorkerThread finds the last spoken entry beyond the recent window', () => {
+  const entries = [entry(1, 'assistant', 'Found 41 docs so far.')];
+  for (let seq = 2; seq <= 20; seq++) entries.push(entry(seq, 'assistant', `Checking folder ${seq}.`, 'tool'));
+  const result = condenseWorkerThread('Byte', entries);
+  assert.match(result, /Last said: Found 41 docs so far\./);
+  assert.match(result, /Recent activity:/);
+  assert.ok(result.length <= 1200);
+});
 test('message_worker and stop_work with a name reach only team workers and pass refusals back', async () => {
   const r = rig('idle');
   await r.set('idle', undefined, { team: [...TEAM] });
   r.ownerSpoke();
   r.relay.toolCall([{ id: 'm1', name: VOICE_TOOLS.message, args: { name: 'byte', message: 'Hold off on the README.' } }]);
   await r.flush();
-  assert.deepEqual(r.workerMessages, [{ name: 'Byte', text: 'Hold off on the README.' }]);
+  assert.deepEqual(r.workerMessages, [{ name: 'Byte', text: 'Hold off on the README.', id: 'byte-1' }]);
   assert.match(String(r.responses[0]?.response.result), /told Byte/i);
   r.refuseWorkerMessage('Byte is offline.');
   r.relay.toolCall([{ id: 'm2', name: VOICE_TOOLS.message, args: { name: 'Byte', message: 'Again' } }]);
@@ -881,7 +893,7 @@ test('message_worker and stop_work with a name reach only team workers and pass 
   assert.match(String(r.responses.at(-1)?.response.error), /no worker named Nova on my team/i);
   r.relay.toolCall([{ id: 's2', name: VOICE_TOOLS.stopWork, args: { name: 'BYTE' } }]);
   await r.flush();
-  assert.deepEqual(r.workerStops, ['Byte']);
+  assert.deepEqual(r.workerStops, [{ name: 'Byte', id: 'byte-1' }]);
   assert.match(String(r.responses.at(-1)?.response.result), /stopped Byte/i);
 });
 test('message_worker and stop_work are refused when the owner has not spoken since the last reply', async () => {
@@ -920,4 +932,32 @@ test('stop_work naming the Orchestrator herself uses the existing stop flow', as
   await r.flush();
   assert.deepEqual(r.workerStops, []);
   assert.match(String(r.responses[0]?.response.error), /Nothing was stopped/);
+});
+test('worker tools refuse undeclared argument names instead of accepting fallbacks', async () => {
+  const r = rig('idle');
+  await r.set('idle', undefined, { team: [...TEAM] });
+  r.ownerSpoke();
+  r.relay.toolCall([{ id: 'a1', name: VOICE_TOOLS.think, args: { prompt: 'List the floors' } }]);
+  r.relay.toolCall([{ id: 'm1', name: VOICE_TOOLS.message, args: { name: 'Byte', text: 'Hold off.' } }]);
+  await r.flush();
+  assert.deepEqual(r.prompts, []);
+  assert.deepEqual(r.workerMessages, []);
+  assert.match(String(r.responses.find((x) => x.id === 'a1')?.response.error), /request was empty/);
+  assert.match(String(r.responses.find((x) => x.id === 'm1')?.response.error), /Nothing was sent/);
+});
+test('duplicate team names are refused as ambiguous instead of guessing', async () => {
+  const r = rig('idle');
+  await r.set('idle', undefined, {
+    team: [
+      { id: 'byte-1', name: 'Byte', floor: 'home', floorName: 'Home', status: 'working' },
+      { id: 'byte-2', name: 'byte', floor: 'work', floorName: 'Work', status: 'idle' },
+    ],
+  });
+  r.ownerSpoke();
+  r.relay.toolCall([{ id: 'w1', name: VOICE_TOOLS.workers, args: { name: 'Byte' } }]);
+  r.relay.toolCall([{ id: 'm1', name: VOICE_TOOLS.message, args: { name: 'Byte', message: 'Hi' } }]);
+  await r.flush();
+  assert.match(String(r.responses.find((x) => x.id === 'w1')?.response.error), /more than one worker named Byte/i);
+  assert.match(String(r.responses.find((x) => x.id === 'm1')?.response.error), /more than one worker named Byte/i);
+  assert.deepEqual(r.workerMessages, []);
 });

@@ -3,8 +3,8 @@ import type { WorkerInfo, WorkerStatus } from './protocol.js';
 import type { ThreadEntry } from './worker-thread.js';
 /** The Gemini Live model that answers voice calls. */
 export const GEMINI_LIVE_MODEL = 'gemini-live-1';
-/** Gemini's tools on the call: she is the Orchestrator, so her deep thinking, her team checks and her worker control. Each companion runs them against the office protocol. The `ask`/`status`/`stop` keys are transitional aliases for the first, second and fifth tools, to be removed once every companion reads the new names. */
-export const VOICE_TOOLS = { think: 'think_deeper', workers: 'check_workers', thread: 'read_worker_thread', message: 'message_worker', stopWork: 'stop_work', ask: 'think_deeper', status: 'check_workers', stop: 'stop_work' } as const;
+/** Gemini's tools on the call: she is the Orchestrator, so her deep thinking, her team checks and her worker control. Each companion runs them against the office protocol. */
+export const VOICE_TOOLS = { think: 'think_deeper', workers: 'check_workers', thread: 'read_worker_thread', message: 'message_worker', stopWork: 'stop_work' } as const;
 /** Tool names declared in a BidiGenerateContent setup, or undefined when the setup omits tools. */
 export function declaredVoiceTools(setup: unknown): string[] | undefined {
   const groups = (setup as { tools?: unknown } | undefined)?.tools;
@@ -157,10 +157,21 @@ export function orchestratorStatus(state: MissionControlState | undefined, now =
 export function teamWorker(state: MissionControlState | undefined, name: string): MissionControlState['orchestrator']['team'][number] | undefined {
   return state?.orchestrator.team.find((m) => m.name.toLowerCase() === name.trim().toLowerCase());
 }
+type ResolvedWorker = MissionControlState['orchestrator']['team'][number];
+/** A spoken name resolved against her team: one worker, or why none can be picked. A duplicate name is ambiguous, never guessed. */
+function resolveWorker(state: MissionControlState | undefined, raw: string): { worker: ResolvedWorker } | { error: string } {
+  const wanted = raw.trim().toLowerCase();
+  const matches = (state?.orchestrator.team ?? []).filter((m) => m.name.trim().toLowerCase() === wanted);
+  if (matches.length === 1) return { worker: matches[0] };
+  if (matches.length > 1) return { error: `I have more than one worker named ${raw.trim()} on my team. Which one do you mean?` };
+  return { error: `I have no worker named ${raw.trim()} on my team.` };
+}
 /** What read_worker_thread hands Gemini: recent activity and the last thing the worker said, capped for speech. */
 export function condenseWorkerThread(name: string, entries: readonly ThreadEntry[]): string {
   const recent = entries.slice(-12);
-  const said = lastSaid(recent, -1)?.text;
+  // The last thing she said may sit far behind her latest tools: find it over the whole page, then look at the tail.
+  const saidAt = entries.reduce((at, e, i) => (speaks(e) ? i : at), -1);
+  const said = saidAt >= 0 ? lastSaid(entries.slice(0, saidAt + 1), -1)?.text : undefined;
   const lines = recent
     .filter((e) => e.kind === 'tool' || speaks(e) || e.role === 'user')
     .slice(-8)
@@ -184,12 +195,12 @@ export type VoiceRelayHost = {
   interrupt(): Promise<string | undefined>;
   /** Reads through every entry newer than `after`; the initial watermark needs only the latest page. */
   readThread(after?: number): Promise<readonly ThreadEntry[]>;
-  /** Reads a team worker's thread for read_worker_thread; resolves to entries, or refusal text. Absent, the tool refuses honestly. */
-  readWorkerThread?(name: string): Promise<readonly ThreadEntry[] | string>;
-  /** Messages a team worker for message_worker; resolves to refusal text, or undefined when it went through. Absent, the tool refuses honestly. */
-  messageWorker?(name: string, text: string): Promise<string | undefined>;
-  /** Stops a named team worker for stop_work; resolves to refusal text, or undefined when it stopped. Absent, the tool refuses honestly. */
-  stopWorker?(name: string): Promise<string | undefined>;
+  /** Reads a team worker's thread for read_worker_thread; resolves to entries, or refusal text. `id` is the worker the relay resolved by name. Absent, the tool refuses honestly. */
+  readWorkerThread?(name: string, id?: string): Promise<readonly ThreadEntry[] | string>;
+  /** Messages a team worker for message_worker; resolves to refusal text, or undefined when it went through. `id` is the worker the relay resolved by name. Absent, the tool refuses honestly. */
+  messageWorker?(name: string, text: string, id?: string): Promise<string | undefined>;
+  /** Stops a named team worker for stop_work; resolves to refusal text, or undefined when it stopped. `id` is the worker the relay resolved by name. Absent, the tool refuses honestly. */
+  stopWorker?(name: string, id?: string): Promise<string | undefined>;
   mission(): MissionControlState | undefined;
   respond(responses: VoiceToolResponse[]): void;
   /** Speaks an update to the owner with no tool call to answer, as text input to Gemini. */
@@ -399,7 +410,7 @@ export class VoiceRelay {
     return true;
   }
   private async ask(call: VoiceToolCall, handed: number) {
-    const text = typeof call.args?.request === 'string' ? call.args.request.trim() : typeof call.args?.prompt === 'string' ? call.args.prompt.trim() : '';
+    const text = typeof call.args?.request === 'string' ? call.args.request.trim() : '';
     if (!text) return this.host.respond([{ id: call.id, name: call.name, response: { error: 'The request was empty. Ask the owner what to send.' } }]);
     if (this.unprompted(call, handed, `send “${text}”`)) return;
     return this.send(text, call);
@@ -435,18 +446,19 @@ export class VoiceRelay {
       const status = orchestratorStatus(this.host.mission(), this.now());
       return this.reply(call, 'error' in status ? { error: status.error } : { result: status.self });
     }
-    const worker = teamWorker(this.host.mission(), raw);
-    if (!worker) return this.reply(call, { error: `I have no worker named ${raw} on my team.` });
-    return this.reply(call, { result: snapshotOf(worker) });
+    const resolved = resolveWorker(this.host.mission(), raw);
+    if ('error' in resolved) return this.reply(call, { error: resolved.error });
+    return this.reply(call, { result: snapshotOf(resolved.worker) });
   }
   /** read_worker_thread: condenses a team worker's thread for speech; host refusal text and a missing host answer honestly. */
   private async readThread(call: VoiceToolCall) {
     const raw = typeof call.args?.name === 'string' ? call.args.name.trim() : '';
     if (!raw) return this.reply(call, { error: 'Which worker? Ask the owner who they mean.' });
-    const worker = teamWorker(this.host.mission(), raw);
-    if (!worker) return this.reply(call, { error: `I have no worker named ${raw} on my team.` });
+    const resolved = resolveWorker(this.host.mission(), raw);
+    if ('error' in resolved) return this.reply(call, { error: resolved.error });
+    const worker = resolved.worker;
     if (!this.host.readWorkerThread) return this.reply(call, { error: `I can't read ${worker.name}'s thread from here.` });
-    const thread = await this.host.readWorkerThread(worker.name).catch((err: unknown) => (err instanceof Error ? err.message : String(err)));
+    const thread = await this.host.readWorkerThread(worker.name, worker.id).catch((err: unknown) => (err instanceof Error ? err.message : String(err)));
     if (this.closed) return;
     if (typeof thread === 'string') return this.reply(call, { error: thread });
     return this.reply(call, { result: condenseWorkerThread(worker.name, thread) });
@@ -454,13 +466,14 @@ export class VoiceRelay {
   /** message_worker: only the owner's own words, only to a team worker; the host's refusal is the answer. */
   private async messageWorker(call: VoiceToolCall, handed: number) {
     const raw = typeof call.args?.name === 'string' ? call.args.name.trim() : '';
-    const text = typeof call.args?.message === 'string' ? call.args.message.trim() : typeof call.args?.text === 'string' ? call.args.text.trim() : '';
+    const text = typeof call.args?.message === 'string' ? call.args.message.trim() : '';
     if (!raw || !text) return this.reply(call, { error: 'Nothing was sent. Name the worker and the message.' });
-    const worker = teamWorker(this.host.mission(), raw);
-    if (!worker) return this.reply(call, { error: `I have no worker named ${raw} on my team.` });
+    const resolved = resolveWorker(this.host.mission(), raw);
+    if ('error' in resolved) return this.reply(call, { error: resolved.error });
+    const worker = resolved.worker;
     if (this.unprompted(call, handed, `message ${worker.name}`)) return;
     if (!this.host.messageWorker) return this.reply(call, { error: `I can't message ${worker.name} from here.` });
-    const refused = await this.host.messageWorker(worker.name, text).catch((err: unknown) => (err instanceof Error ? err.message : String(err)));
+    const refused = await this.host.messageWorker(worker.name, text, worker.id).catch((err: unknown) => (err instanceof Error ? err.message : String(err)));
     if (this.closed) return;
     if (refused) {
       this.host.event?.({ kind: 'refused', text: `Not sent to ${worker.name}: ${refused}` });
@@ -472,11 +485,12 @@ export class VoiceRelay {
   private async stopWork(call: VoiceToolCall, handed: number) {
     const raw = typeof call.args?.name === 'string' ? call.args.name.trim() : '';
     if (!raw || /^(you|yourself|orchestrator)$/i.test(raw)) return this.stop(call, handed);
-    const worker = teamWorker(this.host.mission(), raw);
-    if (!worker) return this.reply(call, { error: `I have no worker named ${raw} on my team.` });
+    const resolved = resolveWorker(this.host.mission(), raw);
+    if ('error' in resolved) return this.reply(call, { error: resolved.error });
+    const worker = resolved.worker;
     if (this.unprompted(call, handed, `stop ${worker.name}`)) return;
     if (!this.host.stopWorker) return this.reply(call, { error: `I can't stop ${worker.name} from here.` });
-    const refused = await this.host.stopWorker(worker.name).catch((err: unknown) => (err instanceof Error ? err.message : String(err)));
+    const refused = await this.host.stopWorker(worker.name, worker.id).catch((err: unknown) => (err instanceof Error ? err.message : String(err)));
     if (this.closed) return;
     if (refused) {
       this.host.event?.({ kind: 'refused', text: `Not stopped: ${worker.name}: ${refused}` });

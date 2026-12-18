@@ -439,6 +439,7 @@ export async function startServer(cfg: Config) {
       for (const info of floor.workers.list().filter((w) => w.lead === ORCHESTRATOR_ID)) {
         const idle = isAsleep(info.status);
         out.push({
+          id: info.id,
           name: info.name,
           status: info.status,
           kind: info.kind,
@@ -454,9 +455,19 @@ export async function startServer(cfg: Config) {
           read: (source, before, busy) => workerThreads.read(source, before, busy),
           prompt: (text) => floor.workers.prompt(info.id, officePrompt(prompts, 'subagent.message', { from: ORCHESTRATOR_NAME, ...workerMessageVars(text) })),
           resume: (text) => floor.workers.resume(info.id, officePrompt(prompts, 'subagent.message', { from: ORCHESTRATOR_NAME, ...workerMessageVars(text) })),
-          interrupt: () => {
+          interrupt: async () => {
             const co = cloud.find(info.id);
-            if (co) return void cloud.message({ t: 'worker.interrupt', workerId: info.id }, { who: ORCHESTRATOR_NAME, client: 'voice', warn: () => undefined, done: () => undefined }), true;
+            if (co) {
+              if (info.status !== 'working') return false;
+              const api = cloud.feature.api();
+              if (!api) return false;
+              try {
+                await cloud.feature.interrupt(api, info.id);
+                return true;
+              } catch {
+                return false;
+              }
+            }
             return idle ? false : floor.workers.cancelTurn(info.id);
           },
         });
@@ -2366,6 +2377,57 @@ export async function startServer(cfg: Config) {
       case 'orchestrator.interrupt':
         done(orchestrator.interrupt() ? undefined : 'The Orchestrator isn’t in the middle of a turn. Nothing was stopped.');
         break;
+      case 'voice.prompt': {
+        if (c.guest) return done('Only the owner calls workers by voice.');
+        const wid = str(msg.workerId, 32);
+        const text = str(msg.prompt, 20000).trim();
+        if (!text) return done('Nothing was sent. The message was empty.');
+        const local = worker(wid);
+        const co = local ? undefined : cloud.find(wid);
+        const info = local?.info ?? co?.info;
+        if (!info) return done('No such worker. Nothing was sent.');
+        if (info.kind === 'shell') return done(`${info.name} is a shell: shells have no Droid session to message. Nothing was sent.`);
+        if (info.status === 'starting') return done(`${info.name} is still starting up: try again in a few seconds. Nothing was sent.`);
+        if (info.status === 'needs_input') return done(`${info.name} is waiting on an answer in its own terminal${info.activity ? ` (${info.activity})` : ''}: someone has to answer it there. Nothing was sent.`);
+        const framed = officePrompt(prompts, 'subagent.message', { from: ORCHESTRATOR_NAME, ...workerMessageVars(text) });
+        if (co) {
+          if (!info.sessionId || info.cloud?.error) return done(`${info.name} can't take prompts right now. Nothing was sent.`);
+          defer();
+          void cloud.feature
+            .send(wid, framed, [])
+            .then((why) => done(why ? `Nothing was sent to ${info.name}: ${why instanceof Error ? why.message : why}` : undefined, wid))
+            .catch(() => done(`Nothing was sent to ${info.name}: the office could not confirm the message.`, wid));
+          break;
+        }
+        if (!local) return done('No such worker. Nothing was sent.');
+        const err = isAsleep(info.status) ? local.floor.workers.resume(wid, framed) : local.floor.workers.prompt(wid, framed);
+        done(err, wid);
+        break;
+      }
+      case 'voice.stop': {
+        if (c.guest) return done('Only the owner stops workers by voice.');
+        const wid = str(msg.workerId, 32);
+        const local = worker(wid);
+        const co = local ? undefined : cloud.find(wid);
+        const info = local?.info ?? co?.info;
+        if (!info) return done('No such worker. Nothing was stopped.');
+        if (info.kind === 'shell') return done(`${info.name} is a shell: there is no turn to stop. Nothing was stopped.`);
+        if (info.status === 'needs_input') return done(`${info.name} is waiting on an answer in its own terminal${info.activity ? ` (${info.activity})` : ''}. Nothing was stopped.`);
+        if (info.status !== 'working') return done(`${info.name} is not working. Nothing was stopped.`);
+        if (co) {
+          const api = cloud.feature.api();
+          if (!api) return done(`${info.name} is not running. Nothing was stopped.`);
+          defer();
+          void cloud.feature
+            .interrupt(api, wid)
+            .then(() => done(undefined, wid))
+            .catch(() => done(`${info.name} is not running. Nothing was stopped.`, wid));
+          break;
+        }
+        if (!local) return done('No such worker. Nothing was stopped.');
+        done(local.floor.workers.cancelTurn(wid) ? undefined : `${info.name} is not running. Nothing was stopped.`, wid);
+        break;
+      }
       case 'orchestrator.voice':
         if (c.guest) return done('Only the owner calls the Orchestrator.');
         orchestrator.voiceCall(c.id, msg.on === true);

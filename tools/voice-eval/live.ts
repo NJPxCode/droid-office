@@ -2,7 +2,7 @@ import WebSocket from 'ws';
 import { mintGeminiLiveSession } from '../../src/server/gemini-live.js';
 import type { VoiceThinkingLevel } from '../../src/shared/voice-settings.js';
 import { LiveReplies, LiveTurns, liveDelivery, planLiveFlush, type LiveOutgoing } from '../../src/shared/live-delivery.js';
-import { VOICE_UPDATE_PREFIX, type VoiceToolCall, type VoiceToolResponse } from '../../src/shared/voice-relay.js';
+import { VOICE_TOOLS, VOICE_UPDATE_PREFIX, type VoiceToolCall, type VoiceToolResponse } from '../../src/shared/voice-relay.js';
 // The same endpoint the companions use: an ephemeral token can only open the setup it was minted for.
 const ENDPOINT = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained';
 /** As in src/client/voice/live.ts: how long after the owner's last heard word they may still be talking. */
@@ -13,7 +13,7 @@ const ANSWER_MS = 5_000;
 const TALKING_CAP_MS = 10_000;
 /** What Gemini should say for an Orchestrator reply it can no longer answer as a call. The relay's own errors aren't the Orchestrator's words. */
 const asUpdate = (r: VoiceToolResponse) => {
-  const said = r.scheduling === 'SILENT' ? undefined : r.response.result;
+  const said = r.name === VOICE_TOOLS.workers || r.name === VOICE_TOOLS.thread || r.scheduling === 'SILENT' ? undefined : r.response.result;
   return typeof said === 'string' ? `${VOICE_UPDATE_PREFIX} ${said}` : undefined;
 };
 /** One thing that happened on the call, in order, with milliseconds since the call opened. */

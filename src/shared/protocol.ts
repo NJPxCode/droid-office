@@ -415,6 +415,9 @@ type ClientMessage =
   | { t: 'automation.result'; id: string; ok: boolean; value?: unknown; error?: string }
   | { t: 'orchestrator.prompt'; prompt: string; images?: string[]; queue?: boolean; voice?: boolean; typed?: boolean }
   | { t: 'orchestrator.interrupt' }
+  /** A voice call messaging or stopping a team worker: the office refuses a worker with an open menu instead of pasting into it, and resumes one that is asleep. */
+  | { t: 'voice.prompt'; workerId: string; prompt: string }
+  | { t: 'voice.stop'; workerId: string }
   | { t: 'orchestrator.voice'; on: boolean }
   /** `elapsed`: ms since the call started, as of sending. `duration`: a hung-up call's length in ms. */
   | { t: 'voice.usage'; call: string; elapsed: number; turns: number; tokens: VoiceTokens; duration?: number /** The Live model the call's session runs on. */; model?: string }

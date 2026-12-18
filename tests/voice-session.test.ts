@@ -122,7 +122,7 @@ test('the office hosts a call: it connects to Gemini with its key, relays the ow
   g.serve({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: speech.toString('base64') } }] }, outputTranscription: { text: 'Passing that on.' } } });
   assert.deepEqual(r.audio, [speech]);
   assert.deepEqual(r.of('said'), [{ t: 'said', text: 'Passing that on.' }]);
-  g.serve({ toolCall: { functionCalls: [{ id: 'c1', name: VOICE_TOOLS.ask, args: { request: 'Merge it' } }] } });
+  g.serve({ toolCall: { functionCalls: [{ id: 'c1', name: VOICE_TOOLS.think, args: { request: 'Merge it' } }] } });
   await settle();
   assert.deepEqual(r.prompts, [{ text: 'Merge it', typed: false }]);
   assert.deepEqual(r.of('note'), [{ t: 'note', text: 'Merge it', tone: 'sent' }]);
@@ -144,7 +144,7 @@ test('the office hosts a call: it connects to Gemini with its key, relays the ow
   assert.deepEqual(r.of('working'), [{ t: 'working' }]);
   assert.deepEqual(r.of('state').at(-1)?.work, { label: 'Working on your request', paused: false, timed: true, team: [], more: 0 });
   await r.set('idle', [entry(1, 'user', 'Merge it'), entry(2, 'assistant', 'Merged PR 412.')], 1000);
-  assert.deepEqual(g.sent.at(-1), { toolResponse: { functionResponses: [{ id: 'c1', name: VOICE_TOOLS.ask, response: { result: 'Merged PR 412.' }, scheduling: 'INTERRUPT' }] } });
+  assert.deepEqual(g.sent.at(-1), { toolResponse: { functionResponses: [{ id: 'c1', name: VOICE_TOOLS.think, response: { result: 'Merged PR 412.' }, scheduling: 'INTERRUPT' }] } });
   assert.deepEqual(r.of('reply'), [{ t: 'reply', text: 'Merged PR 412.', update: false }]);
   // Gemini reads the reply the dock shows: its words don't repeat it in the transcript.
   g.serve({ serverContent: { outputTranscription: { text: 'Merged PR four twelve.' } } });
@@ -166,7 +166,7 @@ test('HIGH keeps filler and the real reply in the transcript across turn boundar
   await settle();
   const g = r.gemini[0];
   g.serve({ setupComplete: {} });
-  g.serve({ toolCall: { functionCalls: [{ id: 'c1', name: VOICE_TOOLS.ask, args: { request: 'Is Pixel done?' } }] } });
+  g.serve({ toolCall: { functionCalls: [{ id: 'c1', name: VOICE_TOOLS.think, args: { request: 'Is Pixel done?' } }] } });
   await r.set('working');
   await r.set('idle', [entry(1, 'user', 'Is Pixel done?'), entry(2, 'assistant', 'Yes, Pixel is done.')], 1000);
   g.serve({ serverContent: { turnComplete: true } });
@@ -257,7 +257,7 @@ test('prompts from a paired device’s call name that device, so the office can 
   await settle();
   const g = r.gemini[0];
   g.serve({ setupComplete: {} });
-  g.serve({ toolCall: { functionCalls: [{ id: 'c1', name: VOICE_TOOLS.ask, args: { request: 'What is Kai doing?' } }] } });
+  g.serve({ toolCall: { functionCalls: [{ id: 'c1', name: VOICE_TOOLS.think, args: { request: 'What is Kai doing?' } }] } });
   call.command(JSON.stringify({ t: 'type', text: 'Ship the README fix' }));
   await settle();
   assert.deepEqual(r.prompts, [
@@ -267,7 +267,7 @@ test('prompts from a paired device’s call name that device, so the office can 
   call.stop();
 });
 test('a hosted call refuses a tool call that the session setup left off', async () => {
-  const r = rig({ setup: (handle) => geminiLiveSetup(handle, { tools: [VOICE_TOOLS.ask] }) });
+  const r = rig({ setup: (handle) => geminiLiveSetup(handle, { tools: [VOICE_TOOLS.think] }) });
   const call = r.open();
   await settle();
   await r.set('working');
@@ -276,15 +276,15 @@ test('a hosted call refuses a tool call that the session setup left off', async 
   g.serve({
     toolCall: {
       functionCalls: [
-        { id: 's1', name: VOICE_TOOLS.status },
-        { id: 'x1', name: VOICE_TOOLS.stop },
+        { id: 's1', name: VOICE_TOOLS.workers },
+        { id: 'x1', name: VOICE_TOOLS.stopWork },
       ],
     },
   });
   g.serve({ serverContent: { turnComplete: true } });
   await settle();
-  assert.equal(r.interrupts(), 0, 'disabled stop_orchestrator never interrupts the Orchestrator');
-  assert.deepEqual(r.prompts, [], 'disabled stop_orchestrator never sends a prompt');
+  assert.equal(r.interrupts(), 0, 'disabled stop_work never interrupts the Orchestrator');
+  assert.deepEqual(r.prompts, [], 'disabled stop_work never sends a prompt');
   const replies = g.sent.flatMap((m) => m.toolResponse?.functionResponses ?? []);
   assert.equal(replies.length, 2);
   for (const reply of replies) assert.match(String(reply.response?.error), /off|disabled/i);
@@ -354,6 +354,7 @@ export function teamWorker(over: Partial<VoiceTeamWorker> = {}): { worker: Voice
   const stops: string[] = [];
   const reads: [string, number | undefined, boolean][] = [];
   const worker: VoiceTeamWorker = {
+    id: 'kai-id',
     name: 'Kai',
     status: 'working',
     kind: 'agent',
@@ -400,6 +401,8 @@ test('voiceWorkerStatus reports one worker, and an honest not-found for a name o
   assert.deepEqual(voiceWorkerStatus(team, ' PIXEL '), { name: 'Pixel', status: 'idle' });
   assert.match(JSON.stringify(voiceWorkerStatus(team, 'Nobody')), /not on my team|no worker|not found/i);
   assert.match(JSON.stringify(voiceWorkerStatus(team, 'Nobody')), /Kai/);
+  const dupes = [teamWorker().worker, teamWorker({ id: 'kai-2', floorName: 'Annex' }).worker];
+  assert.match(String(voiceWorkerStatus(dupes, 'kai').error), /more than one worker named kai/i);
 });
 test('a team worker message is refused while it cannot take one, and sent as a lead message otherwise', async () => {
   const { voiceWorkerPrompt } = await import('../src/server/voice-session.js');
@@ -418,11 +421,12 @@ test('a team worker message is refused while it cannot take one, and sent as a l
 test('stopping a team worker interrupts its turn and refuses when there is nothing to stop', async () => {
   const { voiceWorkerStop } = await import('../src/server/voice-session.js');
   const w = teamWorker();
-  assert.equal(voiceWorkerStop(w.worker), undefined);
+  assert.equal(await voiceWorkerStop(w.worker), undefined);
   assert.deepEqual(w.stops, ['Kai']);
-  assert.match(String(voiceWorkerStop(teamWorker({ status: 'idle' }).worker)), /not working/);
-  assert.match(String(voiceWorkerStop(teamWorker({ interrupt: () => false }).worker)), /Nothing was stopped/);
-  assert.match(String(voiceWorkerStop(teamWorker({ kind: 'shell' }).worker)), /shell/);
+  assert.match(String(await voiceWorkerStop(teamWorker({ status: 'idle' }).worker)), /not working/);
+  assert.match(String(await voiceWorkerStop(teamWorker({ status: 'needs_input' }).worker)), /waiting on an answer|not working/);
+  assert.match(String(await voiceWorkerStop(teamWorker({ interrupt: () => false }).worker)), /Nothing was stopped/);
+  assert.match(String(await voiceWorkerStop(teamWorker({ kind: 'shell' }).worker)), /shell/);
 });
 test('a hosted call runs check_workers, read_worker_thread, message_worker and stop_work on its team', async () => {
   const { worker, prompts, stops, reads } = teamWorker();
@@ -626,11 +630,11 @@ test('the official SDK carries the hosted call to Gemini: the exact setup, the m
   call.mic(frame);
   await until(() => gemini.sent.length > 1);
   assert.deepEqual(gemini.sent[1], { realtimeInput: { audio: { data: frame.toString('base64'), mimeType: 'audio/pcm;rate=16000' } } });
-  gemini.socket.send(JSON.stringify({ toolCall: { functionCalls: [{ id: 's1', name: VOICE_TOOLS.status, args: {} }] } }));
+  gemini.socket.send(JSON.stringify({ toolCall: { functionCalls: [{ id: 's1', name: VOICE_TOOLS.workers, args: {} }] } }));
   gemini.socket.send(JSON.stringify({ serverContent: { turnComplete: true } }));
   await until(() => gemini.sent.length > 2);
   const [reply] = gemini.sent[2].toolResponse.functionResponses;
-  assert.deepEqual([reply.id, reply.name, reply.scheduling], ['s1', VOICE_TOOLS.status, 'INTERRUPT']);
+  assert.deepEqual([reply.id, reply.name, reply.scheduling], ['s1', VOICE_TOOLS.workers, 'INTERRUPT']);
   call.command(JSON.stringify({ t: 'hangup' }));
   await gemini.closed;
 });
@@ -667,7 +671,7 @@ test('the SDK connection passes Gemini’s messages through whole and holds thos
   await until(() => heard.length === 3);
   assert.deepEqual(opens, [true, true, true], 'a message from setup arrives once the session can send');
   assert.deepEqual(heard, [{ setupComplete: {} }, { sessionResumptionUpdate: { newHandle: 'h2', resumable: true } }, { serverContent: { interactionStatus: 'IN_PROGRESS', turnComplete: true } }]);
-  const responses = [{ id: 'c1', name: VOICE_TOOLS.ask, response: { result: 'Done.' }, scheduling: 'INTERRUPT' }];
+  const responses = [{ id: 'c1', name: VOICE_TOOLS.think, response: { result: 'Done.' }, scheduling: 'INTERRUPT' }];
   socket.send(JSON.stringify({ toolResponse: { functionResponses: responses } }));
   socket.send(JSON.stringify({ realtimeInput: { text: 'An update.' } }));
   await until(() => gemini.sent.length === 3);

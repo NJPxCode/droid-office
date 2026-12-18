@@ -21,7 +21,7 @@ test('a legacy saved file migrates by meaning: a name in off stays off for its g
   assert.equal(voiceToolOn(migrated, VOICE_TOOLS.workers), true);
   assert.equal(voiceToolOn(migrated, VOICE_TOOLS.thread), true);
   assert.equal(voiceToolOn(migrated, VOICE_TOOLS.message), false);
-  assert.equal(voiceToolOn(migrated, VOICE_TOOLS.stop), false);
+  assert.equal(voiceToolOn(migrated, VOICE_TOOLS.stopWork), false);
   assert.deepEqual(readVoiceSettings({ model: 'gemini-live-1', off: [], thinkingLevel: 'HIGH' }).off, []);
   assert.deepEqual(readVoiceSettings({ off: ['orchestrator_status', 'nope', 'ask_orchestrator'] }).off, ['check_workers', 'read_worker_thread']);
   assert.deepEqual(readVoiceSettings({ off: ['stop_orchestrator', 'stop_orchestrator'] }).off, ['message_worker', 'stop_work']);
@@ -30,9 +30,9 @@ test('a legacy saved file migrates by meaning: a name in off stays off for its g
 test('saved voice settings are read defensively: unknown values fall back and only optional tools stay off', () => {
   assert.deepEqual(defaultVoiceSettings(), { model: 'gemini-live-1', off: [], thinkingLevel: 'HIGH' });
   assert.deepEqual(readVoiceSettings(undefined), defaultVoiceSettings());
-  assert.deepEqual(readVoiceSettings({ model: 'gemini-4-live', off: ['stop_work', 'think_deeper', 'nope', 'stop_work'], thinkingLevel: 'LOW' }), {
+  assert.deepEqual(readVoiceSettings({ model: 'gemini-4-live', off: ['ask_orchestrator', 'nope', 'ask_orchestrator'], thinkingLevel: 'LOW' }), {
     model: 'gemini-4-live',
-    off: ['stop_work'],
+    off: [],
     thinkingLevel: 'LOW',
   });
   assert.deepEqual(readVoiceSettings({ model: 'gemini-live-duplex-1', off: 'check_workers', thinkingLevel: 'XHIGH' }), defaultVoiceSettings());

@@ -10,7 +10,7 @@ const ANSWER_MS = 5_000;
 const TALKING_CAP_MS = 10_000;
 /** What Gemini should say for a reply she can no longer answer as a call. The relay's own errors aren't hers either way. */
 const asUpdate = (r: VoiceToolResponse) => {
-  const said = r.name === VOICE_TOOLS.workers || r.scheduling === 'SILENT' ? undefined : r.response.result;
+  const said = r.name === VOICE_TOOLS.workers || r.name === VOICE_TOOLS.thread || r.scheduling === 'SILENT' ? undefined : r.response.result;
   return typeof said === 'string' ? `${VOICE_UPDATE_PREFIX} ${said}` : undefined;
 };
 export type LiveEvents = {

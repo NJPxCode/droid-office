@@ -47,6 +47,7 @@ export type VoiceOffice = {
 };
 /** One team worker a hosted call may look at, message or stop. The office resolves its floor, manager and session. */
 export type VoiceTeamWorker = {
+  id: string;
   name: string;
   status: import('../shared/protocol.js').WorkerStatus;
   kind?: string;
@@ -59,13 +60,21 @@ export type VoiceTeamWorker = {
   read(source: ThreadSession, before: number | undefined, busy: boolean): Promise<ThreadPage>;
   prompt(text: string): string | undefined;
   resume(text: string): string | undefined;
-  interrupt(): boolean;
+  interrupt(): boolean | Promise<boolean>;
 };
 const voiceStatusWord = (status: VoiceTeamWorker['status']) => ({ starting: 'starting', idle: 'idle', working: 'working', needs_input: 'waiting for the owner', done: 'turn ended', exited: 'stopped', offline: 'offline' })[status] ?? status;
 /** Her check on one worker: what it is doing, or an honest not-found naming her team. */
 export function voiceWorkerStatus(team: readonly VoiceTeamWorker[], name: string): Record<string, unknown> {
   const wanted = name.trim().toLowerCase();
-  const found = team.find((w) => w.name.trim().toLowerCase() === wanted);
+  const matches = team.filter((w) => w.name.trim().toLowerCase() === wanted);
+  if (matches.length > 1)
+    return {
+      error: `More than one worker named ${name.trim()} is on my team (${matches
+        .map((w) => w.floorName)
+        .filter(Boolean)
+        .join(', ')}). Which one do you mean?`,
+    };
+  const found = matches[0];
   if (!found) return { error: `No worker named ${name.trim() || 'that'} is on my team. My team is: ${team.map((w) => w.name).join(', ') || 'nobody right now'}.` };
   const doing = found.status === 'working' || found.status === 'starting' ? activityWords(found.activity) : undefined;
   return { name: found.name, status: voiceStatusWord(found.status), ...(found.title ? { task: found.title } : {}), ...(doing ? { doing } : {}) };
@@ -91,10 +100,18 @@ export function voiceWorkerPrompt(worker: VoiceTeamWorker, text: string): string
   return isAsleep(worker.status) ? worker.resume(text) : worker.prompt(text);
 }
 /** Stops a team worker's turn; refused when it is not working. */
-export function voiceWorkerStop(worker: VoiceTeamWorker): string | undefined {
+export async function voiceWorkerStop(worker: VoiceTeamWorker): Promise<string | undefined> {
   if (worker.kind === 'shell') return `${worker.name} is a shell: there is no turn to stop.`;
   if (worker.status !== 'working') return `${worker.name} is not working. Nothing was stopped.`;
-  return worker.interrupt() ? undefined : `${worker.name} is not running. Nothing was stopped.`;
+  return (await worker.interrupt()) ? undefined : `${worker.name} is not running. Nothing was stopped.`;
+}
+/** The hosted worker the relay resolved: by id first, so a duplicate name on another floor picks the same worker the relay meant. */
+function resolveTeamWorker(team: readonly VoiceTeamWorker[], name: string, id?: string): VoiceTeamWorker | undefined {
+  if (id) {
+    const byId = team.find((w) => w.id === id);
+    if (byId) return byId;
+  }
+  return team.find((w) => w.name.trim().toLowerCase() === name.trim().toLowerCase());
 }
 /** What the call says to its companion. */
 export type VoicePeer = { send(msg: VoiceCallDown): void; audio(pcm: Buffer): void; close(): void };
@@ -327,16 +344,16 @@ export class VoiceSession {
       prompt: async (words, typed) => office.prompt(words, !!typed, this.caller.device),
       interrupt: async () => office.interrupt(),
       readThread: (after) => readThreadSince(office.readThread, after),
-      readWorkerThread: async (name) => {
-        const found = (office.teamWorkers?.() ?? []).find((w) => w.name.trim().toLowerCase() === name.trim().toLowerCase());
+      readWorkerThread: async (name, id) => {
+        const found = resolveTeamWorker(office.teamWorkers?.() ?? [], name, id);
         return found ? workerThreadPage(found) : `No worker named ${name} is on my team.`;
       },
-      messageWorker: async (name, text) => {
-        const found = (office.teamWorkers?.() ?? []).find((w) => w.name.trim().toLowerCase() === name.trim().toLowerCase());
+      messageWorker: async (name, text, id) => {
+        const found = resolveTeamWorker(office.teamWorkers?.() ?? [], name, id);
         return found ? voiceWorkerPrompt(found, text) : `No worker named ${name} is on my team.`;
       },
-      stopWorker: async (name) => {
-        const found = (office.teamWorkers?.() ?? []).find((w) => w.name.trim().toLowerCase() === name.trim().toLowerCase());
+      stopWorker: async (name, id) => {
+        const found = resolveTeamWorker(office.teamWorkers?.() ?? [], name, id);
         return found ? voiceWorkerStop(found) : `No worker named ${name} is on my team.`;
       },
       mission: () => office.mission(),

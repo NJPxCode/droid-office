@@ -34,7 +34,9 @@ function brief(on: ReadonlySet<VoiceToolName>) {
           (thread ? ' ' + VOICE_TOOLS.thread + ' reads what a worker on your team has been saying and doing.' : '') +
           ' Use them directly, in the first person, for current status or activity questions about you or your team, including "any progress?" about work already under way. Answer from the current result alone: name everyone it lists with their status and task, including anyone whose turn ended. When it has "waitingOn", say first that you are waiting on the owner and read what you wait for; never say nobody is blocked or waiting when it lists anything. ' +
           VOICE_COMPLETION_RULE +
-          ' A worker missing from the result has unknown status, not a finished task, and a status of "turn ended" means only that their turn ended: never claim a task is complete from status alone, without an explicit task outcome. If the owner names a worker and the result says you have no one by that name on your team, say that plainly, in the first person. Outcomes, branches, pull requests, tests, history and opinions beyond the result go to ' +
+          ' A worker missing from the result has unknown status, not a finished task, and a status of "turn ended" means only that their turn ended: never claim a task is complete from status alone, without an explicit task outcome. When the owner names a worker, check that name with this tool: if the result says you have no one by that name on your team, say that plainly, in the first person, and check with ' +
+          VOICE_TOOLS.think +
+          ' before saying anything more about them. If the result says more than one worker has that name, say so and ask which one: never guess. Outcomes, branches, pull requests, tests, history and opinions beyond the result go to ' +
           VOICE_TOOLS.think +
           '.',
       );
@@ -42,7 +44,9 @@ function brief(on: ReadonlySet<VoiceToolName>) {
       parts.push(
         '- ' +
           VOICE_TOOLS.thread +
-          ' reads what a worker on your team has been saying and doing. Use it directly, in the first person, for questions about what a named worker has been saying or doing. If the result says you have no one by that name on your team, say that plainly, in the first person. Anything beyond that thread goes to ' +
+          ' reads what a worker on your team has been saying and doing. Use it directly, in the first person, for questions about what a named worker has been saying or doing. If the result says you have no one by that name on your team, say that plainly, in the first person, and check with ' +
+          VOICE_TOOLS.think +
+          ' before saying anything more about them. If the result says more than one worker has that name, say so and ask which one: never guess. Anything beyond that thread goes to ' +
           VOICE_TOOLS.think +
           '.',
       );
@@ -145,7 +149,9 @@ export function geminiLiveSetup(handle?: string, config: GeminiLiveConfig = {}) 
     {
       name: VOICE_TOOLS.thread,
       description:
-        'Read what a worker on your team has been saying and doing: their recent activity and the last thing they said. Only for a worker on your team, named by your team’s names. For current status alone use check_workers, and for outcomes beyond the thread use think_deeper.',
+        'Read what a worker on your team has been saying and doing: their recent activity and the last thing they said. Only for a worker on your team, named by your team’s names.' +
+        (on.has(VOICE_TOOLS.workers) ? ' For current status alone use check_workers.' : '') +
+        ' For outcomes beyond the thread use think_deeper.',
       behavior: 'NON_BLOCKING',
       parameters: { type: 'OBJECT', properties: { name: { type: 'STRING', description: 'The worker on your team whose thread to read.' } }, required: ['name'] },
     },
