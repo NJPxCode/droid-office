@@ -32,7 +32,7 @@ export type VoiceOffice = {
   config(): HostedVoiceConfig;
   mission(): MissionControlState | undefined;
   /** Sends a voice prompt to the Orchestrator; the refusal, if any. `device` is the paired device on the call, whose office connection says which floor the owner is on. */
-  prompt(text: string, typed: boolean, device?: string): string | undefined;
+  prompt(text: string, typed: boolean, device?: string, context?: string): string | undefined;
   interrupt(): string | undefined;
   /** One page of the Orchestrator's Thread, newest last, before `before`. */
   readThread(before?: number): Promise<{ sessionId?: string; entries: readonly ThreadEntry[]; hasMore: boolean; error?: string }>;
@@ -58,8 +58,8 @@ export type VoiceTeamWorker = {
   session(): ThreadSession | undefined;
   busy(): boolean;
   read(source: ThreadSession, before: number | undefined, busy: boolean): Promise<ThreadPage>;
-  prompt(text: string): string | undefined;
-  resume(text: string): string | undefined;
+  prompt(text: string): Promise<string | undefined> | string | undefined;
+  resume(text: string): Promise<string | undefined> | string | undefined;
   interrupt(): boolean | Promise<boolean>;
 };
 const voiceStatusWord = (status: VoiceTeamWorker['status']) => ({ starting: 'starting', idle: 'idle', working: 'working', needs_input: 'waiting for the owner', done: 'turn ended', exited: 'stopped', offline: 'offline' })[status] ?? status;
@@ -93,15 +93,16 @@ export async function workerThreadPage(worker: VoiceTeamWorker): Promise<readonl
   }
 }
 /** Messages a team worker as her lead message: resumed when asleep, refused while it cannot take one. */
-export function voiceWorkerPrompt(worker: VoiceTeamWorker, text: string): string | undefined {
+export function voiceWorkerPrompt(worker: Pick<VoiceTeamWorker, 'name' | 'kind' | 'status' | 'activity' | 'prompt' | 'resume'>, text: string): Promise<string | undefined> | string | undefined {
   if (worker.kind === 'shell') return `${worker.name} is a shell: shells have no Droid session to message.`;
   if (worker.status === 'starting') return `${worker.name} is still starting up: try again in a few seconds.`;
   if (worker.status === 'needs_input') return `${worker.name} is waiting on an answer in its own terminal${worker.activity ? ` (${worker.activity})` : ''}: someone has to answer it there.`;
   return isAsleep(worker.status) ? worker.resume(text) : worker.prompt(text);
 }
 /** Stops a team worker's turn; refused when it is not working. */
-export async function voiceWorkerStop(worker: VoiceTeamWorker): Promise<string | undefined> {
+export async function voiceWorkerStop(worker: Pick<VoiceTeamWorker, 'name' | 'kind' | 'status' | 'activity' | 'interrupt'>): Promise<string | undefined> {
   if (worker.kind === 'shell') return `${worker.name} is a shell: there is no turn to stop.`;
+  if (worker.status === 'needs_input') return `${worker.name} is waiting on an answer in its own terminal${worker.activity ? ` (${worker.activity})` : ''}. Nothing was stopped.`;
   if (worker.status !== 'working') return `${worker.name} is not working. Nothing was stopped.`;
   return (await worker.interrupt()) ? undefined : `${worker.name} is not running. Nothing was stopped.`;
 }
@@ -340,7 +341,7 @@ export class VoiceSession {
       transport,
     ));
     this.relay = new VoiceRelay({
-      prompt: async (words, typed) => office.prompt(words, !!typed, this.caller.device),
+      prompt: async (words, typed, context) => office.prompt(words, !!typed, this.caller.device, context),
       interrupt: async () => office.interrupt(),
       readThread: (after) => readThreadSince(office.readThread, after),
       readWorkerThread: async (name, id) => {

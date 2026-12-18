@@ -158,13 +158,23 @@ export function teamWorker(state: MissionControlState | undefined, name: string)
   return state?.orchestrator.team.find((m) => m.name.toLowerCase() === name.trim().toLowerCase());
 }
 type ResolvedWorker = MissionControlState['orchestrator']['team'][number];
-/** A spoken name resolved against her team: one worker, or why none can be picked. A duplicate name is ambiguous, never guessed. */
-function resolveWorker(state: MissionControlState | undefined, raw: string): { worker: ResolvedWorker } | { error: string } {
+/** A spoken name (and optional floor) resolved against her team: one worker, or why none can be picked. A duplicate name is ambiguous, never guessed. */
+function resolveWorker(state: MissionControlState | undefined, raw: string, rawFloor?: string): { worker: ResolvedWorker } | { error: string } {
   const wanted = raw.trim().toLowerCase();
   const matches = (state?.orchestrator.team ?? []).filter((m) => m.name.trim().toLowerCase() === wanted);
+  if (!matches.length) return { error: `I have no worker named ${raw.trim()} on my team.` };
   if (matches.length === 1) return { worker: matches[0] };
-  if (matches.length > 1) return { error: `I have more than one worker named ${raw.trim()} on my team. Which one do you mean?` };
-  return { error: `I have no worker named ${raw.trim()} on my team.` };
+  const floorWanted = rawFloor?.trim().toLowerCase();
+  const floors = [...new Set(matches.map((m) => m.floorName).filter(Boolean))];
+  if (floorWanted) {
+    const byFloor = matches.filter((m) => m.floorName.trim().toLowerCase() === floorWanted || m.floor.trim().toLowerCase() === floorWanted);
+    if (byFloor.length === 1) return { worker: byFloor[0] };
+    if (byFloor.length > 1) return { error: `I have more than one worker named ${raw.trim()} on ${rawFloor?.trim()}. Which one do you mean?` };
+    return { error: `I have no worker named ${raw.trim()} on ${rawFloor?.trim()}.${floors.length ? ` I have ${raw.trim()} on ${floors.join(' and ')}.` : ''}` };
+  }
+  return {
+    error: floors.length > 1 ? `I have more than one worker named ${raw.trim()} on my team (${floors.join(', ')}). Which floor do you mean?` : `I have more than one worker named ${raw.trim()} on my team. Which one do you mean?`,
+  };
 }
 const THREAD_SPEECH_MAX = 1200;
 const ACTIVITY_BUDGET = 400;
@@ -211,8 +221,8 @@ export type VoiceToolCall = { id: string; name: string; args?: Record<string, un
 export type VoiceToolResponse = { id: string; name: string; response: Record<string, unknown>; scheduling?: 'INTERRUPT' | 'SILENT' };
 /** What the companion does for the relay. Every companion implements these with its own transport. */
 export type VoiceRelayHost = {
-  /** Sends `orchestrator.prompt` with `voice: true`; resolves to the office's refusal, if any. */
-  prompt(text: string, typed?: boolean): Promise<string | undefined>;
+  /** Sends `orchestrator.prompt` with `voice: true` and optional recent direct-worker context; resolves to the office's refusal, if any. */
+  prompt(text: string, typed?: boolean, context?: string): Promise<string | undefined>;
   /** Stops the Orchestrator's turn; resolves to the office's refusal, if any. */
   interrupt(): Promise<string | undefined>;
   /** Reads through every entry newer than `after`; the initial watermark needs only the latest page. */
@@ -316,6 +326,8 @@ export class VoiceRelay {
   private after = -1;
   /** What the Orchestrator waits on that Gemini was last told, so it is told once. */
   private told?: string;
+  /** Direct worker actions taken on this call that the Orchestrator hasn't seen yet. */
+  private directNotes: { at: number; text: string }[] = [];
   private sweep?: ReturnType<typeof setTimeout>;
   constructor(private readonly host: VoiceRelayHost) {
     const w = host.mission()?.orchestrator.agent?.worker;
@@ -414,6 +426,15 @@ export class VoiceRelay {
     if (!text) return this.host.respond([{ id: call.id, name: call.name, response: { error: 'The request was empty. Ask the owner what to send.' } }]);
     return this.send(text, call);
   }
+  private recordDirect(text: string) {
+    const now = this.now();
+    this.directNotes = [...this.directNotes.filter((n) => now - n.at < 10 * 60_000).slice(-4), { at: now, text }];
+  }
+  private directContext(): string | undefined {
+    const now = this.now();
+    this.directNotes = this.directNotes.filter((n) => now - n.at < 10 * 60_000);
+    return this.directNotes.length ? `Recent direct actions you took on this call (the Orchestrator was not notified separately):\n${this.directNotes.map((n) => `- ${n.text}`).join('\n')}` : undefined;
+  }
   private async send(text: string, call?: VoiceToolCall, typed = false) {
     if (!text || this.closed) return;
     const w = this.host.mission()?.orchestrator.agent?.worker;
@@ -422,7 +443,8 @@ export class VoiceRelay {
     // Recorded before the office confirms, so a cancel that arrives meanwhile still applies.
     const p: Pending = { id: call?.id, name: call?.name, text, since: this.after, at: this.now(), ...(typed ? { typed } : {}) };
     if (!waiting) this.pending.push(p);
-    const refused = waiting ? `Nothing was sent. ${waiting}` : await this.host.prompt(text, typed).catch((err: unknown) => (err instanceof Error ? err.message : String(err)));
+    const context = waiting ? undefined : this.directContext();
+    const refused = waiting ? `Nothing was sent. ${waiting}` : await this.host.prompt(text, typed, context).catch((err: unknown) => (err instanceof Error ? err.message : String(err)));
     if (this.closed) return;
     if (refused) {
       this.pending = this.pending.filter((x) => x !== p);
@@ -431,12 +453,14 @@ export class VoiceRelay {
       if (p.id) this.reply({ id: p.id, name: p.name ?? VOICE_TOOLS.think }, { error: `I couldn't get that through: ${refused}` });
       return;
     }
+    if (context) this.directNotes = [];
     this.host.event?.({ kind: 'sent', text, ...(typed ? { typed } : {}) });
     this.schedule();
   }
   /** check_workers: her own snapshot, or one team worker's status when named. An unknown name is answered honestly, never guessed. */
   private checkWorkers(call: VoiceToolCall) {
     const raw = typeof call.args?.name === 'string' ? call.args.name.trim() : '';
+    const floor = typeof call.args?.floor === 'string' ? call.args.floor.trim() : undefined;
     if (!raw) {
       const status = orchestratorStatus(this.host.mission(), this.now());
       return this.reply(call, 'error' in status ? { error: status.error } : { result: status });
@@ -445,15 +469,16 @@ export class VoiceRelay {
       const status = orchestratorStatus(this.host.mission(), this.now());
       return this.reply(call, 'error' in status ? { error: status.error } : { result: status.self });
     }
-    const resolved = resolveWorker(this.host.mission(), raw);
+    const resolved = resolveWorker(this.host.mission(), raw, floor);
     if ('error' in resolved) return this.reply(call, { error: resolved.error });
     return this.reply(call, { result: snapshotOf(resolved.worker) });
   }
   /** read_worker_thread: condenses a team worker's thread for speech; host refusal text and a missing host answer honestly. */
   private async readThread(call: VoiceToolCall) {
     const raw = typeof call.args?.name === 'string' ? call.args.name.trim() : '';
+    const floor = typeof call.args?.floor === 'string' ? call.args.floor.trim() : undefined;
     if (!raw) return this.reply(call, { error: 'Which worker? Ask the owner who they mean.' });
-    const resolved = resolveWorker(this.host.mission(), raw);
+    const resolved = resolveWorker(this.host.mission(), raw, floor);
     if ('error' in resolved) return this.reply(call, { error: resolved.error });
     const worker = resolved.worker;
     if (!this.host.readWorkerThread) return this.reply(call, { error: `I can't read ${worker.name}'s thread from here.` });
@@ -466,8 +491,9 @@ export class VoiceRelay {
   private async messageWorker(call: VoiceToolCall) {
     const raw = typeof call.args?.name === 'string' ? call.args.name.trim() : '';
     const text = typeof call.args?.message === 'string' ? call.args.message.trim() : '';
+    const floor = typeof call.args?.floor === 'string' ? call.args.floor.trim() : undefined;
     if (!raw || !text) return this.reply(call, { error: 'Nothing was sent. Name the worker and the message.' });
-    const resolved = resolveWorker(this.host.mission(), raw);
+    const resolved = resolveWorker(this.host.mission(), raw, floor);
     if ('error' in resolved) return this.reply(call, { error: resolved.error });
     const worker = resolved.worker;
     if (!this.host.messageWorker) return this.reply(call, { error: `I can't message ${worker.name} from here.` });
@@ -477,13 +503,15 @@ export class VoiceRelay {
       this.host.event?.({ kind: 'refused', text: `Not sent to ${worker.name}: ${refused}` });
       return this.reply(call, { error: `Nothing was sent to ${worker.name}: ${refused}` });
     }
+    this.recordDirect(`Sent message to ${worker.name}${worker.floorName ? ` (${worker.floorName})` : ''}: ${text.slice(0, 300)}`);
     return this.reply(call, { result: `Done — I've told ${worker.name}: ${text}` });
   }
   /** stop_work: no name stops her own turn (the existing flow); a team worker's name stops them through the host; her own name is the no-name flow. */
   private async stopWork(call: VoiceToolCall) {
     const raw = typeof call.args?.name === 'string' ? call.args.name.trim() : '';
+    const floor = typeof call.args?.floor === 'string' ? call.args.floor.trim() : undefined;
     if (!raw || /^(you|yourself|orchestrator)$/i.test(raw)) return this.stop(call);
-    const resolved = resolveWorker(this.host.mission(), raw);
+    const resolved = resolveWorker(this.host.mission(), raw, floor);
     if ('error' in resolved) return this.reply(call, { error: resolved.error });
     const worker = resolved.worker;
     if (!this.host.stopWorker) return this.reply(call, { error: `I can't stop ${worker.name} from here.` });
@@ -493,6 +521,7 @@ export class VoiceRelay {
       this.host.event?.({ kind: 'refused', text: `Not stopped: ${worker.name}: ${refused}` });
       return this.reply(call, { error: `Nothing was stopped: ${worker.name}: ${refused}` });
     }
+    this.recordDirect(`Stopped ${worker.name}${worker.floorName ? ` (${worker.floorName})` : ''}'s current turn`);
     return this.reply(call, { result: `Done — I've stopped ${worker.name}'s current work.` });
   }
   private async stop(call: VoiceToolCall) {

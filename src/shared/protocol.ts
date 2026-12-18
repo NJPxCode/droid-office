@@ -413,7 +413,7 @@ type ClientMessage =
   | { t: 'whiteboard.ping'; worker: string; card?: { floor: string; id: string } }
   | { t: 'whiteboard.receipt'; receipt: string; placement: PresentPlacement }
   | { t: 'automation.result'; id: string; ok: boolean; value?: unknown; error?: string }
-  | { t: 'orchestrator.prompt'; prompt: string; images?: string[]; queue?: boolean; voice?: boolean; typed?: boolean }
+  | { t: 'orchestrator.prompt'; prompt: string; images?: string[]; queue?: boolean; voice?: boolean; typed?: boolean; voiceContext?: string }
   | { t: 'orchestrator.interrupt' }
   /** A voice call messaging or stopping a team worker: the office refuses a worker with an open menu instead of pasting into it, and resumes one that is asleep. */
   | { t: 'voice.prompt'; workerId: string; prompt: string }

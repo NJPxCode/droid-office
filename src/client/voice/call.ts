@@ -585,7 +585,7 @@ export function createVoiceCall(host: CallHost) {
     call = live;
     relay = new VoiceRelay({
       // Typed text is the owner's exact words: only speech carries the hint about transcription slips.
-      prompt: (text, typed) => action({ t: 'orchestrator.prompt', prompt: text, voice: true, ...(typed ? { typed } : {}) }),
+      prompt: (text, typed, voiceContext) => action({ t: 'orchestrator.prompt', prompt: text, voice: true, ...(typed ? { typed } : {}), ...(voiceContext ? { voiceContext } : {}) }),
       interrupt: () => action({ t: 'orchestrator.interrupt' }),
       readThread,
       readWorkerThread: async (name, id) => {

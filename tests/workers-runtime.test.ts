@@ -462,3 +462,17 @@ test('a closed worker state store cannot overwrite successor state except for it
   void (writeFileSync(file, 'successor state'), state.save([worker], { closing: true, stopping: false, onShutdown: false }), assert.equal(readFileSync(file, 'utf8'), 'successor state'));
   void (state.save([worker], { closing: true, stopping: true, onShutdown: true }), assert.equal(JSON.parse(readFileSync(file, 'utf8'))[0].midTurn, false));
 });
+test('avoidMenu delivery refuses an open menu and aborts Enter if a menu opens during the 120 ms paste delay', (t) => {
+  const { worker, writes, delivery } = deliveryRig(t);
+  worker.info.status = 'needs_input';
+  assert.match(String(delivery.prompt(worker.info.id, 'Pause', undefined, false, true)), /waiting on an answer/);
+  assert.deepEqual(writes, []);
+  worker.info.status = 'idle';
+  assert.equal(delivery.prompt(worker.info.id, 'Pause', undefined, false, true), undefined);
+  assert.deepEqual(writes, ['\x1b[200~Pause\x1b[201~']);
+  // Menu opens during the 120 ms window before Enter.
+  worker.info.status = 'needs_input';
+  t.mock.timers.tick(120);
+  assert.deepEqual(writes, ['\x1b[200~Pause\x1b[201~', '\x15'], 'Enter is never sent while a menu is open');
+  assert.deepEqual(worker.outbox, ['Pause'], 'the message is preserved in the outbox for after the menu closes');
+});

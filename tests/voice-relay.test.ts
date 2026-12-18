@@ -30,6 +30,7 @@ function rig(start?: WorkerStatus, bots: MissionControlState['bots'] = [], tools
   const responses: VoiceToolResponse[] = [];
   const updates: string[] = [];
   const prompts: string[] = [];
+  const promptContexts: (string | undefined)[] = [];
   const typedFlags: boolean[] = [];
   const events: VoiceRelayEvent[] = [];
   let interrupts = 0;
@@ -50,7 +51,7 @@ function rig(start?: WorkerStatus, bots: MissionControlState['bots'] = [], tools
     bots,
   });
   const relay = new VoiceRelay({
-    prompt: async (text, typed) => (prompts.push(text), typedFlags.push(!!typed), refuse),
+    prompt: async (text, typed, context) => (prompts.push(text), promptContexts.push(context), typedFlags.push(!!typed), refuse),
     interrupt: async () => void interrupts++,
     readThread: async () => entries,
     readWorkerThread: async (name, id) => (workerThreadReads.push({ name, id }), workerThread),
@@ -72,6 +73,7 @@ function rig(start?: WorkerStatus, bots: MissionControlState['bots'] = [], tools
     responses,
     updates,
     prompts,
+    promptContexts,
     interrupts: () => interrupts,
     workerMessages,
     workerStops,
@@ -839,4 +841,33 @@ test('condenseWorkerThread reserves space for recent activity and keeps the end 
   assert.match(result, /BUILD FAILED: exit 2/);
   assert.match(result, /Recent activity:/);
   assert.ok(result.length <= 1200, `length was ${result.length}`);
+});
+test('duplicate worker names can be disambiguated by floor, and direct actions carry context into the next deep request', async () => {
+  const r = rig('idle');
+  await r.set('idle', undefined, {
+    team: [
+      { id: 'byte-home', name: 'Byte', floor: 'home', floorName: 'Home', status: 'idle' },
+      { id: 'byte-work', name: 'Byte', floor: 'work', floorName: 'Work', status: 'working' },
+    ],
+  });
+  r.setWorkerThread([entry(1, 'assistant', 'Working on Work floor.')]);
+  r.relay.toolCall([{ id: 'w1', name: VOICE_TOOLS.workers, args: { name: 'Byte' } }]);
+  await r.flush();
+  assert.match(String(r.responses.at(-1)?.response.error), /Home, Work/);
+  r.relay.toolCall([{ id: 'w2', name: VOICE_TOOLS.workers, args: { name: 'Byte', floor: 'Work' } }]);
+  r.relay.toolCall([{ id: 't1', name: VOICE_TOOLS.thread, args: { name: 'Byte', floor: 'Work' } }]);
+  r.relay.toolCall([{ id: 'm1', name: VOICE_TOOLS.message, args: { name: 'Byte', floor: 'Work', message: 'Pause after tests' } }]);
+  r.relay.toolCall([{ id: 's1', name: VOICE_TOOLS.stopWork, args: { name: 'Byte', floor: 'Work' } }]);
+  await r.flush();
+  assert.equal((r.responses.find((x) => x.id === 'w2')?.response.result as { status: string } | undefined)?.status, 'working');
+  assert.deepEqual(r.workerThreadReads, [{ name: 'Byte', id: 'byte-work' }]);
+  assert.deepEqual(r.workerMessages, [{ name: 'Byte', text: 'Pause after tests', id: 'byte-work' }]);
+  assert.deepEqual(r.workerStops, [{ name: 'Byte', id: 'byte-work' }]);
+  r.relay.toolCall([{ id: 'a1', name: VOICE_TOOLS.think, args: { request: 'Check whether he did that' } }]);
+  await r.flush();
+  assert.match(String(r.promptContexts[0]), /Sent message to Byte \(Work\): Pause after tests/);
+  assert.match(String(r.promptContexts[0]), /Stopped Byte \(Work\)'s current turn/);
+  r.relay.toolCall([{ id: 'a2', name: VOICE_TOOLS.think, args: { request: 'What else is open?' } }]);
+  await r.flush();
+  assert.equal(r.promptContexts[1], undefined, 'consumed direct context is not re-sent');
 });

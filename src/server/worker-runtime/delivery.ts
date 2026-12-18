@@ -30,29 +30,33 @@ export class WorkerDelivery {
     const w = this.context.get(id);
     return w?.term && w.info.kind === 'agent' ? readDroidScreen(screenRows(w.term)) : undefined;
   }
-  prompt(id: string, text: string, images?: readonly string[], queue = false): string | undefined {
+  private isAsking(w: Worker): boolean {
+    return w.info.status === 'needs_input' || (!!w.term && w.info.kind === 'agent' && readDroidScreen(screenRows(w.term)) === 'asking');
+  }
+  prompt(id: string, text: string, images?: readonly string[], queue = false, avoidMenu = false): string | undefined {
     const w = this.context.get(id);
     if (!w) return 'No such worker';
     if (!w.pty) return 'Worker is not running';
+    if (avoidMenu && this.isAsking(w)) return `${w.info.name} is waiting on an answer in its own terminal. Nothing was sent.`;
     const typed = text.replace(/\r\n?/g, '\n').trim();
     const clean = images?.length ? withImages(typed, this.context.drops.adopt(id, images)) : typed;
     if (!clean) return 'Empty prompt';
     const side = w.term && w.info.kind === 'agent' ? readSideChat(screenRows(w.term)) : undefined;
     const question = side ? sideQuestion(clean) : undefined;
-    if (question) this.typeIn(w, question);
+    if (question) this.typeIn(w, question, '\r', false, undefined, avoidMenu);
     else {
       const ctrlEnter = queue && wantsCsiEnter(w.info.kind);
       const queuedTurn = ctrlEnter && w.info.status === 'working';
       const pendingGroup = w.info.kind === 'agent' && w.info.status === 'working' ? (queuedTurn ? 'queued' : 'steering') : undefined;
       if (queuedTurn) w.queued++;
       const submit = ctrlEnter ? CTRL_ENTER : '\r';
-      if (side) void (w.pty.write('\x1b'), setTimeout(() => this.typeIn(w, clean, submit, queuedTurn, pendingGroup), 150));
-      else this.typeIn(w, clean, submit, queuedTurn, pendingGroup);
+      if (side) void (w.pty.write('\x1b'), setTimeout(() => this.typeIn(w, clean, submit, queuedTurn, pendingGroup, avoidMenu), 150));
+      else this.typeIn(w, clean, submit, queuedTurn, pendingGroup, avoidMenu);
     }
     const shown = withoutReminders(typed) || 'See the attached images';
     return (w.info.activity = truncate(shown, 80)), this.context.notePrompt(w, shown), (w.info.lastInputAt = Date.now()), this.context.update(w), undefined;
   }
-  private typeIn(w: Worker, text: string, submit = '\r', queued = false, pendingGroup?: 'steering' | 'queued') {
+  private typeIn(w: Worker, text: string, submit = '\r', queued = false, pendingGroup?: 'steering' | 'queued', avoidMenu = false) {
     w.pty?.write(`\x1b[200~${text}\x1b[201~`);
     const entry = {
       text,
@@ -60,6 +64,12 @@ export class WorkerDelivery {
       queued,
       timer: setTimeout(() => {
         w.inFlight.delete(entry);
+        if (avoidMenu && this.isAsking(w)) {
+          if (entry.queued && w.queued > 0) w.queued--;
+          // Clear the pasted draft instead of submitting a menu that opened during the 120 ms delay, and hold the message for after it closes.
+          void (w.pty?.write('\x15'), w.outbox.push(entry.text), this.context.persist());
+          return;
+        }
         if (pendingGroup && w.info.status === 'working') {
           w.sentQueue.push({ id: ++w.sentQueueSeq, text: entry.text, group: pendingGroup, at: Date.now() });
           if (w.sentQueue.length > 32) w.sentQueue.splice(0, w.sentQueue.length - 32);

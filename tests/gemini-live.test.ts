@@ -112,6 +112,9 @@ test('the brief speaks as the Orchestrator herself, first person, with no relay 
   assert.match(byName.read_worker_thread.description, /worker on your team/),
   assert.match(byName.message_worker.description, /worker on your team/),
   assert.match(byName.stop_work.description, /Stop your current work/));
+  for (const tool of ['check_workers', 'read_worker_thread', 'message_worker', 'stop_work']) {
+    assert.ok('floor' in byName[tool].parameters.properties, `${tool} declares floor for duplicate-name disambiguation`);
+  }
   const threadOnly = geminiLiveSetup(undefined, { tools: ['read_worker_thread'] }).tools[0].functionDeclarations.find((d) => d.name === 'read_worker_thread');
   assert.doesNotMatch(threadOnly?.description ?? '', /check_workers/, 'a disabled tool is named nowhere in the setup');
   const brief = geminiLiveSetup().systemInstruction.parts[0].text;

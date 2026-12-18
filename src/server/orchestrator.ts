@@ -57,6 +57,7 @@ export class Orchestrator {
   private restartAtRest = false;
   private hint?: string;
   private pendingHint?: string;
+  private pendingVoiceNotes: string[] = [];
   /** What the owner sent that Droid hasn't submitted yet, so its hook can tell spoken requests from typed ones. */
   private readonly submissions = new SubmissionLog();
   /** Companions on a voice call with the Orchestrator: while any is, it asks its questions in its replies. */
@@ -93,10 +94,14 @@ export class Orchestrator {
       this.pendingHint = undefined;
       if (hint) this.hint = hint;
       const spoken = prompt === undefined ? undefined : this.submissions.match(prompt);
-      const notes = [hint, this.calls.size ? VOICE_CALL_CONTEXT : undefined, spoken && voiceSourceContext(spoken.parts, spoken.spoken)];
+      const voiceNotes = this.pendingVoiceNotes.splice(0);
+      const notes = [hint, this.calls.size ? VOICE_CALL_CONTEXT : undefined, spoken && voiceSourceContext(spoken.parts, spoken.spoken), ...voiceNotes];
       return [...notes, ...opts.floors().map((f) => f.team.beforePrompt(info))].filter(Boolean).join('\n\n') || undefined;
     };
-    this.workers.queueCleared = (_id, cleared) => (cleared ? cleared.forEach((m) => this.submissions.drop(m)) : this.submissions.forget());
+    this.workers.queueCleared = (_id, cleared) => {
+      if (cleared) cleared.forEach((m) => this.submissions.drop(m));
+      else void ((this.pendingVoiceNotes = []), this.submissions.forget());
+    };
     this.workers.beforeTool = (_info, tool) => (this.calls.size && ASK_TOOLS.has(tool) ? VOICE_ASK_REFUSED : undefined);
     this.workers.beforeStop = (info) => {
       const notes = opts.floors().flatMap((f) => f.team.beforeStop(info) ?? []);
@@ -151,7 +156,7 @@ export class Orchestrator {
     const why = this.opts.modelGate?.(this.choice().model);
     return why ? { why } : undefined;
   }
-  prompt(text: string, images?: readonly string[], queue = false, floor?: { name: string; dir: string }, voice = false, typed = false): string | undefined {
+  prompt(text: string, images?: readonly string[], queue = false, floor?: { name: string; dir: string }, voice = false, typed = false, voiceContext?: string): string | undefined {
     if (!this.settings.on) return 'The Orchestrator is off. Turn it on in ⚙️ Settings → Orchestrator.';
     const blocked = this.blocked();
     if (blocked) return blocked.why;
@@ -165,6 +170,7 @@ export class Orchestrator {
     if (give)
       if (inline) void ((this.hint = hint), (this.pendingHint = undefined));
       else this.pendingHint = hint;
+    if (voice && voiceContext?.trim()) this.pendingVoiceNotes = [...this.pendingVoiceNotes.slice(-4), voiceContext.trim()];
     // Text typed on a call is guarded like speech, yet it is the owner's exact words.
     this.submissions.accept(text, voice && !typed ? 'speech' : 'typed', { queued: queue, images: !!images?.length });
     return undefined;
@@ -200,7 +206,7 @@ export class Orchestrator {
   }
   /** Kills its session and, when it can run, starts a fresh one at once. True when a fresh session started. */
   reset(): boolean {
-    void ((this.restartAtRest = false), (this.hint = undefined), (this.pendingHint = undefined), this.submissions.forget(), this.workers.forget(ORCHESTRATOR_ID));
+    void ((this.restartAtRest = false), (this.hint = undefined), (this.pendingHint = undefined), (this.pendingVoiceNotes = []), this.submissions.forget(), this.workers.forget(ORCHESTRATOR_ID));
     const fresh = this.settings.on && !this.blocked() && this.spawn(undefined) === undefined;
     return this.opts.changed(), fresh;
   }

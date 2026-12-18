@@ -139,7 +139,10 @@ export function geminiLiveSetup(handle?: string, config: GeminiLiveConfig = {}) 
       description:
         'Look at what you and your team are doing right now: your own status and every worker on your team, or one named worker’s status and task when you pass their name. A missing worker has unknown status, not a finished task, and "turn ended" means only that their turn ended. Never claim completion from status alone. For outcomes beyond current status, use think_deeper instead, and never call both for the same request.',
       behavior: 'NON_BLOCKING',
-      parameters: { type: 'OBJECT', properties: { name: { type: 'STRING', description: 'Optional: one worker on your team to check by name.' } } },
+      parameters: {
+        type: 'OBJECT',
+        properties: { name: { type: 'STRING', description: 'Optional: one worker on your team to check by name.' }, floor: { type: 'STRING', description: 'Optional: floor name when more than one worker on your team shares that name.' } },
+      },
     },
     {
       name: VOICE_TOOLS.thread,
@@ -148,7 +151,14 @@ export function geminiLiveSetup(handle?: string, config: GeminiLiveConfig = {}) 
         (on.has(VOICE_TOOLS.workers) ? ' For current status alone use check_workers.' : '') +
         ' For outcomes beyond the thread use think_deeper.',
       behavior: 'NON_BLOCKING',
-      parameters: { type: 'OBJECT', properties: { name: { type: 'STRING', description: 'The worker on your team whose thread to read.' } }, required: ['name'] },
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          name: { type: 'STRING', description: 'The worker on your team whose thread to read.' },
+          floor: { type: 'STRING', description: 'Optional: floor name when more than one worker on your team shares that name.' },
+        },
+        required: ['name'],
+      },
     },
     {
       name: VOICE_TOOLS.message,
@@ -156,7 +166,11 @@ export function geminiLiveSetup(handle?: string, config: GeminiLiveConfig = {}) 
       behavior: 'NON_BLOCKING',
       parameters: {
         type: 'OBJECT',
-        properties: { name: { type: 'STRING', description: 'The worker on your team to message.' }, message: { type: 'STRING', description: 'The owner’s words to send them, verbatim.' } },
+        properties: {
+          name: { type: 'STRING', description: 'The worker on your team to message.' },
+          message: { type: 'STRING', description: 'The owner’s words to send them, verbatim.' },
+          floor: { type: 'STRING', description: 'Optional: floor name when more than one worker on your team shares that name.' },
+        },
         required: ['name', 'message'],
       },
     },
@@ -165,7 +179,13 @@ export function geminiLiveSetup(handle?: string, config: GeminiLiveConfig = {}) 
       description:
         'Stop your current work, or stop a named worker on your team when you pass their name. Only when the owner clearly asks to stop that work or that worker; never to stop your own speech, a process or anything else. An error means nothing was stopped.',
       behavior: 'NON_BLOCKING',
-      parameters: { type: 'OBJECT', properties: { name: { type: 'STRING', description: 'Optional: a worker on your team to stop, instead of stopping your own current work.' } } },
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          name: { type: 'STRING', description: 'Optional: a worker on your team to stop, instead of stopping your own current work.' },
+          floor: { type: 'STRING', description: 'Optional: floor name when more than one worker on your team shares that name.' },
+        },
+      },
     },
   ].filter((d) => on.has(d.name as VoiceToolName));
   return {
