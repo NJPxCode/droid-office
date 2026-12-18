@@ -1,5 +1,5 @@
 import { formatCost, tokenTotal, type VoiceCallsState, type VoiceSpend } from '../../../shared/voice-cost';
-import { VOICE_MODELS, VOICE_THINKING_LEVELS, VOICE_THINKING_NOTE, VOICE_THINKING_SOURCE, VOICE_TOOL_DEFS, voiceModelLabel, voiceToolOn } from '../../../shared/voice-settings';
+import { VOICE_GROUPS, VOICE_MODELS, VOICE_THINKING_LEVELS, VOICE_THINKING_NOTE, VOICE_THINKING_SOURCE, VOICE_TOOL_DEFS, voiceGroupOn, voiceModelLabel } from '../../../shared/voice-settings';
 import type { Net } from '../../net';
 import { store } from '../../state';
 import { withToken } from '../../token';
@@ -94,25 +94,33 @@ export function voiceRows(net: Net) {
     'span.stack.tight',
     {},
     h('small', {}, `${VOICE_THINKING_NOTE} A change applies from the next call. `, h('a', { href: VOICE_THINKING_SOURCE, target: '_blank', rel: 'noopener noreferrer' }, 'Thinking in the Live API')),
-    h('small.setting-meta', {}, 'This is Gemini’s thinking: it only relays speech. Your requests are answered by the Orchestrator, which uses its own model and effort. ', orchestratorRuns),
+    h('small.setting-meta', {}, 'This is Gemini’s thinking before it speaks. Deep work goes to the real Orchestrator behind think_deeper, on its own model and effort, and I speak its answer as my own. ', orchestratorRuns),
   );
-  const tools = VOICE_TOOL_DEFS.map((t) => ({
-    def: t,
+  const thinkDef = VOICE_TOOL_DEFS.find((t) => t.always) ?? VOICE_TOOL_DEFS[0];
+  const think = toggle({
+    label: thinkDef.label,
+    description: `${thinkDef.description} ${thinkDef.always ?? ''}`,
+    checked: true,
+    disabled: true,
+    onChange: () => undefined,
+  });
+  think.querySelector('.toggle-text')?.append(h('code.voice-tool-name', {}, thinkDef.name));
+  const groups = VOICE_GROUPS.map((g) => ({
+    def: g,
     el: toggle({
-      label: t.label,
-      description: t.always ? `${t.description} ${t.always}` : t.description,
-      checked: true,
-      disabled: !!t.always,
-      onChange: (on) => net.send({ t: 'voice.settings', tools: { [t.name]: on } }),
+      label: g.label,
+      description: `${g.description} ${g.tools.join(', ')}`,
+      checked: false,
+      onChange: (on) => net.send({ t: 'voice.settings', tools: Object.fromEntries(g.tools.map((name) => [name, on])) }),
     }),
   }));
-  for (const { def, el } of tools) el.querySelector('.toggle-text')?.append(h('code.voice-tool-name', {}, def.name));
   const costs = voiceCosts();
   const paint = () => {
     void (model.select(store.voice.model), thinking.paint());
     const choice = store.missionControl?.orchestrator.choice;
     orchestratorRuns.textContent = choice ? `It runs on ${choiceLabel(choice)} (Settings → Orchestrator).` : '';
-    for (const { def, el } of tools) el.input.checked = !!def.always || voiceToolOn(store.voice, def.name);
+    think.input.checked = true;
+    for (const { def, el } of groups) el.input.checked = voiceGroupOn(store.voice, def.tools);
   };
   const offVoice = store.on('voice', paint);
   const offMission = store.on('missionControl', paint);
@@ -126,10 +134,12 @@ export function voiceRows(net: Net) {
         card('Voice model thinking', { desc: thinkingWhy, control: thinking.row }),
       ),
       group(
-        'What Gemini can do on a call',
+        'What I can do on a call',
         card('Voice tools', {
-          desc: desc('Gemini only relays: these are the tools it may use. A tool that is off is left out of the call’s setup and its brief. A change applies from the next call.'),
-          below: [h('div.stack', {}, ...tools.map((t) => t.el))],
+          desc: desc(
+            'On a call I am the Orchestrator: I check on my team, message them and stop their work myself, and hand deep work to the real Orchestrator behind think_deeper. A group that is off leaves its tools out of the call’s setup and brief, and those questions go through think_deeper instead. A change applies from the next call.',
+          ),
+          below: [h('div.stack', {}, think, ...groups.map((g) => g.el))],
         }),
       ),
       group('Costs', card('Voice call costs', { desc: desc('Every call this office recorded, from the web companion, Android and Quick Send.'), below: [costs.el] })),

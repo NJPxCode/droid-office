@@ -62,7 +62,7 @@ import { ThreadLiveTracker } from '../thread-live.js';
 import { ThreadWatchHub } from '../thread-watch.js';
 import { Upgrader } from '../upgrade.js';
 import { VoiceCallLedger } from '../voice-calls.js';
-import { orchestratorThread, VoiceCalls, type HostedVoiceConfig } from '../voice-session.js';
+import { orchestratorThread, VoiceCalls, voiceWorkerPrompt, voiceWorkerStop, type HostedVoiceConfig, type VoiceTeamWorker } from '../voice-session.js';
 import { voiceSessionConfig, VoiceSettingsStore, voiceSettingsState } from '../voice-settings.js';
 import { WakeFilter } from '../wake-filter.js';
 import { WebCompanion } from '../web-companion.js';
@@ -70,7 +70,7 @@ import { RenderEngine } from '../whiteboard-render.js';
 import { LabelModelError, WorkerLabelModel, openAiLabel } from '../worker-label-model.js';
 import { WorkerLabelPreferences } from '../worker-label-settings.js';
 import { WorkerLabels } from '../worker-labels.js';
-import { formatBlockingSteerWarning } from '../worker-queue.js';
+import { formatBlockingSteerWarning, formatVoiceBlockingNote } from '../worker-queue.js';
 import type { DroidSetting } from '../worker-settings.js';
 import { WorkerThreadReader } from '../worker-thread.js';
 import { MAX_REPOS, childEnv, resolveAgent, syncDroidProfile, type RepoSource, type WorkerManager } from '../workers.js';
@@ -82,11 +82,12 @@ import { GUEST_WS_PROTOCOL, guestFloorIds } from '../../shared/guest-links.js';
 import { GUEST_ORCHESTRATOR_BLOCKED, guestSeesChat, guestSeesFloor, type GuestNamed } from '../../shared/guest-policy.js';
 import { STREAM } from '../../shared/jukebox.js';
 import { elevatorSpot, nextFreeSeat, streetBelow } from '../../shared/layout.js';
-import { ORCHESTRATOR_ID, type MissionControlState, type OrchestratorSettings } from '../../shared/mission-control.js';
+import { ORCHESTRATOR_ID, ORCHESTRATOR_NAME, type MissionControlState, type OrchestratorSettings } from '../../shared/mission-control.js';
 import { OFFICE_SHELL_ID } from '../../shared/office-shell.js';
 import { NO_PIPELINES } from '../../shared/pipelines.js';
 import { PROMPTS, PROMPT_MAX, isPromptId } from '../../shared/prompts.js';
-import { AUTO_DESK, isAgentEffort, type Arrival, type ClientMsg, type FloorInfo, type FloorView } from '../../shared/protocol.js';
+import { workerMessageVars } from '../../shared/prompts.js';
+import { AUTO_DESK, isAgentEffort, type Arrival, type ClientMsg, type FloorInfo, type FloorView, type WorkerInfo } from '../../shared/protocol.js';
 import { VOICE_CALL_PATH } from '../../shared/voice-wire.js';
 import { geminiLiveSetup } from '../gemini-live.js';
 import { ROOF } from '../../shared/rooftop.js';
@@ -431,14 +432,90 @@ export async function startServer(cfg: Config) {
     const { key, model, tools, thinkingLevel } = voiceSession();
     return key ? { key, model, setup: (handle) => geminiLiveSetup(handle, { model, tools, thinkingLevel }) } : { error: 'Calls need a Gemini key. Connect one in the office under Settings → Voice calls.' };
   };
+  const voiceFrame = (text: string) => officePrompt(prompts, 'subagent.message', { from: ORCHESTRATOR_NAME, ...workerMessageVars(text) });
+  const toVoiceWorker = (info: WorkerInfo, floor?: Floor, co?: ReturnType<typeof cloud.find>): VoiceTeamWorker => {
+    const cloudInfo = co ?? cloud.find(info.id);
+    const localFloor = floor ?? workerFloor(info.id);
+    const sendCloud = async (text: string): Promise<string | undefined> => {
+      if (!cloudInfo) return undefined;
+      if (!info.sessionId || info.cloud?.error) return `${info.name} can't take prompts right now.`;
+      try {
+        const why = await cloud.feature.send(info.id, voiceFrame(text), []);
+        if (!why) {
+          floors.get(cloudInfo.floor.id)?.team.nextTurn(info.id);
+          return undefined;
+        }
+        return why instanceof Error ? why.message : String(why);
+      } catch {
+        return 'the office could not confirm the message.';
+      }
+    };
+    return {
+      id: info.id,
+      name: info.name,
+      status: info.status,
+      kind: info.kind,
+      lead: info.lead,
+      ...(info.activity ? { activity: info.activity } : {}),
+      ...(info.task?.name ? { title: info.task.name } : {}),
+      ...(localFloor ? { floorName: localFloor.def.name } : cloudInfo ? { floorName: cloudInfo.floor.name } : {}),
+      session: () => (localFloor?.workers.get(info.id) ? localFloor.workers.threadSession(info.id) : undefined),
+      busy: () => localFloor?.workers.threadBusy(info.id) ?? false,
+      read: (source, before, busy) => workerThreads.read(source, before, busy),
+      prompt: async (text) => {
+        if (cloudInfo) return sendCloud(text);
+        if (!localFloor) return 'No such worker.';
+        const framed = voiceFrame(text);
+        const blocking = info.status === 'working' ? localFloor.workers.blockingTool(info.id) : undefined;
+        const err = info.status === 'working' && localFloor.workers.notice(info.id, framed) ? undefined : localFloor.workers.prompt(info.id, framed, undefined, false, true);
+        if (!err) localFloor.team.nextTurn(info.id);
+        return err ?? (blocking ? { note: formatVoiceBlockingNote(info.name, blocking) } : undefined);
+      },
+      resume: async (text) => {
+        if (cloudInfo) return sendCloud(text);
+        if (!localFloor) return 'No such worker.';
+        const err = localFloor.workers.resume(info.id, voiceFrame(text));
+        if (!err) localFloor.team.nextTurn(info.id);
+        return err;
+      },
+      interrupt: async () => {
+        if (cloudInfo) {
+          if (info.status !== 'working') return false;
+          const api = cloud.feature.api();
+          if (!api) return false;
+          try {
+            await cloud.feature.interrupt(api, info.id);
+            return true;
+          } catch {
+            return false;
+          }
+        }
+        return !localFloor || isAsleep(info.status) ? false : localFloor.workers.cancelTurn(info.id);
+      },
+    };
+  };
+  const resolveVoiceWorker = (wid: string): VoiceTeamWorker | undefined => {
+    const local = worker(wid);
+    if (local) return toVoiceWorker(local.info, local.floor);
+    const co = cloud.find(wid);
+    return co ? toVoiceWorker(co.info, undefined, co) : undefined;
+  };
+  /** The Orchestrator's team as workers a hosted call may message or stop, on their own floors. */
+  const voiceTeamWorkers = (): VoiceTeamWorker[] => {
+    const out: VoiceTeamWorker[] = [];
+    for (const floor of floors.values()) {
+      for (const info of floor.workers.list().filter((w) => w.lead === ORCHESTRATOR_ID)) out.push(toVoiceWorker(info, floor));
+    }
+    return out;
+  };
   const voiceSessions = new VoiceCalls({
     config: voiceConfig,
     mission: () => missionState(),
-    prompt: (text, typed, device) => {
+    prompt: (text, typed, device, context) => {
       // The call's own socket carries no floor: the device's office connection says where the owner is.
       let at: Floor | undefined;
       for (const c of clients.values()) if (device && c.device === device && c.floor) at = floorOf(c) ?? at;
-      return orchestrator.prompt(text.slice(0, 20000), undefined, false, at && { name: at.def.name, dir: at.dir }, true, typed);
+      return orchestrator.prompt(text.slice(0, 20000), undefined, false, at && { name: at.def.name, dir: at.dir }, true, typed, context);
     },
     interrupt: () => (orchestrator.interrupt() ? undefined : 'The Orchestrator isn’t in the middle of a turn. Nothing was stopped.'),
     readThread: orchestratorThread(
@@ -446,6 +523,7 @@ export async function startServer(cfg: Config) {
       (source, before, busy) => workerThreads.read(source, before, busy),
       () => orchestrator.workers.threadBusy(ORCHESTRATOR_ID),
     ),
+    teamWorkers: voiceTeamWorkers,
     voiceCall: (id, on) => orchestrator.voiceCall(id, on),
     usage: (id, via, report) => void voiceCalls.report(id, via, report),
   });
@@ -1374,11 +1452,12 @@ export async function startServer(cfg: Config) {
       const error = target.workers.closeSideChat(target.wid);
       return error ? refuse(error) : done(undefined, target.wid);
     };
-    const promptOrchestrator = (m: { prompt: string; images?: string[]; queue?: boolean; voice?: boolean; typed?: boolean }) => {
+    const promptOrchestrator = (m: { prompt: string; images?: string[]; queue?: boolean; voice?: boolean; typed?: boolean; voiceContext?: string }) => {
       const images = imageIds(m.images);
       const at = floorOf(c);
       const blocked = c.guest ? orchestrator.blocked()?.why : undefined;
-      const said = orchestrator.prompt(str(m.prompt, 20000), images, m.queue === true, at && { name: at.def.name, dir: at.dir }, m.voice === true && !c.guest, m.typed === true);
+      const voice = m.voice === true && !c.guest;
+      const said = orchestrator.prompt(str(m.prompt, 20000), images, m.queue === true, at && { name: at.def.name, dir: at.dir }, voice, m.typed === true, voice ? str(m.voiceContext, 2000) || undefined : undefined);
       const err = blocked !== undefined && said === blocked ? GUEST_ORCHESTRATOR_BLOCKED : said;
       void (orchestrator.workers.unstage(images), warn(c, err), done(err, ORCHESTRATOR_ID));
     };
@@ -2332,6 +2411,32 @@ export async function startServer(cfg: Config) {
       case 'orchestrator.interrupt':
         done(orchestrator.interrupt() ? undefined : 'The Orchestrator isn’t in the middle of a turn. Nothing was stopped.');
         break;
+      case 'voice.prompt': {
+        if (c.guest) return done('Only the owner calls workers by voice.');
+        const wid = str(msg.workerId, 32);
+        const text = str(msg.prompt, 20000).trim();
+        if (!text) return done('Nothing was sent. The message was empty.');
+        const target = resolveVoiceWorker(wid);
+        if (!target) return done('No such worker. Nothing was sent.');
+        defer();
+        void Promise.resolve(voiceWorkerPrompt(target, text)).then(
+          (res) => done(typeof res === 'string' ? res : undefined, wid, typeof res === 'object' ? res?.note : undefined),
+          () => done(`the office could not confirm the message.`, wid),
+        );
+        break;
+      }
+      case 'voice.stop': {
+        if (c.guest) return done('Only the owner stops workers by voice.');
+        const wid = str(msg.workerId, 32);
+        const target = resolveVoiceWorker(wid);
+        if (!target) return done('No such worker. Nothing was stopped.');
+        defer();
+        void voiceWorkerStop(target).then(
+          (err) => done(err, wid),
+          () => done(`${target.name} is not running. Nothing was stopped.`, wid),
+        );
+        break;
+      }
       case 'orchestrator.voice':
         if (c.guest) return done('Only the owner calls the Orchestrator.');
         orchestrator.voiceCall(c.id, msg.on === true);

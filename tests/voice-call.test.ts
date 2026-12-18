@@ -5,6 +5,86 @@ import { buildSync } from 'esbuild';
 import { browserStatus, closeBrowser, launchBrowser, newIsolatedContext } from '../src/server/whiteboard-browser.js';
 import { geminiLiveSetup } from '../src/server/gemini-live.js';
 import { VOICE_TOOLS } from '../src/shared/voice-relay.js';
+import { fetchWorkerThreadPage, promptTeamWorker, stopTeamWorker, teamWorkerId } from '../src/client/voice/call.ts';
+import type { MissionControlState } from '../src/shared/mission-control.js';
+import type { ClientMsg } from '../src/shared/protocol.js';
+
+const mission = {
+  orchestrator: {
+    settings: { on: true },
+    choice: {},
+    team: [
+      { id: 'kai-id', name: 'Kai', floor: 'f1', floorName: 'Office', status: 'working' },
+      { id: 'pixel-id', name: 'Pixel', floor: 'f1', floorName: 'Office', status: 'idle' },
+    ],
+    agent: { worker: { id: 'orchestrator', name: 'Orchestrator', status: 'idle', createdAt: 1, sessionId: 's1' }, team: [] },
+  },
+  bots: [],
+} as unknown as MissionControlState;
+
+test('the web call resolves team workers by name, case-insensitively, against the Orchestrator team', () => {
+  assert.equal(teamWorkerId(mission, 'Kai'), 'kai-id');
+  assert.equal(teamWorkerId(mission, 'kai'), 'kai-id');
+  assert.equal(teamWorkerId(mission, ' PIXEL '), 'pixel-id');
+  assert.equal(teamWorkerId(mission, 'Nobody'), undefined);
+  assert.equal(teamWorkerId(undefined, 'Kai'), undefined);
+});
+
+test('the web call messages and stops a team worker through the guarded voice protocol, refusing names off the team', async () => {
+  const sent: ClientMsg[] = [];
+  const request = async (m: ClientMsg) => {
+    sent.push(m);
+    return { ok: true };
+  };
+  assert.equal(await promptTeamWorker(request, mission, 'kai', 'Pause and report', 'kai-id'), undefined);
+  assert.deepEqual(sent, [{ t: 'voice.prompt', workerId: 'kai-id', prompt: 'Pause and report' }]);
+  assert.equal(await stopTeamWorker(request, mission, 'Kai', 'kai-id'), undefined);
+  assert.deepEqual(sent.at(-1), { t: 'voice.stop', workerId: 'kai-id' });
+  assert.match(String(await promptTeamWorker(request, mission, 'Nobody', 'Hi')), /Nobody/);
+  assert.match(String(await stopTeamWorker(request, mission, 'Nobody')), /Nobody/);
+  assert.equal(sent.length, 2, 'an unknown name sends nothing');
+  const refused = async (_m: ClientMsg) => ({ ok: false, error: 'Kai is not running. Nothing was stopped.' });
+  assert.match(String(await stopTeamWorker(refused, mission, 'Kai', 'kai-id')), /Nothing was stopped/);
+  const queued = async (_m: ClientMsg) => ({ ok: true, note: "Queued for Kai, who is running a command (22s) and won't see it until that finishes unless you stop them first." });
+  assert.deepEqual(await promptTeamWorker(queued, mission, 'Kai', 'Check logs', 'kai-id'), {
+    note: "Queued for Kai, who is running a command (22s) and won't see it until that finishes unless you stop them first.",
+  });
+});
+
+test('the web call reads a team worker’s thread page and surfaces the office’s refusal', async () => {
+  const readers = new Set<(m: never) => void>();
+  const sent: ClientMsg[] = [];
+  const net = {
+    onMessage(fn: (m: never) => void) {
+      readers.add(fn);
+      return () => readers.delete(fn);
+    },
+    send(m: ClientMsg) {
+      sent.push(m);
+      const reply =
+        (m as { workerId?: string; request?: string }).workerId === 'kai-id'
+          ? { t: 'thread.snapshot', workerId: 'kai-id', request: (m as { request?: string }).request, sessionId: 'kai-1', hasMore: false, entries: [{ id: '1', seq: 1, role: 'user', kind: 'text', text: 'Build it' }] }
+          : {
+              t: 'thread.snapshot',
+              workerId: (m as { workerId?: string }).workerId,
+              request: (m as { request?: string }).request,
+              entries: [],
+              hasMore: false,
+              error: 'Thread is available only for office-owned Droid workers with a session on this floor.',
+            };
+      queueMicrotask(() => readers.forEach((fn) => fn(reply as never)));
+      return true;
+    },
+  };
+  const page = await fetchWorkerThreadPage(net, 'kai-id');
+  assert.equal(page.sessionId, 'kai-1');
+  assert.equal(page.entries[0].text, 'Build it');
+  assert.deepEqual(
+    sent.map((m) => m.t),
+    ['thread.read'],
+  );
+  await assert.rejects(fetchWorkerThreadPage(net, 'missing-id'), /available only for/);
+});
 
 const browser = browserStatus();
 test('the call starts audio on the click, watches separately from the terminal and reads back to the start of a long turn', { skip: !browser.installed && `Chromium is not installed in ${browser.path}` }, async (t) => {
@@ -220,7 +300,7 @@ test('at HIGH the dock keeps Gemini’s filler and earlier answers in the transc
   await ctx.route('**/*', (route) => route.abort());
   await ctx.route('http://localhost/', (route) => route.fulfill({ contentType: 'text/html', body: '<button id="call">Call</button><div id="toasts"></div>' }));
   const highSetup = geminiLiveSetup(undefined, { thinkingLevel: 'HIGH' });
-  await ctx.route('http://localhost/api/live/session', (route) => route.fulfill({ json: { token: 'test', model: 'gemini-live-1', tools: [VOICE_TOOLS.ask], setup: highSetup, expiresAt: Date.now() + 60_000 } }));
+  await ctx.route('http://localhost/api/live/session', (route) => route.fulfill({ json: { token: 'test', model: 'gemini-live-1', tools: [VOICE_TOOLS.think], setup: highSetup, expiresAt: Date.now() + 60_000 } }));
   let geminiSend: ((m: unknown) => void) | undefined;
   await ctx.routeWebSocket('**/*', (ws) => {
     geminiSend = (m) => ws.send(JSON.stringify(m));
@@ -275,7 +355,7 @@ test('at HIGH the dock keeps Gemini’s filler and earlier answers in the transc
   await page.addScriptTag({ content: bundle.outputFiles[0].text });
   await page.locator('#call').click();
   await page.getByText('Mic off · type to talk').waitFor({ timeout: 3000 });
-  geminiSend!({ toolCall: { functionCalls: [{ id: 'c1', name: VOICE_TOOLS.ask, args: { request: 'Is Pixel done?' } }] } });
+  geminiSend!({ toolCall: { functionCalls: [{ id: 'c1', name: VOICE_TOOLS.think, args: { request: 'Is Pixel done?' } }] } });
   await page.waitForTimeout(50);
   await page.evaluate("window.finishTurn('Yes, Pixel is done.')");
   await page.locator('.voice-hero-text', { hasText: 'Yes, Pixel is done.' }).waitFor({ timeout: 3000 });

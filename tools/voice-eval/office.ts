@@ -13,6 +13,8 @@ export type OfficeFixture = {
   workingForMs?: number;
   ask?: WorkerAsk;
   team?: MissionTeamMember[];
+  /** Fake threads per worker id or name for read_worker_thread eval cases. */
+  workerThreads?: Record<string, readonly ThreadEntry[]>;
   /** The office refuses every prompt with this, as when the Orchestrator is off or blocked. */
   refuse?: string;
 };
@@ -29,7 +31,10 @@ const FALLBACK: OrchestratorTurn = { reply: 'Got it. I’m on it and will report
 export class FakeOffice {
   readonly relay: VoiceRelay;
   readonly prompts: string[] = [];
+  readonly workerMessages: { name: string; text: string; id?: string }[] = [];
+  readonly workerStops: { name: string; id?: string }[] = [];
   private entries: ThreadEntry[] = [];
+  private team: MissionTeamMember[];
   private seq = 0;
   private status: WorkerStatus;
   private activity?: string;
@@ -47,6 +52,7 @@ export class FakeOffice {
     private readonly fixture: OfficeFixture = {},
   ) {
     this.script = [...script];
+    this.team = (fixture.team ?? DEFAULT_TEAM).map((m) => ({ ...m }));
     this.status = fixture.status ?? 'idle';
     this.activity = fixture.activity;
     this.ask = fixture.ask;
@@ -70,11 +76,33 @@ export class FakeOffice {
         return undefined;
       },
       readThread: async () => this.entries,
+      readWorkerThread: async (name, id) => {
+        const w = this.findWorker(name, id);
+        if (!w) return `No worker named ${name} is on my team.`;
+        return this.fixture.workerThreads?.[w.id] ?? this.fixture.workerThreads?.[w.name] ?? [];
+      },
+      messageWorker: async (name, text, id) => {
+        const w = this.findWorker(name, id);
+        if (!w) return `No worker named ${name} is on my team.`;
+        if (w.status === 'starting') return `${w.name} is still starting up: try again in a few seconds.`;
+        if (w.status === 'needs_input') return `${w.name} is waiting on an answer in its own terminal: someone has to answer it there.`;
+        this.workerMessages.push({ name: w.name, text, id: w.id });
+        this.call.log({ kind: 'orchestrator', text: `Messaged ${w.name}: ${text}` });
+        return undefined;
+      },
+      stopWorker: async (name, id) => {
+        const w = this.findWorker(name, id);
+        if (!w) return `No worker named ${name} is on my team.`;
+        if (w.status !== 'working') return `${w.name} is not working. Nothing was stopped.`;
+        w.status = 'idle';
+        this.workerStops.push({ name: w.name, id: w.id });
+        this.call.log({ kind: 'orchestrator', text: `Stopped ${w.name}` });
+        this.relay.missionChanged();
+        return undefined;
+      },
       mission: () => this.mission(),
       respond: (responses) => call.respond(responses),
       update: (text) => call.sendText(text),
-      ownerInputAt: () => call.ownerAt,
-      handedAt: () => call.handedAt,
     });
     call.onToolCall = (calls) => this.relay.toolCall(calls);
     call.onToolCancelled = (ids) => this.relay.cancelled(ids);
@@ -118,13 +146,20 @@ export class FakeOffice {
   /** The owner typed in the dock: the companion prompts the Orchestrator itself, so Gemini gets no tool call. */
   typed(text: string) {
     this.call.log({ kind: 'owner-typed', text });
-    this.call.ownerAt = Date.now();
     void this.relay.typed(text);
   }
   /** A turn nobody on the call asked for, such as after a team report wakes the Orchestrator. */
   wake(note: string, reply: string, delayMs = 3000) {
     this.call.log({ kind: 'orchestrator', text: `Woke for: ${note}` });
     this.startTurn({ reply, delayMs });
+  }
+  private findWorker(name: string, id?: string): MissionTeamMember | undefined {
+    if (id) {
+      const byId = this.team.find((m) => m.id === id);
+      if (byId) return byId;
+    }
+    const wanted = name.trim().toLowerCase();
+    return this.team.find((m) => m.name.trim().toLowerCase() === wanted);
   }
   private setStatus(status: WorkerStatus) {
     if (this.status === 'working' && status !== 'working' && this.workingSince) this.workedMs += Date.now() - this.workingSince;
@@ -150,7 +185,7 @@ export class FakeOffice {
       ...(this.ask ? { ask: this.ask } : {}),
       workedMs: this.workedMs,
     } as WorkerInfo;
-    const team = this.fixture.team ?? DEFAULT_TEAM;
+    const team = this.team;
     return { orchestrator: { settings: { on: this.fixture.on ?? true }, agent: { worker, team }, team, choice: {} }, bots: [] };
   }
   close() {

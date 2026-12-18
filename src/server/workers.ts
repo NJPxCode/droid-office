@@ -591,10 +591,10 @@ export class WorkerManager {
   write(id: string, data: string) {
     return this.turns.write(id, data);
   }
-  prompt(id: string, text: string, images?: readonly string[], queue = false): string | undefined {
+  prompt(id: string, text: string, images?: readonly string[], queue = false, avoidMenu = false): string | undefined {
     if (this.workers.get(id)?.info.ssh && images?.length) return 'Pictures are not available to SSH workers yet';
     if (this.building && this.buildingIdentity(id)) return images?.length ? 'Building agents take text, not pictures, from a floor' : this.building.agents.tell(id, text, this.building.floor);
-    return this.delivery.prompt(id, text, images, queue);
+    return this.delivery.prompt(id, text, images, queue, avoidMenu);
   }
   blockingTool(id: string, now = Date.now()): BlockingToolState | undefined {
     const w = this.workers.get(id);

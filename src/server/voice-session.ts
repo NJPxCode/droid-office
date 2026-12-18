@@ -3,8 +3,9 @@ import type { LiveConnectConfig, LiveConnectParameters, LiveSendRealtimeInputPar
 import { WebSocket, type RawData } from 'ws';
 import { LiveCall, type LiveTransport } from '../shared/live-call.js';
 import type { MissionControlState } from '../shared/mission-control.js';
+import { isAsleep } from '../shared/status.js';
 import { formatCost, LiveUsageMeter, voiceCost, type VoiceVia } from '../shared/voice-cost.js';
-import { activityWords, declaredVoiceTools, VoiceRelay, type VoiceRelayEvent } from '../shared/voice-relay.js';
+import { activityWords, declaredVoiceTools, VoiceRelay, type VoiceMessageResult, type VoiceRelayEvent } from '../shared/voice-relay.js';
 import { parseVoiceCallUp, stillWorkingLabel, VOICE_MIC_RATE, VOICE_SPEAKER_RATE, type VoiceCallDown, type VoiceCallPhase, type VoiceCallWork, type VoiceNoteTone } from '../shared/voice-wire.js';
 import type { ThreadEntry } from '../shared/worker-thread.js';
 import type { VoiceUsageReport } from './voice-calls.js';
@@ -31,10 +32,12 @@ export type VoiceOffice = {
   config(): HostedVoiceConfig;
   mission(): MissionControlState | undefined;
   /** Sends a voice prompt to the Orchestrator; the refusal, if any. `device` is the paired device on the call, whose office connection says which floor the owner is on. */
-  prompt(text: string, typed: boolean, device?: string): string | undefined;
+  prompt(text: string, typed: boolean, device?: string, context?: string): string | undefined;
   interrupt(): string | undefined;
   /** One page of the Orchestrator's Thread, newest last, before `before`. */
   readThread(before?: number): Promise<{ sessionId?: string; entries: readonly ThreadEntry[]; hasMore: boolean; error?: string }>;
+  /** The Orchestrator's team as hosted workers, for her worker tools. Omitted on a call with no team access. */
+  teamWorkers?(): VoiceTeamWorker[];
   /** A call went live or ended: the Orchestrator asks its questions in its replies while one is live. */
   voiceCall(id: string, on: boolean): void;
   usage(id: string, via: VoiceVia, report: VoiceUsageReport): void;
@@ -42,6 +45,75 @@ export type VoiceOffice = {
   gemini?: LiveTransport['open'];
   now?(): number;
 };
+/** One team worker a hosted call may look at, message or stop. The office resolves its floor, manager and session. */
+export type VoiceTeamWorker = {
+  id: string;
+  name: string;
+  status: import('../shared/protocol.js').WorkerStatus;
+  kind?: string;
+  lead?: string;
+  activity?: string;
+  title?: string;
+  floorName?: string;
+  session(): ThreadSession | undefined;
+  busy(): boolean;
+  read(source: ThreadSession, before: number | undefined, busy: boolean): Promise<ThreadPage>;
+  prompt(text: string): Promise<VoiceMessageResult> | VoiceMessageResult;
+  resume(text: string): Promise<string | undefined> | string | undefined;
+  interrupt(): boolean | Promise<boolean>;
+};
+const voiceStatusWord = (status: VoiceTeamWorker['status']) => ({ starting: 'starting', idle: 'idle', working: 'working', needs_input: 'waiting for the owner', done: 'turn ended', exited: 'stopped', offline: 'offline' })[status] ?? status;
+/** Her check on one worker: what it is doing, or an honest not-found naming her team. */
+export function voiceWorkerStatus(team: readonly VoiceTeamWorker[], name: string): Record<string, unknown> {
+  const wanted = name.trim().toLowerCase();
+  const matches = team.filter((w) => w.name.trim().toLowerCase() === wanted);
+  if (matches.length > 1)
+    return {
+      error: `More than one worker named ${name.trim()} is on my team (${matches
+        .map((w) => w.floorName)
+        .filter(Boolean)
+        .join(', ')}). Which one do you mean?`,
+    };
+  const found = matches[0];
+  if (!found) return { error: `No worker named ${name.trim() || 'that'} is on my team. My team is: ${team.map((w) => w.name).join(', ') || 'nobody right now'}.` };
+  const doing = found.status === 'working' || found.status === 'starting' ? activityWords(found.activity) : undefined;
+  return { name: found.name, status: voiceStatusWord(found.status), ...(found.title ? { task: found.title } : {}), ...(doing ? { doing } : {}) };
+}
+/** The latest page of a team worker's Thread; a page read across its restart is refused, as the Orchestrator's is. */
+export async function workerThreadPage(worker: VoiceTeamWorker): Promise<readonly ThreadEntry[] | string> {
+  const source = worker.session();
+  if (!source) return `${worker.name} has no conversation yet.`;
+  try {
+    const page = await worker.read(source, undefined, worker.busy());
+    if (worker.session()?.sessionId !== source.sessionId) return `${worker.name}’s conversation changed. Read the thread again.`;
+    if (page.error) return `${worker.name}: ${page.error}`;
+    return page.entries;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+}
+/** Messages a team worker as her lead message: resumed when asleep, refused while it cannot take one. */
+export function voiceWorkerPrompt(worker: Pick<VoiceTeamWorker, 'name' | 'kind' | 'status' | 'activity' | 'prompt' | 'resume'>, text: string): Promise<VoiceMessageResult> | VoiceMessageResult {
+  if (worker.kind === 'shell') return `${worker.name} is a shell: shells have no Droid session to message.`;
+  if (worker.status === 'starting') return `${worker.name} is still starting up: try again in a few seconds.`;
+  if (worker.status === 'needs_input') return `${worker.name} is waiting on an answer in its own terminal${worker.activity ? ` (${worker.activity})` : ''}: someone has to answer it there.`;
+  return isAsleep(worker.status) ? worker.resume(text) : worker.prompt(text);
+}
+/** Stops a team worker's turn; refused when it is not working. */
+export async function voiceWorkerStop(worker: Pick<VoiceTeamWorker, 'name' | 'kind' | 'status' | 'activity' | 'interrupt'>): Promise<string | undefined> {
+  if (worker.kind === 'shell') return `${worker.name} is a shell: there is no turn to stop.`;
+  if (worker.status === 'needs_input') return `${worker.name} is waiting on an answer in its own terminal${worker.activity ? ` (${worker.activity})` : ''}. Nothing was stopped.`;
+  if (worker.status !== 'working') return `${worker.name} is not working. Nothing was stopped.`;
+  return (await worker.interrupt()) ? undefined : `${worker.name} is not running. Nothing was stopped.`;
+}
+/** The hosted worker the relay resolved: by id first, so a duplicate name on another floor picks the same worker the relay meant. */
+function resolveTeamWorker(team: readonly VoiceTeamWorker[], name: string, id?: string): VoiceTeamWorker | undefined {
+  if (id) {
+    const byId = team.find((w) => w.id === id);
+    if (byId) return byId;
+  }
+  return team.find((w) => w.name.trim().toLowerCase() === name.trim().toLowerCase());
+}
 /** What the call says to its companion. */
 export type VoicePeer = { send(msg: VoiceCallDown): void; audio(pcm: Buffer): void; close(): void };
 type Caller = { device?: string; dashboard: boolean };
@@ -189,7 +261,6 @@ export class VoiceSession {
   private link: 'connecting' | 'live' | 'reconnecting' = 'connecting';
   private startedAt = 0;
   private done = false;
-  private ownerAt = 0;
   private heardAt = 0;
   private voiceAt = 0;
   private loudFrom = 0;
@@ -245,7 +316,7 @@ export class VoiceSession {
           this.speakingUntil = Math.max(now, this.speakingUntil) + (pcm.length / 2 / VOICE_SPEAKER_RATE) * 1000;
           this.peer.audio(pcm);
         },
-        heard: (words) => void ((this.heardAt = this.ownerAt = this.now()), this.peer.send({ t: 'heard', text: words })),
+        heard: (words) => void ((this.heardAt = this.now()), this.peer.send({ t: 'heard', text: words })),
         // While Gemini reads out a reply or question the dock shows, its words would only repeat it: the whole turn
         // that starts once the transport hands it over.
         said: (words) => {
@@ -270,15 +341,25 @@ export class VoiceSession {
       transport,
     ));
     this.relay = new VoiceRelay({
-      prompt: async (words, typed) => office.prompt(words, !!typed, this.caller.device),
+      prompt: async (words, typed, context) => office.prompt(words, !!typed, this.caller.device, context),
       interrupt: async () => office.interrupt(),
       readThread: (after) => readThreadSince(office.readThread, after),
+      readWorkerThread: async (name, id) => {
+        const found = resolveTeamWorker(office.teamWorkers?.() ?? [], name, id);
+        return found ? workerThreadPage(found) : `No worker named ${name} is on my team.`;
+      },
+      messageWorker: async (name, text, id) => {
+        const found = resolveTeamWorker(office.teamWorkers?.() ?? [], name, id);
+        return found ? voiceWorkerPrompt(found, text) : `No worker named ${name} is on my team.`;
+      },
+      stopWorker: async (name, id) => {
+        const found = resolveTeamWorker(office.teamWorkers?.() ?? [], name, id);
+        return found ? voiceWorkerStop(found) : `No worker named ${name} is on my team.`;
+      },
       mission: () => office.mission(),
       respond: (responses) => live.respond(responses),
       update: (words) => live.sendText(words),
       tools: () => tools,
-      ownerInputAt: () => this.ownerAt,
-      handedAt: () => live.handedAt,
       event: (e) => this.relayEvent(e),
       now: () => this.now(),
     });
@@ -333,7 +414,6 @@ export class VoiceSession {
     if (m?.t !== 'type') return;
     const words = m.text.trim().slice(0, 4000);
     if (!words || !this.relay || !this.startedAt) return;
-    this.ownerAt = this.now();
     void this.relay.typed(words);
   }
   missionChanged(state: MissionControlState | undefined) {

@@ -1,6 +1,6 @@
 import { ORCHESTRATOR_ID, type MissionControlState } from '../../shared/mission-control';
 import type { ClientMsg, ServerMsg } from '../../shared/protocol';
-import { activityWords, declaredVoiceTools, VoiceRelay, type VoiceRelayEvent } from '../../shared/voice-relay';
+import { activityWords, declaredVoiceTools, VoiceRelay, type VoiceMessageResult, type VoiceRelayEvent } from '../../shared/voice-relay';
 import { formatCost, LiveUsageMeter, voiceCostAt, type LiveModelPrices, type LiveUsageMetadata, type VoiceTokens } from '../../shared/voice-cost';
 import { stillWorkingLabel } from '../../shared/voice-wire';
 import type { ThreadEntry } from '../../shared/worker-thread';
@@ -11,6 +11,46 @@ import { read, remember } from '../dashboard/storage';
 import { level, Mic, Speaker, type MicError } from './audio';
 import { LiveCall, LiveCallError } from './live';
 const DOCK_KEY = 'droid-office:voice-dock';
+/** A team worker's id on the Orchestrator's team, by name (case-insensitive); undefined when no such worker is on her team. */
+export function teamWorkerId(state: MissionControlState | undefined, name: string): string | undefined {
+  const wanted = name.trim().toLowerCase();
+  return state?.orchestrator.team.find((m) => m.name.trim().toLowerCase() === wanted)?.id;
+}
+type TeamRequest = (msg: ClientMsg) => Promise<{ ok: boolean; error?: string; note?: string }>;
+/** The worker a voice call acts on: the relay's resolved id, checked against her team, or the name resolved here. */
+function voiceWorkerId(state: MissionControlState | undefined, name: string, id?: string): string | undefined {
+  if (id && state?.orchestrator.team.some((m) => m.id === id)) return id;
+  return teamWorkerId(state, name);
+}
+/** Messages a team worker through the guarded voice protocol; an honest refusal when the name is off her team. */
+export async function promptTeamWorker(request: TeamRequest, state: MissionControlState | undefined, name: string, text: string, id?: string): Promise<VoiceMessageResult> {
+  const workerId = voiceWorkerId(state, name, id);
+  if (!workerId) return `No worker named ${name.trim() || 'that'} is on my team.`;
+  const r = await request({ t: 'voice.prompt', workerId, prompt: text.slice(0, 20000) });
+  if (!r.ok) return r.error ?? 'The office refused it.';
+  return r.note ? { note: r.note } : undefined;
+}
+/** Stops a team worker's turn through the guarded voice protocol; an honest refusal when the name is off her team. */
+export async function stopTeamWorker(request: TeamRequest, state: MissionControlState | undefined, name: string, id?: string): Promise<string | undefined> {
+  const workerId = voiceWorkerId(state, name, id);
+  if (!workerId) return `No worker named ${name.trim() || 'that'} is on my team.`;
+  const r = await request({ t: 'voice.stop', workerId });
+  return r.ok ? undefined : (r.error ?? 'The office refused it.');
+}
+/** One page of a worker's Thread over the companion protocol; the office's refusal is the rejection. */
+export function fetchWorkerThreadPage(net: Pick<Net, 'onMessage' | 'send'>, workerId: string, before?: number): Promise<Extract<ServerMsg, { t: 'thread.snapshot' }>> {
+  const request = `voice-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => void (off(), reject(new Error('The office didn’t send the thread.'))), 10_000);
+    const off = net.onMessage((m: ServerMsg) => {
+      if (m.t !== 'thread.snapshot' || m.workerId !== workerId || m.request !== request) return;
+      void (clearTimeout(timer), off());
+      if (m.error) reject(new Error(m.error));
+      else resolve(m);
+    });
+    if (!net.send({ t: 'thread.read', workerId, request, ...(before !== undefined ? { before } : {}) })) void (clearTimeout(timer), off(), reject(new Error('Disconnected from the office.')));
+  });
+}
 export type CallHost = {
   net: Net;
   mission(): MissionControlState | undefined;
@@ -70,7 +110,16 @@ const plain = (md: string) =>
     .replace(/\n\n(?=\s*(?:\d+\.|[-*•]) )/g, '\n')
     .trim();
 /** Calls in other tabs of this browser: starting one ends the rest, so only one speaks the Orchestrator's replies. */
-const tabs = typeof BroadcastChannel === 'undefined' ? undefined : new BroadcastChannel('droid-office:voice-call');
+let tabs: BroadcastChannel | null | undefined;
+function tabChannel(): BroadcastChannel | null {
+  if (tabs !== undefined) return tabs;
+  try {
+    tabs = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('droid-office:voice-call');
+  } catch {
+    tabs = null;
+  }
+  return tabs;
+}
 const tabId = Math.random().toString(36).slice(2);
 /** The voice call with the Orchestrator: Gemini Live hears the owner and relays to it. One per companion. */
 export function createVoiceCall(host: CallHost) {
@@ -90,7 +139,6 @@ export function createVoiceCall(host: CallHost) {
   let loudFrom = 0;
   let voiceAt = 0;
   let heardAt = 0;
-  let ownerAt = 0;
   let noMic = false;
   /** Gemini is reading out a reply or question the dock already shows: its words don't repeat it in the transcript. */
   let relaying: 'reply' | 'question' | undefined;
@@ -167,7 +215,7 @@ export function createVoiceCall(host: CallHost) {
           return announce('Answer the question above first.');
         }
         // The owner's words show at once, sent or not; Gemini's sentence in progress carries on.
-        void ((ownerAt = Date.now()), (input.value = ''), delete open.you, (pinned = true));
+        void ((input.value = ''), delete open.you, (pinned = true));
         addLine('you', text, 'You · typed').el.dataset.tone = 'sent';
         void relay.typed(text);
       },
@@ -482,7 +530,7 @@ export function createVoiceCall(host: CallHost) {
     if (!host.live()) return void refuse('Connect to the office first.');
     const mission = host.mission()?.orchestrator;
     if (mission && !mission.settings.on) return void refuse('The Orchestrator is off. Turn it on in Settings → Orchestrator to call it.');
-    tabs?.postMessage({ t: 'call', from: tabId });
+    tabChannel()?.postMessage({ t: 'call', from: tabId });
     returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     void ((lines = []), (current = undefined), closeTurn(), transcript.replaceChildren(), (hero.hidden = true), (heroText.textContent = ''), (phase = 'connecting'), (shown = { phase: 'connecting', at: 0 }));
     startedAt = 0;
@@ -490,7 +538,6 @@ export function createVoiceCall(host: CallHost) {
     meter = new LiveUsageMeter();
     minted = undefined;
     workingSince = 0;
-    ownerAt = 0;
     voiceAt = 0;
     noMic = false;
     relaying = relayDue = undefined;
@@ -515,7 +562,7 @@ export function createVoiceCall(host: CallHost) {
         listeners.forEach((fn) => fn()));
       },
       audio: (pcm) => speaker?.play(pcm),
-      heard: (text) => void ((heardAt = ownerAt = Date.now()), (pinned = true), stream('you', text)),
+      heard: (text) => void ((heardAt = Date.now()), (pinned = true), stream('you', text)),
       // While Gemini reads out a reply or question the dock shows, its words would only repeat it: the whole turn
       // that starts once the transport hands it over.
       said: (text) => {
@@ -539,15 +586,24 @@ export function createVoiceCall(host: CallHost) {
     call = live;
     relay = new VoiceRelay({
       // Typed text is the owner's exact words: only speech carries the hint about transcription slips.
-      prompt: (text, typed) => action({ t: 'orchestrator.prompt', prompt: text, voice: true, ...(typed ? { typed } : {}) }),
+      prompt: (text, typed, voiceContext) => action({ t: 'orchestrator.prompt', prompt: text, voice: true, ...(typed ? { typed } : {}), ...(voiceContext ? { voiceContext } : {}) }),
       interrupt: () => action({ t: 'orchestrator.interrupt' }),
       readThread,
+      readWorkerThread: async (name, id) => {
+        const workerId = voiceWorkerId(host.mission(), name, id);
+        if (!workerId) return `No worker named ${name} is on my team.`;
+        try {
+          return (await fetchWorkerThreadPage(host.net, workerId)).entries;
+        } catch (err) {
+          return err instanceof Error ? err.message : String(err);
+        }
+      },
+      messageWorker: (name, text, id) => promptTeamWorker((m) => host.net.request(m), host.mission(), name, text, id),
+      stopWorker: (name, id) => stopTeamWorker((m) => host.net.request(m), host.mission(), name, id),
       mission: host.mission,
       respond: (responses) => live.respond(responses),
       update: (text) => live.sendText(text),
       tools: () => live.session?.tools ?? declaredVoiceTools(live.session?.setup),
-      ownerInputAt: () => ownerAt,
-      handedAt: () => live.handedAt,
       event: relayEvent,
     });
     try {
@@ -606,7 +662,7 @@ export function createVoiceCall(host: CallHost) {
   function end() {
     stop();
   }
-  tabs?.addEventListener('message', (e: MessageEvent<{ t?: string; from?: string }>) => {
+  tabChannel()?.addEventListener('message', (e: MessageEvent<{ t?: string; from?: string }>) => {
     if (call && e.data?.t === 'call' && e.data.from !== tabId) stop('This call ended: you started one in another tab.');
   });
   window.addEventListener('keydown', (e) => {

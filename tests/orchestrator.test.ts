@@ -467,3 +467,13 @@ test('a spoken worker status question gets the call notice and its source guidan
   const context = contextOf(o.hook(session, 'UserPromptSubmit', { prompt }));
   assert.equal(context, [VOICE_CALL_CONTEXT, voiceSourceContext(1, [0])].join('\n\n'), 'the call notice, which holds the worker status rules, rides with the spoken question');
 });
+test('voiceContext rides in UserPromptSubmit context without altering the prompt text', async (t) => {
+  const o = rig(t);
+  const prompt = 'Check whether Kai paused';
+  o.orchestrator.voiceCall('web', true);
+  assert.equal(o.orchestrator.prompt(prompt, undefined, false, undefined, true, false, 'Recent direct actions:\n- Sent message to Kai: Pause'), undefined);
+  const session = await o.launched(1);
+  o.hook(session, 'SessionStart');
+  const context = contextOf(o.hook(session, 'UserPromptSubmit', { prompt })) ?? '';
+  assert.match(context, /Sent message to Kai: Pause/);
+});

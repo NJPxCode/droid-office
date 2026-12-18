@@ -36,7 +36,7 @@ export function detectBlockingTool(status: WorkerStatus, activeTools: ReadonlyMa
   }
   return picked;
 }
-function formatDurationShort(ms: number): string {
+export function formatDurationShort(ms: number): string {
   const secs = Math.max(1, Math.round(ms / 1000));
   if (secs < 60) return `${secs}s`;
   const mins = Math.floor(secs / 60);
@@ -49,6 +49,11 @@ export function formatBlockingSummary(b: BlockingToolState): string {
 }
 export const formatBlockingSteerWarning = (name: string, b: BlockingToolState): string =>
   `${name} is inside a blocking command (${formatBlockingSummary(b)}) — steers wait until this tool call finishes. Pass urgent: true (or call office_worker_interrupt) to interrupt it now.`;
+/** Plain spoken note when a voice message queues behind a blocking tool call (no shell flags, backticks, or tool IDs). */
+export function formatVoiceBlockingNote(name: string, b: BlockingToolState): string {
+  const what = b.reason === 'watch_command' ? 'running a watch command' : b.tool === 'Execute' || b.tool === 'Bash' ? 'running a command' : b.tool === 'Task' ? 'running a subagent' : 'in a long-running step';
+  return `Queued for ${name}, who is ${what} (${formatDurationShort(b.runningForMs)}) and won't see it until that finishes unless you stop them first.`;
+}
 export function formatQueueBrief(queue: WorkerQueueState): string | undefined {
   if (!queue.count) return undefined;
   const previews = queue.items.slice(0, 3).map((item) => {
