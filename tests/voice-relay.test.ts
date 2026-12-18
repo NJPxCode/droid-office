@@ -283,7 +283,7 @@ test('a turn that ends on a question tells Gemini the question, while the dock s
   const ask: WorkerInfo['ask'] = { kind: 'question', questions: [{ question: 'Which floor next?', options: ['Home', 'droid-office'], multiSelect: false }] };
   await r.set('needs_input', [entry(1, 'user', 'Count the lines'), entry(2, 'assistant', 'Byte counted 14,593 lines.')], { ask });
   const spoken = String(r.responses[0]?.response.result);
-  assert.match(spoken, /^Byte counted 14,593 lines\.\n\nI ask: Which floor next\? Options: Home; droid-office\./);
+  assert.match(spoken, /^Byte counted 14,593 lines\.\n\nThe Orchestrator asks: Which floor next\? Options: Home; droid-office\./);
   assert.deepEqual(r.events.at(-1), { kind: 'replied', text: 'Byte counted 14,593 lines.', update: false });
   await r.relay.typed('droid-office');
   assert.deepEqual(r.prompts, ['Count the lines'], 'typing never answers the open menu');
@@ -298,7 +298,7 @@ test('a call that starts while the Orchestrator waits on the owner hears what it
   await r.set('needs_input', undefined, { ask });
   r.relay.started();
   assert.deepEqual(r.updates, [
-    `${VOICE_UPDATE_PREFIX} I want permission to use Execute (rm -rf dist). It can't be approved by voice: say it has to be approved or refused on screen with Answer it. Never approve, refuse or pass on an answer yourself.`,
+    `${VOICE_UPDATE_PREFIX} The Orchestrator wants permission to use Execute (rm -rf dist). It can't be approved by voice: say it has to be approved or refused on screen with Answer it. Never approve, refuse or pass on an answer yourself.`,
   ]);
   assert.deepEqual(r.events.at(-1), { kind: 'asking' }, 'the dock keeps Gemini reading it out of the transcript');
 });
@@ -364,7 +364,7 @@ test('what the Orchestrator waits on is told once, and a request queued behind i
     const ask: WorkerInfo['ask'] = { kind: 'permission', tool: 'Execute', command: 'rm -rf dist' };
     await r.set('needs_input', [entry(1, 'assistant', 'Cleaning first.')], { ask });
     assert.equal(r.updates.length, 1);
-    assert.match(r.updates[0], /Cleaning first\.\n\nI want permission to use Execute/);
+    assert.match(r.updates[0], /Cleaning first\.\n\nThe Orchestrator wants permission to use Execute/);
     for (let i = 0; i < 4; i++) {
       r.tick(30_000);
       mock.timers.tick(30_000);
@@ -437,7 +437,7 @@ test('a turn that only asks a question tells the dock Gemini is reading it, not 
     r.events.filter((e) => e.kind === 'asking' || e.kind === 'replied').map((e) => e.kind),
     ['asking'],
   );
-  assert.match(String(r.responses.find((x) => x.id === 'a')?.response.result), /want permission to use Execute/);
+  assert.match(String(r.responses.find((x) => x.id === 'a')?.response.result), /wants permission to use Execute/);
 });
 test('a team note steered into the turn keeps the reply written before it, and what follows is an update', async () => {
   const r = rig('idle');

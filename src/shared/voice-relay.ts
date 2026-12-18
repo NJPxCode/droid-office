@@ -94,9 +94,9 @@ export function workerAskSummary(w: Pick<WorkerInfo, 'status' | 'ask'> | undefin
 /** What the Orchestrator asks the owner while it waits on them, for the dock. */
 export function orchestratorAsks(w: Pick<WorkerInfo, 'status' | 'ask'> | undefined): string | undefined {
   if (w?.status !== 'needs_input' || !w.ask) return undefined;
-  if (w.ask.kind === 'permission') return `I want permission to use ${w.ask.tool}${w.ask.command ? ` (${w.ask.command})` : ''}.`;
+  if (w.ask.kind === 'permission') return `The Orchestrator wants permission to use ${w.ask.tool}${w.ask.command ? ` (${w.ask.command})` : ''}.`;
   const q = w.ask.questions.map((x) => (x.options.length ? `${x.question} Options: ${x.options.join('; ')}.` : x.question));
-  return `I ask: ${q.join(' ')}`;
+  return `The Orchestrator asks: ${q.join(' ')}`;
 }
 /** What the Orchestrator is blocked on, for Gemini to tell the owner without answering it. */
 export function orchestratorWaiting(w: Pick<WorkerInfo, 'status' | 'ask'> | undefined): string | undefined {
