@@ -1,3 +1,4 @@
+import type { WorkerInfo } from '../../shared/protocol.js';
 import { withImages } from '../../shared/drops.js';
 import { CTRL_ENTER, wantsCsiEnter } from '../../shared/csi-enter.js';
 import { readDroidPending, showsAs } from '../../shared/droid-queue.js';
@@ -17,6 +18,7 @@ type DeliveryContext = {
   persist(): void;
   update(worker: Worker): void;
   notePrompt(worker: Worker, text: string): void;
+  onManualPrompt?(info: WorkerInfo): void;
   resume(id: string, text: string): string | undefined;
   drops: Pick<DropStore, 'adopt'>;
 };
@@ -34,7 +36,8 @@ export class WorkerDelivery {
   private isAsking(w: Worker): boolean {
     return w.info.status === 'needs_input' || (!!w.term && w.info.kind === 'agent' && readDroidScreen(screenRows(w.term)) === 'asking');
   }
-  prompt(id: string, text: string, images?: readonly string[], queue = false, avoidMenu = false): string | undefined {
+  prompt(id: string, text: string, images?: readonly string[], queue = false, options?: { avoidMenu?: boolean; internal?: boolean }): string | undefined {
+    const { avoidMenu = false, internal = false } = options ?? {};
     const w = this.context.get(id);
     if (!w) return 'No such worker';
     if (!w.pty) return 'Worker is not running';
@@ -44,6 +47,7 @@ export class WorkerDelivery {
     const typed = text.replace(/\r\n?/g, '\n').trim();
     const clean = images?.length ? withImages(typed, this.context.drops.adopt(id, images)) : typed;
     if (!clean) return 'Empty prompt';
+    if (!internal) this.context.onManualPrompt?.(w.info);
     const side = w.term && w.info.kind === 'agent' ? readSideChat(screenRows(w.term)) : undefined;
     const question = side ? sideQuestion(clean) : undefined;
     if (question) this.typeIn(w, question, '\r', false, undefined, avoidMenu);

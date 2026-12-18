@@ -470,7 +470,7 @@ export async function startServer(cfg: Config) {
         if (!localFloor) return 'No such worker.';
         const framed = voiceFrame(text);
         const blocking = info.status === 'working' ? localFloor.workers.blockingTool(info.id) : undefined;
-        const err = info.status === 'working' && localFloor.workers.notice(info.id, framed) ? undefined : localFloor.workers.prompt(info.id, framed, undefined, false, true);
+        const err = info.status === 'working' && localFloor.workers.notice(info.id, framed) ? undefined : localFloor.workers.prompt(info.id, framed, undefined, false, { avoidMenu: true });
         if (!err) localFloor.team.nextTurn(info.id);
         return err ?? (blocking ? { note: formatVoiceBlockingNote(info.name, blocking) } : undefined);
       },

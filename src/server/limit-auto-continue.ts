@@ -338,8 +338,7 @@ export class LimitAutoContinueCoordinator {
       !hit &&
       !t.paused &&
       currentModel &&
-      !currentCustom &&
-      isNativeFactoryModel(currentModel) &&
+      (currentCustom || isNativeFactoryModel(currentModel)) &&
       currentModel !== t.autoSwitchedModel &&
       currentModel !== t.intendedModel &&
       (t.lastObservedModel === undefined || currentModel !== t.lastObservedModel)
@@ -450,7 +449,7 @@ export class LimitAutoContinueCoordinator {
     if (t.screenClearedTurnSeq === t.turnSeq) return;
     if (info.status !== 'done' && info.status !== 'idle' && !(info.status === 'needs_input' && hit.kind === 'standard_menu')) return;
     const isNative = currentTier !== undefined || intendedTier !== undefined || hit.tier !== undefined;
-    if (!isNative || (currentCustom && !intendedTier)) return;
+    if (!isNative || currentCustom) return;
     if (hit.kind === 'switched_core' && settings.droidCoreFallback === 'block') return;
 
     const hitTier: FactoryModelTier = hit.tier ?? currentTier ?? intendedTier ?? 'standard';
@@ -615,6 +614,10 @@ export class LimitAutoContinueCoordinator {
       let switchedToName: string | undefined;
       if (switchTarget) {
         const name = (await this.opts.modelName(switchTarget.id)) ?? switchTarget.id;
+        if (this.stopped || t.paused !== paused || !this.opts.settings().on) {
+          if (t.paused === paused) paused.resuming = false;
+          return;
+        }
         const switched = await manager.switchModel(info.id, { id: switchTarget.id, name }, switchTarget.effort);
         if ('error' in switched) {
           if (t.paused === paused) {

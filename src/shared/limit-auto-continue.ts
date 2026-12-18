@@ -132,27 +132,29 @@ export function parseUsageLimitScreen(rows: readonly string[] | undefined): Usag
   if (menuMatch && (menu.lines.some((line) => MENU_CHOICE_RE.test(line)) || !followsAssistantMessage(transcript, menu.start))) {
     return { kind: 'standard_menu', tier: 'standard', detail: clip(menuMatch[0]) };
   }
-  const joined = block.join(' ').replace(/\s+/g, ' ');
-  const reached = REACHED_LIMIT_RE.exec(joined);
-  if (reached) {
-    const tier = reached[1] ? (/core/i.test(reached[1]) ? 'core' : 'standard') : undefined;
-    const resetDelayMs = reached[2] ? parseResetDelayMs(reached[2]) : undefined;
-    return { kind: 'limit_hit', ...(tier ? { tier } : {}), ...(resetDelayMs !== undefined ? { resetDelayMs } : {}), detail: clip(reached[0]) };
-  }
-  const recheck = RECHECK_LINE_RE.exec(joined);
-  if (recheck) {
-    const tier = /\bDroid Core\b/i.test(joined) ? 'core' : /\bStandard\b/i.test(joined) ? 'standard' : undefined;
-    const delayMatch = /\(resets in ([^)]+)\)/i.exec(joined);
-    const resetDelayMs = delayMatch ? parseResetDelayMs(delayMatch[1]) : undefined;
-    return { kind: 'limit_hit', ...(tier ? { tier } : {}), ...(resetDelayMs !== undefined ? { resetDelayMs } : {}), detail: clip(recheck[0]) };
-  }
-  const switchedCore = SWITCHED_CORE_RE.exec(joined);
-  if (switchedCore) return { kind: 'switched_core', tier: 'core', coreModelName: switchedCore[1].trim(), detail: clip(switchedCore[0]) };
-  const needCore = NEED_CORE_SWITCH_RE.exec(joined);
-  if (needCore) return { kind: 'need_core_switch', tier: 'standard', detail: clip(needCore[0]) };
-  const extra = RETRY_EXTRA_USAGE_RE.exec(joined);
-  if (extra) return { kind: 'retry_extra_usage', tier: 'standard', detail: clip(extra[0]) };
   const assistantProse = followsAssistantMessage(transcript, blockStart);
+  if (!assistantProse || DROID_ERROR_PREFIX_RE.test(block[0]!)) {
+    const joined = block.join(' ').replace(/\s+/g, ' ');
+    const reached = REACHED_LIMIT_RE.exec(joined);
+    if (reached) {
+      const tier = reached[1] ? (/core/i.test(reached[1]) ? 'core' : 'standard') : undefined;
+      const resetDelayMs = reached[2] ? parseResetDelayMs(reached[2]) : undefined;
+      return { kind: 'limit_hit', ...(tier ? { tier } : {}), ...(resetDelayMs !== undefined ? { resetDelayMs } : {}), detail: clip(reached[0]) };
+    }
+    const recheck = RECHECK_LINE_RE.exec(joined);
+    if (recheck) {
+      const tier = /\bDroid Core\b/i.test(joined) ? 'core' : /\bStandard\b/i.test(joined) ? 'standard' : undefined;
+      const delayMatch = /\(resets in ([^)]+)\)/i.exec(joined);
+      const resetDelayMs = delayMatch ? parseResetDelayMs(delayMatch[1]) : undefined;
+      return { kind: 'limit_hit', ...(tier ? { tier } : {}), ...(resetDelayMs !== undefined ? { resetDelayMs } : {}), detail: clip(recheck[0]) };
+    }
+    const switchedCore = SWITCHED_CORE_RE.exec(joined);
+    if (switchedCore) return { kind: 'switched_core', tier: 'core', coreModelName: switchedCore[1].trim(), detail: clip(switchedCore[0]) };
+    const needCore = NEED_CORE_SWITCH_RE.exec(joined);
+    if (needCore) return { kind: 'need_core_switch', tier: 'standard', detail: clip(needCore[0]) };
+    const extra = RETRY_EXTRA_USAGE_RE.exec(joined);
+    if (extra) return { kind: 'retry_extra_usage', tier: 'standard', detail: clip(extra[0]) };
+  }
   for (const line of block) {
     const generic = PREFIXED_EXHAUSTED_RE.exec(line) ?? (!assistantProse ? STANDALONE_EXHAUSTED_RE.exec(line) : null);
     if (generic) return { kind: 'limit_hit', detail: clip(generic[0]) };

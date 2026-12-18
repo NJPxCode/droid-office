@@ -163,6 +163,7 @@ export class WorkerManager {
       persist: () => this.persist(),
       update: (w) => this.emitUpdate(w),
       notePrompt: (w, text) => this.turns.notePrompt(w, text),
+      onManualPrompt: (info) => this.onManualInput?.(info),
       resume: (id, text) => this.resume(id, text),
       drops: this.drops,
     });
@@ -619,10 +620,10 @@ export class WorkerManager {
   write(id: string, data: string) {
     return this.turns.write(id, data);
   }
-  prompt(id: string, text: string, images?: readonly string[], queue = false, avoidMenu = false): string | undefined {
+  prompt(id: string, text: string, images?: readonly string[], queue = false, options?: { avoidMenu?: boolean; internal?: boolean }): string | undefined {
     if (this.workers.get(id)?.info.ssh && images?.length) return 'Pictures are not available to SSH workers yet';
     if (this.building && this.buildingIdentity(id)) return images?.length ? 'Building agents take text, not pictures, from a floor' : this.building.agents.tell(id, text, this.building.floor);
-    return this.delivery.prompt(id, text, images, queue, avoidMenu);
+    return this.delivery.prompt(id, text, images, queue, options);
   }
   blockingTool(id: string, now = Date.now()): BlockingToolState | undefined {
     const w = this.workers.get(id);
@@ -739,7 +740,7 @@ export class WorkerManager {
         return Boolean(w && !this.asleep?.(w.info));
       },
       cancelTurn: (id) => this.cancelTurn(id),
-      prompt: (id, text, images, queue) => this.prompt(id, text, images, queue),
+      prompt: (id, text, images, queue) => this.prompt(id, text, images, queue, { internal: true }),
       resume: (id, prompt) => this.resume(id, prompt),
       switchModel: (id, model, effort) => this.switchModel(id, model, effort, true),
       write: (id, data) => this.write(id, data),

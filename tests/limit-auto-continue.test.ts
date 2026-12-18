@@ -1245,3 +1245,28 @@ test('rehydrated paused terminal preserves original reset deadline across server
   assert.deepEqual(h.actions, ['prompt:rehydrated:continue']);
   h.coordinator.stop();
 });
+test('parseUsageLimitScreen excludes assistant prose quoting limit messages in separate paragraphs', () => {
+  assert.equal(parseUsageLimitScreen(['⛬ Here is the error message Droid shows:', '', "You've reached your 5-hour Standard usage limit (resets in 2h).", '╭────╮', '│ >  │', '╰────╯', '? for help']), undefined);
+  assert.equal(parseUsageLimitScreen(['⛬ Working on the build.', '', 'Switched to Droid Core (GLM-5.3-Flash). You can retry your message.', '╭────╮', '│ >  │', '╰────╯', '? for help']), undefined);
+});
+test('Standard worker manually switched to custom model in Raw TTY ignores custom quota errors', () => {
+  const h = createHarness({ settings: { on: true, droidCoreFallback: 'allow', resumeOn: 'either' } });
+  const w = makeWorker('custom-sw', { status: 'idle', model: 'claude-opus-5-5', activeModel: 'claude-opus-5-5' });
+  const snap: LimitManagedWorker = {
+    info: w,
+    hasActiveTool: false,
+    screenRows: ['ready  Claude Opus 5.5', '╭────╮', '│ >  │', '╰────╯', '? for help'],
+  };
+  h.addWorker(snap);
+  h.observe();
+
+  // User switches to a custom model via Raw TTY /model, then hits a generic custom-provider quota error.
+  h.coordinator.onManualInput('f1', w);
+  w.activeModel = 'custom:droidproxy:gpt-6.1-sol';
+  w.status = 'done';
+  snap.screenRows = ['Error: Usage is exhausted for the model request.', '╭────╮', '│ >  │', '╰────╯', '? for help'];
+  h.observe();
+  assert.deepEqual(h.actions, []);
+  assert.equal(w.limitPause, undefined);
+  h.coordinator.stop();
+});

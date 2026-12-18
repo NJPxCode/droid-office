@@ -32,6 +32,7 @@ function deliveryRig(t: TestContext) {
     persist: () => calls.push('persist'),
     update: () => calls.push('update'),
     notePrompt: (_worker, text) => calls.push(`prompt:${text}`),
+    onManualPrompt: () => calls.push('manualPrompt'),
     resume: () => resumeError,
     drops: { adopt: () => [] },
   });
@@ -470,10 +471,10 @@ test('a closed worker state store cannot overwrite successor state except for it
 test('avoidMenu delivery refuses an open menu and aborts Enter if a menu opens during the 120 ms paste delay', (t) => {
   const { worker, writes, delivery } = deliveryRig(t);
   worker.info.status = 'needs_input';
-  assert.match(String(delivery.prompt(worker.info.id, 'Pause', undefined, false, true)), /waiting on an answer/);
+  assert.match(String(delivery.prompt(worker.info.id, 'Pause', undefined, false, { avoidMenu: true })), /waiting on an answer/);
   assert.deepEqual(writes, []);
   worker.info.status = 'idle';
-  assert.equal(delivery.prompt(worker.info.id, 'Pause', undefined, false, true), undefined);
+  assert.equal(delivery.prompt(worker.info.id, 'Pause', undefined, false, { avoidMenu: true }), undefined);
   assert.deepEqual(writes, ['\x1b[200~Pause\x1b[201~']);
   // Menu opens during the 120 ms window before Enter.
   worker.info.status = 'needs_input';
@@ -484,7 +485,7 @@ test('avoidMenu delivery refuses an open menu and aborts Enter if a menu opens d
 test('delivery refuses prompts while a setting drive is active and persistence preserves limitPause', async (t) => {
   const root = mkdtempSync(path.join(tmpdir(), 'worker-limit-persist-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const { worker, writes, delivery, setChanging } = deliveryRig(t);
+  const { worker, writes, calls, delivery, setChanging } = deliveryRig(t);
   worker.info.status = 'done';
   setChanging(true);
   assert.match(delivery.prompt(worker.info.id, 'hello') ?? '', /changing a setting/);
@@ -492,6 +493,9 @@ test('delivery refuses prompts while a setting drive is active and persistence p
   assert.deepEqual(writes, []);
   setChanging(false);
   assert.equal(delivery.prompt(worker.info.id, 'hello'), undefined);
+  assert.equal(calls.filter((c) => c === 'manualPrompt').length, 1);
+  assert.equal(delivery.prompt(worker.info.id, 'continue', undefined, false, { internal: true }), undefined);
+  assert.equal(calls.filter((c) => c === 'manualPrompt').length, 1);
 
   const context = { deskless: false, cols: 136, rows: 39, color: '#ff8a5b', buildingKnown: () => false, heldDesk: () => false };
   const store = new WorkerStateStore(root, context);
