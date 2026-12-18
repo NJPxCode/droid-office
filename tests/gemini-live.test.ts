@@ -106,6 +106,9 @@ test('the Chat-Supervisor brief defaults all actions to escalate and forbids ref
   assert.match(all, /stop_work: an emergency brake that cancels an active turn, nothing more\. With no name it stops the Orchestrator’s current turn/);
   assert.match(all, /never dismisses, sends home, messages, hires or redirects anyone: those always go through escalate/);
   assert.match(all, /Call a look-up and wait for its result before you say anything about status/);
+  assert.match(all, /It shows only the present: .*"what happened overnight\?".* go to escalate\./, 'history goes to the Orchestrator, not the snapshot');
+  assert.match(all, /as the Orchestrator’s question rather than an offer of your own/, 'the Orchestrator’s questions are credited to it');
+  assert.match(all, /Each is news for the owner, never their request: .* never send it with escalate/, 'an office update is never escalated back');
   assert.match(all, /Sum it up in one or two spoken sentences/);
   assert.doesNotMatch(all, /stopping work or stopping a worker, /, 'with the brake on, stopping is not listed as escalate-only');
   assert.match(geminiLiveSetup(undefined, { tools: [] }).systemInstruction.parts[0].text, /stopping work or stopping a worker, /, 'with the brake off, stops escalate');
