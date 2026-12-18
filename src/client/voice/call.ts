@@ -1,6 +1,6 @@
 import { ORCHESTRATOR_ID, type MissionControlState } from '../../shared/mission-control';
 import type { ClientMsg, ServerMsg } from '../../shared/protocol';
-import { activityWords, declaredVoiceTools, VoiceRelay, type VoiceRelayEvent } from '../../shared/voice-relay';
+import { activityWords, declaredVoiceTools, VoiceRelay, type VoiceMessageResult, type VoiceRelayEvent } from '../../shared/voice-relay';
 import { formatCost, LiveUsageMeter, voiceCostAt, type LiveModelPrices, type LiveUsageMetadata, type VoiceTokens } from '../../shared/voice-cost';
 import { stillWorkingLabel } from '../../shared/voice-wire';
 import type { ThreadEntry } from '../../shared/worker-thread';
@@ -16,18 +16,19 @@ export function teamWorkerId(state: MissionControlState | undefined, name: strin
   const wanted = name.trim().toLowerCase();
   return state?.orchestrator.team.find((m) => m.name.trim().toLowerCase() === wanted)?.id;
 }
-type TeamRequest = (msg: ClientMsg) => Promise<{ ok: boolean; error?: string }>;
+type TeamRequest = (msg: ClientMsg) => Promise<{ ok: boolean; error?: string; note?: string }>;
 /** The worker a voice call acts on: the relay's resolved id, checked against her team, or the name resolved here. */
 function voiceWorkerId(state: MissionControlState | undefined, name: string, id?: string): string | undefined {
   if (id && state?.orchestrator.team.some((m) => m.id === id)) return id;
   return teamWorkerId(state, name);
 }
 /** Messages a team worker through the guarded voice protocol; an honest refusal when the name is off her team. */
-export async function promptTeamWorker(request: TeamRequest, state: MissionControlState | undefined, name: string, text: string, id?: string): Promise<string | undefined> {
+export async function promptTeamWorker(request: TeamRequest, state: MissionControlState | undefined, name: string, text: string, id?: string): Promise<VoiceMessageResult> {
   const workerId = voiceWorkerId(state, name, id);
   if (!workerId) return `No worker named ${name.trim() || 'that'} is on my team.`;
   const r = await request({ t: 'voice.prompt', workerId, prompt: text.slice(0, 20000) });
-  return r.ok ? undefined : (r.error ?? 'The office refused it.');
+  if (!r.ok) return r.error ?? 'The office refused it.';
+  return r.note ? { note: r.note } : undefined;
 }
 /** Stops a team worker's turn through the guarded voice protocol; an honest refusal when the name is off her team. */
 export async function stopTeamWorker(request: TeamRequest, state: MissionControlState | undefined, name: string, id?: string): Promise<string | undefined> {

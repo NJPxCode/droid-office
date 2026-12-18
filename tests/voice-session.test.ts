@@ -7,7 +7,8 @@ import { geminiLiveSetup } from '../src/server/gemini-live.js';
 import { VoiceCallLedger, type VoiceUsageReport } from '../src/server/voice-calls.js';
 import { voiceCost } from '../src/shared/voice-cost.js';
 import { geminiSdk, orchestratorThread, readThreadSince, VoiceCalls, type VoiceOffice, type VoicePeer } from '../src/server/voice-session.js';
-import { voiceWorkerStatus, workerThreadPage, type VoiceTeamWorker } from '../src/server/voice-session.js';
+import { voiceWorkerPrompt, voiceWorkerStatus, workerThreadPage, type VoiceTeamWorker } from '../src/server/voice-session.js';
+import { formatVoiceBlockingNote } from '../src/server/worker-queue.js';
 import type { LiveSocketEvents, LiveTarget } from '../src/shared/live-call.js';
 import { ORCHESTRATOR_ID, type MissionControlState } from '../src/shared/mission-control.js';
 import type { WorkerInfo, WorkerStatus } from '../src/shared/protocol.js';
@@ -676,6 +677,30 @@ test('the SDK connection passes Gemini’s messages through whole and holds thos
   socket.close();
   await gemini.closed;
   assert.equal(socket.open, false);
+});
+test('formatVoiceBlockingNote uses plain speech-friendly labels with no backticks or raw flags', () => {
+  const watch = formatVoiceBlockingNote('Kai', { tool: 'Bash', command: 'gh run watch 123 --exit-status', runningForMs: 125_000, reason: 'watch_command' });
+  assert.equal(watch, "Queued for Kai, who is running a watch command (2m 5s) and won't see it until that finishes unless you stop them first.");
+  const cmd = formatVoiceBlockingNote('Kai', { tool: 'Execute', command: 'npm test -- --grep foo', runningForMs: 22_000, reason: 'long_running' });
+  assert.match(cmd, /running a command \(22s\)/);
+  assert.doesNotMatch(cmd, /[`-]|npm test/);
+  assert.match(formatVoiceBlockingNote('Kai', { tool: 'Task', runningForMs: 18_000, reason: 'long_running' }), /running a subagent \(18s\)/);
+  assert.match(formatVoiceBlockingNote('Kai', { tool: 'mcp__linear__list_issues', runningForMs: 30_000, reason: 'long_running' }), /in a long-running step \(30s\)/);
+});
+test('voiceWorkerPrompt forwards queued note outcomes from working team workers', async () => {
+  const note = "Queued for Kai, who is running a command (22s) and won't see it until that finishes unless you stop them first.";
+  const worker: VoiceTeamWorker = {
+    id: 'kai-1',
+    name: 'Kai',
+    status: 'working',
+    session: () => undefined,
+    busy: () => false,
+    read: async () => ({ entries: [], hasMore: false }),
+    prompt: async () => ({ note }),
+    resume: async () => undefined,
+    interrupt: () => true,
+  };
+  assert.deepEqual(await voiceWorkerPrompt(worker, 'Pause after tests'), { note });
 });
 test('Gemini closing the SDK connection during setup ends the call with its reason', async (t) => {
   const server = await fakeGeminiServer(t);

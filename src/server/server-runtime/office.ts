@@ -70,7 +70,7 @@ import { RenderEngine } from '../whiteboard-render.js';
 import { LabelModelError, WorkerLabelModel, openAiLabel } from '../worker-label-model.js';
 import { WorkerLabelPreferences } from '../worker-label-settings.js';
 import { WorkerLabels } from '../worker-labels.js';
-import { formatBlockingSteerWarning } from '../worker-queue.js';
+import { formatBlockingSteerWarning, formatVoiceBlockingNote } from '../worker-queue.js';
 import type { DroidSetting } from '../worker-settings.js';
 import { WorkerThreadReader } from '../worker-thread.js';
 import { MAX_REPOS, childEnv, resolveAgent, syncDroidProfile, type RepoSource, type WorkerManager } from '../workers.js';
@@ -466,9 +466,10 @@ export async function startServer(cfg: Config) {
         if (cloudInfo) return sendCloud(text);
         if (!localFloor) return 'No such worker.';
         const framed = voiceFrame(text);
+        const blocking = info.status === 'working' ? localFloor.workers.blockingTool(info.id) : undefined;
         const err = info.status === 'working' && localFloor.workers.notice(info.id, framed) ? undefined : localFloor.workers.prompt(info.id, framed, undefined, false, true);
         if (!err) localFloor.team.nextTurn(info.id);
-        return err;
+        return err ?? (blocking ? { note: formatVoiceBlockingNote(info.name, blocking) } : undefined);
       },
       resume: async (text) => {
         if (cloudInfo) return sendCloud(text);
@@ -2419,7 +2420,7 @@ export async function startServer(cfg: Config) {
         if (!target) return done('No such worker. Nothing was sent.');
         defer();
         void Promise.resolve(voiceWorkerPrompt(target, text)).then(
-          (err) => done(err, wid),
+          (res) => done(typeof res === 'string' ? res : undefined, wid, typeof res === 'object' ? res?.note : undefined),
           () => done(`the office could not confirm the message.`, wid),
         );
         break;

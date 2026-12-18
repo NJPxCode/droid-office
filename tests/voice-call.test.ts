@@ -45,6 +45,10 @@ test('the web call messages and stops a team worker through the guarded voice pr
   assert.equal(sent.length, 2, 'an unknown name sends nothing');
   const refused = async (_m: ClientMsg) => ({ ok: false, error: 'Kai is not running. Nothing was stopped.' });
   assert.match(String(await stopTeamWorker(refused, mission, 'Kai', 'kai-id')), /Nothing was stopped/);
+  const queued = async (_m: ClientMsg) => ({ ok: true, note: "Queued for Kai, who is running a command (22s) and won't see it until that finishes unless you stop them first." });
+  assert.deepEqual(await promptTeamWorker(queued, mission, 'Kai', 'Check logs', 'kai-id'), {
+    note: "Queued for Kai, who is running a command (22s) and won't see it until that finishes unless you stop them first.",
+  });
 });
 
 test('the web call reads a team worker’s thread page and surfaces the office’s refusal', async () => {

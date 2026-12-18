@@ -216,6 +216,8 @@ export function condenseWorkerThread(name: string, entries: readonly ThreadEntry
 function teamAtWork(state: MissionControlState | undefined): string[] {
   return (state?.orchestrator.team ?? []).filter((m) => active(m.status)).map((m) => `${m.name} (${m.floorName})`);
 }
+/** Outcome of messaging a team worker: a plain string is a refusal, `{ note }` means it was sent or queued with a caveat to relay, and `undefined` means normal delivery. */
+export type VoiceMessageResult = string | { note: string } | undefined;
 export type VoiceToolCall = { id: string; name: string; args?: Record<string, unknown> };
 /** `scheduling` is when Gemini speaks it: `SILENT` adds it to the conversation unspoken. Background sessions can't schedule, so delivery rewrites it (see `live-delivery.ts`). */
 export type VoiceToolResponse = { id: string; name: string; response: Record<string, unknown>; scheduling?: 'INTERRUPT' | 'SILENT' };
@@ -229,8 +231,8 @@ export type VoiceRelayHost = {
   readThread(after?: number): Promise<readonly ThreadEntry[]>;
   /** Reads a team worker's thread for read_worker_thread; resolves to entries, or refusal text. `id` is the worker the relay resolved by name. Absent, the tool refuses honestly. */
   readWorkerThread?(name: string, id?: string): Promise<readonly ThreadEntry[] | string>;
-  /** Messages a team worker for message_worker; resolves to refusal text, or undefined when it went through. `id` is the worker the relay resolved by name. Absent, the tool refuses honestly. */
-  messageWorker?(name: string, text: string, id?: string): Promise<string | undefined>;
+  /** Messages a team worker for message_worker; resolves to refusal text, `{ note }` when accepted with a delivery caveat, or undefined when it went through normally. `id` is the worker the relay resolved by name. Absent, the tool refuses honestly. */
+  messageWorker?(name: string, text: string, id?: string): Promise<VoiceMessageResult>;
   /** Stops a named team worker for stop_work; resolves to refusal text, or undefined when it stopped. `id` is the worker the relay resolved by name. Absent, the tool refuses honestly. */
   stopWorker?(name: string, id?: string): Promise<string | undefined>;
   mission(): MissionControlState | undefined;
@@ -497,13 +499,19 @@ export class VoiceRelay {
     if ('error' in resolved) return this.reply(call, { error: resolved.error });
     const worker = resolved.worker;
     if (!this.host.messageWorker) return this.reply(call, { error: `I can't message ${worker.name} from here.` });
-    const refused = await this.host.messageWorker(worker.name, text, worker.id).catch((err: unknown) => (err instanceof Error ? err.message : String(err)));
+    const outcome = await this.host.messageWorker(worker.name, text, worker.id).catch((err: unknown) => (err instanceof Error ? err.message : String(err)));
     if (this.closed) return;
-    if (refused) {
-      this.host.event?.({ kind: 'refused', text: `Not sent to ${worker.name}: ${refused}` });
-      return this.reply(call, { error: `Nothing was sent to ${worker.name}: ${refused}` });
+    if (typeof outcome === 'string' && outcome) {
+      this.host.event?.({ kind: 'refused', text: `Not sent to ${worker.name}: ${outcome}` });
+      return this.reply(call, { error: `Nothing was sent to ${worker.name}: ${outcome}` });
     }
-    this.recordDirect(`Sent message to ${worker.name}${worker.floorName ? ` (${worker.floorName})` : ''}: ${text.slice(0, 300)}`);
+    const label = worker.floorName ? ` (${worker.floorName})` : '';
+    const note = typeof outcome === 'object' ? outcome?.note : undefined;
+    if (note) {
+      this.recordDirect(`Queued message for ${worker.name}${label}: ${text.slice(0, 300)} (${note})`);
+      return this.reply(call, { result: note });
+    }
+    this.recordDirect(`Sent message to ${worker.name}${label}: ${text.slice(0, 300)}`);
     return this.reply(call, { result: `Done — I've told ${worker.name}: ${text}` });
   }
   /** stop_work: no name stops her own turn (the existing flow); a team worker's name stops them through the host; her own name is the no-name flow. */

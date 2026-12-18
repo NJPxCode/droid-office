@@ -5,7 +5,7 @@ import { LiveCall, type LiveTransport } from '../shared/live-call.js';
 import type { MissionControlState } from '../shared/mission-control.js';
 import { isAsleep } from '../shared/status.js';
 import { formatCost, LiveUsageMeter, voiceCost, type VoiceVia } from '../shared/voice-cost.js';
-import { activityWords, declaredVoiceTools, VoiceRelay, type VoiceRelayEvent } from '../shared/voice-relay.js';
+import { activityWords, declaredVoiceTools, VoiceRelay, type VoiceMessageResult, type VoiceRelayEvent } from '../shared/voice-relay.js';
 import { parseVoiceCallUp, stillWorkingLabel, VOICE_MIC_RATE, VOICE_SPEAKER_RATE, type VoiceCallDown, type VoiceCallPhase, type VoiceCallWork, type VoiceNoteTone } from '../shared/voice-wire.js';
 import type { ThreadEntry } from '../shared/worker-thread.js';
 import type { VoiceUsageReport } from './voice-calls.js';
@@ -58,7 +58,7 @@ export type VoiceTeamWorker = {
   session(): ThreadSession | undefined;
   busy(): boolean;
   read(source: ThreadSession, before: number | undefined, busy: boolean): Promise<ThreadPage>;
-  prompt(text: string): Promise<string | undefined> | string | undefined;
+  prompt(text: string): Promise<VoiceMessageResult> | VoiceMessageResult;
   resume(text: string): Promise<string | undefined> | string | undefined;
   interrupt(): boolean | Promise<boolean>;
 };
@@ -93,7 +93,7 @@ export async function workerThreadPage(worker: VoiceTeamWorker): Promise<readonl
   }
 }
 /** Messages a team worker as her lead message: resumed when asleep, refused while it cannot take one. */
-export function voiceWorkerPrompt(worker: Pick<VoiceTeamWorker, 'name' | 'kind' | 'status' | 'activity' | 'prompt' | 'resume'>, text: string): Promise<string | undefined> | string | undefined {
+export function voiceWorkerPrompt(worker: Pick<VoiceTeamWorker, 'name' | 'kind' | 'status' | 'activity' | 'prompt' | 'resume'>, text: string): Promise<VoiceMessageResult> | VoiceMessageResult {
   if (worker.kind === 'shell') return `${worker.name} is a shell: shells have no Droid session to message.`;
   if (worker.status === 'starting') return `${worker.name} is still starting up: try again in a few seconds.`;
   if (worker.status === 'needs_input') return `${worker.name} is waiting on an answer in its own terminal${worker.activity ? ` (${worker.activity})` : ''}: someone has to answer it there.`;

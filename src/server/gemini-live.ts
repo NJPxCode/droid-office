@@ -61,7 +61,7 @@ function brief(on: ReadonlySet<VoiceToolName>) {
       parts.push(
         '- Call ' +
           VOICE_TOOLS.message +
-          ' only when the owner clearly asks you to message a named worker on your team. Confirm in the first person only from its result ("Done — I\'ve told Kai..."). An error means nothing was sent: say plainly it did not go through, with the reason it gives.',
+          ' only when the owner clearly asks you to message a named worker on your team. Report what happened only from its result: "Done — I\'ve told Kai..." when it went through, or repeat any caveat verbatim if the message queued behind a running command. An error means nothing was sent: say plainly it did not go through, with the reason it gives.',
       );
     if (on.has(VOICE_TOOLS.stopWork))
       parts.push(
@@ -162,7 +162,8 @@ export function geminiLiveSetup(handle?: string, config: GeminiLiveConfig = {}) 
     },
     {
       name: VOICE_TOOLS.message,
-      description: 'Send a message to a worker on your team, in the owner’s own words. Only when the owner clearly asks you to message that named worker. The result confirms it went through or says plainly why it did not.',
+      description:
+        'Send a message to a worker on your team, in the owner’s own words. Only when the owner clearly asks you to message that named worker. The result confirms it went through, warns if it queued behind a blocking command, or says plainly why it did not.',
       behavior: 'NON_BLOCKING',
       parameters: {
         type: 'OBJECT',

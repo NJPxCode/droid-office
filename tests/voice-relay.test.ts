@@ -13,6 +13,7 @@ import {
   declaredVoiceTools,
   orchestratorReply,
   orchestratorStatus,
+  type VoiceMessageResult,
   type VoiceRelayEvent,
   type VoiceToolResponse,
 } from '../src/shared/voice-relay.js';
@@ -39,7 +40,7 @@ function rig(start?: WorkerStatus, bots: MissionControlState['bots'] = [], tools
   const workerStops: { name: string; id?: string }[] = [];
   const workerThreadReads: { name: string; id?: string }[] = [];
   let workerThread: readonly ThreadEntry[] | string | undefined;
-  let workerMessageRefusal: string | undefined;
+  let workerMessageRefusal: VoiceMessageResult;
   let workerStopRefusal: string | undefined;
   const mission = (): MissionControlState => ({
     orchestrator: {
@@ -92,7 +93,7 @@ function rig(start?: WorkerStatus, bots: MissionControlState['bots'] = [], tools
     },
     refuseWith: (why: string) => void (refuse = why),
     setWorkerThread: (next: readonly ThreadEntry[] | string | undefined) => void (workerThread = next),
-    refuseWorkerMessage: (why: string | undefined) => void (workerMessageRefusal = why),
+    refuseWorkerMessage: (why: VoiceMessageResult) => void (workerMessageRefusal = why),
     refuseWorkerStop: (why: string | undefined) => void (workerStopRefusal = why),
     tick: (ms: number) => void (clock += ms),
   };
@@ -870,4 +871,19 @@ test('duplicate worker names can be disambiguated by floor, and direct actions c
   r.relay.toolCall([{ id: 'a2', name: VOICE_TOOLS.think, args: { request: 'What else is open?' } }]);
   await r.flush();
   assert.equal(r.promptContexts[1], undefined, 'consumed direct context is not re-sent');
+});
+test('message_worker returns a queued note as a result without claiming immediate delivery', async () => {
+  const r = rig('idle');
+  await r.set('idle', undefined, {
+    team: [{ id: 'kai-1', name: 'Kai', floor: 'home', floorName: 'Home', status: 'working' }],
+  });
+  const note = "Queued for Kai, who is running a watch command (2m 5s) and won't see it until that finishes unless you stop them first.";
+  r.refuseWorkerMessage({ note });
+  r.relay.toolCall([{ id: 'm1', name: VOICE_TOOLS.message, args: { name: 'Kai', message: 'Check CI' } }]);
+  await r.flush();
+  assert.deepEqual(r.responses, [{ id: 'm1', name: VOICE_TOOLS.message, response: { result: note }, scheduling: 'INTERRUPT' }]);
+  assert.deepEqual(r.events, []);
+  r.relay.toolCall([{ id: 'a1', name: VOICE_TOOLS.think, args: { request: 'Did Kai get that?' } }]);
+  await r.flush();
+  assert.match(String(r.promptContexts[0]), /Queued message for Kai \(Home\): Check CI/);
 });
