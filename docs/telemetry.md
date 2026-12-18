@@ -37,6 +37,16 @@ tel around "$timestamp" --window 5m --worker "$worker"
 
 Join `ui.click` or `ui.key` to `ws.action` or `ws.input` by `boot`, `cid` and `aid`. Browser actions tag sends for two seconds, so check `d.t` and `worker`. Match `action.result` in `ws.out` by `cid` and `rid`. A worker transition can precede the action's completion. For MCP, `worker` identifies the caller, not the target of a tool.
 
+### A worker or lead that never comes to rest
+
+A Droid turn can end while the office keeps the worker `working`. List the worker's lifecycle rows, including `background` and `nudge`:
+
+```bash
+tel tail --since 2h --worker "$worker" --type worker.lifecycle | jq -c '[.at,.d.event,.d.from,.d.to,.d.phase,.d.via,.d.jobs,.d.outcome,.d.reason,.d.news]'
+```
+
+A `background` row with `phase` `held` means Droid ended its turn but still owes the result of a background Execute, so the office waits for that wake turn. Droid marks every `fireAndForget` Execute this way, including a dev server that never exits, so the hold lasts until the process ends or two hours after its `startTime`. Match each `jobs[].toolUseId` to the transcript's `tool_use` ID to see the command. `phase` `cleared` marks the hold's end, `via` `screen` or `hook` once the job's result opens the wake turn. `nudge` rows with `outcome` `held` show team news waiting for that lead to rest. The news then arrives either as a `nudge` `delivered` prompt to a resting lead or as a `stop` `blocked` with `reminder` when a working lead tries to end its turn.
+
 ### Follow a send or tool call into Factory
 
 Use the event's top-level `sessionId`. A hire or early send can precede the first session ID. Follow that `worker` in the same `boot` to the first `worker.lifecycle` row with an ID. Check for session changes near the incident before using a worker's current ID. `--session` selects only rows already carrying that ID. Use `--aid` or `--worker` separately for earlier clicks and sends.
@@ -89,7 +99,7 @@ Every row has `v`, unique `id`, UTC `at`, monotonic `ms` since recorder construc
 | `ws.input` | `t` (`term.input` or `shell.input`), `length` in UTF-16 code units, `count`, `durationMs`, `ok`, `error`. Only Shell includes concatenated `data`. Bursts split by connection, floor, worker, session, action, request or error, after 750 ms idle, five seconds or 65,536 units. |
 | `ws.out` | `action.result` or warning/error `toast`. No worker snapshots, screens, terminal output or thread deltas. |
 | `ws.session` | `event` (open/reconnect/close), `device`, guest `linkId` and `label`, `closeCode`, `reason`, `lifetimeMs`. |
-| `worker.lifecycle` | `event` (spawned/resumed/status/session/exited/dismissed/setup), `from`, `to`, `by` (owner/guest/mcp/agent), `name`, `kind`, `lead`, `exitCode`. `session` marks an ID change without a status change. Worktree setup records `phase` and `failures`. |
+| `worker.lifecycle` | `event` (spawned/resumed/status/session/exited/dismissed/setup/background/stop/nudge), `from`, `to`, `by` (owner/guest/mcp/agent), `name`, `kind`, `lead`, `exitCode`. `session` marks an ID change without a status change. Worktree setup records `phase` and `failures`. `background` records `phase` (held/cleared), the check that saw it `via` (stop/idle_prompt/screen, or `hook` with the Droid `hook` event that started the wake turn) and, when held, `jobs` (`pid`, `toolUseId`, `startTime`). `stop` with `outcome` `blocked` means the office answered Droid's Stop with `notes` to read first; `reminder` marks team news or a finishing check among them. `nudge` records a lead wake for team news: `outcome` (held/delivered/failed), `reason`, `news` count, `check` (finishing check included) and `error`. |
 | `ui.click` | `el` (explicit `data-tel` for hire, send, worker, chat, pane, floor and settings controls; otherwise ID or tag/classes), `tag`, `role`, `route`, `view`, `pane`, `modal`, `theme`, `input` (mouse/touch/key). Controls with `data-worker` also link to the top-level `worker` and its known `sessionId`. No page text or dynamic labels. |
 | `ui.key` | Shortcut `combo`, focused `el`, `view`. Excludes ordinary text entry and key repeats. |
 | `ui.view` | `route`, `view`, `pane`, `modal`, `from`, `dwellMs` in the previous view. |

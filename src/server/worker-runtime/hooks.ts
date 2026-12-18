@@ -7,7 +7,7 @@ import { officeSays, withoutReminders } from '../../shared/prompts.js';
 import { readDroidQueue } from '../../shared/droid-queue.js';
 import { todoItems, todoProgress } from '../../shared/todos.js';
 import { readDroidScreen, SCREEN_SETTLE_MS } from '../droid-screen.js';
-import { awaitingExecute } from './background.js';
+import { type PendingExecute, pendingExecutes } from './background.js';
 import { screenRows, type Worker } from './state.js';
 import { HOOK_EVENTS, HOOK_VERSION } from './hook-transport.js';
 import { describeTool, permissionAsk, truncate } from './activity.js';
@@ -33,7 +33,10 @@ type HookContext = {
   beforeTool?(info: WorkerInfo, tool: string): string | undefined;
   nextTurn(info: WorkerInfo): void;
   delivery: Pick<WorkerDelivery, 'sendLaunchPrompt' | 'takeOutbox'>;
+  /** Office decisions with no status change of their own, for local telemetry. */
+  trace?(worker: Worker, d: Record<string, unknown>): void;
 };
+type BackgroundCheck = 'stop' | 'idle_prompt' | 'screen';
 export const STOP_GRACE_MS = 1200;
 const CANCEL_MS = 3000;
 const COMPACTING = 'Compacting its conversation';
@@ -41,7 +44,7 @@ export const ASK_TOOLS = new Set<unknown>(['AskUser', 'AskUserQuestion', 'reques
 export class WorkerHooks {
   constructor(
     private context: HookContext,
-    private pending = awaitingExecute,
+    private pending: (session: string, now: number) => readonly PendingExecute[] = pendingExecutes,
   ) {}
   accept(w: Worker, event: string, payload: unknown, from: { version: number } | { at: number }): string | undefined {
     if (!payload || typeof payload !== 'object') return undefined;
@@ -70,7 +73,7 @@ export class WorkerHooks {
   }
   private sessionHook(w: Worker, event: string, report: Record<string, unknown>, replies: boolean): string | undefined {
     const session = report.session_id as string;
-    if (event !== 'Notification' && event !== 'Stop') w.backgroundAt = undefined;
+    if (event !== 'Notification' && event !== 'Stop') this.endBackground(w, 'hook', { hook: event });
     const transcript = report.transcript_path;
     if (typeof transcript === 'string' && path.isAbsolute(transcript) && path.basename(transcript) === `${session}.jsonl`) w.transcript = transcript;
     let reply: string | undefined;
@@ -114,7 +117,7 @@ export class WorkerHooks {
       if (replies && w.outbox.length) reply = this.hookContext('PostToolUse', this.context.delivery.takeOutbox(w));
     } else if (event === 'Notification')
       if (report.notification_type === 'idle_prompt' && (w.info.status === 'working' || (w.info.status === 'needs_input' && !w.bootBlocked))) {
-        if (!this.awaitingBackground(w, Date.now())) this.context.setStatus(w, 'done');
+        if (!this.awaitingBackground(w, Date.now(), 'idle_prompt')) this.context.setStatus(w, 'done');
       } else this.notified(w, session, report);
     else if (event === 'Stop') void (w.activeTool.delete(session), (reply = this.stopped(w, report, replies)));
     else if (event === 'SubagentStop') {
@@ -148,7 +151,7 @@ export class WorkerHooks {
     if (replies && !cancelled && report.stop_hook_active !== true && (w.info.status === 'working' || w.info.status === 'needs_input')) {
       const reminder = this.context.beforeStop(w.info);
       const notes = [...this.context.delivery.takeOutbox(w), ...(reminder ? [reminder] : [])];
-      if (notes.length) return JSON.stringify({ decision: 'block', reason: officeSays(notes.join('\n\n')) });
+      if (notes.length) return this.context.trace?.(w, { event: 'stop', outcome: 'blocked', notes: notes.length, ...(reminder ? { reminder: true } : {}) }), JSON.stringify({ decision: 'block', reason: officeSays(notes.join('\n\n')) });
     }
     if (w.info.status !== 'working' && (w.info.status !== 'needs_input' || w.bootBlocked)) return undefined;
     const at = Date.now();
@@ -158,23 +161,28 @@ export class WorkerHooks {
     if (w.stopAt !== at || this.context.closing() || this.context.get(w.info.id) !== w || !w.term) return;
     if (w.info.status !== 'working' && w.info.status !== 'needs_input') return;
     const screen = readDroidScreen(screenRows(w.term));
-    if (screen === 'asking' || (screen === 'busy' && now - w.outputAt < STOP_GRACE_MS) || this.awaitingBackground(w, now)) return;
+    if (screen === 'asking' || (screen === 'busy' && now - w.outputAt < STOP_GRACE_MS) || this.awaitingBackground(w, now, 'stop')) return;
     this.context.setStatus(w, 'done');
   }
-  awaitingBackground(w: Worker, now: number): boolean {
+  awaitingBackground(w: Worker, now: number, via: BackgroundCheck = 'screen'): boolean {
     const { sessionId, ssh, remote } = w.info;
     if (!sessionId || ssh || remote || w.info.status !== 'working') return false;
     if (w.backgroundAt === now) return true;
-    if (this.pending(sessionId, now)) {
+    const jobs = this.pending(sessionId, now);
+    if (jobs.length) {
       const first = w.backgroundAt === undefined;
       w.backgroundAt = now;
-      if (first) this.context.update(w);
+      if (first) void (this.context.update(w), this.context.trace?.(w, { event: 'background', phase: 'held', via, jobs }));
       return true;
     }
     // The command disappears before its result opens the wake turn.
     if (w.backgroundAt !== undefined && now - w.backgroundAt < SCREEN_SETTLE_MS) return true;
-    w.backgroundAt = undefined;
+    this.endBackground(w, via);
     return false;
+  }
+  endBackground(w: Worker, via: BackgroundCheck | 'hook', extra: Record<string, unknown> = {}): void {
+    if (w.backgroundAt === undefined) return;
+    void (this.context.trace?.(w, { event: 'background', phase: 'cleared', via, ...extra }), (w.backgroundAt = undefined));
   }
   private refreshAfter(w: Worker, report: Record<string, unknown>) {
     const refresh = toolRefresh(report.tool_name, report.tool_input);

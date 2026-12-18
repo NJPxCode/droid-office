@@ -89,7 +89,7 @@ import { ORCHESTRATOR_ID, type MissionControlState, type OrchestratorSettings } 
 import { OFFICE_SHELL_ID } from '../../shared/office-shell.js';
 import { NO_PIPELINES } from '../../shared/pipelines.js';
 import { PROMPTS, PROMPT_MAX, isPromptId } from '../../shared/prompts.js';
-import { AUTO_DESK, isAgentEffort, type Arrival, type ClientMsg, type FloorInfo, type FloorView } from '../../shared/protocol.js';
+import { AUTO_DESK, isAgentEffort, type Arrival, type ClientMsg, type FloorInfo, type FloorView, type WorkerInfo } from '../../shared/protocol.js';
 import { VOICE_CALL_PATH } from '../../shared/voice-wire.js';
 import { geminiLiveSetup } from '../gemini-live.js';
 import { ROOF } from '../../shared/rooftop.js';
@@ -385,6 +385,9 @@ export async function startServer(cfg: Config) {
     screen: (workerId, frame) => (threadWatches?.screenChanged(workerId), broadcast({ t: 'screen', workerId, ...frame }, undefined, true)),
   });
   void ((orchestrator.workers.beforeLaunch = syncDroidSettings), orchestrator.workers.setSharedImages(remoteOffice.images));
+  const traceWorker = (floor: string | undefined, w: WorkerInfo | string, d: Record<string, unknown>) =>
+    telemetry.record({ src: 'server', surface: 'agent', type: 'worker.lifecycle', worker: typeof w === 'string' ? w : w.id, floor, sessionId: typeof w === 'string' ? undefined : w.sessionId, d });
+  orchestrator.workers.onTrace = (w, d) => traceWorker(undefined, w, d);
   const workersOf = (workerId: string) => (workerId === ORCHESTRATOR_ID ? orchestrator.workers : workerFloor(workerId)?.workers);
   const buildingAgents: BuildingAgents = {
     identity: (id) => (id === ORCHESTRATOR_ID ? orchestrator.identity() : remoteWorkers.identity(id)),
@@ -804,6 +807,7 @@ export async function startServer(cfg: Config) {
       return bot ? { name: bot.name, building: true, status: remoteWorkers.isGrokBot(lead) ? 'remote Grok Bot (woken by webhook push)' : 'remote bot (reads its office_inbox)' } : undefined;
     },
     teammatesElsewhere: (floor, lead, rich) => [...floors.values()].filter((f) => f !== floor).flatMap((f) => f.team.localTeammates(lead, rich).map((t) => ({ ...t, floor: f.def.name }))),
+    trace: (floor, w, d) => traceWorker(floor.id, w === ORCHESTRATOR_ID && orchestrator.info ? orchestrator.info : w, d),
   };
   const openFloor = (def: FloorDef): Floor | undefined => {
     if (!existsSync(def.dir)) return console.error(`droid-office: the ${def.name} floor's checkout is gone (${def.dir}) — it stays closed until it's back`), undefined;

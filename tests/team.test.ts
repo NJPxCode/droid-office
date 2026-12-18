@@ -763,6 +763,17 @@ test('a progress report wakes the lead with news that the subagent is not finish
   const restored = (await again.handle(r.fake.get('lead')!, { action: 'status' })).body.team as any[];
   assert.equal(restored[0].report.progress, true, 'a restart keeps the report marked as progress');
 });
+test('telemetry traces nudges held while the lead works and the one delivered when it rests', async (t) => {
+  const traces: [string, Record<string, unknown>][] = [];
+  const r = rig(t, { trace: (lead, d) => void traces.push([lead, d]) });
+  void (await r.call('lead', { action: 'hire', task: 'a' }), r.set('sub1', 'working'), r.set('lead', 'working'));
+  void (await r.call('sub1', { action: 'report', text: 'Done' }), r.set('sub1', 'done'), await sleep(40));
+  assert.equal(r.fake.prompts.length, 0);
+  assert.ok(traces.length > 0);
+  for (const [lead, d] of traces) assert.deepEqual([lead, d.event, d.outcome, d.reason, d.news], ['lead', 'nudge', 'held', 'lead working', 1]);
+  void (traces.splice(0), r.set('lead', 'done'), await sleep(40));
+  void (assert.equal(r.fake.prompts.length, 1), assert.deepEqual(traces, [['lead', { event: 'nudge', outcome: 'delivered', news: 1, check: false }]]));
+});
 test('a lead at rest is woken once per batch of news, and a busy one when it comes to rest', async (t) => {
   const r = rig(t);
   void (await r.call('lead', { action: 'hire', task: 'a' }), await r.call('lead', { action: 'hire', task: 'b' }), r.set('sub1', 'working'), r.set('sub2', 'working'), r.set('lead', 'done'));

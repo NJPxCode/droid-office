@@ -4,7 +4,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { ThreadLiveTracker } from '../src/server/thread-live.js';
-import { awaitingExecute } from '../src/server/worker-runtime/background.js';
+import { pendingExecutes } from '../src/server/worker-runtime/background.js';
+
+const awaitingExecute = (session: string, now: number, file: string) => pendingExecutes(session, now, file).length > 0;
 import { threadLivePhase } from '../src/shared/thread-live.js';
 
 test('only a live, current Execute with an owed wake holds the worker', (t) => {
@@ -19,6 +21,7 @@ test('only a live, current Execute with an owed wake holds the worker', (t) => {
   };
   assert.equal(awaitingExecute('session', now, file), false);
   assert.equal(check({}), true);
+  assert.deepEqual(pendingExecutes('session', now, file), [{ pid: process.pid, toolUseId: 'execute-id', startTime: now - 500 }]);
   for (const patch of [{ sessionId: 'another' }, { updateStop: undefined }, { updateStop: 'underway' }, { pid: -1 }, { parentPid: 0 }, { startTime: now - 7200000 }, { toolUseId: undefined }]) assert.equal(check(patch), false);
   writeFileSync(file, '{"processes":');
   assert.equal(awaitingExecute('session', now, file), false);

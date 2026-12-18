@@ -93,6 +93,7 @@ export class WorkerManager {
   asleep?: (info: WorkerInfo) => boolean;
   beforeLaunch?: () => void;
   onSetup?: (info: WorkerInfo, phase: 'start' | 'done', failures: number, key?: string) => void;
+  onTrace?: (info: WorkerInfo, d: Record<string, unknown>) => void;
   private get forge(): Forge {
     return this.pulls.forge ?? 'github';
   }
@@ -190,6 +191,7 @@ export class WorkerManager {
       beforeTool: (info, tool) => this.beforeTool?.(info, tool),
       nextTurn: (info) => this.nextTurn?.(info),
       delivery: this.delivery,
+      trace: (w, d) => this.onTrace?.(w.info, d),
     });
     this.spool = new WorkerHookSpool(dataDir, { get: (id) => this.workers.get(id), workers: () => this.workers.values(), accept: (w, event, payload, from) => this.hooks.accept(w, event, payload, from) });
     const workerState = { workers: this.workers, emitUpdate: this.emitUpdate.bind(this), persist: this.persist.bind(this) };

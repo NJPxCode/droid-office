@@ -93,7 +93,7 @@ export function createWorkerTurns(ctx: WorkerTurnsDependencies) {
         refreshDroidModel(w);
       }
       const state = droidScreen(w);
-      if (state === 'busy' && w.backgroundAt !== undefined) void ((w.backgroundAt = undefined), (w.stopAt = undefined));
+      if (state === 'busy' && w.backgroundAt !== undefined) void (ctx.hooks.endBackground(w, 'screen'), (w.stopAt = undefined));
       if (!state) {
         w.screenSeen = undefined;
         continue;

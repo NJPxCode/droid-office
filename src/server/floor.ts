@@ -99,6 +99,8 @@ export type FloorContext = {
   wakeFilter?: WakeGate;
   leadView?(lead: string): Partial<WakeLeadView> | undefined;
   teammatesElsewhere?(floor: Floor, lead: string, rich: boolean): WakeTeammate[];
+  /** Office decisions about a worker that change no status, for local telemetry. */
+  trace?(floor: Floor, worker: WorkerInfo | string, d: Record<string, unknown>): void;
 };
 function openPull(floor: Floor, branch: string): { number: number; url: string } | undefined {
   const pr = floor.board.pulls.items.find((p) => p.state === 'OPEN' && p.headRefName === branch);
@@ -225,6 +227,7 @@ export class Floor {
       ctx.building ? { agents: ctx.building, floor: this.id } : undefined,
     );
     this.branchInfo = { baseBranch: this.workers.baseBranch, selectedBranch: this.workers.selectedBranch };
+    this.workers.onTrace = (info, d) => ctx.trace?.(this, info, d);
     this.worktreeSetup = new FloorSetup(this.id, this.project, ctx.prompts, () => this.workers.worktreeStart());
     const own = this.workers;
     const ownNames = () => own.list().map((w) => w.name.replace(/ 🐚$/, ''));
@@ -327,6 +330,7 @@ export class Floor {
         ...(ctx.wakeFilter ? { wakeFilter: ctx.wakeFilter } : {}),
         leadView: (lead) => ctx.leadView?.(lead),
         teammatesElsewhere: (lead, rich) => ctx.teammatesElsewhere?.(this, lead, rich) ?? [],
+        trace: (lead, d) => ctx.trace?.(this, workers.get(lead) ?? lead, d),
       },
     );
     workers.subagentContext = (w) => (w.lead ? this.team.siblingSnapshot(w.lead, w.id) : undefined);

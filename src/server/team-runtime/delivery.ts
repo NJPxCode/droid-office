@@ -137,7 +137,12 @@ export function nudgeLead(ctx: TeamRuntimeContext, leadId: string): void {
   if (!ctx.opts.settings().wakeLead) return;
   const lead = ctx.workers.get(leadId);
   if (lead?.kind !== 'agent' || lead.remote) return;
-  if (lead.status !== 'done' && lead.status !== 'idle') return;
+  if (lead.status !== 'done' && lead.status !== 'idle') {
+    // The next resting transition schedules this nudge again, so record what is waiting on it.
+    const held = unnudged(ctx, leadId).length;
+    if (held) ctx.opts.trace?.(leadId, { event: 'nudge', outcome: 'held', reason: `lead ${lead.status}`, news: held });
+    return;
+  }
   const news = unnudged(ctx, leadId);
   const check = finishCheck(ctx, lead, 'rest');
   if (!news.length && !check) return;
@@ -146,7 +151,9 @@ export function nudgeLead(ctx: TeamRuntimeContext, leadId: string): void {
     return;
   }
   const update = news.length ? officePrompt(ctx.opts.prompts, 'subagent.nudge', { news: newsWords(news) }) : undefined;
-  if (ctx.workers.prompt(leadId, [update, check?.text].filter(Boolean).join('\n\n'))) return;
+  const error = ctx.workers.prompt(leadId, [update, check?.text].filter(Boolean).join('\n\n'));
+  ctx.opts.trace?.(leadId, { event: 'nudge', outcome: error ? 'failed' : 'delivered', news: news.length, check: Boolean(check), ...(error ? { error } : {}) });
+  if (error) return;
   check?.delivered();
   if (news.length) void (ctx.nudged.set(leadId, news[news.length - 1].seq), ctx.persist());
 }

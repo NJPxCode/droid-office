@@ -89,6 +89,8 @@ test('outbox delivery waits for typing and rejects callbacks from a replaced or 
 function hookRig(t: TestContext, opts: { beforePrompt?: () => string | undefined; pending?: (session: string, now: number) => boolean } = {}) {
   const rig = deliveryRig(t);
   const { worker, calls } = rig;
+  const traces: Record<string, unknown>[] = [];
+  const pending = opts.pending;
   let current = worker;
   const hooks = new WorkerHooks(
     {
@@ -106,8 +108,9 @@ function hookRig(t: TestContext, opts: { beforePrompt?: () => string | undefined
       beforeStop: () => (calls.push('beforeStop'), 'team news'),
       nextTurn: () => calls.push('nextTurn'),
       delivery: rig.delivery,
+      trace: (_w, d) => void traces.push(d),
     },
-    opts.pending,
+    pending && ((session, now) => (pending(session, now) ? [{ pid: 4242, toolUseId: 'execute-id', startTime: now - 1000 }] : [])),
   );
   const send = (event: string, payload: Record<string, unknown> = {}, from: { version: number } | { at: number } = { version: HOOK_VERSION }) =>
     hooks.accept(worker, event, { hook_event_name: event, session_id: 'session', ...payload }, from);
@@ -115,6 +118,7 @@ function hookRig(t: TestContext, opts: { beforePrompt?: () => string | undefined
     ...rig,
     hooks,
     send,
+    traces,
     replaceHookWorker() {
       current = newWorker(info());
     },
@@ -175,7 +179,7 @@ test('a cancel does not block Stop for notices and stale Stop callbacks cannot s
 });
 test('an owed Execute wake survives Stop, quiet screen checks and idle notifications, but not the last wake turn', (t) => {
   let pending = true;
-  const { worker, send, hooks } = hookRig(t, { pending: (session) => pending && session === 'session' });
+  const { worker, send, hooks, traces } = hookRig(t, { pending: (session) => pending && session === 'session' });
   const term = new ServerTerminal({ cols: 80, rows: 8 });
   t.after(() => term.dispose());
   term.write('? for help');
@@ -187,14 +191,27 @@ test('an owed Execute wake survives Stop, quiet screen checks and idle notificat
   assert.equal(hooks.awaitingBackground(worker, Date.now()), true);
   send('Notification', { notification_type: 'idle_prompt' });
   assert.equal(worker.info.status, 'working');
+  assert.deepEqual(traces, [{ event: 'background', phase: 'held', via: 'stop', jobs: [{ pid: 4242, toolUseId: 'execute-id', startTime: worker.backgroundAt! - 1000 }] }]);
   pending = false;
   t.mock.timers.tick(1000);
   assert.equal(hooks.awaitingBackground(worker, Date.now()), true);
   t.mock.timers.tick(SCREEN_SETTLE_MS);
   assert.equal(hooks.awaitingBackground(worker, Date.now()), false);
+  assert.deepEqual(traces.slice(1), [{ event: 'background', phase: 'cleared', via: 'screen' }]);
   send('Stop', { stop_hook_active: true });
   t.mock.timers.tick(STOP_GRACE_MS);
   assert.equal(worker.info.status, 'done');
+});
+test('telemetry traces a Stop blocked for team news and a background hold that the wake turn ends', (t) => {
+  const { worker, send, traces } = hookRig(t, { pending: () => true });
+  const term = new ServerTerminal({ cols: 80, rows: 8 });
+  void (t.after(() => term.dispose()), term.write('? for help'), (worker.term = term));
+  send('Stop');
+  assert.deepEqual(traces, [{ event: 'stop', outcome: 'blocked', notes: 1, reminder: true }]);
+  void (send('Stop', { stop_hook_active: true }), t.mock.timers.tick(STOP_GRACE_MS));
+  void (assert.equal(worker.info.status, 'working'), assert.deepEqual([traces[1]?.event, traces[1]?.phase, traces[1]?.via], ['background', 'held', 'stop']));
+  send('UserPromptSubmit', { prompt: 'Background command finished' });
+  void (assert.deepEqual(traces.slice(2), [{ event: 'background', phase: 'cleared', via: 'hook', hook: 'UserPromptSubmit' }]), assert.equal(worker.backgroundAt, undefined));
 });
 test('subagent starts and stops do not replace the parent session or consume its launch prompt', (t) => {
   const { worker, send, calls } = hookRig(t);

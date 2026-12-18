@@ -67,6 +67,8 @@ export type TeamOptions = {
   leadView?(lead: string): Partial<WakeLeadView> | undefined;
   teammatesElsewhere?(lead: string, rich: boolean): WakeTeammate[];
   holdMaxMs?: number;
+  /** Lead wake decisions, for local telemetry. */
+  trace?(lead: string, d: Record<string, unknown>): void;
 };
 export const HOLD_MAX_MS = 10 * 60_000;
 export type TeamEventKind = 'report' | 'question' | 'pr' | 'done' | 'needs_input' | 'stopped' | 'left' | 'sent_home';
