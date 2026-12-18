@@ -11,6 +11,40 @@ import { read, remember } from '../dashboard/storage';
 import { level, Mic, Speaker, type MicError } from './audio';
 import { LiveCall, LiveCallError } from './live';
 const DOCK_KEY = 'droid-office:voice-dock';
+/** A team worker's id on the Orchestrator's team, by name (case-insensitive); undefined when no such worker is on her team. */
+export function teamWorkerId(state: MissionControlState | undefined, name: string): string | undefined {
+  const wanted = name.trim().toLowerCase();
+  return state?.orchestrator.team.find((m) => m.name.trim().toLowerCase() === wanted)?.id;
+}
+type TeamRequest = (msg: ClientMsg) => Promise<{ ok: boolean; error?: string }>;
+/** Messages a team worker through the companion protocol; an honest refusal when the name is off her team. */
+export async function promptTeamWorker(request: TeamRequest, state: MissionControlState | undefined, name: string, text: string): Promise<string | undefined> {
+  const id = teamWorkerId(state, name);
+  if (!id) return `No worker named ${name.trim() || 'that'} is on my team.`;
+  const r = await request({ t: 'worker.prompt', workerId: id, prompt: text.slice(0, 20000) });
+  return r.ok ? undefined : (r.error ?? 'The office refused it.');
+}
+/** Stops a team worker's turn through the companion protocol; an honest refusal when the name is off her team. */
+export async function stopTeamWorker(request: TeamRequest, state: MissionControlState | undefined, name: string): Promise<string | undefined> {
+  const id = teamWorkerId(state, name);
+  if (!id) return `No worker named ${name.trim() || 'that'} is on my team.`;
+  const r = await request({ t: 'worker.interrupt', workerId: id });
+  return r.ok ? undefined : (r.error ?? 'The office refused it.');
+}
+/** One page of a worker's Thread over the companion protocol; the office's refusal is the rejection. */
+export function fetchWorkerThreadPage(net: Pick<Net, 'onMessage' | 'send'>, workerId: string, before?: number): Promise<Extract<ServerMsg, { t: 'thread.snapshot' }>> {
+  const request = `voice-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => void (off(), reject(new Error('The office didn’t send the thread.'))), 10_000);
+    const off = net.onMessage((m: ServerMsg) => {
+      if (m.t !== 'thread.snapshot' || m.workerId !== workerId || m.request !== request) return;
+      void (clearTimeout(timer), off());
+      if (m.error) reject(new Error(m.error));
+      else resolve(m);
+    });
+    if (!net.send({ t: 'thread.read', workerId, request, ...(before !== undefined ? { before } : {}) })) void (clearTimeout(timer), off(), reject(new Error('Disconnected from the office.')));
+  });
+}
 export type CallHost = {
   net: Net;
   mission(): MissionControlState | undefined;
@@ -542,6 +576,17 @@ export function createVoiceCall(host: CallHost) {
       prompt: (text, typed) => action({ t: 'orchestrator.prompt', prompt: text, voice: true, ...(typed ? { typed } : {}) }),
       interrupt: () => action({ t: 'orchestrator.interrupt' }),
       readThread,
+      readWorkerThread: async (name) => {
+        const id = teamWorkerId(host.mission(), name);
+        if (!id) return `No worker named ${name} is on my team.`;
+        try {
+          return (await fetchWorkerThreadPage(host.net, id)).entries;
+        } catch (err) {
+          return err instanceof Error ? err.message : String(err);
+        }
+      },
+      messageWorker: (name, text) => promptTeamWorker((m) => host.net.request(m), host.mission(), name, text),
+      stopWorker: (name) => stopTeamWorker((m) => host.net.request(m), host.mission(), name),
       mission: host.mission,
       respond: (responses) => live.respond(responses),
       update: (text) => live.sendText(text),

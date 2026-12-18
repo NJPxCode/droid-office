@@ -3,6 +3,7 @@ import type { LiveConnectConfig, LiveConnectParameters, LiveSendRealtimeInputPar
 import { WebSocket, type RawData } from 'ws';
 import { LiveCall, type LiveTransport } from '../shared/live-call.js';
 import type { MissionControlState } from '../shared/mission-control.js';
+import { isAsleep } from '../shared/status.js';
 import { formatCost, LiveUsageMeter, voiceCost, type VoiceVia } from '../shared/voice-cost.js';
 import { activityWords, declaredVoiceTools, VoiceRelay, type VoiceRelayEvent } from '../shared/voice-relay.js';
 import { parseVoiceCallUp, stillWorkingLabel, VOICE_MIC_RATE, VOICE_SPEAKER_RATE, type VoiceCallDown, type VoiceCallPhase, type VoiceCallWork, type VoiceNoteTone } from '../shared/voice-wire.js';
@@ -35,6 +36,8 @@ export type VoiceOffice = {
   interrupt(): string | undefined;
   /** One page of the Orchestrator's Thread, newest last, before `before`. */
   readThread(before?: number): Promise<{ sessionId?: string; entries: readonly ThreadEntry[]; hasMore: boolean; error?: string }>;
+  /** The Orchestrator's team as hosted workers, for her worker tools. Omitted on a call with no team access. */
+  teamWorkers?(): VoiceTeamWorker[];
   /** A call went live or ended: the Orchestrator asks its questions in its replies while one is live. */
   voiceCall(id: string, on: boolean): void;
   usage(id: string, via: VoiceVia, report: VoiceUsageReport): void;
@@ -42,6 +45,57 @@ export type VoiceOffice = {
   gemini?: LiveTransport['open'];
   now?(): number;
 };
+/** One team worker a hosted call may look at, message or stop. The office resolves its floor, manager and session. */
+export type VoiceTeamWorker = {
+  name: string;
+  status: import('../shared/protocol.js').WorkerStatus;
+  kind?: string;
+  lead?: string;
+  activity?: string;
+  title?: string;
+  floorName?: string;
+  session(): ThreadSession | undefined;
+  busy(): boolean;
+  read(source: ThreadSession, before: number | undefined, busy: boolean): Promise<ThreadPage>;
+  prompt(text: string): string | undefined;
+  resume(text: string): string | undefined;
+  interrupt(): boolean;
+};
+const voiceStatusWord = (status: VoiceTeamWorker['status']) => ({ starting: 'starting', idle: 'idle', working: 'working', needs_input: 'waiting for the owner', done: 'turn ended', exited: 'stopped', offline: 'offline' })[status] ?? status;
+/** Her check on one worker: what it is doing, or an honest not-found naming her team. */
+export function voiceWorkerStatus(team: readonly VoiceTeamWorker[], name: string): Record<string, unknown> {
+  const wanted = name.trim().toLowerCase();
+  const found = team.find((w) => w.name.trim().toLowerCase() === wanted);
+  if (!found) return { error: `No worker named ${name.trim() || 'that'} is on my team. My team is: ${team.map((w) => w.name).join(', ') || 'nobody right now'}.` };
+  const doing = found.status === 'working' || found.status === 'starting' ? activityWords(found.activity) : undefined;
+  return { name: found.name, status: voiceStatusWord(found.status), ...(found.title ? { task: found.title } : {}), ...(doing ? { doing } : {}) };
+}
+/** The latest page of a team worker's Thread; a page read across its restart is refused, as the Orchestrator's is. */
+export async function workerThreadPage(worker: VoiceTeamWorker): Promise<readonly ThreadEntry[] | string> {
+  const source = worker.session();
+  if (!source) return `${worker.name} has no conversation yet.`;
+  try {
+    const page = await worker.read(source, undefined, worker.busy());
+    if (worker.session()?.sessionId !== source.sessionId) return `${worker.name}’s conversation changed. Read the thread again.`;
+    if (page.error) return `${worker.name}: ${page.error}`;
+    return page.entries;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
+  }
+}
+/** Messages a team worker as her lead message: resumed when asleep, refused while it cannot take one. */
+export function voiceWorkerPrompt(worker: VoiceTeamWorker, text: string): string | undefined {
+  if (worker.kind === 'shell') return `${worker.name} is a shell: shells have no Droid session to message.`;
+  if (worker.status === 'starting') return `${worker.name} is still starting up: try again in a few seconds.`;
+  if (worker.status === 'needs_input') return `${worker.name} is waiting on an answer in its own terminal${worker.activity ? ` (${worker.activity})` : ''}: someone has to answer it there.`;
+  return isAsleep(worker.status) ? worker.resume(text) : worker.prompt(text);
+}
+/** Stops a team worker's turn; refused when it is not working. */
+export function voiceWorkerStop(worker: VoiceTeamWorker): string | undefined {
+  if (worker.kind === 'shell') return `${worker.name} is a shell: there is no turn to stop.`;
+  if (worker.status !== 'working') return `${worker.name} is not working. Nothing was stopped.`;
+  return worker.interrupt() ? undefined : `${worker.name} is not running. Nothing was stopped.`;
+}
 /** What the call says to its companion. */
 export type VoicePeer = { send(msg: VoiceCallDown): void; audio(pcm: Buffer): void; close(): void };
 type Caller = { device?: string; dashboard: boolean };
@@ -273,6 +327,18 @@ export class VoiceSession {
       prompt: async (words, typed) => office.prompt(words, !!typed, this.caller.device),
       interrupt: async () => office.interrupt(),
       readThread: (after) => readThreadSince(office.readThread, after),
+      readWorkerThread: async (name) => {
+        const found = (office.teamWorkers?.() ?? []).find((w) => w.name.trim().toLowerCase() === name.trim().toLowerCase());
+        return found ? workerThreadPage(found) : `No worker named ${name} is on my team.`;
+      },
+      messageWorker: async (name, text) => {
+        const found = (office.teamWorkers?.() ?? []).find((w) => w.name.trim().toLowerCase() === name.trim().toLowerCase());
+        return found ? voiceWorkerPrompt(found, text) : `No worker named ${name} is on my team.`;
+      },
+      stopWorker: async (name) => {
+        const found = (office.teamWorkers?.() ?? []).find((w) => w.name.trim().toLowerCase() === name.trim().toLowerCase());
+        return found ? voiceWorkerStop(found) : `No worker named ${name} is on my team.`;
+      },
       mission: () => office.mission(),
       respond: (responses) => live.respond(responses),
       update: (words) => live.sendText(words),

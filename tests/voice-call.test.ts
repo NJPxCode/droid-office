@@ -5,6 +5,82 @@ import { buildSync } from 'esbuild';
 import { browserStatus, closeBrowser, launchBrowser, newIsolatedContext } from '../src/server/whiteboard-browser.js';
 import { geminiLiveSetup } from '../src/server/gemini-live.js';
 import { VOICE_TOOLS } from '../src/shared/voice-relay.js';
+import { fetchWorkerThreadPage, promptTeamWorker, stopTeamWorker, teamWorkerId } from '../src/client/voice/call.ts';
+import type { MissionControlState } from '../src/shared/mission-control.js';
+import type { ClientMsg } from '../src/shared/protocol.js';
+
+const mission = {
+  orchestrator: {
+    settings: { on: true },
+    choice: {},
+    team: [
+      { id: 'kai-id', name: 'Kai', floor: 'f1', floorName: 'Office', status: 'working' },
+      { id: 'pixel-id', name: 'Pixel', floor: 'f1', floorName: 'Office', status: 'idle' },
+    ],
+    agent: { worker: { id: 'orchestrator', name: 'Orchestrator', status: 'idle', createdAt: 1, sessionId: 's1' }, team: [] },
+  },
+  bots: [],
+} as unknown as MissionControlState;
+
+test('the web call resolves team workers by name, case-insensitively, against the Orchestrator team', () => {
+  assert.equal(teamWorkerId(mission, 'Kai'), 'kai-id');
+  assert.equal(teamWorkerId(mission, 'kai'), 'kai-id');
+  assert.equal(teamWorkerId(mission, ' PIXEL '), 'pixel-id');
+  assert.equal(teamWorkerId(mission, 'Nobody'), undefined);
+  assert.equal(teamWorkerId(undefined, 'Kai'), undefined);
+});
+
+test('the web call messages and stops a team worker through the companion protocol, refusing names off the team', async () => {
+  const sent: ClientMsg[] = [];
+  const request = async (m: ClientMsg) => {
+    sent.push(m);
+    return { ok: true };
+  };
+  assert.equal(await promptTeamWorker(request, mission, 'kai', 'Pause and report'), undefined);
+  assert.deepEqual(sent, [{ t: 'worker.prompt', workerId: 'kai-id', prompt: 'Pause and report' }]);
+  assert.equal(await stopTeamWorker(request, mission, 'Kai'), undefined);
+  assert.deepEqual(sent.at(-1), { t: 'worker.interrupt', workerId: 'kai-id' });
+  assert.match(String(await promptTeamWorker(request, mission, 'Nobody', 'Hi')), /Nobody/);
+  assert.match(String(await stopTeamWorker(request, mission, 'Nobody')), /Nobody/);
+  assert.equal(sent.length, 2, 'an unknown name sends nothing');
+  const refused = async (_m: ClientMsg) => ({ ok: false, error: 'Kai is not running. Nothing was stopped.' });
+  assert.match(String(await stopTeamWorker(refused, mission, 'Kai')), /Nothing was stopped/);
+});
+
+test('the web call reads a team worker’s thread page and surfaces the office’s refusal', async () => {
+  const readers = new Set<(m: never) => void>();
+  const sent: ClientMsg[] = [];
+  const net = {
+    onMessage(fn: (m: never) => void) {
+      readers.add(fn);
+      return () => readers.delete(fn);
+    },
+    send(m: ClientMsg) {
+      sent.push(m);
+      const reply =
+        (m as { workerId?: string; request?: string }).workerId === 'kai-id'
+          ? { t: 'thread.snapshot', workerId: 'kai-id', request: (m as { request?: string }).request, sessionId: 'kai-1', hasMore: false, entries: [{ id: '1', seq: 1, role: 'user', kind: 'text', text: 'Build it' }] }
+          : {
+              t: 'thread.snapshot',
+              workerId: (m as { workerId?: string }).workerId,
+              request: (m as { request?: string }).request,
+              entries: [],
+              hasMore: false,
+              error: 'Thread is available only for office-owned Droid workers with a session on this floor.',
+            };
+      queueMicrotask(() => readers.forEach((fn) => fn(reply as never)));
+      return true;
+    },
+  };
+  const page = await fetchWorkerThreadPage(net, 'kai-id');
+  assert.equal(page.sessionId, 'kai-1');
+  assert.equal(page.entries[0].text, 'Build it');
+  assert.deepEqual(
+    sent.map((m) => m.t),
+    ['thread.read'],
+  );
+  await assert.rejects(fetchWorkerThreadPage(net, 'missing-id'), /available only for/);
+});
 
 const browser = browserStatus();
 test('the call starts audio on the click, watches separately from the terminal and reads back to the start of a long turn', { skip: !browser.installed && `Chromium is not installed in ${browser.path}` }, async (t) => {

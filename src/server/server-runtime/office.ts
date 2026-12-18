@@ -62,7 +62,7 @@ import { ThreadLiveTracker } from '../thread-live.js';
 import { ThreadWatchHub } from '../thread-watch.js';
 import { Upgrader } from '../upgrade.js';
 import { VoiceCallLedger } from '../voice-calls.js';
-import { orchestratorThread, VoiceCalls, type HostedVoiceConfig } from '../voice-session.js';
+import { orchestratorThread, VoiceCalls, type HostedVoiceConfig, type VoiceTeamWorker } from '../voice-session.js';
 import { voiceSessionConfig, VoiceSettingsStore, voiceSettingsState } from '../voice-settings.js';
 import { WakeFilter } from '../wake-filter.js';
 import { WebCompanion } from '../web-companion.js';
@@ -82,10 +82,11 @@ import { GUEST_WS_PROTOCOL, guestFloorIds } from '../../shared/guest-links.js';
 import { GUEST_ORCHESTRATOR_BLOCKED, guestSeesChat, guestSeesFloor, type GuestNamed } from '../../shared/guest-policy.js';
 import { STREAM } from '../../shared/jukebox.js';
 import { elevatorSpot, nextFreeSeat, streetBelow } from '../../shared/layout.js';
-import { ORCHESTRATOR_ID, type MissionControlState, type OrchestratorSettings } from '../../shared/mission-control.js';
+import { ORCHESTRATOR_ID, ORCHESTRATOR_NAME, type MissionControlState, type OrchestratorSettings } from '../../shared/mission-control.js';
 import { OFFICE_SHELL_ID } from '../../shared/office-shell.js';
 import { NO_PIPELINES } from '../../shared/pipelines.js';
 import { PROMPTS, PROMPT_MAX, isPromptId } from '../../shared/prompts.js';
+import { workerMessageVars } from '../../shared/prompts.js';
 import { AUTO_DESK, isAgentEffort, type Arrival, type ClientMsg, type FloorInfo, type FloorView } from '../../shared/protocol.js';
 import { VOICE_CALL_PATH } from '../../shared/voice-wire.js';
 import { geminiLiveSetup } from '../gemini-live.js';
@@ -431,6 +432,38 @@ export async function startServer(cfg: Config) {
     const { key, model, tools, thinkingLevel } = voiceSession();
     return key ? { key, model, setup: (handle) => geminiLiveSetup(handle, { model, tools, thinkingLevel }) } : { error: 'Calls need a Gemini key. Connect one in the office under Settings → Voice calls.' };
   };
+  /** The Orchestrator's team as workers a hosted call may message or stop, on their own floors. */
+  const voiceTeamWorkers = (): VoiceTeamWorker[] => {
+    const out: VoiceTeamWorker[] = [];
+    for (const floor of floors.values()) {
+      for (const info of floor.workers.list().filter((w) => w.lead === ORCHESTRATOR_ID)) {
+        const idle = isAsleep(info.status);
+        out.push({
+          name: info.name,
+          status: info.status,
+          kind: info.kind,
+          lead: info.lead,
+          ...(info.activity ? { activity: info.activity } : {}),
+          ...(info.task?.name ? { title: info.task.name } : {}),
+          floorName: floor.def.name,
+          session: () => {
+            const cur = floor.workers.get(info.id);
+            return cur ? floor.workers.threadSession(info.id) : undefined;
+          },
+          busy: () => floor.workers.threadBusy(info.id),
+          read: (source, before, busy) => workerThreads.read(source, before, busy),
+          prompt: (text) => floor.workers.prompt(info.id, officePrompt(prompts, 'subagent.message', { from: ORCHESTRATOR_NAME, ...workerMessageVars(text) })),
+          resume: (text) => floor.workers.resume(info.id, officePrompt(prompts, 'subagent.message', { from: ORCHESTRATOR_NAME, ...workerMessageVars(text) })),
+          interrupt: () => {
+            const co = cloud.find(info.id);
+            if (co) return void cloud.message({ t: 'worker.interrupt', workerId: info.id }, { who: ORCHESTRATOR_NAME, client: 'voice', warn: () => undefined, done: () => undefined }), true;
+            return idle ? false : floor.workers.cancelTurn(info.id);
+          },
+        });
+      }
+    }
+    return out;
+  };
   const voiceSessions = new VoiceCalls({
     config: voiceConfig,
     mission: () => missionState(),
@@ -446,6 +479,7 @@ export async function startServer(cfg: Config) {
       (source, before, busy) => workerThreads.read(source, before, busy),
       () => orchestrator.workers.threadBusy(ORCHESTRATOR_ID),
     ),
+    teamWorkers: voiceTeamWorkers,
     voiceCall: (id, on) => orchestrator.voiceCall(id, on),
     usage: (id, via, report) => void voiceCalls.report(id, via, report),
   });

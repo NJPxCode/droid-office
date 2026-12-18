@@ -78,11 +78,13 @@ test('Gemini receives the scope of voice status and the route for other workers'
   try {
     const setup = ws.sent[0].setup as ReturnType<typeof geminiLiveSetup>;
     const status = setup.tools.flatMap((t) => t.functionDeclarations).find((tool) => tool.name === VOICE_TOOLS.status);
-    assert.match(status?.description ?? '', /the Orchestrator and its own team only/);
+    assert.match(status?.description ?? '', /what you and your team are doing right now: your own status and every worker on your team/);
     assert.match(status?.description ?? '', /A missing worker has unknown status/);
+    assert.match(status?.description ?? '', /never call both for the same request/);
     const system = setup.systemInstruction.parts[0].text;
-    assert.match(system, /named worker you don't know is currently on that team.*send the question straight to ask_orchestrator/);
-    assert.match(system, /Don't claim completion without an explicit task outcome for that worker/);
+    assert.match(system, /result says you have no one by that name on your team, say that plainly, in the first person/);
+    assert.match(system, /never claim a task is complete from status alone, without an explicit task outcome/);
+    assert.match(system, /Outcomes, branches, pull requests, tests, history and opinions beyond the result go to think_deeper/);
   } finally {
     call.close();
   }

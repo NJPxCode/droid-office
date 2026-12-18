@@ -109,15 +109,15 @@ test('what is cut from a message leaves at most one blank line', () => {
   void (assert.equal(withoutReminders(`Words\n\n${line}\n\nPictures:\n/tmp/a.png`), 'Words\n\nPictures:\n/tmp/a.png'), assert.equal(withoutReminders(`Words\n\n\n${line}\n\n\nMore`), 'Words\n\nMore'));
   void (assert.equal(withoutReminders('One\n<system-reminder>x</system-reminder>\nTwo'), 'One\n\nTwo'), assert.equal(withoutReminders('One\n\n\n\nTwo'), 'One\n\n\n\nTwo', 'untouched text keeps its own spacing'));
 });
-test('voice prompts share one completion rule and route unknown-team status questions to ask_orchestrator', () => {
+test('voice prompts share one completion rule and route unknown-team status questions to think_deeper', () => {
   assert.ok(VOICE_COMPLETION_RULE.length > 0);
   assert.ok(VOICE_CALL_CONTEXT.includes(VOICE_COMPLETION_RULE), 'Orchestrator call notice carries the shared completion rule');
   const setup = geminiLiveSetup();
   const brief = setup.systemInstruction.parts[0].text;
   const status = setup.tools[0].functionDeclarations.find((d) => d.name === VOICE_TOOLS.status);
   assert.ok(brief.includes(VOICE_COMPLETION_RULE), 'Gemini brief carries the shared completion rule');
-  assert.match(brief, /"Is <name> done\?"/);
-  assert.match(brief, /absent entry|absent status entry/i);
-  assert.match(status?.description ?? '', /"Is <name> done\?"/);
-  assert.match(status?.description ?? '', /absent entry|absent status entry/i);
+  assert.match(brief, /result says you have no one by that name on your team, say that plainly, in the first person/);
+  assert.match(brief, /A worker missing from the result has unknown status, not a finished task/);
+  assert.match(status?.description ?? '', /A missing worker has unknown status, not a finished task/);
+  assert.match(status?.description ?? '', /"turn ended" means only that their turn ended/);
 });
