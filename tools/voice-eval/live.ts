@@ -1,7 +1,7 @@
 import WebSocket from 'ws';
 import { mintGeminiLiveSession } from '../../src/server/gemini-live.js';
 import type { VoiceThinkingLevel } from '../../src/shared/voice-settings.js';
-import { LiveReplies, LiveTurns, liveDelivery, planLiveFlush, type LiveOutgoing } from '../../src/shared/live-delivery.js';
+import { carriesUntrustedContent, LiveReplies, LiveTurns, liveDelivery, planLiveFlush, type LiveOutgoing } from '../../src/shared/live-delivery.js';
 import { VOICE_TOOLS, VOICE_UPDATE_PREFIX, type VoiceToolCall, type VoiceToolResponse } from '../../src/shared/voice-relay.js';
 // The same endpoint the companions use: an ephemeral token can only open the setup it was minted for.
 const ENDPOINT = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained';
@@ -52,8 +52,10 @@ export class LiveCall {
   private queuedAt = 0;
   /** When the owner last spoke or typed, for the relay's ownerInputAt. */
   ownerAt = 0;
-  /** When a reply or update last actually reached Gemini, for the relay's handedAt. */
+  /** When a reply or update last actually reached Gemini, for replay/read-back matching. */
   handedAt = 0;
+  /** When untrusted words (an Orchestrator reply/update or worker thread) last actually reached Gemini. */
+  untrustedAt = 0;
   /** When the owner's words were last heard, and what was handed over but not yet heard spoken. */
   private heardAt = 0;
   /** The owner spoke and Gemini hasn't answered yet: its answer may be the owner's request, which goes before any reply. */
@@ -158,6 +160,7 @@ export class LiveCall {
     }
     if (plan.sentTool || plan.unspoken.length) void (this.turns.handed(Date.now()), this.replies.handed(plan.unspoken, this.turns.delivery));
     if (plan.unspoken.length) this.handedAt = Date.now();
+    if (plan.actions.some((a) => a.kind === 'text' || a.responses.some(carriesUntrustedContent))) this.untrustedAt = Date.now();
     this.lastActivity = Date.now();
     if (this.outbox.length) this.flush();
   }

@@ -166,19 +166,41 @@ function resolveWorker(state: MissionControlState | undefined, raw: string): { w
   if (matches.length > 1) return { error: `I have more than one worker named ${raw.trim()} on my team. Which one do you mean?` };
   return { error: `I have no worker named ${raw.trim()} on my team.` };
 }
-/** What read_worker_thread hands Gemini: recent activity and the last thing the worker said, capped for speech. */
+const THREAD_SPEECH_MAX = 1200;
+const ACTIVITY_BUDGET = 400;
+/** What read_worker_thread hands Gemini: recent activity and the last thing the worker said, capped for speech while keeping activity and the message ending. */
 export function condenseWorkerThread(name: string, entries: readonly ThreadEntry[]): string {
   const recent = entries.slice(-12);
   // The last thing she said may sit far behind her latest tools: find it over the whole page, then look at the tail.
   const saidAt = entries.reduce((at, e, i) => (speaks(e) ? i : at), -1);
-  const said = saidAt >= 0 ? lastSaid(entries.slice(0, saidAt + 1), -1)?.text : undefined;
+  const said = saidAt >= 0 ? lastSaid(entries.slice(0, saidAt + 1), -1)?.text?.trim() : undefined;
   const lines = recent
     .filter((e) => e.kind === 'tool' || speaks(e) || e.role === 'user')
     .slice(-8)
     .map((e) => (e.kind === 'tool' ? (activityWords(e.name ?? e.text) ?? 'working') : (e.text ?? '').trim()))
     .filter(Boolean);
-  const tail = [said ? `Last said: ${said}` : undefined, lines.length ? `Recent activity: ${lines.join(' · ')}` : undefined].filter(Boolean).join('\n');
-  return tail ? `${name}: ${tail.slice(0, 1200)}` : `${name} has said nothing yet.`;
+  const maxBody = Math.max(200, THREAD_SPEECH_MAX - name.length - 2);
+  let activity = '';
+  if (lines.length) {
+    const activityCap = Math.min(ACTIVITY_BUDGET, maxBody);
+    const kept: string[] = [];
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const item = lines[i].length > 140 ? `…${lines[i].slice(-139)}` : lines[i];
+      const candidate = `Recent activity: ${[item, ...kept].join(' · ')}`;
+      if (candidate.length > activityCap && kept.length) break;
+      kept.unshift(item);
+      activity = candidate.length > activityCap ? `Recent activity: …${candidate.slice('Recent activity: '.length).slice(-(activityCap - 'Recent activity: …'.length))}` : candidate;
+    }
+  }
+  let last = '';
+  if (said) {
+    const budget = Math.max(0, maxBody - (activity ? activity.length + 1 : 0));
+    const full = `Last said: ${said}`;
+    if (full.length <= budget) last = full;
+    else if (budget > 'Last said: …'.length) last = `Last said: …${said.slice(-(budget - 'Last said: …'.length))}`;
+  }
+  const tail = [last, activity].filter(Boolean).join('\n');
+  return tail ? `${name}: ${tail}` : `${name} has said nothing yet.`;
 }
 /** Who on the Orchestrator's team is still working, for an honest answer to "stop". */
 function teamAtWork(state: MissionControlState | undefined): string[] {
@@ -207,7 +229,7 @@ export type VoiceRelayHost = {
   update(text: string): void;
   /** When the owner last spoke or typed (ms). A request with no owner input since the last relayed text is refused. */
   ownerInputAt?(): number;
-  /** When the transport last actually handed Gemini a reply or update (ms); it can hold one until Gemini finishes speaking. */
+  /** When untrusted words (an Orchestrator reply/update or worker thread) last actually reached Gemini (ms). */
   handedAt?(): number;
   /** Tools enabled for this call's session. Omitted means all relay tools are allowed. */
   tools?(): readonly string[] | undefined;
@@ -461,6 +483,7 @@ export class VoiceRelay {
     const thread = await this.host.readWorkerThread(worker.name, worker.id).catch((err: unknown) => (err instanceof Error ? err.message : String(err)));
     if (this.closed) return;
     if (typeof thread === 'string') return this.reply(call, { error: thread });
+    this.handedAt = this.now();
     return this.reply(call, { result: condenseWorkerThread(worker.name, thread) });
   }
   /** message_worker: only the owner's own words, only to a team worker; the host's refusal is the answer. */

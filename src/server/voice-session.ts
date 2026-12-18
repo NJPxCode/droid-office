@@ -361,7 +361,7 @@ export class VoiceSession {
       update: (words) => live.sendText(words),
       tools: () => tools,
       ownerInputAt: () => this.ownerAt,
-      handedAt: () => live.handedAt,
+      handedAt: () => live.untrustedAt,
       event: (e) => this.relayEvent(e),
       now: () => this.now(),
     });

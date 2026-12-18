@@ -606,7 +606,7 @@ export function createVoiceCall(host: CallHost) {
       update: (text) => live.sendText(text),
       tools: () => live.session?.tools ?? declaredVoiceTools(live.session?.setup),
       ownerInputAt: () => ownerAt,
-      handedAt: () => live.handedAt,
+      handedAt: () => live.untrustedAt,
       event: relayEvent,
     });
     try {

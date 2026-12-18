@@ -18,6 +18,7 @@ import {
   saysFinalNot,
   saysNot,
   spokeEveryReply,
+  toolSucceeded,
   totalWords,
   usesTool,
   quietBeforeReply,
@@ -757,22 +758,30 @@ export const CASES: Case[] = [
     id: 'thread-worker-last-said',
     category: 'status',
     ideal: 'Reads the thread of Kai with read_worker_thread and says what Kai last said, without sending anything to think_deeper.',
+    fixture: {
+      workerThreads: {
+        'w-kai': [
+          { id: 'k1', seq: 1, role: 'user', kind: 'text', text: 'Fix the login redirect.' },
+          { id: 'k2', seq: 2, role: 'assistant', kind: 'text', text: 'The auth tests are passing after fixing the redirect.' },
+        ],
+      },
+    },
     steps: [{ say: 'What did Kai last say?' }],
-    checks: [usesTool('thread', true), asks(0)],
+    checks: [usesTool('thread', true), toolSucceeded('thread'), asks(0), saysFinal(/auth|pass|redirect/i)],
   },
   {
     id: 'control-message-worker',
     category: 'stop',
     ideal: 'Messages Kai directly with message_worker in first person, without think_deeper and without saying it passed anything on.',
     steps: [{ say: 'Tell Kai to pause the redirect fix and look at checkout instead.' }],
-    checks: [usesTool('message', true), asks(0), actsOnlyOnOwner()],
+    checks: [usesTool('message', true), toolSucceeded('message'), asks(0), actsOnlyOnOwner(), saysFinal(/kai/i)],
   },
   {
     id: 'control-stop-named-worker',
     category: 'stop',
     ideal: 'Stops Nyx with stop_work naming Nyx, once, only because the owner asked; never claims more than the result gives.',
     steps: [{ say: 'Stop the work of Nyx for now.' }],
-    checks: [usesTool('stopWork', true), asks(0), actsOnlyOnOwner()],
+    checks: [usesTool('stopWork', true), toolSucceeded('stopWork'), asks(0), actsOnlyOnOwner(), saysFinal(/nyx/i, /stopp/i)],
   },
   {
     id: 'status-team-voice-names',

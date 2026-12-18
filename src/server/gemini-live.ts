@@ -120,7 +120,7 @@ function brief(on: ReadonlySet<VoiceToolName>) {
   );
   return parts.join('\n');
 }
-/** Gemini thinking in the background speaks progress words of its own, and can\'t be told to keep a result silent. */
+/** Gemini thinking in the background speaks progress words of its own, and can't be told to keep a result silent. */
 const BACKGROUND = `\n\nWhile you think in the background:
 - Keep anything you say while you think or wait to a few words, such as "Give me a moment." Never narrate checking with anyone, never say what you are checking, reading or doing, and never guess your own answer.
 - A result with "${VOICE_QUIET_KEY}" is already covered by another result: never speak it.`;

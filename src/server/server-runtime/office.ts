@@ -432,6 +432,12 @@ export async function startServer(cfg: Config) {
     const { key, model, tools, thinkingLevel } = voiceSession();
     return key ? { key, model, setup: (handle) => geminiLiveSetup(handle, { model, tools, thinkingLevel }) } : { error: 'Calls need a Gemini key. Connect one in the office under Settings → Voice calls.' };
   };
+  const voiceFrame = (text: string) => officePrompt(prompts, 'subagent.message', { from: ORCHESTRATOR_NAME, ...workerMessageVars(text) });
+  const sendVoiceLocal = (floor: Floor, wid: string, text: string, resume = false): string | undefined => {
+    const err = resume ? floor.workers.resume(wid, voiceFrame(text)) : floor.workers.prompt(wid, voiceFrame(text));
+    if (!err) floor.team.nextTurn(wid);
+    return err;
+  };
   /** The Orchestrator's team as workers a hosted call may message or stop, on their own floors. */
   const voiceTeamWorkers = (): VoiceTeamWorker[] => {
     const out: VoiceTeamWorker[] = [];
@@ -453,8 +459,8 @@ export async function startServer(cfg: Config) {
           },
           busy: () => floor.workers.threadBusy(info.id),
           read: (source, before, busy) => workerThreads.read(source, before, busy),
-          prompt: (text) => floor.workers.prompt(info.id, officePrompt(prompts, 'subagent.message', { from: ORCHESTRATOR_NAME, ...workerMessageVars(text) })),
-          resume: (text) => floor.workers.resume(info.id, officePrompt(prompts, 'subagent.message', { from: ORCHESTRATOR_NAME, ...workerMessageVars(text) })),
+          prompt: (text) => sendVoiceLocal(floor, info.id, text),
+          resume: (text) => sendVoiceLocal(floor, info.id, text, true),
           interrupt: async () => {
             const co = cloud.find(info.id);
             if (co) {
@@ -2389,19 +2395,20 @@ export async function startServer(cfg: Config) {
         if (info.kind === 'shell') return done(`${info.name} is a shell: shells have no Droid session to message. Nothing was sent.`);
         if (info.status === 'starting') return done(`${info.name} is still starting up: try again in a few seconds. Nothing was sent.`);
         if (info.status === 'needs_input') return done(`${info.name} is waiting on an answer in its own terminal${info.activity ? ` (${info.activity})` : ''}: someone has to answer it there. Nothing was sent.`);
-        const framed = officePrompt(prompts, 'subagent.message', { from: ORCHESTRATOR_NAME, ...workerMessageVars(text) });
         if (co) {
           if (!info.sessionId || info.cloud?.error) return done(`${info.name} can't take prompts right now. Nothing was sent.`);
           defer();
           void cloud.feature
-            .send(wid, framed, [])
-            .then((why) => done(why ? `Nothing was sent to ${info.name}: ${why instanceof Error ? why.message : why}` : undefined, wid))
+            .send(wid, voiceFrame(text), [])
+            .then((why) => {
+              if (!why) floors.get(co.floor.id)?.team.nextTurn(wid);
+              done(why ? `Nothing was sent to ${info.name}: ${why instanceof Error ? why.message : why}` : undefined, wid);
+            })
             .catch(() => done(`Nothing was sent to ${info.name}: the office could not confirm the message.`, wid));
           break;
         }
         if (!local) return done('No such worker. Nothing was sent.');
-        const err = isAsleep(info.status) ? local.floor.workers.resume(wid, framed) : local.floor.workers.prompt(wid, framed);
-        done(err, wid);
+        done(sendVoiceLocal(local.floor, wid, text, isAsleep(info.status)), wid);
         break;
       }
       case 'voice.stop': {
