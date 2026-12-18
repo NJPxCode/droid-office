@@ -3,6 +3,8 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { buildSync } from 'esbuild';
 import { browserStatus, closeBrowser, launchBrowser, newIsolatedContext } from '../src/server/whiteboard-browser.js';
+import { geminiLiveSetup } from '../src/server/gemini-live.js';
+import { VOICE_TOOLS } from '../src/shared/voice-relay.js';
 
 const browser = browserStatus();
 test('the call starts audio on the click, watches separately from the terminal and reads back to the start of a long turn', { skip: !browser.installed && `Chromium is not installed in ${browser.path}` }, async (t) => {
@@ -210,4 +212,81 @@ test('Quick Send uses the roof call, keeps a blocked draft through folding and r
   await open();
   await page.waitForFunction('events.at(-1)?.kind === "ended"');
   assert.deepEqual(await events(), ['ready', 'settings', 'ended']);
+});
+test('at HIGH the dock keeps Gemini’s filler and earlier answers in the transcript rather than hiding them as the reply’s reading', { skip: !browser.installed && `Chromium is not installed in ${browser.path}` }, async (t) => {
+  t.after(closeBrowser);
+  const ctx = await newIsolatedContext(await launchBrowser());
+  const page = await ctx.newPage();
+  await ctx.route('**/*', (route) => route.abort());
+  await ctx.route('http://localhost/', (route) => route.fulfill({ contentType: 'text/html', body: '<button id="call">Call</button><div id="toasts"></div>' }));
+  const highSetup = geminiLiveSetup(undefined, { thinkingLevel: 'HIGH' });
+  await ctx.route('http://localhost/api/live/session', (route) => route.fulfill({ json: { token: 'test', model: 'gemini-live-1', tools: [VOICE_TOOLS.ask], setup: highSetup, expiresAt: Date.now() + 60_000 } }));
+  let geminiSend: ((m: unknown) => void) | undefined;
+  await ctx.routeWebSocket('**/*', (ws) => {
+    geminiSend = (m) => ws.send(JSON.stringify(m));
+    ws.onMessage((data) => {
+      const frame = JSON.parse(String(data));
+      if (frame.setup) ws.send(JSON.stringify({ setupComplete: {} }));
+    });
+  });
+  await page.goto('http://localhost/');
+  const bundle = buildSync({
+    stdin: {
+      resolveDir: process.cwd(),
+      contents: `import { createVoiceCall } from './src/client/voice/call';
+          const readers = new Set();
+          const worker = { createdAt: 1, sessionId: 's', status: 'idle', workedMs: 0 };
+          let entries = [];
+          navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('', 'NotAllowedError'); };
+          const net = {
+            onStatus() {},
+            onMessage(fn) { readers.add(fn); return () => readers.delete(fn); },
+            request() { return Promise.resolve({ ok: true }); },
+            send(m) {
+              if (m.t !== 'thread.read') return true;
+              queueMicrotask(() => readers.forEach((fn) => fn({ ...m, t: 'thread.snapshot', sessionId: 's', hasMore: false, entries })));
+              return true;
+            },
+          };
+          const call = createVoiceCall({
+            net,
+            live: () => true,
+            mission: () => ({ orchestrator: { agent: { worker }, settings: { on: true }, team: [] } }),
+            geminiSettings: () => {},
+            openOrchestrator: () => {},
+            answerOrchestrator: () => {},
+          });
+          document.querySelector('#call').onclick = () => void call.start();
+          window.finishTurn = (reply) => {
+            worker.status = 'working';
+            call.missionChanged();
+            entries = [
+              { id: '1', seq: 1, role: 'user', text: 'Is Pixel done?', kind: 'text' },
+              { id: '2', seq: 2, role: 'assistant', text: reply, kind: 'text' },
+            ];
+            worker.status = 'idle';
+            worker.workedMs = 1000;
+            call.missionChanged();
+          };`,
+    },
+    bundle: true,
+    write: false,
+  });
+  await page.addScriptTag({ content: bundle.outputFiles[0].text });
+  await page.locator('#call').click();
+  await page.getByText('Mic off · type to talk').waitFor({ timeout: 3000 });
+  geminiSend!({ toolCall: { functionCalls: [{ id: 'c1', name: VOICE_TOOLS.ask, args: { request: 'Is Pixel done?' } }] } });
+  await page.waitForTimeout(50);
+  await page.evaluate("window.finishTurn('Yes, Pixel is done.')");
+  await page.locator('.voice-hero-text', { hasText: 'Yes, Pixel is done.' }).waitFor({ timeout: 3000 });
+  // Mirror tests/voice-session.test.ts:169-178 — at HIGH, Gemini speaks an earlier turn / filler before the reply.
+  geminiSend!({ serverContent: { turnComplete: true } });
+  geminiSend!({ serverContent: { outputTranscription: { text: 'The latest commit is' } } });
+  await page.waitForTimeout(50);
+  geminiSend!({ serverContent: { turnComplete: true } });
+  geminiSend!({ serverContent: { outputTranscription: { text: 'Yes, Pixel is done.' } } });
+  geminiSend!({ serverContent: { turnComplete: true } });
+  await page.waitForTimeout(50);
+  const geminiLines = await page.locator('.voice-line.gemini .voice-text').allTextContents();
+  assert.deepEqual(geminiLines, ['The latest commit is', 'Yes, Pixel is done.'], 'HIGH must not drop the filler/earlier turn as "Reading the reply"');
 });

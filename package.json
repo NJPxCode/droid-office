@@ -52,6 +52,7 @@
   "license": "MIT",
   "dependencies": {
     "@factory/droid-sdk": "^0.12.0",
+    "@google/genai": "^3.11.1",
     "@lydell/node-pty": "^1.2.0-beta.18",
     "@modelcontextprotocol/server": "2.4.0",
     "ccusage": "20.1.3",

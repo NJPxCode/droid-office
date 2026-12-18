@@ -21,6 +21,7 @@ import type { ThreadLive } from './thread-live.js';
 import type { ThreadPresentation } from './thread-presentation.js';
 import type { Visit } from './visits.js';
 import type { VoiceTokens } from './voice-cost.js';
+import type { VoiceSettingsState, VoiceThinkingLevel, VoiceToolName } from './voice-settings.js';
 import type { OpEnvelope, WhiteboardUpdate } from './whiteboard.js';
 import type { PingHow } from './whiteboard-ping.js';
 import type { WorkerLabelSettings, WorkerLabelState } from './worker-labels.js';
@@ -416,7 +417,8 @@ type ClientMessage =
   | { t: 'orchestrator.interrupt' }
   | { t: 'orchestrator.voice'; on: boolean }
   /** `elapsed`: ms since the call started, as of sending. `duration`: a hung-up call's length in ms. */
-  | { t: 'voice.usage'; call: string; elapsed: number; turns: number; tokens: VoiceTokens; duration?: number }
+  | { t: 'voice.usage'; call: string; elapsed: number; turns: number; tokens: VoiceTokens; duration?: number /** The Live model the call's session runs on. */; model?: string }
+  | { t: 'voice.settings'; model?: string; tools?: Partial<Record<VoiceToolName, boolean>>; thinkingLevel?: VoiceThinkingLevel }
   | { t: 'orchestrator.reset' }
   | { t: 'orchestrator.set'; settings: OrchestratorSettings }
   | { t: 'ping'; at: number };
@@ -471,6 +473,7 @@ export type ServerMsg =
       prompts: PromptsState;
       factory: FactoryState;
       gemini?: GeminiConnectionState;
+      voice?: VoiceSettingsState;
       benchmarks?: BenchmarksState;
       setup: SetupState;
       subscriptions: SubscriptionsState;
@@ -519,6 +522,7 @@ export type ServerMsg =
   | { t: 'factory.setup'; ok: boolean; error?: string }
   | { t: 'gemini'; state: GeminiConnectionState }
   | { t: 'gemini.setup'; ok: boolean; error?: string; latencyMs?: number }
+  | { t: 'voice.settings'; state: VoiceSettingsState }
   | { t: 'benchmarks'; state: BenchmarksState }
   | { t: 'benchmarks.setup'; ok: boolean; error?: string }
   | { t: 'setup'; state: SetupState }

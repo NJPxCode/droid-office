@@ -7,6 +7,8 @@ import kotlinx.coroutines.*
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
 import okio.BufferedSink
+import okio.ByteString
+import okio.ByteString.Companion.toByteString
 fun OfficeApi(base: OkHttpClient = OkHttpClient()): OfficeApi = OfficeApi(AndroidTransport(base))
 private class AndroidTransport(base: OkHttpClient) : OfficeTransport {
     private val client = base.newBuilder().addNetworkInterceptor(CleartextGuard()).followRedirects(false).followSslRedirects(false).connectTimeout(4, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).writeTimeout(15, TimeUnit.SECONDS).pingInterval(15, TimeUnit.SECONDS).build()
@@ -29,13 +31,16 @@ private class AndroidTransport(base: OkHttpClient) : OfficeTransport {
     override fun socket(request: OfficeRequest, listener: OfficeSocketListener): OfficeSocket {
         val ws = client.newWebSocket(request(request), object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) = listener.text(text)
+            override fun onMessage(webSocket: WebSocket, bytes: ByteString) = listener.bytes(bytes.toByteArray())
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(1000, null); listener.closed(code, reason) }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = listener.closed(code, reason)
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = listener.failed(response?.code)
         })
         return object : OfficeSocket {
             override fun send(text: String) = ws.send(text)
+            override fun send(bytes: ByteArray) = ws.send(bytes.toByteString())
             override fun cancel() = ws.cancel()
+            override fun close() { if (!ws.close(1000, null)) ws.cancel() }
         }
     }
 }

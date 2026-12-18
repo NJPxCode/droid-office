@@ -11,7 +11,7 @@ import { Team } from '../src/server/team.js';
 import { HOOK_VERSION, WorkerManager } from '../src/server/workers.js';
 import { ORCHESTRATOR_ID, type OrchestratorBlock } from '../src/shared/mission-control.js';
 import { SUBAGENT_DEFAULTS, type WorkerInfo } from '../src/shared/protocol.js';
-import { floorHint, VOICE_CALL_CONTEXT } from '../src/shared/prompts.js';
+import { floorHint, VOICE_CALL_CONTEXT, voiceSourceContext } from '../src/shared/prompts.js';
 type Launch = { args: string[]; token: string; stdin?: string };
 const fakeDroid = `#!/usr/bin/env node
 const fs = require('node:fs');
@@ -456,4 +456,14 @@ test('clearing the Orchestrator’s queue lets go of the messages it held', asyn
   await until(() => r.typed(first)[1], 'the steer');
   assert.equal((await o.workers.clearQueue(ORCHESTRATOR_ID)).error, undefined);
   assert.equal(contextOf(r.hook(first, 'UserPromptSubmit', { prompt: 'Deploy staging' })), undefined, 'the same words typed later aren’t taken for speech');
+});
+test('a spoken worker status question gets the call notice and its source guidance', async (t) => {
+  const o = rig(t);
+  const prompt = 'Is Byte done?';
+  o.orchestrator.voiceCall('web', true);
+  assert.equal(o.orchestrator.prompt(prompt, undefined, false, undefined, true), undefined);
+  const session = await o.launched(1);
+  o.hook(session, 'SessionStart');
+  const context = contextOf(o.hook(session, 'UserPromptSubmit', { prompt }));
+  assert.equal(context, [VOICE_CALL_CONTEXT, voiceSourceContext(1, [0])].join('\n\n'), 'the call notice, which holds the worker status rules, rides with the spoken question');
 });

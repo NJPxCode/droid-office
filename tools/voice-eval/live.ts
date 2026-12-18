@@ -1,5 +1,7 @@
 import WebSocket from 'ws';
 import { mintGeminiLiveSession } from '../../src/server/gemini-live.js';
+import type { VoiceThinkingLevel } from '../../src/shared/voice-settings.js';
+import { LiveReplies, LiveTurns, liveDelivery, planLiveFlush, type LiveOutgoing } from '../../src/shared/live-delivery.js';
 import { VOICE_UPDATE_PREFIX, type VoiceToolCall, type VoiceToolResponse } from '../../src/shared/voice-relay.js';
 // The same endpoint the companions use: an ephemeral token can only open the setup it was minted for.
 const ENDPOINT = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained';
@@ -11,7 +13,7 @@ const ANSWER_MS = 5_000;
 const TALKING_CAP_MS = 10_000;
 /** What Gemini should say for an Orchestrator reply it can no longer answer as a call. The relay's own errors aren't the Orchestrator's words. */
 const asUpdate = (r: VoiceToolResponse) => {
-  const said = r.response.scheduling === 'SILENT' ? undefined : r.response.result;
+  const said = r.scheduling === 'SILENT' ? undefined : r.response.result;
   return typeof said === 'string' ? `${VOICE_UPDATE_PREFIX} ${said}` : undefined;
 };
 /** One thing that happened on the call, in order, with milliseconds since the call opened. */
@@ -24,7 +26,7 @@ export type CallEvent = { at: number } & (
   | { kind: 'audio'; seconds: number }
   | { kind: 'tool-call'; id: string; name: string; args?: Record<string, unknown> }
   | { kind: 'tool-cancelled'; ids: string[] }
-  | { kind: 'tool-response'; id: string; name: string; response: Record<string, unknown> }
+  | { kind: 'tool-response'; id: string; name: string; response: Record<string, unknown>; scheduling?: VoiceToolResponse['scheduling'] }
   | { kind: 'update'; text: string }
   | { kind: 'interrupted' }
   | { kind: 'turn-complete' }
@@ -42,10 +44,10 @@ export class LiveCall {
   private closed = false;
   private talking = false;
   private pump?: ReturnType<typeof setInterval>;
-  /** As in src/client/voice/live.ts: Gemini is mid-turn, so replies and updates wait in the outbox until it completes. */
-  private busy = false;
+  /** As in src/client/voice/live.ts: when replies and updates may leave the outbox, by the session's delivery. */
+  private turns = new LiveTurns('scheduled');
   private calls = new Set<string>();
-  private outbox: ({ kind: 'text'; text: string } | { kind: 'tool'; responses: VoiceToolResponse[] })[] = [];
+  private outbox: LiveOutgoing[] = [];
   /** When the outbox's oldest item was queued. */
   private queuedAt = 0;
   /** When the owner last spoke or typed, for the relay's ownerInputAt. */
@@ -57,17 +59,18 @@ export class LiveCall {
   /** The owner spoke and Gemini hasn't answered yet: its answer may be the owner's request, which goes before any reply. */
   private unanswered = false;
   private hearing?: ReturnType<typeof setTimeout>;
-  private unspoken: string[] = [];
+  private replies = new LiveReplies();
   /** When the owner's last words finished reaching Gemini, and when Gemini last completed a turn. */
   private ownerDoneAt = 0;
   private turnDoneAt = 0;
   onToolCall: (calls: VoiceToolCall[]) => void = () => {};
   onToolCancelled: (ids: string[]) => void = () => {};
   private constructor() {}
-  static async open(key: string): Promise<LiveCall> {
-    const session = await mintGeminiLiveSession(key);
+  static async open(key: string, thinkingLevel?: VoiceThinkingLevel): Promise<LiveCall> {
+    const session = await mintGeminiLiveSession(key, { thinkingLevel });
     if ('error' in session) throw new Error(session.error);
     const call = new LiveCall();
+    call.turns = new LiveTurns(liveDelivery(session.setup));
     await call.connect(session.token, session.setup);
     return call;
   }
@@ -100,10 +103,11 @@ export class LiveCall {
   }
   private message(m: Record<string, any>) {
     this.lastActivity = Date.now();
+    this.turns.seen(m, Date.now());
     if (m.toolCall?.functionCalls?.length) {
       const calls = m.toolCall.functionCalls as VoiceToolCall[];
       for (const c of calls) void (this.log({ kind: 'tool-call', id: c.id, name: c.name, args: c.args }), this.calls.add(c.id));
-      void ((this.busy = true), (this.unanswered = false));
+      this.unanswered = false;
       this.onToolCall(calls);
     }
     if (m.toolCallCancellation?.ids?.length) {
@@ -115,10 +119,11 @@ export class LiveCall {
     const sc = m.serverContent;
     if (!sc) return;
     if (sc.interrupted) this.log({ kind: 'interrupted' });
-    if (sc.modelTurn?.parts?.length || sc.outputTranscription?.text) void ((this.busy = true), (this.unspoken = []), (this.unanswered = false));
+    if (sc.modelTurn?.parts?.length || sc.outputTranscription?.text) this.unanswered = false;
     if (sc.inputTranscription?.text) void ((this.heardAt = Date.now()), (this.unanswered = true));
     if (sc.turnComplete) this.unanswered = false;
-    if (sc.interrupted && this.unspoken.length) void (this.outbox.length || (this.queuedAt = Date.now()), this.outbox.unshift(...this.unspoken.map((text) => ({ kind: 'text' as const, text }))), (this.unspoken = []));
+    const replay = this.replies.seen(m, this.turns.delivery);
+    if (replay.length) void (this.outbox.length || (this.queuedAt = Date.now()), this.outbox.unshift(...replay.map((text) => ({ kind: 'text' as const, text }))));
     let bytes = 0;
     for (const part of sc.modelTurn?.parts ?? []) if (part.inlineData?.data && String(part.inlineData.mimeType ?? '').startsWith('audio/')) bytes += Buffer.from(part.inlineData.data, 'base64').length;
     if (bytes) void ((this.speakingNow = true), this.mergeAudio(bytes / 48_000));
@@ -127,40 +132,34 @@ export class LiveCall {
     if (sc.turnComplete || sc.interrupted) this.speakingNow = false;
     if (sc.turnComplete) this.log({ kind: 'turn-complete' });
     if (sc.turnComplete) this.turnDoneAt = Date.now();
-    if (sc.turnComplete || sc.interrupted) void ((this.busy = false), this.flush());
+    if (sc.turnComplete || sc.interrupted || sc.interactionStatus === 'IDLE') this.flush();
   }
   private flush() {
-    if (this.busy || this.closed || !this.outbox.length) return;
+    if (this.closed || !this.outbox.length) return;
+    const plan = planLiveFlush(this.outbox, this.calls, this.turns.delivery, asUpdate);
+    const turn = this.turns.hold({ text: !plan.toolsFirst, openCalls: this.calls.size }, Date.now());
+    if (turn === Infinity) return;
+    if (turn > 0) return void (clearTimeout(this.hearing), (this.hearing = setTimeout(() => this.flush(), turn)));
     // The owner is mid-sentence: wait until they pause (the companion reads this from the microphone's level).
     if (this.talking && Date.now() - this.queuedAt < TALKING_CAP_MS) return void (clearTimeout(this.hearing), (this.hearing = setTimeout(() => this.flush(), 250)));
     // Then until Gemini answers them (capped), so a request in their words reaches the relay before this reply does.
     const talking = Math.max(this.heardAt + HEARING_MS, this.unanswered ? this.heardAt + ANSWER_MS : 0) - Date.now();
     if (talking > 0) return void (clearTimeout(this.hearing), (this.hearing = setTimeout(() => this.flush(), talking)));
-    const out = this.outbox;
-    void ((this.outbox = []), (this.handedAt = Date.now()), (this.unspoken = []));
-    for (const o of out) {
-      if (o.kind === 'text') {
-        this.log({ kind: 'update', text: o.text });
-        this.send({ realtimeInput: { text: o.text } });
-        this.unspoken.push(o.text);
-        continue;
-      }
-      const here = o.responses.filter((r) => this.calls.has(r.id));
-      for (const r of here) this.log({ kind: 'tool-response', ...r });
-      if (here.length) this.send({ toolResponse: { functionResponses: here } });
-      // Answers to calls Gemini no longer holds are spoken as updates; silent ones are dropped.
-      for (const r of o.responses.filter((x) => !this.calls.has(x.id))) {
-        const text = asUpdate(r);
-        if (text) void (this.log({ kind: 'update', text }), this.send({ realtimeInput: { text } }));
-      }
-      // Should Gemini be cut off before saying a word, these go again as updates.
-      for (const r of o.responses) {
-        const text = asUpdate(r);
-        if (text) this.unspoken.push(text);
-        this.calls.delete(r.id);
+    this.outbox = [];
+    if (plan.deferred.length) this.queuedAt = Date.now();
+    this.outbox.push(...plan.deferred.map((text) => ({ kind: 'text' as const, text })));
+    for (const id of plan.answered) this.calls.delete(id);
+    for (const action of plan.actions) {
+      if (action.kind === 'text') void (this.log({ kind: 'update', text: action.text }), this.send({ realtimeInput: { text: action.text } }));
+      else {
+        for (const r of action.responses) this.log({ kind: 'tool-response', ...r });
+        this.send({ toolResponse: { functionResponses: action.wire } });
       }
     }
+    if (plan.sentTool || plan.unspoken.length) void (this.turns.handed(Date.now()), this.replies.handed(plan.unspoken, this.turns.delivery));
+    if (plan.unspoken.length) this.handedAt = Date.now();
     this.lastActivity = Date.now();
+    if (this.outbox.length) this.flush();
   }
   /** Transcription arrives in fragments: keep one event per stretch of speech. */
   private stream(kind: 'heard' | 'said', text: string) {
@@ -193,7 +192,7 @@ export class LiveCall {
   respond(responses: VoiceToolResponse[]) {
     this.queue({ kind: 'tool', responses });
   }
-  private queue(o: { kind: 'text'; text: string } | { kind: 'tool'; responses: VoiceToolResponse[] }) {
+  private queue(o: LiveOutgoing) {
     if (!this.outbox.length) this.queuedAt = Date.now();
     void (this.outbox.push(o), this.flush());
   }
@@ -251,7 +250,8 @@ export class LiveCall {
     while (Date.now() < end && !this.closed) {
       // Gemini can think for seconds before it answers the owner: wait for its turn (or 20 s of nothing).
       const answered = this.turnDoneAt > this.ownerDoneAt || Date.now() - this.ownerDoneAt > 20_000;
-      if (answered && !this.speakingNow && !this.outbox.length && Date.now() - this.lastActivity >= quiet && (opts.until?.() ?? true)) return true;
+      const idle = this.turns.delivery === 'scheduled' || this.turns.idle;
+      if (answered && idle && !this.speakingNow && !this.outbox.length && Date.now() - this.lastActivity >= quiet && (opts.until?.() ?? true)) return true;
       await sleep(200);
     }
     return false;

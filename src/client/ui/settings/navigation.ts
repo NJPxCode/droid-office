@@ -1,4 +1,4 @@
-import { resolveSettingsPane, SETTINGS_PANES, type SettingsPane } from '../../../shared/settings-nav';
+import { resolveSettingsPane, settingsPaneFromHash, type SettingsPane } from '../../../shared/settings-nav';
 import type { Net } from '../../net';
 import { OPEN_SETTINGS_EVENT } from '../model-picker';
 
@@ -9,13 +9,13 @@ export function bindSettingsNavigation(net: Net, showSettings: (pane?: SettingsP
     if (tab) tab.click();
     else showSettings(pane);
   });
-  const target = SETTINGS_PANES.find((p) => location.hash === `#settings=${p.id}`);
+  const target = settingsPaneFromHash(location.hash);
   if (!target) return;
   history.replaceState(history.state, '', location.pathname + location.search);
   const off = net.onMessage((msg) => {
     if (msg.t !== 'welcome') return;
     off();
     // Let both entry points apply the welcome before building any controls.
-    if (msg.localOwner) queueMicrotask(() => showSettings(target.id));
+    if (msg.localOwner) queueMicrotask(() => showSettings(target));
   });
 }

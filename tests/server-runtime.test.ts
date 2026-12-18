@@ -9,6 +9,8 @@ import type { Client } from '../src/server/server-runtime/client.js';
 import { createClientTransport } from '../src/server/server-runtime/transport.js';
 import { createHttpHandler } from '../src/server/server-runtime/http.js';
 import { isFloorHttpPath } from '../src/server/server-runtime/floor-http.js';
+import { voiceSessionConfig } from '../src/server/voice-settings.js';
+import { defaultVoiceSettings } from '../src/shared/voice-settings.js';
 function connection(id: string, floor = 'a') {
   const sent: unknown[] = [];
   let pings = 0;
@@ -138,9 +140,22 @@ test('/api/voice/calls serves every owner session the office lets in: paired, or
   const post = await hit('/api/voice/calls?d=paired-token', 'POST');
   void (assert.equal(post.status, 405), assert.equal(new Headers(post.headers).get('allow'), 'GET'));
 });
+test('/api/voice/settings serves the voice settings to owner sessions, never the key', async () => {
+  const state = { model: 'gemini-4-live', off: ['stop_orchestrator'], envKey: 'AIza…abcd' };
+  const { calls, handler } = httpContext({ access: (req) => (req.url?.includes('t=') ? { ok: true } : { ok: false }), voiceSettings: () => state as never });
+  const hit = async (path: string, method = 'GET') => {
+    const { res, output } = response();
+    await handler(request(path, method), res);
+    return { ...output, body: output.body ? JSON.parse(output.body) : undefined };
+  };
+  void (await hit('/api/voice/settings'), assert.deepEqual(calls, ['refused']));
+  const ok = await hit('/api/voice/settings?t=office-link');
+  void (assert.equal(ok.status, 200), assert.deepEqual(ok.body, state));
+  assert.equal((await hit('/api/voice/settings?t=office-link', 'POST')).status, 405);
+});
 test('/api/live/session requires an owner POST and distinguishes a missing key from a failed mint', async (t) => {
   let key: string | undefined;
-  const { handler } = httpContext({ geminiKey: () => key });
+  const { handler } = httpContext({ voiceSession: () => voiceSessionConfig(defaultVoiceSettings(), { office: key }) });
   const mint = t.mock.method(globalThis, 'fetch', async () => Response.json({ error: { message: `API key not valid: ${key}` } }, { status: 400 }));
   const hit = async (method: string, origin?: string) => {
     const { res, output } = response();
@@ -162,6 +177,32 @@ test('/api/live/session requires an owner POST and distinguishes a missing key f
   assert.deepEqual(failed.body, { error: 'Gemini refused the voice session (400): API key not valid: [redacted]' });
   assert.equal(mint.mock.callCount(), 1);
   assert.deepEqual(JSON.parse(String(mint.mock.calls[0].arguments[1]?.body)).bidiGenerateContentSetup.sessionResumption, {});
+});
+test('/api/live/session mints a new call with the voice settings and lets a resumed call keep its own', async (t) => {
+  const settings = { model: 'gemini-4-live', off: ['orchestrator_status' as const], thinkingLevel: 'HIGH' as const };
+  const { handler } = httpContext({ voiceSession: () => voiceSessionConfig(settings, { office: 'test-office-key' }) });
+  const mint = t.mock.method(globalThis, 'fetch', async () => Response.json({ name: 'auth_tokens/test' }));
+  const hit = async (body: unknown) => {
+    const { res, output } = response();
+    const req = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), request('/api/live/session', 'POST', 'http://localhost:1234'));
+    await handler(req, res);
+    const setup = JSON.parse(String(mint.mock.calls.at(-1)?.arguments[1]?.body)).bidiGenerateContentSetup;
+    return {
+      session: JSON.parse(output.body),
+      model: setup.model,
+      tools: setup.tools[0].functionDeclarations.map((d: { name: string }) => d.name),
+      thinkingLevel: setup.generationConfig?.thinkingConfig?.thinkingLevel,
+    };
+  };
+  const fresh = await hit({});
+  void (assert.equal(fresh.model, 'models/gemini-4-live'), assert.deepEqual(fresh.tools, ['ask_orchestrator', 'stop_orchestrator']), assert.equal(fresh.thinkingLevel, 'HIGH'));
+  void (assert.equal(fresh.session.model, 'gemini-4-live'), assert.deepEqual(fresh.session.tools, fresh.tools));
+  const resumed = await hit({ handle: 'h1', model: 'gemini-live-1', tools: ['ask_orchestrator', 'orchestrator_status', 'stop_orchestrator'], thinkingLevel: 'MINIMAL' });
+  void (assert.equal(resumed.model, 'models/gemini-live-1'), assert.deepEqual(resumed.tools, ['ask_orchestrator', 'orchestrator_status', 'stop_orchestrator']), assert.equal(resumed.thinkingLevel, 'MINIMAL'));
+  const resumedFallback = await hit({ handle: 'h1', thinkingLevel: 'XHIGH' });
+  assert.equal(resumedFallback.thinkingLevel, 'HIGH');
+  const ignored = await hit({ model: 'gemini-live-1', tools: ['ask_orchestrator'], thinkingLevel: 'MINIMAL' });
+  void (assert.equal(ignored.model, 'models/gemini-4-live', 'only a resumed call keeps its own'), assert.deepEqual(ignored.tools, ['ask_orchestrator', 'stop_orchestrator']), assert.equal(ignored.thinkingLevel, 'HIGH'));
 });
 test('asynchronous extracted floor failures retain the HTTP handler error response', async (t) => {
   const errors = t.mock.method(console, 'error', () => {});

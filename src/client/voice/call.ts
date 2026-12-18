@@ -1,7 +1,8 @@
 import { ORCHESTRATOR_ID, type MissionControlState } from '../../shared/mission-control';
 import type { ClientMsg, ServerMsg } from '../../shared/protocol';
-import { activityWords, GEMINI_LIVE_MODEL, VoiceRelay, type VoiceRelayEvent } from '../../shared/voice-relay';
-import { formatCost, LiveUsageMeter, voiceCost, type LiveUsageMetadata, type VoiceTokens } from '../../shared/voice-cost';
+import { activityWords, declaredVoiceTools, VoiceRelay, type VoiceRelayEvent } from '../../shared/voice-relay';
+import { formatCost, LiveUsageMeter, voiceCostAt, type LiveModelPrices, type LiveUsageMetadata, type VoiceTokens } from '../../shared/voice-cost';
+import { stillWorkingLabel } from '../../shared/voice-wire';
 import type { ThreadEntry } from '../../shared/worker-thread';
 import type { Net } from '../net';
 import { h, toast } from '../ui/dom';
@@ -68,7 +69,6 @@ const plain = (md: string) =>
     .replace(/:\n\n(?=\s*(?:\d+\.|[-*•]) )/g, ':\n')
     .replace(/\n\n(?=\s*(?:\d+\.|[-*•]) )/g, '\n')
     .trim();
-const names = (list: string[]) => (list.length < 3 ? list.join(' and ') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
 /** Calls in other tabs of this browser: starting one ends the rest, so only one speaks the Orchestrator's replies. */
 const tabs = typeof BroadcastChannel === 'undefined' ? undefined : new BroadcastChannel('droid-office:voice-call');
 const tabId = Math.random().toString(36).slice(2);
@@ -83,6 +83,8 @@ export function createVoiceCall(host: CallHost) {
   let startedAt = 0;
   let callId = '';
   let meter = new LiveUsageMeter();
+  /** The model and rates of the session the call started on: the dock prices by them and reports name the model. */
+  let minted: { model: string; prices?: LiveModelPrices } | undefined;
   let workingSince = 0;
   let micLevel = 0;
   let loudFrom = 0;
@@ -302,12 +304,17 @@ export function createVoiceCall(host: CallHost) {
     line.el.dataset.tone = tone;
     if (tone === 'warn') announce(text);
   }
+  /**
+   * Gemini's next words are its reading of what the dock shows only when it answers at once. Thinking in the
+   * background, it may speak a filler or an earlier answer first, and those words belong in the transcript.
+   */
+  const readingDue = (what: 'reply' | 'question') => (call?.delivery === 'scheduled' ? { what, at: Date.now() } : undefined);
   function relayEvent(e: VoiceRelayEvent) {
     if (e.kind === 'sent') {
       if (!e.typed) note(e.text, 'sent');
     } else if (e.kind === 'refused') note(e.text, 'warn');
-    else if (e.kind === 'replied') void (setHero(e.text, e.update), closeTurn(), (relayDue = { what: 'reply', at: Date.now() }));
-    else if (e.kind === 'asking') relayDue = { what: 'question', at: Date.now() };
+    else if (e.kind === 'replied') void (setHero(e.text, e.update), closeTurn(), (relayDue = readingDue('reply')));
+    else if (e.kind === 'asking') relayDue = readingDue('question');
     else if (e.kind === 'stopped') note('Stopped the Orchestrator’s turn.', 'warn');
     else if (e.kind === 'working') workingSince = Date.now();
     paint();
@@ -345,8 +352,8 @@ export function createVoiceCall(host: CallHost) {
   };
   /** While a call is live, the office marks replies read and the Orchestrator asks questions in its replies. */
   const tellOffice = (on: boolean) => host.net.send({ t: 'orchestrator.voice', on });
-  const estimatedCost = () => formatCost(voiceCost(GEMINI_LIVE_MODEL, meter.tokens));
-  type Usage = { call: string; startedAt: number; endedAt?: number; turns: number; tokens: VoiceTokens };
+  const estimatedCost = () => formatCost(voiceCostAt(minted?.prices, meter.tokens));
+  type Usage = { call: string; model?: string; startedAt: number; endedAt?: number; turns: number; tokens: VoiceTokens };
   /** Hung-up calls whose final report couldn't reach the office: sent once it is back. */
   let unsent: Usage[] = [];
   // Lengths, not clock times, so the office places the call on its own clock.
@@ -357,8 +364,9 @@ export function createVoiceCall(host: CallHost) {
     turns: u.turns,
     tokens: u.tokens,
     ...(u.endedAt === undefined ? {} : { duration: u.endedAt - u.startedAt }),
+    ...(u.model ? { model: u.model } : {}),
   });
-  const usageNow = (): Usage => ({ call: callId, startedAt, turns: meter.turns, tokens: { ...meter.tokens } });
+  const usageNow = (): Usage => ({ call: callId, ...(minted ? { model: minted.model } : {}), startedAt, turns: meter.turns, tokens: { ...meter.tokens } });
   /** Reports totals, not deltas: a report lost with the office connection is made up by the next one. */
   const reportUsage = () => void (callId && startedAt && host.net.send(usageMsg(usageNow())));
   const reportFinal = () => {
@@ -419,13 +427,7 @@ export function createVoiceCall(host: CallHost) {
     if (work.hidden) return;
     const paused = waitingOnOwner();
     work.classList.toggle('paused', paused);
-    workLabel.textContent = paused
-      ? 'Paused until you answer'
-      : busy
-        ? asked
-          ? 'Working on your request'
-          : 'Working on an update'
-        : `${names(team.slice(0, 3).map((m) => m.name))}${team.length > 3 ? ` and ${team.length - 3} more` : ''} ${team.length === 1 ? 'is' : 'are'} still working`;
+    workLabel.textContent = paused ? 'Paused until you answer' : busy ? (asked ? 'Working on your request' : 'Working on an update') : stillWorkingLabel(team.map((m) => m.name));
     workTime.textContent = busy && workingSince ? lasted(Date.now() - workingSince) : '';
     const key = team.map((m) => `${m.id}${m.activity}${m.title}`).join('|');
     if (teamList.dataset.key === key) return;
@@ -486,6 +488,7 @@ export function createVoiceCall(host: CallHost) {
     startedAt = 0;
     callId = `call-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
     meter = new LiveUsageMeter();
+    minted = undefined;
     workingSince = 0;
     ownerAt = 0;
     voiceAt = 0;
@@ -503,7 +506,13 @@ export function createVoiceCall(host: CallHost) {
       ready: (resumed) => {
         void ((phase = 'listening'), relay?.reconnected(), paint());
         if (resumed) return void note('Reconnected. The conversation carries on.');
-        void ((startedAt = Date.now()), tellOffice(true), speaker?.chime(), announce('Call connected. Say what you want done.'), relay?.started(), listeners.forEach((fn) => fn()));
+        void ((minted = live.session && { model: live.session.model, prices: live.session.prices }),
+        (startedAt = Date.now()),
+        tellOffice(true),
+        speaker?.chime(),
+        announce('Call connected. Say what you want done.'),
+        relay?.started(),
+        listeners.forEach((fn) => fn()));
       },
       audio: (pcm) => speaker?.play(pcm),
       heard: (text) => void ((heardAt = ownerAt = Date.now()), (pinned = true), stream('you', text)),
@@ -536,6 +545,7 @@ export function createVoiceCall(host: CallHost) {
       mission: host.mission,
       respond: (responses) => live.respond(responses),
       update: (text) => live.sendText(text),
+      tools: () => live.session?.tools ?? declaredVoiceTools(live.session?.setup),
       ownerInputAt: () => ownerAt,
       handedAt: () => live.handedAt,
       event: relayEvent,
@@ -546,7 +556,7 @@ export function createVoiceCall(host: CallHost) {
       if (call !== live) return;
       const noKey = err instanceof LiveCallError && err.noKey;
       if (noKey) host.geminiSettings();
-      stop(noKey ? 'Calls need a Gemini API key. Add one under Settings → Connections → Gemini API.' : err instanceof Error ? err.message : 'The call couldn’t start.', true);
+      stop(noKey ? 'Calls need a Gemini API key. Add one under Settings → Voice calls.' : err instanceof Error ? err.message : 'The call couldn’t start.', true);
       return;
     }
     if (call !== live) return;
@@ -582,7 +592,7 @@ export function createVoiceCall(host: CallHost) {
       reportFinal();
       tellOffice(false);
     }
-    const usd = wasLive ? voiceCost(GEMINI_LIVE_MODEL, meter.tokens) : undefined;
+    const usd = wasLive ? voiceCostAt(minted?.prices, meter.tokens) : undefined;
     const cost = usd === undefined ? undefined : formatCost(usd);
     const told = wasLive ? ` · ${duration}${cost ? ` · ${cost}` : ''}` : '';
     void (relay?.close(), call?.close(), mic?.close(), speaker?.close(), cancelAnimationFrame(raf), clearInterval(tick), clearInterval(keepAlive));

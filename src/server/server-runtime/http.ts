@@ -19,6 +19,8 @@ import { readGpuStats } from '../gpu-stats.js';
 import { mintGeminiLiveSession, validResumeHandle } from '../gemini-live.js';
 import { createDroidUsage } from '../droid-usage.js';
 import type { VoiceCallsState } from '../../shared/voice-cost.js';
+import type { VoiceSettingsState } from '../../shared/voice-settings.js';
+import { voiceResumeConfig, type VoiceSessionConfig } from '../voice-settings.js';
 import { hireSessions } from '../hire-sessions.js';
 import type { WorkerInfo } from '../../shared/protocol.js';
 import { SEARCH_MAX } from '../../shared/search.js';
@@ -74,7 +76,8 @@ type HttpContext = {
   floorRequest: ReturnType<typeof createFloorHttp>;
   guestOwnerRequest: ReturnType<typeof createGuestHttp>['ownerRequest'];
   chatProfile: ChatProfile;
-  geminiKey(): string | undefined;
+  voiceSession(): VoiceSessionConfig;
+  voiceSettings(): VoiceSettingsState;
   voiceCalls(): VoiceCallsState;
 };
 const PUBLIC_NO_CACHE = new Set(['/favicon.svg', '/factory-glyph.svg', '/manifest.webmanifest', '/dashboard.webmanifest']);
@@ -114,7 +117,8 @@ export function createHttpHandler(ctx: HttpContext) {
     serveFile,
     publicFile,
     serveIndex,
-    geminiKey,
+    voiceSession,
+    voiceSettings,
     voiceCalls,
   } = ctx;
   const servePublic = (res: http.ServerResponse, req: http.IncomingMessage, p: string, cache: boolean | 'revalidate') => {
@@ -290,13 +294,24 @@ export function createHttpHandler(ctx: HttpContext) {
         if (req.method !== 'GET') return send(res, 405, { error: 'Use GET' }, { allow: 'GET' });
         return send(res, 200, voiceCalls());
       }
+      if (p === '/api/voice/settings') {
+        if (req.method !== 'GET') return send(res, 405, { error: 'Use GET' }, { allow: 'GET' });
+        return send(res, 200, voiceSettings());
+      }
       if (p === '/api/live/session') {
         if (req.method !== 'POST') return send(res, 405, { error: 'Use POST' }, { allow: 'POST' });
         if (!ownRequest()) return send(res, 403, { error: 'Start a call from the companion or the office itself.' });
-        const key = cfg.geminiLiveKey ?? geminiKey();
-        if (!key) return send(res, 409, { error: 'Calls need a Gemini key. Connect one in ⚙️ Settings → Connections → Gemini.', noKey: true });
+        const config = voiceSession();
+        if (!config.key) return send(res, 409, { error: 'Calls need a Gemini key. Connect one in the office under Settings → Voice calls.', noKey: true });
         const body = await readJsonObj(req, 2048);
-        const session = await mintGeminiLiveSession(key, { handle: validResumeHandle(body?.handle) });
+        const handle = validResumeHandle(body?.handle);
+        const kept = handle ? voiceResumeConfig(body) : {};
+        const session = await mintGeminiLiveSession(config.key, {
+          handle,
+          model: kept.model ?? config.model,
+          tools: kept.tools ?? config.tools,
+          thinkingLevel: kept.thinkingLevel ?? config.thinkingLevel,
+        });
         return 'error' in session ? send(res, 502, session) : send(res, 200, session);
       }
       if (p === '/api/droid-usage' && req.method === 'GET') {

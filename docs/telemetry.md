@@ -75,7 +75,7 @@ tel tail --since 7d --type perf.sample | jq -c '[.at,.id,.surface,.d.p99,.d.even
 
 Review repeated failures, hidden tools and validation errors. Separate cancelled and intentionally long waits from normal latency. Check frequent controls deep in menus, views with errors and frame or event-loop spikes. Compare explicit IDs against the controls offered before calling a feature unused. Exclude guest activity from owner counts. Rank a few improvements, citing counts, event IDs and coverage gaps. Count tool calls separately from HTTP requests, and action errors separately from their result echoes.
 
-Voice call spend is a separate always-on owner record, not telemetry: office-wide `.droid-office/voice-calls.json` keeps each call's start, end, device (`web`, `android` or `quick-send`), per-modality token totals and estimated paid-tier cost, with no prompt, transcript or audio. Read it through **Settings → Connections → Gemini API** or owner-only `GET /api/voice/calls`. Its today, seven-day and monthly totals remain available when telemetry recording is off.
+Voice call spend is a separate always-on owner record, not telemetry: office-wide `.droid-office/voice-calls.json` keeps each call's start, end, device (`web`, `android` or `quick-send`), per-modality token totals and estimated paid-tier cost, with no prompt, transcript or audio. Read it through **Settings → Voice calls** or owner-only `GET /api/voice/calls`. Its today, seven-day and monthly totals remain available when telemetry recording is off.
 
 ## Event reference (v1)
 

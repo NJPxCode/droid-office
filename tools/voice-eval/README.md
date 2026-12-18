@@ -19,9 +19,10 @@ npm run eval:voice -- --list                  # cases, categories and modes
 npm run eval:voice -- --samples 3             # every case in both modes
 npm run eval:voice -- --category stop,barge --mode voice --samples 2
 npm run eval:voice -- --case long- --samples 3 --compare tools/voice-eval/runs/<earlier>/report.json
+npm run eval:voice -- --thinking HIGH --samples 3  # mint with a thinking level, for the background brief
 ```
 
-`--concurrency` (default 6) sets how many calls run at once. A full run of 3 samples is about 300 calls and takes around 40 minutes at concurrency 8.
+`--thinking` (`MINIMAL`, `LOW`, `MEDIUM` or `HIGH`) mints each call with that level, so `LOW` and above get the background brief and delivery (replies go out unscheduled, a `SILENT` one marked quiet, and updates wait for the interaction to go idle), and the level joins the prompt hash. Without it the session keeps the API default, `MINIMAL`. `--concurrency` (default 6) sets how many calls run at once. A full run of 3 samples is about 300 calls and takes around 40 minutes at concurrency 8.
 
 ## Voice notices: `npm run eval:voice-hint`
 

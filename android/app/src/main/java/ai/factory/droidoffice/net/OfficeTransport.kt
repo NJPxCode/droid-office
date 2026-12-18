@@ -28,10 +28,15 @@ internal class OfficeRequest(val base: String, private val path: String, private
 }
 interface OfficeSocket {
     fun send(text: String): Boolean
+    /** A binary frame, such as call audio. False where the platform's socket can't send one. */
+    fun send(bytes: ByteArray): Boolean = false
     fun cancel()
+    /** Closes cleanly, so the office sees a normal hang-up rather than a dropped connection. */
+    fun close() = cancel()
 }
 interface OfficeSocketListener {
     fun text(text: String)
+    fun bytes(bytes: ByteArray) {}
     fun closed(code: Int, reason: String)
     fun failed(code: Int?)
 }

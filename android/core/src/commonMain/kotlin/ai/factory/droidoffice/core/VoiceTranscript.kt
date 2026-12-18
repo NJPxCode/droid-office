@@ -1,25 +1,12 @@
 package ai.factory.droidoffice.core
-/** What a call is doing right now, as `src/client/voice/call.ts` names it. */
-enum class VoicePhase(val words: String) {
-    Connecting("Connecting…"), Listening("Listening"), Hearing("Hearing you"), Speaking("Gemini is speaking"),
-    Working("Orchestrator is working"), Waiting("Waiting on you"), Reconnecting("Reconnecting…");
+/** What a call is doing right now, as the office names it (`VoiceCallPhase` in `src/shared/voice-wire.ts`). */
+enum class VoicePhase(val wire: String, val words: String) {
+    Connecting("connecting", "Connecting…"), Listening("listening", "Listening"), Hearing("hearing", "Hearing you"), Speaking("speaking", "Gemini is speaking"),
+    Working("working", "Orchestrator is working"), Waiting("waiting", "Waiting on you"), Reconnecting("reconnecting", "Reconnecting…");
     /** The owner could be talking: the phases muting and a missing mic change. */
     val quiet: Boolean get() = this == Listening || this == Hearing
     companion object {
-        /** Mic level that counts as the owner talking, how long it must last, and how long hearing lingers after. */
-        const val VOICE_LEVEL = 0.04f
-        const val VOICE_ONSET_MS = 150L
-        const val VOICE_TAIL_MS = 500L
-        /** [sinceVoiceMs] is since the mic last heard the owner; [sinceHeardMs] since Gemini last transcribed them. */
-        fun of(link: VoiceLink, speaking: Boolean, sinceVoiceMs: Long, sinceHeardMs: Long, muted: Boolean, ownerWaiting: Boolean, relayWorking: Boolean, waiting: Int): VoicePhase = when {
-            link == VoiceLink.Connecting -> Connecting
-            link == VoiceLink.Reconnecting -> Reconnecting
-            speaking -> Speaking
-            !muted && (sinceVoiceMs < VOICE_TAIL_MS || sinceHeardMs < VOICE_TAIL_MS) -> Hearing
-            ownerWaiting -> Waiting
-            relayWorking || waiting > 0 -> Working
-            else -> Listening
-        }
+        fun of(wire: String?): VoicePhase? = entries.firstOrNull { it.wire == wire }
         /** The phase line under the call's title. */
         fun label(phase: VoicePhase, muted: Boolean, noMic: Boolean, reading: VoiceReading? = null): String = when {
             noMic && phase.quiet -> "Mic off · type to talk"
@@ -33,22 +20,16 @@ enum class VoicePhase(val words: String) {
         fun lasted(ms: Long): String = if (ms < 60_000) "${maxOf(1L, (ms + 500) / 1000)}s" else "${ms / 60_000}m"
     }
 }
-/** The phase the header shows: it holds each one a moment so short gaps between turns don't flash. */
-class VoicePhaseHold {
-    private var shown = VoicePhase.Connecting
-    private var at = Long.MIN_VALUE / 2
-    fun show(next: VoicePhase, now: Long): VoicePhase {
-        val urgent = next == VoicePhase.Connecting || next == VoicePhase.Reconnecting || shown == VoicePhase.Connecting || shown == VoicePhase.Reconnecting
-        if (next != shown && (urgent || now - at >= HOLD_MS)) { shown = next; at = now }
-        return shown
-    }
-    companion object { const val HOLD_MS = 800L }
-}
-enum class VoiceLink { Connecting, Live, Reconnecting }
 /** What Gemini is reading out that the dock already shows. */
-enum class VoiceReading(val words: String) { Reply("reply"), Question("question") }
+enum class VoiceReading(val words: String) {
+    Reply("reply"), Question("question");
+    companion object { fun of(wire: String?): VoiceReading? = entries.firstOrNull { it.words == wire } }
+}
 enum class VoiceWho { You, Gemini, Note, Reply }
-enum class VoiceTone { Info, Sent, Warn }
+enum class VoiceTone {
+    Info, Sent, Warn;
+    companion object { fun of(wire: String?): VoiceTone = when (wire) { "sent" -> Sent; "warn" -> Warn; else -> Info } }
+}
 /** One transcript line. A [VoiceWho.Reply] is an Orchestrator reply, folded until tapped. */
 data class VoiceLine(val id: Long, val who: VoiceWho, val text: String, val label: String, val tone: VoiceTone = VoiceTone.Info)
 /** The Orchestrator's latest reply, the card above the type box. Its transcript line [lineId] stays hidden while it is the card. */
@@ -56,7 +37,7 @@ data class VoiceHero(val lineId: Long, val text: String, val update: Boolean) {
     val label: String get() = if (update) "Update" else "Reply"
 }
 /**
- * The call's words in order: the owner's and Gemini's speech streamed per speaker until their turn ends, relay
+ * The call's words in order: the owner's and Gemini's speech streamed per speaker until their turn ends, the office's
  * notes, and each reply, the latest of which is also the [hero] card.
  */
 data class VoiceTranscript(
@@ -88,13 +69,6 @@ data class VoiceTranscript(
         val added = closeTurn().add(VoiceWho.Reply, said, label)
         return added.copy(hero = VoiceHero(nextId, said, update))
     }
-    fun relay(e: VoiceRelayEvent): VoiceTranscript = when (e) {
-        is VoiceRelayEvent.Sent -> if (e.typed) this else note(e.text, VoiceTone.Sent)
-        is VoiceRelayEvent.Refused -> note(e.text, VoiceTone.Warn)
-        is VoiceRelayEvent.Replied -> reply(e.text, e.update)
-        VoiceRelayEvent.Stopped -> note("Stopped the Orchestrator’s turn.", VoiceTone.Warn)
-        VoiceRelayEvent.Working, VoiceRelayEvent.Asking -> this
-    }
     companion object {
         const val MAX = 80
         private val NAMES = mapOf(VoiceWho.You to "You", VoiceWho.Gemini to "Gemini", VoiceWho.Note to "Call", VoiceWho.Reply to "Orchestrator")
@@ -118,25 +92,5 @@ data class VoiceNeeds(val question: String, val options: String?) {
             val more = ask.questions.size - 1
             return VoiceNeeds("${first?.question ?: "It has a question for you."}${if (more > 0) " (+$more more)" else ""}", first?.options?.takeIf { it.isNotEmpty() }?.joinToString(" · "))
         }
-    }
-}
-/** What the dock's work strip shows: what the Orchestrator is on and the team still at it. */
-data class VoiceWork(val label: String, val team: List<MissionTeamMember>, val more: Int, val paused: Boolean = false) {
-    companion object {
-        private fun names(list: List<String>) = if (list.size < 3) list.joinToString(" and ") else "${list.dropLast(1).joinToString(", ")} and ${list.last()}"
-        /** [asked] is whether a request from this call still waits on the Orchestrator. */
-        fun of(state: MissionControlState?, busy: Boolean, asked: Boolean): VoiceWork? {
-            val team = state?.orchestrator?.team.orEmpty().filter { Voice.active(it.state) }
-            if (!busy && team.isEmpty()) return null
-            val paused = state?.orchestrator?.agent?.worker?.state == WorkerStatus.NeedsInput
-            val label = when {
-                paused -> "Paused until you answer"
-                busy -> if (asked) "Working on your request" else "Working on an update"
-                else -> "${names(team.take(3).map { it.name })}${if (team.size > 3) " and ${team.size - 3} more" else ""} ${if (team.size == 1) "is" else "are"} still working"
-            }
-            return VoiceWork(label, team.take(4), maxOf(0, team.size - 4), paused)
-        }
-        /** What a team member is doing, in words: never its raw brief. */
-        fun doing(m: MissionTeamMember): String? = Voice.activityWords(m.activity) ?: if (m.state == WorkerStatus.Starting) "Starting" else null
     }
 }

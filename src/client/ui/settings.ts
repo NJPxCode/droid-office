@@ -9,6 +9,7 @@ import { card, desc, group, setting, type OfficeSettings, type SettingsOptions }
 import { officeDisplayRows, officeFloorsRows } from './settings/office-display';
 import { phoneRows, sharingRows } from './settings/sharing-phone';
 import { terminalRows, threadRows } from './settings/thread-terminal';
+import { voiceRows } from './settings/voice';
 import { modelsRows, orchestratorRows, subagentsRows, workersRows } from './settings/workers-models';
 import { worktreePanel } from './worktree-setup';
 export type { OfficeSettings, SettingsOptions, SettingsPane };
@@ -34,6 +35,7 @@ export function openSettings(net: Net, opts: SettingsOptions) {
   const subagentsPane = subagentsRows(net);
   const orchestratorPane = orchestratorRows(net);
   const connectionsPane = connectionsRows(net);
+  const voicePane = voiceRows(net);
   const officePane = officeFloorsRows(net);
   const panes: Record<SettingsPane, Node[]> = {
     you: display?.you ?? viewPreferences('you'),
@@ -53,6 +55,7 @@ export function openSettings(net: Net, opts: SettingsOptions) {
     subagents: subagentsPane.groups,
     orchestrator: orchestratorPane.groups,
     connections: connectionsPane.groups,
+    voice: voicePane.groups,
     office: [group('Worktrees', card('Worktree setup', { below: [worktrees.element] })), ...officePane.groups],
     phone: store.localOwner ? phoneRows() : [h('p.note.info', {}, 'Pair devices and manage remote access in Settings on the computer running the office.')],
     sharing: sharingRows(net),
@@ -176,7 +179,7 @@ export function openSettings(net: Net, opts: SettingsOptions) {
     doing: '⚙️ in settings',
     onClose: () => {
       void (offSearchEscape(), clearTimeout(flashTimer), wide.removeEventListener('change', orient), display?.dispose(), appearance?.dispose(), threadPane.dispose(), terminalPane.dispose(), workersPane.dispose());
-      void (modelsPane.dispose(), subagentsPane.dispose(), orchestratorPane.dispose(), connectionsPane.dispose(), officePane.dispose(), worktrees.dispose());
+      void (modelsPane.dispose(), subagentsPane.dispose(), orchestratorPane.dispose(), connectionsPane.dispose(), voicePane.dispose(), officePane.dispose(), worktrees.dispose());
     },
   });
   void (show(first ?? lastPane), focusCard && requestAnimationFrame(() => (flashRow(focusCard), focusIn(focusCard))), close.addEventListener('click', () => modal.close()));

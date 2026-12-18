@@ -4,7 +4,7 @@ import { benchmarksSettings } from '../benchmarks-settings';
 import { h } from '../dom';
 import { droidSettings } from '../droid-settings';
 import { factoryKeySettings } from '../factory-settings';
-import { geminiSettings } from '../gemini-settings';
+import { geminiDecisionsSettings } from '../gemini-settings';
 import { field } from '../kit';
 import { subscriptionsSettings } from '../subscriptions-settings';
 import { card, desc, group } from './helpers';
@@ -86,7 +86,7 @@ function jiraSection(net: Net) {
 export function connectionsRows(net: Net) {
   const droid = droidSettings(net);
   const factoryKey = factoryKeySettings(net);
-  const gemini = geminiSettings(net);
+  const gemini = geminiDecisionsSettings(net);
   const subscriptions = subscriptionsSettings(net);
   const subscriptionGroup = group('Subscriptions', card('DroidProxy', subscriptions.proxy), card('Accounts', subscriptions.accounts), card('Models in Droid', subscriptions.models));
   subscriptions.hideWhenUnsupported(subscriptionGroup);

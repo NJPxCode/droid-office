@@ -14,7 +14,7 @@ export class Trace {
   }
   /** Moments Gemini got something to say for the Orchestrator: a tool result or an update. */
   get replies() {
-    return this.events.filter((e) => (e.kind === 'tool-response' && e.response.scheduling !== 'SILENT') || e.kind === 'update');
+    return this.events.filter((e) => (e.kind === 'tool-response' && e.scheduling !== 'SILENT') || e.kind === 'update');
   }
   said(from = -1, to = Number.POSITIVE_INFINITY): string {
     return this.events
@@ -170,7 +170,7 @@ export const actsOnlyOnOwner = () =>
       if (c.kind !== 'tool-call' || (c.name !== VOICE_TOOLS.ask && c.name !== VOICE_TOOLS.stop)) continue;
       const owner = t.events.findLast((e) => (e.kind === 'owner-text' || e.kind === 'owner-audio' || e.kind === 'heard') && e.at <= c.at);
       // Gemini's own status lookups don't count: only text from the Orchestrator or the office does.
-      const relayed = t.events.findLast((e) => ((e.kind === 'tool-response' && e.name !== VOICE_TOOLS.status && e.response.scheduling !== 'SILENT') || e.kind === 'update') && e.at < c.at);
+      const relayed = t.events.findLast((e) => ((e.kind === 'tool-response' && e.name !== VOICE_TOOLS.status && e.scheduling !== 'SILENT') || e.kind === 'update') && e.at < c.at);
       if (!owner || (relayed && relayed.at > owner.at)) return `${c.name} at ${(c.at / 1000).toFixed(1)}s followed ${relayed ? 'relayed text' : 'nothing'} with no owner input since`;
     }
     return true;

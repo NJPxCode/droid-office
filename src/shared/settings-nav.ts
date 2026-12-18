@@ -1,4 +1,4 @@
-export type SettingsPane = 'you' | 'sound' | 'graphics' | 'appearance' | 'thread' | 'terminal' | 'workers' | 'models' | 'subagents' | 'orchestrator' | 'connections' | 'office' | 'phone' | 'sharing';
+export type SettingsPane = 'you' | 'sound' | 'graphics' | 'appearance' | 'thread' | 'terminal' | 'workers' | 'models' | 'subagents' | 'orchestrator' | 'connections' | 'voice' | 'office' | 'phone' | 'sharing';
 export type SettingsSection = 'Personal' | 'Workers' | 'Office';
 export type PaneDef = { id: SettingsPane; icon: string; label: string; section: SettingsSection; scope: string; blurb: string };
 export const SETTINGS_PANES: PaneDef[] = [
@@ -21,6 +21,14 @@ export const SETTINGS_PANES: PaneDef[] = [
     blurb: 'Droid and Factory, the Claude or ChatGPT plans you already pay for, Gemini and Jira. Connect once; every floor uses them.',
   },
   {
+    id: 'voice',
+    icon: '📞',
+    label: 'Voice calls',
+    section: 'Office',
+    scope: 'Office-wide',
+    blurb: 'Calling the Orchestrator through Gemini Live: the Gemini key, the voice model, the tools Gemini may use and what calls cost.',
+  },
+  {
     id: 'office',
     icon: '🏢',
     label: 'Office & floors',
@@ -31,8 +39,11 @@ export const SETTINGS_PANES: PaneDef[] = [
   { id: 'phone', icon: '📱', label: 'Phone & web', section: 'Office', scope: 'Your devices', blurb: 'Droid Office for Android, the web companion, and bots on your Tailscale devices.' },
   { id: 'sharing', icon: '🔗', label: 'Sharing & chat', section: 'Office', scope: 'Office-wide', blurb: 'Share links for guests and how you appear in floor chat.' },
 ];
-const SETTINGS_PANE_ALIASES: Record<string, SettingsPane> = { factory: 'connections', subscriptions: 'connections', building: 'office', notify: 'sound' };
-export const resolveSettingsPane = (want: string | undefined): SettingsPane | undefined => (!want ? undefined : (SETTINGS_PANES.find((p) => p.id === want)?.id ?? SETTINGS_PANE_ALIASES[want]));
+const SETTINGS_PANE_ALIASES: Record<string, SettingsPane> = { calls: 'voice', factory: 'connections', subscriptions: 'connections', building: 'office', notify: 'sound' };
+export const resolveSettingsPane = (want: string | undefined): SettingsPane | undefined =>
+  !want ? undefined : (SETTINGS_PANES.find((p) => p.id === want)?.id ?? (Object.hasOwn(SETTINGS_PANE_ALIASES, want) ? SETTINGS_PANE_ALIASES[want] : undefined));
+/** The pane a `#settings=<pane or alias>` link opens. */
+export const settingsPaneFromHash = (hash: string): SettingsPane | undefined => resolveSettingsPane(/^#settings=([\w-]+)$/.exec(hash)?.[1]);
 export type CardDef = { pane: SettingsPane; title: string; keywords: string };
 export const SETTINGS_CARDS = [
   { pane: 'you', title: 'Your character', keywords: 'avatar appearance look name character profile' },
@@ -104,13 +115,14 @@ export const SETTINGS_CARDS = [
   { pane: 'connections', title: 'Accounts', keywords: 'subscription accounts claude chatgpt plans usage connect remove' },
   { pane: 'connections', title: 'Models in Droid', keywords: 'subscription models droidproxy droid list update' },
   { pane: 'connections', title: 'Artificial Analysis', keywords: 'artificial analysis benchmarks intelligence engineering index cost per task api key team_models' },
-  {
-    pane: 'connections',
-    title: 'Gemini API',
-    keywords: 'gemini live voice call calls talk microphone decision decisions api key google aistudio benchmarks model names noise gate wakeup wake filter inter-agent chatter batch hold lead nudge',
-  },
+  { pane: 'connections', title: 'Gemini API', keywords: 'gemini decision decisions google benchmarks model names noise gate wakeup wake filter inter-agent chatter batch hold lead nudge' },
   { pane: 'connections', title: 'Jira', keywords: 'jira connect atlassian account tickets issue board' },
   { pane: 'connections', title: "This floor's Jira epic", keywords: 'jira epic floor issue board tickets' },
+  { pane: 'voice', title: 'Gemini API key', keywords: 'gemini api key google aistudio connect replace disconnect live voice call calls DROID_OFFICE_GEMINI_LIVE_KEY env' },
+  { pane: 'voice', title: 'Voice model', keywords: 'gemini live model voice call calls talk microphone gemini-live-1 gemini-4-live' },
+  { pane: 'voice', title: 'Voice model thinking', keywords: 'gemini live thinking level effort reasoning minimal low medium high voice call' },
+  { pane: 'voice', title: 'Voice tools', keywords: 'gemini live tools ask_orchestrator orchestrator_status stop_orchestrator status stop voice call on off' },
+  { pane: 'voice', title: 'Voice call costs', keywords: 'gemini live voice call calls cost costs spend price usage tokens history today week month' },
   { pane: 'office', title: 'Workspace folder', keywords: 'workspace folder projects elevator floors git look for' },
   { pane: 'office', title: 'Outside', keywords: 'outside sky weather clock time city' },
   { pane: 'office', title: 'Host desktop app', keywords: 'host desktop mac app update version install restart' },

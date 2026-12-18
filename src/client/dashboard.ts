@@ -189,7 +189,7 @@ function answerOrchestrator() {
   const tryOpen = () => void (panes[paneOf(workspace.ws, ORCHESTRATOR_ID)]?.answerQuestion() || (++tries < 10 && setTimeout(tryOpen, 100)));
   requestAnimationFrame(tryOpen);
 }
-const geminiSettings = () => void showSettings('connections', 'Gemini API');
+const geminiSettings = () => void showSettings('voice', 'Gemini API key');
 const voiceCall = createVoiceCall({
   net,
   mission: () => store.missionControl,

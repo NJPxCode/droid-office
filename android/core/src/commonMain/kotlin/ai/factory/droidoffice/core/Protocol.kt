@@ -274,21 +274,9 @@ object ClientMsg {
             if (images.isNotEmpty()) put("images", JsonArray(images.map(::JsonPrimitive)))
             if (queue) put("queue", true)
         }
-    /** [voice] marks a prompt the owner spoke on a call, so the Orchestrator knows Gemini may have misheard or reworded it. */
-    /** [typed] marks dock text on a call: the office still guards it like speech, but it is the owner's exact words. */
-    fun orchestratorPrompt(prompt: String, images: List<String> = emptyList(), queue: Boolean = false, voice: Boolean = false, typed: Boolean = false, requestId: String? = null) = obj("orchestrator.prompt") {
+    fun orchestratorPrompt(prompt: String, images: List<String> = emptyList(), queue: Boolean = false, requestId: String? = null) = obj("orchestrator.prompt") {
         put("prompt", prompt); if (images.isNotEmpty()) put("images", JsonArray(images.map(::JsonPrimitive))); if (queue) put("queue", true)
-        if (voice) put("voice", true); if (typed) put("typed", true); requestId?.let { put("requestId", it) }
-    }
-    /** A voice call is live (or ended): while one is, the office has the Orchestrator ask its questions in its replies. */
-    fun orchestratorVoice(on: Boolean) = obj("orchestrator.voice") { put("on", on) }
-    /**
-     * Totals so far, not deltas: the next report makes up one lost with a dropped office connection. Lengths, not clock
-     * times (ms since the call started as of sending, and a hung-up call's duration), so the office uses its own clock.
-     */
-    fun voiceUsage(call: String, elapsed: Long, turns: Int, tokens: VoiceTokens, duration: Long? = null) = obj("voice.usage") {
-        put("call", call); put("elapsed", elapsed); put("turns", turns)
-        put("tokens", OfficeJson.encodeToJsonElement(VoiceTokens.serializer(), tokens)); duration?.let { put("duration", it) }
+        requestId?.let { put("requestId", it) }
     }
     fun orchestratorInterrupt(requestId: String? = null) = obj("orchestrator.interrupt") { requestId?.let { put("requestId", it) } }
     fun orchestratorReset() = obj("orchestrator.reset") {}

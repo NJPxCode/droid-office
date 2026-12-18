@@ -79,6 +79,7 @@ export function mountOfficeConnection(host: OfficeConnectionHost) {
     'factory.setup',
     'gemini',
     'gemini.setup',
+    'voice.settings',
     'whiteboard.pinged',
     'whiteboard.renderer',
     'toast',

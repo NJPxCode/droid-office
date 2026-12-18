@@ -83,12 +83,11 @@ private fun tint(phase: VoicePhase, muted: Boolean, noMic: Boolean): Color = whe
 }
 @Composable private fun Dock(voice: VoiceCall, state: VoiceCallState, onOpenOrchestrator: () -> Unit, onAnswer: () -> Unit) {
     val now = rememberNow(200)
-    val hold = remember { VoicePhaseHold() }
-    val phase = hold.show(voice.phase(now), now)
+    val phase = state.phase
     val noMic = !state.mic
     val color by animateColorAsState(tint(phase, state.muted, noMic), tween(260), label = "call tint")
     val time = if (state.startedAt != 0L) VoicePhase.clock(now - state.startedAt) else null
-    val cost = if (state.startedAt != 0L) formatCost(if (state.costKnown) state.cost else null) else null
+    val cost = if (state.startedAt != 0L) state.cost else null
     val corner by animateDpAsState(if (state.expanded) 20.dp else 32.dp, tween(240), label = "corner")
     val shape = RoundedCornerShape(corner)
     val maxHeight = rememberDockMaxHeight()
@@ -135,7 +134,7 @@ private fun tint(phase: VoicePhase, muted: Boolean, noMic: Boolean): Color = whe
         Column(Modifier.then(if (folded) Modifier.widthIn(max = 190.dp) else Modifier.weight(1f)).padding(start = 10.dp, end = 8.dp)) {
             Text("Orchestrator", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), maxLines = 1)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(VoicePhase.label(phase, state.muted, noMic, state.relaying), style = MaterialTheme.typography.bodySmall.copy(color = color), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).tagged(Tags.Call.PHASE))
+                Text(VoicePhase.label(phase, state.muted, noMic, state.reading), style = MaterialTheme.typography.bodySmall.copy(color = color), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).tagged(Tags.Call.PHASE))
                 if (time != null) Text(" · $time", style = LocalOfficeType.current.monoBody.copy(fontSize = 12.sp, color = Palette.TextTertiary), maxLines = 1, modifier = Modifier.tagged(Tags.Call.TIME))
                 if (cost != null) Text(" · $cost", style = LocalOfficeType.current.monoBody.copy(fontSize = 12.sp, color = Palette.TextTertiary), maxLines = 1, modifier = Modifier.tagged(Tags.Call.COST))
             }
@@ -160,14 +159,14 @@ private fun tint(phase: VoicePhase, muted: Boolean, noMic: Boolean): Color = whe
     Column(modifier.fillMaxWidth()) {
         val needs = VoiceNeeds.of(mission?.orchestrator?.agent?.worker)
         AnimatedVisibility(needs != null) { needs?.let { NeedsCard(it, state.nudge, onAnswer) } }
-        val work = VoiceWork.of(mission, voice.busy, voice.waiting > 0)
-        AnimatedVisibility(work != null) { work?.let { WorkStrip(it, if (voice.busy && state.workingSince != 0L) VoicePhase.lasted(now - state.workingSince) else null) } }
+        val work = state.work
+        AnimatedVisibility(work != null) { work?.let { WorkStrip(it, if (it.timed && state.workingSince != 0L) VoicePhase.lasted(now - state.workingSince) else null) } }
         if (t.empty) Text("Say what you want done. Gemini passes it to the Orchestrator and reads you the reply.", style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 14.dp, bottom = 10.dp).tagged(Tags.Call.EMPTY))
         // An expanded reply takes the transcript's room, unless a question needs the owner.
         val roomy = heroOpen && needs == null
         if (!roomy) Transcript(t, Modifier.weight(1f, fill = false))
-        t.hero?.let { Hero(it, heroOpen, { heroOpen = it }, relaying = state.relaying == VoiceReading.Reply && phase == VoicePhase.Speaking, quiet = needs != null, roomy = roomy, onOpen = onOpenOrchestrator) }
+        t.hero?.let { Hero(it, heroOpen, { heroOpen = it }, relaying = state.reading == VoiceReading.Reply && phase == VoicePhase.Speaking, quiet = needs != null, roomy = roomy, onOpen = onOpenOrchestrator) }
         TypeRow(voice, asking = needs != null)
     }
 }
@@ -206,8 +205,8 @@ private fun tint(phase: VoicePhase, muted: Boolean, noMic: Boolean): Color = whe
         if (work.team.isNotEmpty()) Column(Modifier.padding(start = 20.dp).tagged(Tags.Call.TEAM), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             for (m in work.team) Text(buildAnnotatedString {
                 withStyle(SpanStyle(color = Palette.Text, fontWeight = FontWeight.Medium)) { append(m.name) }
-                withStyle(SpanStyle(color = Palette.TextTertiary)) { append(" · ${m.floorName.ifBlank { m.floor }}") }
-                VoiceWork.doing(m)?.let { withStyle(SpanStyle(color = Palette.TextTertiary)) { append(" — $it") } }
+                if (m.floor.isNotBlank()) withStyle(SpanStyle(color = Palette.TextTertiary)) { append(" · ${m.floor}") }
+                m.doing?.let { withStyle(SpanStyle(color = Palette.TextTertiary)) { append(" — $it") } }
             }, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (work.more > 0) Text("and ${work.more} more", style = MaterialTheme.typography.bodySmall, color = Palette.TextTertiary)
         }

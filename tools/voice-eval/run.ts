@@ -7,6 +7,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { redactGeminiSecrets } from '../../src/server/gemini-decisions.js';
 import { geminiLiveSetup } from '../../src/server/gemini-live.js';
+import { VOICE_THINKING_LEVELS, type VoiceThinkingLevel } from '../../src/shared/voice-settings.js';
 import { CASES, CATEGORIES, type Case, type Category, type Mode } from './cases.js';
 import { runChecks, Trace, type CheckResult } from './checks.js';
 import { judge, renderTranscript, type Verdict } from './judge.js';
@@ -23,6 +24,7 @@ const { values: flags } = parseArgs({
     category: { type: 'string' },
     mode: { type: 'string', default: 'both' },
     samples: { type: 'string', default: '2' },
+    thinking: { type: 'string' },
     concurrency: { type: 'string', default: '6' },
     out: { type: 'string' },
     compare: { type: 'string' },
@@ -42,15 +44,21 @@ if (flags.list) {
   for (const c of CASES) console.log(`${c.id.padEnd(30)} ${c.category.padEnd(11)} ${(c.modes ?? ['text', 'voice']).join('+')}`);
   process.exit(0);
 }
+const LEVELS: readonly VoiceThinkingLevel[] = VOICE_THINKING_LEVELS.map((l) => l.level);
+const thinkingLevel = flags.thinking?.toUpperCase() as VoiceThinkingLevel | undefined;
+if (thinkingLevel && !LEVELS.includes(thinkingLevel)) {
+  console.error(`--thinking takes one of ${LEVELS.join(', ')}.`);
+  process.exit(2);
+}
 if (!key && !flags.recheck) {
   console.error('Set GEMINI_API_KEY (or DROID_OFFICE_GEMINI_LIVE_KEY) to a Gemini API key.');
   process.exit(2);
 }
 const outDir = path.resolve(flags.out ?? path.join(HERE, 'runs', new Date().toISOString().replace(/[:.]/g, '-')));
 const cacheDir = path.join(HERE, 'cache', 'tts');
-const setup = geminiLiveSetup();
+const setup = geminiLiveSetup(undefined, { thinkingLevel });
 const promptHash = createHash('sha1')
-  .update(JSON.stringify([setup.systemInstruction, setup.tools]))
+  .update(JSON.stringify([setup.systemInstruction, setup.tools, ...(thinkingLevel ? [thinkingLevel] : [])]))
   .digest('hex')
   .slice(0, 10);
 /** Waits for the call to come to rest: no pending request, no Orchestrator turn, Gemini quiet. */
@@ -65,7 +73,7 @@ async function runSample(c: Case, mode: Mode, sample: number): Promise<Sample> {
   let call: LiveCall | undefined;
   let office: FakeOffice | undefined;
   try {
-    call = await LiveCall.open(key);
+    call = await LiveCall.open(key, thinkingLevel);
     office = new FakeOffice(call, c.script ?? [], c.fixture);
     if (mode === 'voice') call.openMic();
     // The companion calls this once the call connects: a question already waiting is said first.

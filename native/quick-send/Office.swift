@@ -17,7 +17,7 @@ struct Office: Decodable {
             }
         }
 
-        var office: String { self == .settings ? "settings=connections" : "worker=orchestrator" }
+        var office: String { self == .settings ? "settings=voice" : "worker=orchestrator" }
     }
 
     private struct Hello: Decodable {

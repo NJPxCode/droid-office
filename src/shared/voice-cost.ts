@@ -3,7 +3,7 @@
  * total to the office, which prices it from {@link LIVE_PRICES} and keeps the record.
  */
 /** Where {@link LIVE_PRICES} comes from, and when it was last checked against it. */
-export const LIVE_PRICES_SOURCE = 'https://ai.google.dev/gemini-api/docs/pricing#gemini-live-1';
+export const LIVE_PRICES_SOURCE = 'https://ai.google.dev/gemini-api/docs/pricing';
 export const LIVE_PRICES_CHECKED = '2026-12-17';
 type Rates = { text: number; audio: number; image: number; video: number };
 /** Paid-tier US dollars per million tokens. Thinking tokens bill at the text output rate. */
@@ -11,6 +11,8 @@ export type LiveModelPrices = { input: Rates; cached: Rates; output: { text: num
 /** Paid-tier rates by model. A model missing here shows its tokens with the cost unknown. Free-tier keys are not charged. */
 export const LIVE_PRICES: Readonly<Record<string, LiveModelPrices>> = {
   'gemini-live-1': { input: { text: 0.75, audio: 3, image: 1, video: 1 }, cached: { text: 0.0375, audio: 0.15, image: 0.05, video: 0.05 }, output: { text: 4.5, audio: 12 } },
+  // Google lists no context caching rate for Gemini 4 Live, so any cached tokens are priced as full input: never under.
+  'gemini-4-live': { input: { text: 0.75, audio: 3, image: 1, video: 1 }, cached: { text: 0.75, audio: 3, image: 1, video: 1 }, output: { text: 4.5, audio: 12 } },
 };
 /** One `ModalityTokenCount` from the Live API (`TEXT`, `AUDIO`, `IMAGE`, `VIDEO`, `DOCUMENT`). */
 export type ModalityTokenCount = { modality?: string; tokenCount?: number };
@@ -90,8 +92,9 @@ export function readTokens(raw: unknown): VoiceTokens | undefined {
   return out;
 }
 /** US dollars at the model's paid-tier rates, or undefined when they aren't known. */
-export function voiceCost(model: string, t: VoiceTokens): number | undefined {
-  const p = LIVE_PRICES[model];
+export const voiceCost = (model: string, t: VoiceTokens): number | undefined => voiceCostAt(Object.hasOwn(LIVE_PRICES, model) ? LIVE_PRICES[model] : undefined, t);
+/** US dollars at the given paid-tier rates, such as the ones a minted session carries, or undefined without them. */
+export function voiceCostAt(p: LiveModelPrices | undefined, t: VoiceTokens): number | undefined {
   if (!p) return undefined;
   const micro =
     t.inText * p.input.text +

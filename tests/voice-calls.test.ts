@@ -14,7 +14,7 @@ function fixture(t: TestContext) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   let now = startedAt + 1000;
   const file = path.join(dir, 'voice-calls.json');
-  const ledger = new VoiceCallLedger(file, GEMINI_LIVE_MODEL, () => now);
+  const ledger = new VoiceCallLedger(file, () => now);
   return { file, ledger, tick: (ms: number) => (now += ms), elapsed: () => now - startedAt };
 }
 
@@ -34,7 +34,7 @@ test('cumulative reports price and persist one call without rolling back on a st
   tick(6000);
   const ended = ledger.report('client-a', 'web', { call: 'call-first-123', elapsed: elapsed(), duration: 8000, turns: 2, tokens: more });
   void (assert.equal(ended?.startedAt, startedAt), assert.equal(ended?.endedAt, startedAt + 8000));
-  const reloaded = new VoiceCallLedger(file, GEMINI_LIVE_MODEL, () => startedAt + 9000);
+  const reloaded = new VoiceCallLedger(file, () => startedAt + 9000);
   assert.equal(reloaded.state().calls[0].cost, voiceCost(GEMINI_LIVE_MODEL, more));
   assert.equal(reloaded.state().today.calls, 1);
 });
@@ -83,6 +83,6 @@ test('malformed reports never create records, and a call open at shutdown closes
   assert.equal(ledger.state().calls.length, 0);
   ledger.report('client-a', 'quick-send', { call: 'call-open-123', elapsed: 1000, turns: 1, tokens });
   ledger.save();
-  const reloaded = new VoiceCallLedger(file, GEMINI_LIVE_MODEL, () => startedAt + 5000);
+  const reloaded = new VoiceCallLedger(file, () => startedAt + 5000);
   void (assert.equal(reloaded.state().calls[0].endedAt, startedAt + 1000), assert.equal(reloaded.state().calls[0].via, 'quick-send'));
 });

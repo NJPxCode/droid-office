@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { PROMPTS, PROMPT_IDS, fillPrompt, floorHint, hideOfficeText, placeholders, promptText, withoutReminders, workerMessageVars } from '../src/shared/prompts.js';
+import { PROMPTS, PROMPT_IDS, VOICE_CALL_CONTEXT, VOICE_COMPLETION_RULE, fillPrompt, floorHint, hideOfficeText, placeholders, promptText, withoutReminders, workerMessageVars } from '../src/shared/prompts.js';
 import { OfficePrompts, officePrompt, type PromptSource } from '../src/server/prompts.js';
+import { geminiLiveSetup } from '../src/server/gemini-live.js';
+import { VOICE_TOOLS } from '../src/shared/voice-relay.js';
 import type { AgentChoice, PromptsState } from '../src/shared/protocol.js';
 function scratch(t: { after(fn: () => void): void }) {
   const dir = mkdtempSync(path.join(tmpdir(), 'office-prompts-'));
@@ -106,4 +108,16 @@ test('what is cut from a message leaves at most one blank line', () => {
   const line = 'Droid Office notice: The owner sent this from the a floor (/p).';
   void (assert.equal(withoutReminders(`Words\n\n${line}\n\nPictures:\n/tmp/a.png`), 'Words\n\nPictures:\n/tmp/a.png'), assert.equal(withoutReminders(`Words\n\n\n${line}\n\n\nMore`), 'Words\n\nMore'));
   void (assert.equal(withoutReminders('One\n<system-reminder>x</system-reminder>\nTwo'), 'One\n\nTwo'), assert.equal(withoutReminders('One\n\n\n\nTwo'), 'One\n\n\n\nTwo', 'untouched text keeps its own spacing'));
+});
+test('voice prompts share one completion rule and route unknown-team status questions to ask_orchestrator', () => {
+  assert.ok(VOICE_COMPLETION_RULE.length > 0);
+  assert.ok(VOICE_CALL_CONTEXT.includes(VOICE_COMPLETION_RULE), 'Orchestrator call notice carries the shared completion rule');
+  const setup = geminiLiveSetup();
+  const brief = setup.systemInstruction.parts[0].text;
+  const status = setup.tools[0].functionDeclarations.find((d) => d.name === VOICE_TOOLS.status);
+  assert.ok(brief.includes(VOICE_COMPLETION_RULE), 'Gemini brief carries the shared completion rule');
+  assert.match(brief, /"Is <name> done\?"/);
+  assert.match(brief, /absent entry|absent status entry/i);
+  assert.match(status?.description ?? '', /"Is <name> done\?"/);
+  assert.match(status?.description ?? '', /absent entry|absent status entry/i);
 });

@@ -13,43 +13,56 @@ import org.junit.Assert.*
 import org.junit.rules.TemporaryFolder
 class VoiceCallTest {
     @get:Rule val folder = TemporaryFolder()
-    private class FakeLiveSocket(val listener: LiveSocketListener) : LiveSocket {
+    /** The phone's end of `/ws/voice`. */
+    private class FakeCall(val listener: OfficeSocketListener) : OfficeSocket {
         val sent = mutableListOf<String>()
-        var closedWith: Int? = null
+        val audio = mutableListOf<ByteArray>()
+        var closed = false
         override fun send(text: String): Boolean { sent += text; return true }
-        override fun close(code: Int, reason: String?) { closedWith = code }
+        override fun send(bytes: ByteArray): Boolean { audio += bytes; return true }
+        override fun cancel() { closed = true }
     }
     private class FakeSpeaker : VoiceSpeaker {
+        val played = mutableListOf<ByteArray>()
+        var chimes = 0
+        var interrupts = 0
+        var closed = false
         override val speaking = false
         override val level = 0f
-        override fun play(pcm: ByteArray) = Unit
-        override fun chime() = Unit
-        override fun interrupt() = Unit
-        override fun close() = Unit
+        override fun play(pcm: ByteArray) { played += pcm }
+        override fun chime() { chimes++ }
+        override fun interrupt() { interrupts++ }
+        override fun close() { closed = true }
     }
-    private class FakePlatform : VoicePlatform {
-        val opened = Channel<FakeLiveSocket>(Channel.UNLIMITED)
-        override val sockets = LiveSockets { _, listener -> FakeLiveSocket(listener).also { opened.trySend(it) } }
-        override fun begin() = Unit
+    private class FakeMic : VoiceMic {
+        override var muted = false
+        override val level = 0f
+        var closed = false
+        override fun close() { closed = true }
+    }
+    private class FakePlatform(val micProblem: MicProblem? = null) : VoicePlatform {
+        val speakers = mutableListOf<FakeSpeaker>()
+        var mic: FakeMic? = null
+        var onFrame: ((ByteArray, Float) -> Unit)? = null
+        var began = 0
+        var ended = 0
+        override fun begin() { began++ }
         override fun recording() = Unit
-        override fun end() = Unit
-        override fun openSpeaker(): VoiceSpeaker = FakeSpeaker()
-        override fun openMic(onFrame: (pcm: ByteArray, level: Float) -> Unit): MicOpen = MicOpen.Refused(MicProblem.Denied)
+        override fun end() { ended++ }
+        override fun openSpeaker(): VoiceSpeaker = FakeSpeaker().also { speakers += it }
+        override fun openMic(onFrame: (pcm: ByteArray, level: Float) -> Unit): MicOpen {
+            micProblem?.let { return MicOpen.Refused(it) }
+            this.onFrame = onFrame
+            return MicOpen.Open(FakeMic().also { mic = it })
+        }
     }
     private class FakeOffice(val id: String, val base: String) {
         val sockets = Channel<OfficeSocketListener>(Channel.UNLIMITED)
-        val sent = Channel<JsonObject>(Channel.UNLIMITED)
+        val calls = Channel<FakeCall>(Channel.UNLIMITED)
         val allSent = mutableListOf<JsonObject>()
-        val liveSessionRequests = mutableListOf<String>()
-        suspend fun nextMessage(skipThreadRead: Boolean = true): JsonObject {
-            while (true) {
-                val msg = sent.receive()
-                if (!skipThreadRead || msg.getValue("t").jsonPrimitive.content != "thread.read") return msg
-            }
-        }
-        fun drainSent(): List<JsonObject> = buildList { while (true) { add(sent.tryReceive().getOrNull() ?: break) } }
+        var callsOpened = 0
     }
-    private fun createEnv(scope: CoroutineScope, job: Job, offices: List<FakeOffice>): Triple<OfficeStore, OfficeConnection, FakePlatform> {
+    private fun createEnv(scope: CoroutineScope, job: Job, offices: List<FakeOffice>, platform: FakePlatform = FakePlatform()): Triple<OfficeStore, OfficeConnection, FakePlatform> {
         val prefs = AndroidOfficePreferences(PreferenceDataStoreFactory.create(scope = CoroutineScope(job + Dispatchers.IO)) { File(folder.root, "offices.preferences_pb") })
         val vault = object : OfficeVault {
             val keys = mutableMapOf<String, OfficeKey>()
@@ -64,12 +77,8 @@ class VoiceCallTest {
             override suspend fun execute(request: OfficeRequest): WbFetched {
                 val office = byBase.getValue(request.base)
                 val path = request.url().removePrefix(request.base)
-                val json = when {
-                    path == "/api/mobile/hello" -> """{"ok":true,"deviceId":"${office.id}","office":{"name":"${office.id}"}}"""
-                    path.startsWith("/api/live/session") -> {
-                        office.liveSessionRequests += path
-                        """{"token":"tok-${office.id}","setup":{"model":"models/gemini-live-1"}}"""
-                    }
+                val json = when (path) {
+                    "/api/mobile/hello" -> """{"ok":true,"deviceId":"${office.id}","office":{"name":"${office.id}"}}"""
                     else -> error("Unexpected request $path on ${office.id}")
                 }
                 return WbFetched(200, "application/json", emptyMap(), json.encodeToByteArray())
@@ -77,321 +86,193 @@ class VoiceCallTest {
             override fun fetch(request: OfficeRequest): WbFetched = error("Unexpected resource request")
             override fun socket(request: OfficeRequest, listener: OfficeSocketListener): OfficeSocket {
                 val office = byBase.getValue(request.base)
+                if (request.url().removePrefix(request.base).substringBefore('?') == "/ws/voice") {
+                    office.callsOpened++
+                    return FakeCall(listener).also { office.calls.trySend(it) }
+                }
                 office.sockets.trySend(listener)
                 return object : OfficeSocket {
-                    override fun send(text: String): Boolean {
-                        val obj = OfficeJson.parseToJsonElement(text).jsonObject
-                        office.allSent += obj
-                        return office.sent.trySend(obj).isSuccess
-                    }
+                    override fun send(text: String): Boolean { office.allSent += OfficeJson.parseToJsonElement(text).jsonObject; return true }
                     override fun cancel() = Unit
                 }
             }
         })
         val network = object : OfficeNetwork { override val state = MutableStateFlow(NetState(true, "wifi", wifi = true, vpn = false)) }
         val connection = OfficeConnection(scope, api, store, network, "Phone")
-        return Triple(store, connection, FakePlatform())
+        return Triple(store, connection, platform)
     }
-    private fun welcomeJson() = """{"t":"welcome","floor":"home","floors":[{"id":"home"}],"building":[],"missionControl":{"orchestrator":{"settings":{"on":true},"agent":{"worker":{"id":"orchestrator","name":"Orchestrator","status":"idle","createdAt":10,"sessionId":"s1"}}}}}"""
-    @Test fun switchingOfficesEndsTheActiveCallWithoutTouchingTheNewOffice() = runBlocking {
+    private fun welcomeJson(status: String = "idle") = """{"t":"welcome","floor":"home","floors":[{"id":"home"}],"building":[],"missionControl":{"orchestrator":{"settings":{"on":true},"agent":{"worker":{"id":"orchestrator","name":"Orchestrator","status":"$status","createdAt":10,"sessionId":"s1"}}}}}"""
+    /** Pairs [offices], connects to the first, and runs [body] with a call on it. */
+    private fun withCall(
+        vararg offices: FakeOffice, platform: FakePlatform = FakePlatform(), status: String = "idle",
+        body: suspend CoroutineScope.(Env) -> Unit,
+    ) = runBlocking {
         val job = SupervisorJob()
         val scope = CoroutineScope(coroutineContext + job)
+        val (store, connection, fake) = createEnv(scope, job, offices.toList(), platform)
+        val voice = VoiceCall(scope, connection, fake)
+        val notices = Channel<VoiceNotice>(Channel.UNLIMITED)
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { voice.notices.collect { notices.trySend(it) } }
+        try {
+            withTimeout(5_000) {
+                val first = offices.first()
+                for (o in offices.reversed()) store.save(PairedOffice(o.id, o.id, bases = listOf(o.base)), "tok-${o.id}")
+                store.snapshot.first { it.activeId == first.id }
+                connection.hold("test")
+                first.sockets.receive().text(welcomeJson(status))
+                connection.link.first { it.phase == Phase.Connected && it.officeId == first.id }
+                voice.start()
+                val call = first.calls.receive()
+                voice.state.first { it.active }
+                body(Env(first, store, connection, voice, fake, call, notices))
+            }
+        } finally {
+            voice.end()
+            job.cancelAndJoin()
+        }
+    }
+    private class Env(val office: FakeOffice, val store: OfficeStore, val connection: OfficeConnection, val voice: VoiceCall, val platform: FakePlatform, val call: FakeCall, val notices: Channel<VoiceNotice>)
+    private suspend fun Env.ready() {
+        call.listener.text("""{"t":"ready","resumed":false}""")
+        voice.state.first { it.startedAt != 0L && it.askMic }
+    }
+    @Test fun theDockShowsWhatTheOfficeSaysAndTheMicGoesUpAsAudio() = withCall(FakeOffice("office-a", "https://office-a.example")) { env ->
+        val speaker = env.platform.speakers.single()
+        env.ready()
+        assertEquals(1, speaker.chimes)
+        assertEquals("Call connected. Say what you want done.", env.voice.state.value.said?.text)
+        env.voice.micAnswered(true)
+        assertFalse(env.voice.state.value.askMic)
+        val frame = ByteArray(VoiceWire.MIC_FRAME_BYTES) { 1 }
+        env.platform.onFrame!!(frame, 0.5f)
+        assertSame("mic frames go up as they are", frame, env.call.audio.single())
+        // Gemini's speech plays as it arrives, and a barge-in drops what is queued.
+        val speech = ByteArray(480) { 2 }
+        env.call.listener.bytes(speech)
+        assertSame(speech, speaker.played.single())
+        env.call.listener.text("""{"t":"interrupted"}""")
+        assertEquals(1, speaker.interrupts)
+        env.call.listener.text("""{"t":"state","phase":"working","cost":"≈ $0.01","work":{"label":"Fixing the build","paused":false,"timed":true,"team":[{"name":"Byte","floor":"Home","doing":"running tests"}],"more":2}}""")
+        val working = env.voice.state.first { it.phase == VoicePhase.Working }
+        assertEquals("≈ $0.01", working.cost)
+        assertEquals(VoiceWork("Fixing the build", listOf(VoiceWorker("Byte", "Home", "running tests")), more = 2, timed = true), working.work)
+        env.call.listener.text("""{"t":"heard","text":"Fix the"}""")
+        env.call.listener.text("""{"t":"heard","text":" build"}""")
+        env.call.listener.text("""{"t":"said","text":"On it."}""")
+        env.call.listener.text("""{"t":"turn"}""")
+        env.call.listener.text("""{"t":"note","text":"Gemini dropped, reconnecting.","tone":"warn"}""")
+        env.call.listener.text("""{"t":"reply","text":"**Done.** The build passes.","update":false}""")
+        val replied = env.voice.state.first { it.transcript.hero != null }
+        assertEquals(listOf("You: Fix the build", "Gemini: On it.", "Call: Gemini dropped, reconnecting."), replied.transcript.shown.map { "${it.label}: ${it.text}" })
+        assertEquals(VoiceHero(replied.transcript.lines.last().id, "Done. The build passes.", update = false), replied.transcript.hero)
+        assertEquals("Reply from the Orchestrator: Done. The build passes.", replied.said?.text)
+        // Typing goes to the office, which relays it to the Orchestrator.
+        assertTrue(env.voice.send("  Also bump the version "))
+        assertEquals(VoiceWire.type("Also bump the version"), env.call.sent.single())
+        assertEquals("nothing about the call travels over the office's main socket", emptyList<JsonObject>(), env.office.allSent.filter { it.getValue("t").jsonPrimitive.content.let { t -> t.startsWith("voice") || t.startsWith("orchestrator") } })
+        env.voice.end()
+        assertEquals(VoiceWire.HANGUP, env.call.sent.last())
+        assertTrue(env.call.closed)
+        assertTrue(speaker.closed)
+        assertTrue(env.platform.mic!!.closed)
+        assertEquals(1, env.platform.ended)
+        assertFalse(env.voice.state.value.active)
+        assertEquals(VoiceNotice("Call ended · 0:00 · ≈ $0.01. The Orchestrator keeps working on anything you asked.", warn = false), env.notices.receive())
+    }
+    @Test fun redialNeverPlaysOrInterruptsFromThePreviousSocket() = withCall(FakeOffice("office-a", "https://office-a.example")) { env ->
+        env.ready()
+        env.voice.end()
+        env.voice.start()
+        val next = env.office.calls.receive()
+        next.listener.bytes(byteArrayOf(1, 2))
+        env.call.listener.bytes(byteArrayOf(3, 4))
+        env.call.listener.text("""{"t":"interrupted"}""")
+        val output = env.platform.speakers.last()
+        assertArrayEquals(byteArrayOf(1, 2), output.played.single())
+        assertEquals(0, output.interrupts)
+    }
+    @Test fun theOfficeHasTheLastWordOnHowTheCallEnded() = withCall(FakeOffice("office-a", "https://office-a.example")) { env ->
+        env.ready()
+        env.call.listener.text("""{"t":"ended","text":"Calls need a Gemini key. Connect one in the office under Settings → Voice calls.","failed":true}""")
+        env.voice.state.first { !it.active }
+        assertEquals("the office already ended it", emptyList<String>(), env.call.sent)
+        assertTrue(env.call.closed)
+        assertEquals(VoiceNotice("Calls need a Gemini key. Connect one in the office under Settings → Voice calls.", warn = true), env.notices.receive())
+    }
+    @Test fun aCallThatNeverConnectsSaysSo() = withCall(FakeOffice("office-a", "https://office-a.example")) { env ->
+        env.call.listener.failed(null)
+        env.voice.state.first { !it.active }
+        assertEquals(VoiceNotice("Couldn’t reach the office to start the call.", warn = true), env.notices.receive())
+    }
+    // An office from before hosted calls refuses the call socket's path (401); a server that doesn't know it may answer 404.
+    @Test fun anOfficeThatRefusesTheCallSocketAsksForAnUpdateOnTheMac() = refusedWith(401)
+    @Test fun anOfficeWithoutTheCallPathAsksForAnUpdateOnTheMac() = refusedWith(404)
+    private fun refusedWith(code: Int) = withCall(FakeOffice("office-a", "https://office-a.example")) { env ->
+        env.call.listener.failed(code)
+        env.voice.state.first { !it.active }
+        assertEquals(VoiceNotice("Couldn’t start the call. Update Droid Office on the Mac to call the Orchestrator.", warn = true), env.notices.receive())
+    }
+    @Test fun aDroppedCallSaysSo() = withCall(FakeOffice("office-a", "https://office-a.example")) { env ->
+        env.ready()
+        env.call.listener.closed(1006, "")
+        env.voice.state.first { !it.active }
+        assertTrue(env.notices.receive().let { it.warn && it.text.startsWith("The call dropped. · 0:00") })
+    }
+    @Test fun withoutAMicrophoneTheCallListensAndTakesTyping() = withCall(FakeOffice("office-a", "https://office-a.example"), platform = FakePlatform(MicProblem.Missing)) { env ->
+        env.ready()
+        env.voice.micAnswered(true)
+        val state = env.voice.state.first { !it.mic }
+        assertTrue(state.active)
+        assertEquals("${MicProblem.Missing.words} You can still listen and type below.", state.transcript.lines.single().text)
+        assertTrue(env.voice.send("Status?"))
+        assertEquals(listOf(VoiceWire.type("Status?")), env.call.sent)
+    }
+    @Test fun typingWaitsWhileTheOrchestratorAsksTheOwnerSomething() = withCall(FakeOffice("office-a", "https://office-a.example"), status = "needs_input") { env ->
+        env.ready()
+        assertFalse(env.voice.send("Ship it"))
+        assertEquals(1, env.voice.state.value.nudge)
+        assertEquals("Answer the question above first.", env.voice.state.value.said?.text)
+        assertEquals(emptyList<String>(), env.call.sent)
+    }
+    @Test fun typingBeforeTheCallConnectsIsRefused() = withCall(FakeOffice("office-a", "https://office-a.example")) { env ->
+        assertFalse(env.voice.send("Too early"))
+        assertEquals(emptyList<String>(), env.call.sent)
+    }
+    @Test fun switchingOfficesEndsTheCallWithoutTouchingTheNewOffice() {
         val officeA = FakeOffice("office-a", "https://office-a.example")
         val officeB = FakeOffice("office-b", "https://office-b.example")
-        val (store, connection, platform) = createEnv(scope, job, listOf(officeA, officeB))
-        val voice = VoiceCall(scope, connection, platform)
-        val notices = Channel<VoiceNotice>(Channel.UNLIMITED)
-        val noticeJob = scope.launch(start = CoroutineStart.UNDISPATCHED) { voice.notices.collect { notices.trySend(it) } }
-        try {
-            withTimeout(5_000) {
-                store.save(PairedOffice(officeB.id, "Office B", bases = listOf(officeB.base)), "tok-b")
-                store.save(PairedOffice(officeA.id, "Office A", bases = listOf(officeA.base)), "tok-a")
-                store.snapshot.first { it.activeId == officeA.id }
-                connection.hold("test")
-                val wsA = officeA.sockets.receive()
-                wsA.text(welcomeJson())
-                connection.link.first { it.phase == Phase.Connected && it.officeId == officeA.id }
-                voice.start()
-                val live = platform.opened.receive()
-                live.listener.opened()
-                live.listener.text("""{"setupComplete":{}}""")
-                voice.state.first { it.active && it.link == VoiceLink.Live }
-                val voiceOn = officeA.nextMessage()
-                assertEquals("orchestrator.voice", voiceOn.getValue("t").jsonPrimitive.content)
-                assertTrue(voiceOn.getValue("on").jsonPrimitive.boolean)
-                store.setActive(officeB.id)
-                // Office A gets the call's final report and its end before the phone leaves it.
-                val finalUsage = officeA.nextMessage()
-                assertEquals("voice.usage", finalUsage.getValue("t").jsonPrimitive.content)
-                assertTrue(finalUsage.containsKey("duration"))
-                val voiceOff = officeA.nextMessage()
-                assertEquals("orchestrator.voice", voiceOff.getValue("t").jsonPrimitive.content)
-                assertFalse(voiceOff.getValue("on").jsonPrimitive.boolean)
-                val wsB = officeB.sockets.receive()
-                wsB.text(welcomeJson())
-                connection.link.first { it.phase == Phase.Connected && it.officeId == officeB.id }
-                voice.state.first { !it.active }
-                assertEquals(1000, live.closedWith)
-                // The office mints no prices here, so the notice leaves the cost out rather than calling it unknown.
-                assertEquals(VoiceNotice("Call ended because you switched offices. · 0:00", warn = false), notices.receive())
-                assertEquals("Office B never mints a voice session for Office A's call", emptyList<String>(), officeB.liveSessionRequests)
-                assertEquals("Office B receives no messages from Office A's call", emptyList<JsonObject>(), officeB.allSent)
-            }
-        } finally {
-            noticeJob.cancel()
-            job.cancelAndJoin()
+        withCall(officeA, officeB) { env ->
+            env.ready()
+            env.store.setActive(officeB.id)
+            env.voice.state.first { !it.active }
+            assertEquals(VoiceWire.HANGUP, env.call.sent.last())
+            assertTrue(env.call.closed)
+            assertEquals(VoiceNotice("Call ended because you switched offices. · 0:00", warn = false), env.notices.receive())
+            officeB.sockets.receive().text(welcomeJson())
+            env.connection.link.first { it.phase == Phase.Connected && it.officeId == officeB.id }
+            assertEquals("Office B never hosts Office A's call", 0, officeB.callsOpened)
+            assertEquals(emptyList<JsonObject>(), officeB.allSent.filter { it.getValue("t").jsonPrimitive.content.startsWith("orchestrator") })
         }
     }
-    @Test fun forgettingTheActiveOfficeEndsTheActiveCall() = runBlocking {
-        val job = SupervisorJob()
-        val scope = CoroutineScope(coroutineContext + job)
-        val officeA = FakeOffice("office-a", "https://office-a.example")
-        val (store, connection, platform) = createEnv(scope, job, listOf(officeA))
-        val voice = VoiceCall(scope, connection, platform)
-        val notices = Channel<VoiceNotice>(Channel.UNLIMITED)
-        val noticeJob = scope.launch(start = CoroutineStart.UNDISPATCHED) { voice.notices.collect { notices.trySend(it) } }
-        try {
-            withTimeout(5_000) {
-                store.save(PairedOffice(officeA.id, "Office A", bases = listOf(officeA.base)), "tok-a")
-                store.snapshot.first { it.activeId == officeA.id }
-                connection.hold("test")
-                val wsA = officeA.sockets.receive()
-                wsA.text(welcomeJson())
-                connection.link.first { it.phase == Phase.Connected && it.officeId == officeA.id }
-                voice.start()
-                val live = platform.opened.receive()
-                live.listener.opened()
-                live.listener.text("""{"setupComplete":{}}""")
-                voice.state.first { it.active && it.link == VoiceLink.Live }
-                store.remove(officeA.id)
-                voice.state.first { !it.active }
-                assertEquals(1000, live.closedWith)
-                assertEquals(VoiceNotice("Call ended because this office was removed. · 0:00", warn = false), notices.receive())
-            }
-        } finally {
-            noticeJob.cancel()
-            job.cancelAndJoin()
-        }
+    @Test fun forgettingTheOfficeEndsTheCall() = withCall(FakeOffice("office-a", "https://office-a.example")) { env ->
+        env.ready()
+        env.store.remove("office-a")
+        env.voice.state.first { !it.active }
+        assertTrue(env.call.closed)
+        assertEquals(VoiceNotice("Call ended because this office was removed. · 0:00", warn = false), env.notices.receive())
     }
-    @Test fun voiceCallUsesOrchestratorVoiceInsteadOfWorkerAttachAcrossScreenAndHangup() = runBlocking {
+    @Test fun aCallNeedsTheOffice() = runBlocking {
         val job = SupervisorJob()
         val scope = CoroutineScope(coroutineContext + job)
-        val officeA = FakeOffice("office-a", "https://office-a.example")
-        val (store, connection, platform) = createEnv(scope, job, listOf(officeA))
+        val office = FakeOffice("office-a", "https://office-a.example")
+        val (_, connection, platform) = createEnv(scope, job, listOf(office))
         val voice = VoiceCall(scope, connection, platform)
+        val notice = scope.async(start = CoroutineStart.UNDISPATCHED) { voice.notices.first() }
         try {
-            withTimeout(5_000) {
-                store.save(PairedOffice(officeA.id, "Office A", bases = listOf(officeA.base)), "tok-a")
-                store.snapshot.first { it.activeId == officeA.id }
-                connection.hold("test")
-                val ws1 = officeA.sockets.receive()
-                ws1.text(welcomeJson())
-                connection.link.first { it.phase == Phase.Connected && it.officeId == officeA.id }
-                voice.start()
-                val live = platform.opened.receive()
-                live.listener.opened()
-                live.listener.text("""{"setupComplete":{}}""")
-                voice.state.first { it.active && it.link == VoiceLink.Live }
-                val onConnect = officeA.nextMessage()
-                assertEquals("orchestrator.voice", onConnect.getValue("t").jsonPrimitive.content)
-                assertTrue(onConnect.getValue("on").jsonPrimitive.boolean)
-                assertTrue("voice call never sends worker.attach", officeA.allSent.none { it.getValue("t").jsonPrimitive.content == "worker.attach" })
-                // Opening and leaving the Orchestrator screen only sends its own pane attach/detach, never a voice watch.
-                connection.attach(ORCHESTRATOR_ID)
-                val screenAttach = officeA.nextMessage()
-                assertEquals("worker.attach", screenAttach.getValue("t").jsonPrimitive.content)
-                assertNull("pane attach streams normally", screenAttach["stream"])
-                connection.detach(ORCHESTRATOR_ID)
-                val screenDetach = officeA.nextMessage()
-                assertEquals("worker.detach", screenDetach.getValue("t").jsonPrimitive.content)
-                // Dropping and reconnecting the same office keeps the call alive and re-announces orchestrator.voice.
-                ws1.closed(1006, "dropped")
-                val ws2 = officeA.sockets.receive()
-                ws2.text(welcomeJson())
-                val onReconnect = officeA.nextMessage()
-                assertEquals("orchestrator.voice", onReconnect.getValue("t").jsonPrimitive.content)
-                assertTrue(onReconnect.getValue("on").jsonPrimitive.boolean)
-                val resent = officeA.nextMessage()
-                assertEquals("the reconnect resends the live totals", "voice.usage", resent.getValue("t").jsonPrimitive.content)
-                assertFalse(resent.containsKey("duration"))
-                assertTrue("call survives same-office reconnect", voice.state.value.active)
-                // A completed turn reports Gemini's per-turn usage by modality.
-                live.listener.text("""{"serverContent":{"turnComplete":true},"usageMetadata":{"promptTokenCount":2149,"responseTokenCount":73,"totalTokenCount":2275,"promptTokensDetails":[{"modality":"TEXT","tokenCount":2149}],"responseTokensDetails":[{"modality":"AUDIO","tokenCount":73}],"thoughtsTokenCount":53}}""")
-                val usage = officeA.nextMessage()
-                assertEquals("voice.usage", usage.getValue("t").jsonPrimitive.content)
-                assertEquals(1, usage.getValue("turns").jsonPrimitive.int)
-                assertEquals(73, usage.getValue("tokens").jsonObject.getValue("outAudio").jsonPrimitive.int)
-                assertEquals(53, usage.getValue("tokens").jsonObject.getValue("thoughts").jsonPrimitive.int)
-                // Hanging up sends its final usage, then orchestrator.voice(false), and no worker.detach.
-                voice.end()
-                val finalUsage = officeA.nextMessage()
-                assertEquals("voice.usage", finalUsage.getValue("t").jsonPrimitive.content)
-                assertTrue(finalUsage.getValue("elapsed").jsonPrimitive.long >= finalUsage.getValue("duration").jsonPrimitive.long)
-                val onEnd = officeA.nextMessage()
-                assertEquals("orchestrator.voice", onEnd.getValue("t").jsonPrimitive.content)
-                assertFalse(onEnd.getValue("on").jsonPrimitive.boolean)
-                assertEquals(emptyList<JsonObject>(), officeA.drainSent())
-            }
-        } finally {
-            job.cancelAndJoin()
-        }
-    }
-    @Test fun hangingUpWhileTheOfficeIsDownSendsTheFinalReportOnceItIsBack() = runBlocking {
-        val job = SupervisorJob()
-        val scope = CoroutineScope(coroutineContext + job)
-        val officeA = FakeOffice("office-a", "https://office-a.example")
-        val (store, connection, platform) = createEnv(scope, job, listOf(officeA))
-        val voice = VoiceCall(scope, connection, platform)
-        try {
-            withTimeout(5_000) {
-                store.save(PairedOffice(officeA.id, "Office A", bases = listOf(officeA.base)), "tok-a")
-                store.snapshot.first { it.activeId == officeA.id }
-                connection.hold("test")
-                val ws1 = officeA.sockets.receive()
-                ws1.text(welcomeJson())
-                connection.link.first { it.phase == Phase.Connected && it.officeId == officeA.id }
-                voice.start()
-                val live = platform.opened.receive()
-                live.listener.opened()
-                live.listener.text("""{"setupComplete":{}}""")
-                voice.state.first { it.active && it.link == VoiceLink.Live }
-                ws1.closed(1006, "dropped")
-                connection.link.first { it.phase != Phase.Connected }
-                officeA.drainSent()
-                voice.end()
-                assertEquals("nothing reaches a closed office", emptyList<JsonObject>(), officeA.drainSent())
-                val ws2 = officeA.sockets.receive()
-                ws2.text(welcomeJson())
-                val replayed = officeA.nextMessage()
-                assertEquals("voice.usage", replayed.getValue("t").jsonPrimitive.content)
-                assertTrue(replayed.containsKey("duration"))
-                ws2.closed(1006, "dropped again")
-                val ws3 = officeA.sockets.receive()
-                ws3.text(welcomeJson())
-                connection.link.first { it.phase == Phase.Connected }
-                yield()
-                assertEquals("a delivered final report is not sent again", emptyList<JsonObject>(), officeA.drainSent().filter { it.getValue("t").jsonPrimitive.content == "voice.usage" })
-            }
-        } finally {
-            job.cancelAndJoin()
-        }
-    }
-    private fun snapshotJson(request: String, sessionId: String, hasMore: Boolean, before: Long?, entriesJson: String) =
-        """{"t":"thread.snapshot","workerId":"orchestrator","request":"$request","sessionId":"$sessionId","hasMore":$hasMore${if (before != null) ""","before":$before""" else ""},"entries":[$entriesJson]}"""
-    private fun workerStatusJson(status: String, sessionId: String = "s1") =
-        """{"t":"worker.update","worker":{"id":"orchestrator","name":"Orchestrator","status":"$status","createdAt":10,"sessionId":"$sessionId"}}"""
-    @Test fun settlingALongTurnPagesBackToAfterInOrderAndMatchesTheOwnersRequest() = runBlocking {
-        val job = SupervisorJob()
-        val scope = CoroutineScope(coroutineContext + job)
-        val officeA = FakeOffice("office-a", "https://office-a.example")
-        val (store, connection, platform) = createEnv(scope, job, listOf(officeA))
-        val voice = VoiceCall(scope, connection, platform)
-        try {
-            withTimeout(5_000) {
-                store.save(PairedOffice(officeA.id, "Office A", bases = listOf(officeA.base)), "tok-a")
-                store.snapshot.first { it.activeId == officeA.id }
-                connection.hold("test")
-                val ws = officeA.sockets.receive()
-                ws.text(welcomeJson())
-                connection.link.first { it.phase == Phase.Connected && it.officeId == officeA.id }
-                voice.start()
-                val live = platform.opened.receive()
-                live.listener.opened()
-                live.listener.text("""{"setupComplete":{}}""")
-                // Initial watermark reads only the latest page (hasMore=true must not page back).
-                val markRead = officeA.nextMessage(skipThreadRead = false).let { first ->
-                    if (first.getValue("t").jsonPrimitive.content == "thread.read") first else officeA.nextMessage(skipThreadRead = false)
-                }
-                assertEquals("thread.read", markRead.getValue("t").jsonPrimitive.content)
-                assertNull("baseline mark asks for latest page only", markRead["before"])
-                ws.text(snapshotJson(markRead.getValue("request").jsonPrimitive.content, "s1", hasMore = true, before = null, entriesJson = """{"id":"40","seq":40,"role":"assistant","kind":"text","text":"Previous reply."}"""))
-                voice.state.first { it.active && it.link == VoiceLink.Live }
-                officeA.drainSent()
-                assertTrue(voice.send("Count the files"))
-                val promptMsg = officeA.nextMessage()
-                assertEquals("orchestrator.prompt", promptMsg.getValue("t").jsonPrimitive.content)
-                ws.text("""{"t":"action.result","ok":true,"requestId":${promptMsg.getValue("requestId")}}""")
-                ws.text(workerStatusJson("working"))
-                connection.data.first { it.orchestrator?.state == WorkerStatus.Working }
-                ws.text(workerStatusJson("done"))
-                // Settle asks for the latest page first, then pages back with before=43 to reach after=40.
-                val settleLatest = officeA.nextMessage(skipThreadRead = false)
-                assertEquals("thread.read", settleLatest.getValue("t").jsonPrimitive.content)
-                assertNull(settleLatest["before"])
-                ws.text(snapshotJson(settleLatest.getValue("request").jsonPrimitive.content, "s1", hasMore = true, before = null, entriesJson = """{"id":"43","seq":43,"role":"assistant","kind":"text","text":"41 files."}"""))
-                val settleOlder = officeA.nextMessage(skipThreadRead = false)
-                assertEquals("thread.read", settleOlder.getValue("t").jsonPrimitive.content)
-                assertEquals(43L, settleOlder.getValue("before").jsonPrimitive.long)
-                ws.text(snapshotJson(
-                    settleOlder.getValue("request").jsonPrimitive.content, "s1", hasMore = true, before = 43L,
-                    entriesJson = """{"id":"41","seq":41,"role":"user","kind":"text","text":"Count the files"},{"id":"42","seq":42,"role":"assistant","kind":"thinking","text":"Checking."}""",
-                ))
-                val state = voice.state.first { it.transcript.hero?.text == "41 files." }
-                assertFalse("owner message on older page claims the answer as a Reply, not an Update", state.transcript.hero!!.update)
-                assertEquals(0, voice.waiting)
-                assertEquals("stops paging once oldest seq reaches after + 1", emptyList<JsonObject>(), officeA.drainSent())
-            }
-        } finally {
-            job.cancelAndJoin()
-        }
-    }
-    @Test fun pagingAbortsAndRetriesWhenSessionChangesOrPageStalls() = runBlocking {
-        val job = SupervisorJob()
-        val scope = CoroutineScope(coroutineContext + job)
-        val officeA = FakeOffice("office-a", "https://office-a.example")
-        val (store, connection, platform) = createEnv(scope, job, listOf(officeA))
-        val voice = VoiceCall(scope, connection, platform)
-        try {
-            withTimeout(10_000) {
-                store.save(PairedOffice(officeA.id, "Office A", bases = listOf(officeA.base)), "tok-a")
-                store.snapshot.first { it.activeId == officeA.id }
-                connection.hold("test")
-                val ws = officeA.sockets.receive()
-                ws.text(welcomeJson())
-                connection.link.first { it.phase == Phase.Connected && it.officeId == officeA.id }
-                voice.start()
-                val live = platform.opened.receive()
-                live.listener.opened()
-                live.listener.text("""{"setupComplete":{}}""")
-                val markRead = officeA.nextMessage(skipThreadRead = false).let { first ->
-                    if (first.getValue("t").jsonPrimitive.content == "thread.read") first else officeA.nextMessage(skipThreadRead = false)
-                }
-                ws.text(snapshotJson(markRead.getValue("request").jsonPrimitive.content, "s1", hasMore = false, before = null, entriesJson = """{"id":"40","seq":40,"role":"assistant","kind":"text","text":"Old."}"""))
-                voice.state.first { it.active && it.link == VoiceLink.Live }
-                officeA.drainSent()
-                assertTrue(voice.send("Check status"))
-                val promptMsg = officeA.nextMessage()
-                ws.text("""{"t":"action.result","ok":true,"requestId":${promptMsg.getValue("requestId")}}""")
-                ws.text(workerStatusJson("working"))
-                connection.data.first { it.orchestrator?.state == WorkerStatus.Working }
-                ws.text(workerStatusJson("done"))
-                // Attempt 1: sessionId changes mid-paging -> throws rather than mixing sessions.
-                val a1Latest = officeA.nextMessage(skipThreadRead = false)
-                ws.text(snapshotJson(a1Latest.getValue("request").jsonPrimitive.content, "s1", hasMore = true, before = null, entriesJson = """{"id":"50","seq":50,"role":"assistant","kind":"text","text":"Mixed."}"""))
-                val a1Older = officeA.nextMessage(skipThreadRead = false)
-                assertEquals(50L, a1Older.getValue("before").jsonPrimitive.long)
-                ws.text(snapshotJson(a1Older.getValue("request").jsonPrimitive.content, "s2", hasMore = false, before = 50L, entriesJson = """{"id":"41","seq":41,"role":"user","kind":"text","text":"Check status"}"""))
-                // Next turn: page doesn't advance (seq 50 >= before 50) -> throws rather than looping.
-                ws.text(workerStatusJson("working"))
-                connection.data.first { it.orchestrator?.state == WorkerStatus.Working }
-                ws.text(workerStatusJson("done"))
-                val a2Latest = officeA.nextMessage(skipThreadRead = false)
-                assertNull("aborted attempt 1 without further paging", a2Latest["before"])
-                ws.text(snapshotJson(a2Latest.getValue("request").jsonPrimitive.content, "s2", hasMore = true, before = null, entriesJson = """{"id":"50","seq":50,"role":"assistant","kind":"text","text":"Stuck."}"""))
-                val a2Older = officeA.nextMessage(skipThreadRead = false)
-                assertEquals(50L, a2Older.getValue("before").jsonPrimitive.long)
-                ws.text(snapshotJson(a2Older.getValue("request").jsonPrimitive.content, "s2", hasMore = true, before = 50L, entriesJson = """{"id":"50","seq":50,"role":"assistant","kind":"text","text":"Stuck."}"""))
-                // Next turn with consistent single page succeeds and nothing from the corrupted attempts leaked.
-                ws.text(workerStatusJson("working"))
-                connection.data.first { it.orchestrator?.state == WorkerStatus.Working }
-                ws.text(workerStatusJson("done"))
-                val a3Latest = officeA.nextMessage(skipThreadRead = false)
-                assertNull("aborted stalled attempt 2 without looping", a3Latest["before"])
-                ws.text(snapshotJson(a3Latest.getValue("request").jsonPrimitive.content, "s2", hasMore = false, before = null, entriesJson = """{"id":"41","seq":41,"role":"user","kind":"text","text":"Check status"},{"id":"42","seq":42,"role":"assistant","kind":"text","text":"All clear."}"""))
-                val state = voice.state.first { it.transcript.hero?.text == "All clear." }
-                assertFalse(state.transcript.hero!!.update)
-                assertEquals(0, voice.waiting)
-            }
+            voice.start()
+            assertEquals(VoiceNotice("Connect to the office first.", warn = true), withTimeout(5_000) { notice.await() })
+            assertFalse(voice.state.value.active)
+            assertEquals(0, office.callsOpened)
         } finally {
             job.cancelAndJoin()
         }

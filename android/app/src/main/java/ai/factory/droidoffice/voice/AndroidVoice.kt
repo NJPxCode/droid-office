@@ -1,6 +1,5 @@
 package ai.factory.droidoffice.voice
 import ai.factory.droidoffice.core.*
-import ai.factory.droidoffice.net.CleartextGuard
 import ai.factory.droidoffice.session.*
 import android.Manifest
 import android.app.Application
@@ -16,8 +15,6 @@ import kotlin.concurrent.thread
 import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.math.sqrt
-import okhttp3.*
-import okio.ByteString
 /** RMS of little-endian PCM16, scaled as the web companion's `level()` is. */
 internal fun pcmLevel(pcm: ByteArray, from: Int = 0, to: Int = pcm.size): Float {
     var sum = 0.0
@@ -26,26 +23,11 @@ internal fun pcmLevel(pcm: ByteArray, from: Int = 0, to: Int = pcm.size): Float 
     while (i + 1 < to) { val v = ((pcm[i].toInt() and 255) or (pcm[i + 1].toInt() shl 8)).toShort() / 32768.0; sum += v * v; n++; i += 2 }
     return if (n == 0) 0f else minOf(1f, (sqrt(sum / n) * 4).toFloat())
 }
-/** Calls on Android: OkHttp to Gemini, `AudioRecord` and `AudioTrack` on the voice-call path, and a microphone service. */
+/** Calls on Android: `AudioRecord` and `AudioTrack` on the voice-call path, and a microphone service. The office hosts the call itself. */
 class AndroidVoice(private val app: Application) : VoicePlatform {
     private val audio = app.getSystemService(AudioManager::class.java)
     private val speech = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
     private var focus: AudioFocusRequest? = null
-    private val http = OkHttpClient.Builder().addNetworkInterceptor(CleartextGuard()).connectTimeout(10, TimeUnit.SECONDS).readTimeout(0, TimeUnit.SECONDS).pingInterval(20, TimeUnit.SECONDS).build()
-    override val sockets = LiveSockets { url, listener ->
-        val ws = http.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) = listener.opened()
-            override fun onMessage(webSocket: WebSocket, text: String) = listener.text(text)
-            // Gemini sends its JSON in binary frames too.
-            override fun onMessage(webSocket: WebSocket, bytes: ByteString) = listener.text(bytes.utf8())
-            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(1000, null); listener.closed(code, reason) }
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = listener.failed()
-        })
-        object : LiveSocket {
-            override fun send(text: String) = ws.send(text)
-            override fun close(code: Int, reason: String?) { if (!ws.close(code, reason)) ws.cancel() }
-        }
-    }
     override fun begin() {
         runCatching { focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setAudioAttributes(speech).build().also { audio.requestAudioFocus(it) } }
         runCatching {
@@ -67,12 +49,12 @@ class AndroidVoice(private val app: Application) : VoicePlatform {
     override fun openMic(onFrame: (pcm: ByteArray, level: Float) -> Unit): MicOpen {
         if (ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return MicOpen.Refused(MicProblem.Denied)
         if (!app.packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE)) return MicOpen.Refused(MicProblem.Missing)
-        val min = AudioRecord.getMinBufferSize(GeminiLive.MIC_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val min = AudioRecord.getMinBufferSize(VoiceWire.MIC_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if (min <= 0) return MicOpen.Refused(MicProblem.Failed)
         val record = try {
             AudioRecord.Builder().setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
-                .setAudioFormat(AudioFormat.Builder().setSampleRate(GeminiLive.MIC_RATE).setChannelMask(AudioFormat.CHANNEL_IN_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-                .setBufferSizeInBytes(maxOf(min, GeminiLive.MIC_FRAME_BYTES * 4)).build()
+                .setAudioFormat(AudioFormat.Builder().setSampleRate(VoiceWire.MIC_RATE).setChannelMask(AudioFormat.CHANNEL_IN_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+                .setBufferSizeInBytes(maxOf(min, VoiceWire.MIC_FRAME_BYTES * 4)).build()
         } catch (_: Exception) { return MicOpen.Refused(MicProblem.Failed) }
         if (record.state != AudioRecord.STATE_INITIALIZED) { record.release(); return MicOpen.Refused(MicProblem.Failed) }
         return MicOpen.Open(RecordMic(record, onFrame))
@@ -93,7 +75,7 @@ private class RecordMic(private val record: AudioRecord, onFrame: (pcm: ByteArra
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
             try {
                 record.startRecording()
-                val frame = ByteArray(GeminiLive.MIC_FRAME_BYTES)
+                val frame = ByteArray(VoiceWire.MIC_FRAME_BYTES)
                 while (running) {
                     var n = 0
                     while (n < frame.size && running) { val r = record.read(frame, n, frame.size - n); if (r < 0) { running = false; break }; n += r }
@@ -118,9 +100,9 @@ private class TrackSpeaker(attributes: AudioAttributes) : VoiceSpeaker {
     /** A [cue] is the app's own sound, such as the connect chime: it plays but isn't Gemini speaking. */
     private class Chunk(val pcm: ByteArray, val epoch: Int, val cue: Boolean = false)
     private val track: AudioTrack = AudioTrack.Builder().setAudioAttributes(attributes)
-        .setAudioFormat(AudioFormat.Builder().setSampleRate(GeminiLive.SPEAKER_RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+        .setAudioFormat(AudioFormat.Builder().setSampleRate(VoiceWire.SPEAKER_RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
         .setTransferMode(AudioTrack.MODE_STREAM)
-        .setBufferSizeInBytes(maxOf(AudioTrack.getMinBufferSize(GeminiLive.SPEAKER_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT), GeminiLive.SPEAKER_RATE / 5 * 2)).build()
+        .setBufferSizeInBytes(maxOf(AudioTrack.getMinBufferSize(VoiceWire.SPEAKER_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT), VoiceWire.SPEAKER_RATE / 5 * 2)).build()
     private val queue = LinkedBlockingQueue<Chunk>()
     private val epoch = AtomicInteger()
     /** Frames handed to the track, in its playback head's count. */
@@ -173,10 +155,10 @@ private class TrackSpeaker(attributes: AudioAttributes) : VoiceSpeaker {
         track.release()
     }
     private companion object {
-        const val SLICE = GeminiLive.SPEAKER_RATE / 50 * 2
+        const val SLICE = VoiceWire.SPEAKER_RATE / 50 * 2
         /** The web companion's chime: 660 Hz then 880 Hz 110 ms later, each a 15 ms rise and a 220 ms fade. */
         val CHIME: ByteArray = run {
-            val rate = GeminiLive.SPEAKER_RATE
+            val rate = VoiceWire.SPEAKER_RATE
             val out = FloatArray((rate * 0.36).toInt())
             for ((n, hz) in listOf(660.0, 880.0).withIndex()) {
                 val from = (rate * 0.11 * n).toInt()

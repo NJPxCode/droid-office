@@ -2,11 +2,23 @@ import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ORCHESTRATOR_ID, type MissionControlState } from '../src/shared/mission-control.js';
 import type { WorkerInfo, WorkerStatus } from '../src/shared/protocol.js';
-import { VOICE_EARLIER_PREFIX, VOICE_REPLY_MAX, VOICE_TOOLS, VOICE_UPDATE_PREFIX, VoiceRelay, activityWords, orchestratorReply, orchestratorStatus, type VoiceRelayEvent, type VoiceToolResponse } from '../src/shared/voice-relay.js';
+import {
+  VOICE_EARLIER_PREFIX,
+  VOICE_REPLY_MAX,
+  VOICE_TOOLS,
+  VOICE_UPDATE_PREFIX,
+  VoiceRelay,
+  activityWords,
+  declaredVoiceTools,
+  orchestratorReply,
+  orchestratorStatus,
+  type VoiceRelayEvent,
+  type VoiceToolResponse,
+} from '../src/shared/voice-relay.js';
 import type { ThreadEntry } from '../src/shared/worker-thread.js';
 const entry = (seq: number, role: ThreadEntry['role'], text: string, kind: ThreadEntry['kind'] = 'text'): ThreadEntry => ({ id: `e${seq}`, seq, role, kind, text });
 const turnEnd = (seq: number): ThreadEntry => ({ id: `turn:t${seq}:completed`, seq, role: 'system', kind: 'notice', text: 'Turn ended · completed' });
-function rig(start?: WorkerStatus) {
+function rig(start?: WorkerStatus, bots: MissionControlState['bots'] = [], tools?: () => readonly string[] | undefined) {
   let status = start;
   let worked = 0;
   let clock = 1_000;
@@ -21,6 +33,7 @@ function rig(start?: WorkerStatus) {
   const prompts: string[] = [];
   const typedFlags: boolean[] = [];
   const events: VoiceRelayEvent[] = [];
+  let interrupts = 0;
   let refuse: string | undefined;
   const mission = (): MissionControlState => ({
     orchestrator: {
@@ -29,15 +42,16 @@ function rig(start?: WorkerStatus) {
       choice: {},
       ...(status ? { agent: { worker: { id: ORCHESTRATOR_ID, name: 'Orchestrator', status, workedMs: worked, createdAt: 1, ...(session ? { sessionId: session } : {}), ...(ask ? { ask } : {}) } as WorkerInfo, team: [] } } : {}),
     },
-    bots: [],
+    bots,
   });
   const relay = new VoiceRelay({
     prompt: async (text, typed) => (prompts.push(text), typedFlags.push(!!typed), refuse),
-    interrupt: async () => undefined,
+    interrupt: async () => void interrupts++,
     readThread: async () => entries,
     mission,
     respond: (r) => responses.push(...r),
     update: (text) => updates.push(text),
+    ...(tools ? { tools } : {}),
     ownerInputAt: () => ownerAt,
     handedAt: () => delivered,
     now: () => clock,
@@ -52,6 +66,7 @@ function rig(start?: WorkerStatus) {
     responses,
     updates,
     prompts,
+    interrupts: () => interrupts,
     typedFlags,
     events,
     flush,
@@ -81,7 +96,7 @@ test('a session starting up does not answer a voice request before the Orchestra
   assert.deepEqual(r.responses, [], 'idle after SessionStart is not the end of a turn');
   await r.set('working');
   await r.set('done', [entry(1, 'user', 'List the floors'), entry(2, 'assistant', 'Thinking', 'thinking'), entry(3, 'assistant', 'One floor: Home.')]);
-  assert.deepEqual(r.responses, [{ id: 'c1', name: VOICE_TOOLS.ask, response: { result: 'One floor: Home.', scheduling: 'INTERRUPT' } }]);
+  assert.deepEqual(r.responses, [{ id: 'c1', name: VOICE_TOOLS.ask, response: { result: 'One floor: Home.' }, scheduling: 'INTERRUPT' }]);
   assert.equal(r.relay.waiting, 0);
 });
 test('one turn answering two requests speaks once, on the newest call', async () => {
@@ -92,8 +107,13 @@ test('one turn answering two requests speaks once, on the newest call', async ()
   await r.set('done', [entry(1, 'user', 'Fix CI'), entry(2, 'user', 'Also on the website floor'), entry(3, 'assistant', 'Hired Byte for both.')]);
   const byId = Object.fromEntries(r.responses.map((x) => [x.id, x.response]));
   assert.equal(byId.new.result, 'Hired Byte for both.');
-  assert.equal(byId.new.scheduling, 'INTERRUPT');
-  assert.equal(byId.old.scheduling, 'SILENT');
+  assert.deepEqual(
+    r.responses.map((x) => [x.id, x.scheduling]),
+    [
+      ['new', 'INTERRUPT'],
+      ['old', 'SILENT'],
+    ],
+  );
 });
 test('a turn nobody on the call asked for is spoken once as an update', async () => {
   const r = rig('idle');
@@ -222,6 +242,35 @@ test('status reports activity only while it is current, in words', () => {
   assert.equal(activityWords("Execute: ls -p | grep -v '/$' ; echo '---ALL---'"), 'Running a command');
   assert.equal(activityWords('Setting up its worktree'), 'Setting up its worktree');
 });
+test('live voice status lists its older same-name teammate, not the external bot’s worker', async () => {
+  const grokByte = { id: 'current-byte', name: 'Byte', floor: 'qa', floorName: 'QA', status: 'working', title: 'Verify QA' } as const;
+  const oldByte = { ...grokByte, id: 'older-byte', floor: 'home', floorName: 'Home', title: 'Count docs', activity: 'droid-office__team_report' };
+  const r = rig('idle', [{ worker: { id: 'remote-grok', name: 'Grok Bot' } as WorkerInfo, grokBot: true, team: [grokByte] }]);
+  const status = () => {
+    r.relay.toolCall([{ id: `status-${r.responses.length}`, name: VOICE_TOOLS.status }]);
+    return r.responses.at(-1)?.response.result;
+  };
+  await r.set('idle', undefined, { team: [oldByte] });
+  assert.deepEqual(status(), { orchestrator: 'idle', team: [{ name: 'Byte', floor: 'Home', status: 'working', task: 'Count docs', doing: 'Reporting back' }] });
+  await r.set('idle', undefined, { team: [{ ...oldByte, status: 'done' }] });
+  assert.deepEqual(status(), { orchestrator: 'idle', team: [{ name: 'Byte', floor: 'Home', status: 'turn ended', task: 'Count docs' }] });
+  await r.set('idle', undefined, { team: [] });
+  assert.deepEqual(status(), { orchestrator: 'idle', team: [] });
+  assert.deepEqual(r.updates, [], 'team status changes are not unsolicited voice updates');
+});
+test('a status request that ends without a written answer does not claim a worker finished', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const r = rig('idle');
+  const request = 'Is Byte done?';
+  r.relay.toolCall([{ id: 'c1', name: VOICE_TOOLS.ask, args: { request } }]);
+  await r.set('working');
+  await r.set('done', [entry(1, 'user', request), turnEnd(2)]);
+  for (const delay of [500, 1000, 1500]) {
+    t.mock.timers.tick(delay);
+    await r.flush();
+  }
+  assert.deepEqual(r.responses, [{ id: 'c1', name: VOICE_TOOLS.ask, response: { result: "The Orchestrator's turn ended without a reply." }, scheduling: 'INTERRUPT' }]);
+});
 test('a turn that ends on a question tells Gemini the question, while the dock shows only the reply', async () => {
   const r = rig('idle');
   r.relay.toolCall([{ id: 'c1', name: VOICE_TOOLS.ask, args: { request: 'Count the lines' } }]);
@@ -256,10 +305,10 @@ test('a turn end the office debounced away answers its own request, not the one 
   await r.flush();
   // B is already queued into the Thread and its turn is working; only the worked time shows A's turn ended.
   await r.set('working', [entry(1, 'user', 'Count the docs'), entry(2, 'assistant', '29 docs.'), entry(3, 'user', 'Then deploy')], { worked: 4_000 });
-  assert.deepEqual(r.responses, [{ id: 'A', name: VOICE_TOOLS.ask, response: { result: '29 docs.', scheduling: 'INTERRUPT' } }]);
+  assert.deepEqual(r.responses, [{ id: 'A', name: VOICE_TOOLS.ask, response: { result: '29 docs.' }, scheduling: 'INTERRUPT' }]);
   assert.equal(r.relay.waiting, 1);
   await r.set('done', [entry(1, 'user', 'Count the docs'), entry(2, 'assistant', '29 docs.'), entry(3, 'user', 'Then deploy'), entry(4, 'assistant', 'Deployed v12.')], { worked: 9_000 });
-  assert.deepEqual(r.responses[1], { id: 'B', name: VOICE_TOOLS.ask, response: { result: 'Deployed v12.', scheduling: 'INTERRUPT' } });
+  assert.deepEqual(r.responses[1], { id: 'B', name: VOICE_TOOLS.ask, response: { result: 'Deployed v12.' }, scheduling: 'INTERRUPT' });
   assert.deepEqual(r.updates, []);
 });
 test('a follow-up steered into the same turn keeps the first answer', async () => {
@@ -276,7 +325,7 @@ test('a follow-up steered into the same turn keeps the first answer', async () =
   ]);
   const byId = Object.fromEntries(r.responses.map((x) => [x.id, x.response]));
   assert.equal(byId.B.result, 'There are 7 open PRs.\n\nNik wrote the oldest.');
-  assert.equal(byId.A.scheduling, 'SILENT');
+  assert.equal(r.responses.find((x) => x.id === 'A')?.scheduling, 'SILENT');
 });
 test('an answer followed by more tools before a steered follow-up is labeled without saying the turn ended', async () => {
   const r = rig('idle');
@@ -373,7 +422,7 @@ test('stop while the Orchestrator rests and its team works asks the Orchestrator
   assert.match(r.prompts[0], /^Stop every worker on your team that is still working \(Pixel \(droid-office\)\)/);
   await r.set('working');
   await r.set('done', [entry(1, 'user', r.prompts[0]), entry(2, 'assistant', 'Pixel has stopped.')]);
-  assert.deepEqual(r.responses, [{ id: 's', name: VOICE_TOOLS.stop, response: { result: 'Pixel has stopped.', scheduling: 'INTERRUPT' } }]);
+  assert.deepEqual(r.responses, [{ id: 's', name: VOICE_TOOLS.stop, response: { result: 'Pixel has stopped.' }, scheduling: 'INTERRUPT' }]);
 });
 test('a refusal does not make the owner’s next words look unprompted', async () => {
   const r = rig('done');
@@ -395,7 +444,7 @@ test('a stopped turn’s requests are settled quietly, and only the stop is spok
   r.relay.toolCall([{ id: 's', name: VOICE_TOOLS.stop }]);
   await r.flush();
   assert.deepEqual(
-    r.responses.map((x) => [x.id, x.response.scheduling]),
+    r.responses.map((x) => [x.id, x.scheduling]),
     [
       ['s', 'INTERRUPT'],
       ['a', 'SILENT'],
@@ -439,7 +488,10 @@ test('a second stop while the Orchestrator stops its team does not cancel that t
   assert.match(String(r.responses.find((x) => x.id === 's2')?.response.result), /already stopping its team/);
   assert.ok(!r.events.some((e) => e.kind === 'stopped'));
   await r.set('done', [entry(1, 'user', r.prompts[0]), entry(2, 'assistant', 'Pixel has stopped.'), turnEnd(3)]);
-  assert.deepEqual(r.responses.find((x) => x.id === 's1')?.response, { result: 'Pixel has stopped.', scheduling: 'INTERRUPT' });
+  assert.deepEqual(
+    r.responses.find((x) => x.id === 's1'),
+    { id: 's1', name: VOICE_TOOLS.stop, response: { result: 'Pixel has stopped.' }, scheduling: 'INTERRUPT' },
+  );
 });
 test('one owner message answers one request, even when the same words were asked twice', async () => {
   const r = rig('idle');
@@ -455,7 +507,7 @@ test('one owner message answers one request, even when the same words were asked
   );
   await r.set('working');
   await r.set('done', [entry(1, 'user', 'Yes'), entry(2, 'assistant', 'Merged the first PR.'), turnEnd(3), entry(4, 'user', 'Yes'), entry(5, 'assistant', 'Merged the second.'), turnEnd(6)]);
-  assert.deepEqual(r.responses.at(-1), { id: 'y2', name: VOICE_TOOLS.ask, response: { result: 'Merged the second.', scheduling: 'INTERRUPT' } });
+  assert.deepEqual(r.responses.at(-1), { id: 'y2', name: VOICE_TOOLS.ask, response: { result: 'Merged the second.' }, scheduling: 'INTERRUPT' });
 });
 test('a request is carried only by an owner message that starts with it', async () => {
   const r = rig('idle');
@@ -474,7 +526,7 @@ test('a turn stopped outside the call is not answered with its narration', async
   r.relay.toolCall([{ id: 'a', name: VOICE_TOOLS.ask, args: { request: 'Count the docs' } }]);
   await r.set('working');
   await r.set('done', [entry(1, 'user', 'Count the docs'), entry(2, 'assistant', 'Let me look through the folder.'), entry(3, 'assistant', 'ls docs', 'tool'), cancelled(4)]);
-  assert.deepEqual(r.responses, [{ id: 'a', name: VOICE_TOOLS.ask, response: { result: 'The Orchestrator was stopped before it replied.', scheduling: 'INTERRUPT' } }]);
+  assert.deepEqual(r.responses, [{ id: 'a', name: VOICE_TOOLS.ask, response: { result: 'The Orchestrator was stopped before it replied.' }, scheduling: 'INTERRUPT' }]);
   assert.equal(orchestratorReply([entry(1, 'user', 'x'), entry(2, 'assistant', 'Checking.'), entry(3, 'assistant', 'ls', 'tool')]), undefined);
 });
 test('stop ends the running turn’s requests, and one queued behind it still gets its answer', async () => {
@@ -490,7 +542,7 @@ test('stop ends the running turn’s requests, and one queued behind it still ge
   r.relay.toolCall([{ id: 's', name: VOICE_TOOLS.stop }]);
   await r.flush();
   assert.deepEqual(
-    r.responses.map((x) => [x.id, x.response.scheduling]),
+    r.responses.map((x) => [x.id, x.scheduling]),
     [
       ['s', 'INTERRUPT'],
       ['a', 'SILENT'],
@@ -499,7 +551,7 @@ test('stop ends the running turn’s requests, and one queued behind it still ge
   await r.set('done', [entry(1, 'user', 'Count the docs'), cancelled(2)]);
   await r.set('working');
   await r.set('done', [entry(1, 'user', 'Count the docs'), cancelled(2), entry(3, 'user', 'Then list the floors'), entry(4, 'assistant', 'Two floors.'), turnEnd(5)]);
-  assert.deepEqual(r.responses.at(-1), { id: 'b', name: VOICE_TOOLS.ask, response: { result: 'Two floors.', scheduling: 'INTERRUPT' } });
+  assert.deepEqual(r.responses.at(-1), { id: 'b', name: VOICE_TOOLS.ask, response: { result: 'Two floors.' }, scheduling: 'INTERRUPT' });
 });
 test('a turn that only asks a question tells the dock Gemini is reading it, not a reply', async () => {
   const r = rig('idle');
@@ -526,7 +578,7 @@ test('a team note steered into the turn keeps the reply written before it, and w
     entry(5, 'assistant', 'Byte also finished its count: 811.'),
     turnEnd(6),
   ]);
-  assert.deepEqual(r.responses, [{ id: 's', name: VOICE_TOOLS.ask, response: { result: 'Nibble has stopped and I sent it home.\n\nByte also finished its count: 811.', scheduling: 'INTERRUPT' } }]);
+  assert.deepEqual(r.responses, [{ id: 's', name: VOICE_TOOLS.ask, response: { result: 'Nibble has stopped and I sent it home.\n\nByte also finished its count: 811.' }, scheduling: 'INTERRUPT' }]);
 });
 test('a team note steered in before any reply leaves the request waiting for it', async () => {
   const r = rig('idle');
@@ -547,7 +599,7 @@ test('a reply that answers a spoken and a typed request together tells Gemini to
   await r.relay.typed('Also, how long is the README?');
   await r.set('done', [entry(1, 'user', 'What is the license?\n\nAlso, how long is the README?'), entry(2, 'assistant', 'MIT. The README is 126 lines.'), turnEnd(3)]);
   assert.deepEqual(r.responses, [
-    { id: 'a', name: VOICE_TOOLS.ask, response: { result: 'MIT. The README is 126 lines.', alsoAnswers: 'This reply also answers what the owner typed: “Also, how long is the README?”. Read all of it.', scheduling: 'INTERRUPT' } },
+    { id: 'a', name: VOICE_TOOLS.ask, response: { result: 'MIT. The README is 126 lines.', alsoAnswers: 'This reply also answers what the owner typed: “Also, how long is the README?”. Read all of it.' }, scheduling: 'INTERRUPT' },
   ]);
   assert.deepEqual(r.typedFlags, [false, true], 'only speech is sent as voice');
 });
@@ -596,7 +648,7 @@ test('a reply followed by a plan update and a closing divider is still the reply
     turnEnd(12),
   ];
   await r.set('done', asked);
-  assert.deepEqual(r.responses, [{ id: 'a', name: VOICE_TOOLS.ask, response: { result: answer, scheduling: 'INTERRUPT' } }]);
+  assert.deepEqual(r.responses, [{ id: 'a', name: VOICE_TOOLS.ask, response: { result: answer }, scheduling: 'INTERRUPT' }]);
   assert.deepEqual(
     r.events.filter((e) => e.kind === 'replied'),
     [{ kind: 'replied', text: answer, update: false }],
@@ -605,7 +657,7 @@ test('a reply followed by a plan update and a closing divider is still the reply
   await r.set('done', [...asked, done(13, 'team_report_get'), entry(14, 'assistant', 'Byte merged PR 412.'), done(15, 'TodoWrite'), plan(16), entry(17, 'assistant', '  '), turnEnd(18)]);
   assert.deepEqual(r.updates, [`${VOICE_UPDATE_PREFIX} Byte merged PR 412.`]);
 });
-test('a turn that wrote only a divider says it finished without a reply', async () => {
+test('a turn that wrote only a divider says it ended without a reply', async () => {
   mock.timers.enable({ apis: ['setTimeout'] });
   try {
     const r = rig('idle');
@@ -617,7 +669,7 @@ test('a turn that wrote only a divider says it finished without a reply', async 
       mock.timers.tick(500 * attempt);
       await r.flush();
     }
-    assert.deepEqual(r.responses, [{ id: 'a', name: VOICE_TOOLS.ask, response: { result: 'The Orchestrator finished without writing a reply.', scheduling: 'INTERRUPT' } }]);
+    assert.deepEqual(r.responses, [{ id: 'a', name: VOICE_TOOLS.ask, response: { result: "The Orchestrator's turn ended without a reply." }, scheduling: 'INTERRUPT' }]);
   } finally {
     mock.timers.reset();
   }
@@ -680,7 +732,7 @@ test('a turn whose last text came before more tool calls hands Gemini that text,
         mock.timers.tick(500 * attempt);
         await r.flush();
       }
-      assert.deepEqual(r.responses, [{ id: 'a', name: VOICE_TOOLS.ask, response: { result: `${VOICE_EARLIER_PREFIX} ${text}`, scheduling: 'INTERRUPT' } }], text);
+      assert.deepEqual(r.responses, [{ id: 'a', name: VOICE_TOOLS.ask, response: { result: `${VOICE_EARLIER_PREFIX} ${text}` }, scheduling: 'INTERRUPT' }], text);
     }
   } finally {
     mock.timers.reset();
@@ -734,4 +786,37 @@ test('a stopped turn says nothing it wrote before an office note split it', asyn
     r.responses.map((x) => x.id),
     ['s', 'a'],
   );
+});
+test('disabled or undeclared tools get an error response without executing', async () => {
+  const r = rig('working', [], () => [VOICE_TOOLS.ask]);
+  r.relay.toolCall([
+    { id: 's1', name: VOICE_TOOLS.status },
+    { id: 'x1', name: VOICE_TOOLS.stop },
+    { id: 'u1', name: 'hang_up' },
+    { id: 'a1', name: VOICE_TOOLS.ask, args: { request: 'List the floors' } },
+  ]);
+  await r.flush();
+  assert.equal(r.interrupts(), 0, 'disabled stop_orchestrator does not interrupt');
+  assert.deepEqual(r.prompts, ['List the floors'], 'enabled ask_orchestrator still runs');
+  assert.equal(
+    r.events.some((e) => e.kind === 'stopped'),
+    false,
+  );
+  const byId = Object.fromEntries(r.responses.map((x) => [x.id, x.response]));
+  assert.match(String(byId.s1?.error), /orchestrator_status.*disabled/i);
+  assert.match(String(byId.s1?.error), /ask_orchestrator/);
+  assert.match(String(byId.x1?.error), /stop_orchestrator.*disabled/i);
+  assert.match(String(byId.x1?.error), /ask_orchestrator/);
+  assert.equal(byId.u1?.error, 'No tool named hang_up.');
+
+  const none = rig('working', [], () => []);
+  none.relay.toolCall([{ id: 'a2', name: VOICE_TOOLS.ask, args: { request: 'Hello' } }]);
+  await none.flush();
+  assert.deepEqual(none.prompts, [], 'empty tool set blocks ask_orchestrator too');
+  assert.match(String(none.responses[0]?.response.error), /ask_orchestrator.*disabled/i);
+  assert.doesNotMatch(String(none.responses[0]?.response.error), /Use ask_orchestrator/);
+
+  assert.deepEqual(declaredVoiceTools({ tools: [{ functionDeclarations: [{ name: VOICE_TOOLS.ask }, { name: VOICE_TOOLS.stop }] }] }), [VOICE_TOOLS.ask, VOICE_TOOLS.stop]);
+  assert.deepEqual(declaredVoiceTools({ tools: [] }), []);
+  assert.equal(declaredVoiceTools({}), undefined);
 });

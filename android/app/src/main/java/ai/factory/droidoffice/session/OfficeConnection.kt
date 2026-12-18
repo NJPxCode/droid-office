@@ -180,10 +180,10 @@ private data class SessionEnd(val welcomed: Boolean, val reason: String, val unp
         slash.value[key]?.let { (b, at, c) -> if (b == base && nowMs() - at < 60_000) return c }
         return api.slashCommands(base, auth, floorId = floorId)?.also { commands -> if (commands.isNotEmpty()) slash.update { it + (key to Triple(base, nowMs(), commands)) } }
     }
-    suspend fun liveSession(handle: String?, officeId: String? = null): Result<LiveSession> {
-        val endpoint = current ?: return Result.failure(LiveCallError("Connect to the office first."))
-        if (officeId != null && endpoint.forOffice(officeId, store.snapshot.value.active?.id) == null) return Result.failure(LiveCallError("The active office changed."))
-        return api.liveSession(endpoint.base, endpoint.auth, handle)
+    /** Opens a voice call on [officeId]'s office, or null when the phone isn't connected to it. */
+    fun voiceSocket(officeId: String, listener: OfficeSocketListener): OfficeSocket? {
+        val endpoint = current?.forOffice(officeId, store.snapshot.value.active?.id) ?: return null
+        return api.voiceSocket(endpoint.base, endpoint.auth, listener)
     }
     suspend fun appRelease(): Result<String> { val (base, auth) = current ?: return Result.failure(IllegalStateException("Connect to your office to check for app updates.")); return api.appRelease(base, auth) }
     suspend fun hostUpdate(officeId: String, action: HostUpdateAction? = null, version: String? = null): Result<HostUpdateState> { val target = targetForOffice(officeId, "Open its host update view again.").getOrElse { return Result.failure(it) }; return api.hostUpdate(target.base, target.auth, action, version) }

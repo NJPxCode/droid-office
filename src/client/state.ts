@@ -39,6 +39,7 @@ import type { JiraBoardState, JiraFloorState } from '../shared/jira';
 import { emptyFactoryState, type FactoryState } from '../shared/factory';
 import { emptyBenchmarksState, type BenchmarksState } from '../shared/benchmarks';
 import { emptyGeminiState, type GeminiConnectionState } from '../shared/gemini-decisions';
+import { defaultVoiceSettings, type VoiceSettingsState } from '../shared/voice-settings';
 import { emptySetupState, type SetupState } from '../shared/setup';
 import { emptySubscriptionsState, type SubscriptionsState } from '../shared/subscriptions';
 import { teamOf } from '../shared/team';
@@ -78,6 +79,7 @@ export type Topic =
   | 'jiraBoard'
   | 'factory'
   | 'gemini'
+  | 'voice'
   | 'benchmarks'
   | 'setup'
   | 'subscriptions'
@@ -250,6 +252,7 @@ export class Store {
   prompts: PromptsState = { custom: {} };
   factory: FactoryState = emptyFactoryState();
   gemini: GeminiConnectionState = emptyGeminiState();
+  voice: VoiceSettingsState = defaultVoiceSettings();
   benchmarks: BenchmarksState = emptyBenchmarksState();
   setup: SetupState = emptySetupState();
   subscriptions: SubscriptionsState = emptySubscriptionsState();
@@ -337,6 +340,7 @@ export class Store {
         this.prompts = msg.prompts ?? { custom: {} };
         this.factory = msg.factory ?? emptyFactoryState();
         this.gemini = msg.gemini ?? emptyGeminiState();
+        this.voice = msg.voice ?? defaultVoiceSettings();
         this.benchmarks = msg.benchmarks ?? emptyBenchmarksState();
         this.setup = msg.setup ?? emptySetupState();
         this.subscriptions = msg.subscriptions ?? emptySubscriptionsState();
@@ -359,6 +363,7 @@ export class Store {
           'prompts',
           'factory',
           'gemini',
+          'voice',
           'benchmarks',
           'setup',
           'subscriptions',
@@ -575,6 +580,10 @@ export class Store {
       case 'gemini':
         this.gemini = msg.state;
         this.emit('gemini');
+        break;
+      case 'voice.settings':
+        this.voice = msg.state;
+        this.emit('voice');
         break;
       case 'benchmarks':
         this.benchmarks = msg.state;
