@@ -117,6 +117,11 @@ export function createTerminal(ctx: TerminalDependencies) {
     if (info.status === 'offline') {
       void ((info.status = saved.status), (info.acked = saved.acked), (info.waitingSince = saved.waitingSince));
       if (saved.status === 'needs_input' && saved.ask) info.ask = saved.ask;
+      if (saved.limitPause) {
+        info.limitPause = saved.limitPause;
+        if (saved.limitPauseHitAt !== undefined) w.limitPauseHitAt = saved.limitPauseHitAt;
+        if (saved.limitPauseRestoreEffort !== undefined) w.limitPauseRestoreEffort = saved.limitPauseRestoreEffort;
+      }
     }
     void (follow(w, adopted.pty, term), ctx.emitUpdate(w));
   }

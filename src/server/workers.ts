@@ -159,6 +159,7 @@ export class WorkerManager {
     this.delivery = new WorkerDelivery({
       get: (id) => this.workers.get(id),
       closing: () => this.closing,
+      changing: (id) => this.sessionSettings.changing(id),
       persist: () => this.persist(),
       update: (w) => this.emitUpdate(w),
       notePrompt: (w, text) => this.turns.notePrompt(w, text),
@@ -649,7 +650,7 @@ export class WorkerManager {
     return this.sessionSettings.setting(id, want, modelId);
   }
   async switchModel(id: string, model: { id: string; name: string }, effort?: AgentEffort, internal = false): Promise<{ applied: 'now' | 'next_launch' } | { error: string }> {
-    const res = await this.sessionSettings.switchModel(id, model, effort);
+    const res = await this.sessionSettings.switchModel(id, model, effort, internal);
     if (!internal && !('error' in res)) {
       const w = this.workers.get(id);
       if (w) this.onManualModelSwitch?.(w.info, model.id, effort);
@@ -730,6 +731,8 @@ export class WorkerManager {
           hasActiveTool: w.activeTool.size > 0 || !!w.currentTool,
           ...(w.term ? { screenRows: screenRows(w.term) } : {}),
           ...(w.info.status === 'needs_input' ? { menu: this.screenMenu(w.info.id) } : {}),
+          ...(w.limitPauseHitAt !== undefined ? { limitPauseHitAt: w.limitPauseHitAt } : {}),
+          ...(w.limitPauseRestoreEffort !== undefined ? { limitPauseRestoreEffort: w.limitPauseRestoreEffort } : {}),
         })),
       canResume: (id) => {
         const w = this.workers.get(id);
@@ -747,16 +750,27 @@ export class WorkerManager {
         w.pty.write(menuKeys(menu, picked));
         return undefined;
       },
-      setLimitPause: (id, pause, activity) => {
+      setLimitPause: (id, pause, activity, meta) => {
         const w = this.workers.get(id);
         if (!w) return;
         const nextPause = pause ? { ...pause } : undefined;
         const nextActivity = activity ?? w.info.activity;
-        if (isDeepStrictEqual(w.info.limitPause, nextPause) && w.info.activity === nextActivity) return;
-        if (nextPause) w.info.limitPause = nextPause;
-        else delete w.info.limitPause;
+        const nextHitAt = nextPause ? (meta?.hitAt ?? w.limitPauseHitAt) : undefined;
+        const nextRestoreEffort = nextPause ? (meta?.restoreEffort ?? w.limitPauseRestoreEffort) : undefined;
+        const pauseChanged = !isDeepStrictEqual(w.info.limitPause, nextPause) || w.limitPauseHitAt !== nextHitAt || w.limitPauseRestoreEffort !== nextRestoreEffort;
+        if (!pauseChanged && w.info.activity === nextActivity) return;
+        if (nextPause) {
+          w.info.limitPause = nextPause;
+          w.limitPauseHitAt = nextHitAt;
+          w.limitPauseRestoreEffort = nextRestoreEffort;
+        } else {
+          delete w.info.limitPause;
+          delete w.limitPauseHitAt;
+          delete w.limitPauseRestoreEffort;
+        }
         if (activity !== undefined) w.info.activity = activity;
         this.emitUpdate(w);
+        if (pauseChanged) this.persist();
       },
     };
   }

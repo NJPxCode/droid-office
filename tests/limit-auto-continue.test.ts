@@ -119,7 +119,7 @@ function createHarness(
       const err = typeof opts.switchError === 'function' ? opts.switchError() : opts.switchError;
       if (err) return { error: err };
       const w = workers.get(id);
-      if (w) void ((w.info.model = model.id), (w.info.activeModel = model.id), (w.info.effort = effort), (w.info.activeEffort = effort));
+      if (w) void ((w.info.activeModel = model.id), (w.info.activeEffort = effort));
       return { applied: 'now' };
     },
     write: (id, data) => {
@@ -131,10 +131,17 @@ function createHarness(
       opts.onAnswerMenu?.(id, choice);
       return undefined;
     },
-    setLimitPause: (id, pause: WorkerLimitPause | undefined, activity?: string) => {
+    setLimitPause: (id, pause: WorkerLimitPause | undefined, activity?: string, meta?: { hitAt?: number; restoreEffort?: AgentEffort }) => {
       const w = workers.get(id);
       if (!w) return;
       w.info.limitPause = pause;
+      if (pause) {
+        if (meta?.hitAt !== undefined) w.limitPauseHitAt = meta.hitAt;
+        if (meta?.restoreEffort !== undefined) w.limitPauseRestoreEffort = meta.restoreEffort;
+      } else {
+        delete w.limitPauseHitAt;
+        delete w.limitPauseRestoreEffort;
+      }
       if (activity !== undefined) w.info.activity = activity;
     },
   };
@@ -205,14 +212,14 @@ test('canResumeTier guards against stale samples, unconfirmed wall-clock resets,
   });
   const snap = captureLimitSnapshot(exhausted, hitAt);
   // Stale sample before hitAt never resumes.
-  assert.equal(canResumeTier({ tier: 'core', modelId: 'glm-5.3-flash', factory: makeFactory({ fetchedAt: hitAt - 1000 }), hitAt, snapshot: snap, now: hitAt + 1000 }).ready, false);
+  assert.equal(canResumeTier({ tier: 'core', modelId: 'glm-5.3-flash', factory: makeFactory({ fetchedAt: hitAt - 1000 }), hitAt, snapshot: snap, now: hitAt + 1000 }), false);
   // Still exhausted before resetAt.
-  assert.equal(canResumeTier({ tier: 'core', modelId: 'glm-5.3-flash', factory: exhausted, hitAt, snapshot: snap, now: hitAt + 5000 }).ready, false);
+  assert.equal(canResumeTier({ tier: 'core', modelId: 'glm-5.3-flash', factory: exhausted, hitAt, snapshot: snap, now: hitAt + 5000 }), false);
   // Even after resetAt passes on local clock, wait until fetchedAt >= resetAt confirms reset.
-  assert.equal(canResumeTier({ tier: 'core', modelId: 'glm-5.3-flash', factory: exhausted, hitAt, snapshot: snap, now: resetAt + 5000 }).ready, false);
+  assert.equal(canResumeTier({ tier: 'core', modelId: 'glm-5.3-flash', factory: exhausted, hitAt, snapshot: snap, now: resetAt + 5000 }), false);
   // Once a post-reset poll returns usedPercent < 100, resume!
   const restored = makeFactory({ fetchedAt: resetAt + 2000 });
-  assert.equal(canResumeTier({ tier: 'core', modelId: 'glm-5.3-flash', factory: restored, hitAt, snapshot: snap, now: resetAt + 2000 }).ready, true);
+  assert.equal(canResumeTier({ tier: 'core', modelId: 'glm-5.3-flash', factory: restored, hitAt, snapshot: snap, now: resetAt + 2000 }), true);
   // Rounding lag case: API showed 99% at hitAt, Droid printed (resets in 50min). Do not loop before resetAt or drop.
   const lagged = makeFactory({
     fetchedAt: hitAt + 1000,
@@ -226,8 +233,8 @@ test('canResumeTier guards against stale samples, unconfirmed wall-clock resets,
     },
   });
   const laggedSnap = captureLimitSnapshot(lagged, hitAt);
-  assert.equal(canResumeTier({ tier: 'core', modelId: 'glm-5.3-flash', factory: makeFactory({ ...lagged.limits, fetchedAt: hitAt + 20_000 }), hitAt, parsedResetAt: resetAt, snapshot: laggedSnap, now: hitAt + 20_000 }).ready, false);
-  assert.equal(canResumeTier({ tier: 'core', modelId: 'glm-5.3-flash', factory: makeFactory({ fetchedAt: hitAt + 20_000 }), hitAt, parsedResetAt: resetAt, snapshot: laggedSnap, now: hitAt + 20_000 }).ready, true);
+  assert.equal(canResumeTier({ tier: 'core', modelId: 'glm-5.3-flash', factory: makeFactory({ ...lagged.limits, fetchedAt: hitAt + 20_000 }), hitAt, parsedResetAt: resetAt, snapshot: laggedSnap, now: hitAt + 20_000 }), false);
+  assert.equal(canResumeTier({ tier: 'core', modelId: 'glm-5.3-flash', factory: makeFactory({ fetchedAt: hitAt + 20_000 }), hitAt, parsedResetAt: resetAt, snapshot: laggedSnap, now: hitAt + 20_000 }), true);
 });
 test('LimitAutoContinuePreferences persists validated settings with 0600 permissions', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'droid-office-limit-prefs-'));
@@ -823,7 +830,8 @@ test('standard_menu when both tiers are exhausted dismisses with Escape and swit
   h.setFactory(makeFactory({ ...bothOut.limits, fetchedAt: coreFirst, limits: { standard: bothOut.limits.limits.standard, core: makeFactory().limits.limits.core } }));
   await new Promise((r) => setTimeout(r, 10));
   assert.deepEqual(h.actions, ['write:both-menu:"\\u001b"', 'switch:both-menu:glm-5.3-flash:', 'prompt:both-menu:continue']);
-  assert.equal(w.model, 'glm-5.3-flash');
+  assert.equal(w.activeModel, 'glm-5.3-flash');
+  assert.equal(w.model, 'claude-opus-5-5');
   h.coordinator.stop();
 });
 test('resumeOn: core with droidCoreFallback: block still recovers core_blocked worker on Standard when Standard resets', async () => {
@@ -953,5 +961,287 @@ test('manual model switch (onManualModelSwitch) is preserved across observe tick
   h.setFactory(makeFactory({ fetchedAt: coreReset }));
   await new Promise((r) => setTimeout(r, 10));
   assert.deepEqual(h.actions, ['prompt:manual-sw:continue']);
+  h.coordinator.stop();
+});
+test('canResumeTier recognizes switching overagePreference to extraUsage with an existing positive balance', () => {
+  const hitAt = BASE_NOW;
+  const resetAt = BASE_NOW + 60 * 60_000;
+  const laggedBefore = makeFactory({
+    fetchedAt: hitAt + 1000,
+    overagePreference: 'droidCore',
+    extraUsageAllowed: true,
+    extraUsageBalanceCents: 500,
+    limits: {
+      standard: {
+        fiveHour: { usedPercent: 99, windowEnd: new Date(resetAt).toISOString(), secondsRemaining: 3600 },
+        weekly: { usedPercent: 10, windowEnd: '2026-12-22T00:00:00Z', secondsRemaining: 360000 },
+        monthly: { usedPercent: 10, windowEnd: '2027-01-01T00:00:00Z', secondsRemaining: 1200000 },
+      },
+      core: makeFactory().limits.limits.core,
+    },
+  });
+  const snap = captureLimitSnapshot(laggedBefore, hitAt);
+  const switchedToExtra = makeFactory({
+    ...laggedBefore.limits,
+    fetchedAt: hitAt + 5000,
+    overagePreference: 'extraUsage',
+  });
+  assert.equal(canResumeTier({ tier: 'standard', modelId: 'claude-opus-5-5', factory: switchedToExtra, hitAt, parsedResetAt: resetAt, snapshot: snap, now: hitAt + 5000 }), true);
+});
+test('intentional Droid Core worker still auto-continues after Core limit reset under droidCoreFallback: block', async () => {
+  const h = createHarness({ settings: { on: true, droidCoreFallback: 'block', resumeOn: 'either' } });
+  const w = makeWorker('core-own', { model: 'glm-5.3-flash', activeModel: 'glm-5.3-flash' });
+  h.addWorker({ info: w, hasActiveTool: false, screenRows: LIMIT_SCREEN_CORE });
+  h.coordinator.onTurnStart('f1', w);
+  const coreOut = makeFactory({
+    fetchedAt: BASE_NOW + 1000,
+    limits: {
+      standard: makeFactory().limits.limits.standard,
+      core: {
+        fiveHour: { usedPercent: 100, windowEnd: new Date(BASE_NOW + 50 * 60_000).toISOString(), secondsRemaining: 3000 },
+        weekly: { usedPercent: 10, windowEnd: '2026-12-22T00:00:00Z', secondsRemaining: 360000 },
+        monthly: { usedPercent: 5, windowEnd: '2027-01-01T00:00:00Z', secondsRemaining: 1200000 },
+      },
+    },
+  });
+  h.setFactory(coreOut);
+  h.observe();
+  assert.equal(w.limitPause?.tier, 'core');
+  assert.equal(w.limitPause?.restoreModel, undefined);
+
+  const coreReset = BASE_NOW + 50 * 60_000 + 2000;
+  h.setNow(coreReset);
+  h.setFactory(makeFactory({ fetchedAt: coreReset }));
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(h.actions, ['prompt:core-own:continue']);
+  assert.equal(w.limitPause, undefined);
+  h.coordinator.stop();
+});
+test('automatic Core fallback preserves original Standard model for subsequent resumeOn: standard recovery', async () => {
+  const bothOut = makeFactory({
+    fetchedAt: BASE_NOW + 1000,
+    limits: {
+      standard: {
+        fiveHour: { usedPercent: 100, windowEnd: new Date(BASE_NOW + 60 * 60_000).toISOString(), secondsRemaining: 3600 },
+        weekly: { usedPercent: 10, windowEnd: '2026-12-22T00:00:00Z', secondsRemaining: 360000 },
+        monthly: { usedPercent: 10, windowEnd: '2027-01-01T00:00:00Z', secondsRemaining: 1200000 },
+      },
+      core: {
+        fiveHour: { usedPercent: 100, windowEnd: new Date(BASE_NOW + 20 * 60_000).toISOString(), secondsRemaining: 1200 },
+        weekly: { usedPercent: 10, windowEnd: '2026-12-22T00:00:00Z', secondsRemaining: 360000 },
+        monthly: { usedPercent: 5, windowEnd: '2027-01-01T00:00:00Z', secondsRemaining: 1200000 },
+      },
+    },
+  });
+  const h = createHarness({ settings: { on: true, droidCoreFallback: 'allow', resumeOn: 'either' }, factory: bothOut });
+  const w = makeWorker('fallback-std', { model: 'claude-opus-5-5', activeModel: 'claude-opus-5-5', effort: 'high' });
+  const snap: LimitManagedWorker = {
+    info: w,
+    hasActiveTool: false,
+    screenRows: ['Your standard credit limits are exhausted. Choose how to continue:', '❯ 1. Switch to Droid Core'],
+    menu: {
+      question: 'Your standard credit limits are exhausted. Choose how to continue:',
+      choices: [{ number: 1, label: 'Switch to Droid Core' }],
+      pointer: 0,
+      freeText: false,
+    },
+  };
+  h.addWorker(snap);
+  h.coordinator.onTurnStart('f1', w);
+  w.status = 'needs_input';
+  h.observe();
+
+  // Core resets first -> switches to glm-5.3-flash without overwriting w.model.
+  w.status = 'done';
+  const coreFirst = BASE_NOW + 20 * 60_000 + 2000;
+  h.setNow(coreFirst);
+  h.setFactory(makeFactory({ ...bothOut.limits, fetchedAt: coreFirst, limits: { standard: bothOut.limits.limits.standard, core: makeFactory().limits.limits.core } }));
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(w.model, 'claude-opus-5-5');
+  assert.equal(w.activeModel, 'glm-5.3-flash');
+
+  // Later Core hits a limit while resumeOn is switched to 'standard'.
+  h.setSettings({ on: true, droidCoreFallback: 'allow', resumeOn: 'standard' });
+  const bothOutAgain = makeFactory({
+    fetchedAt: coreFirst + 10_000,
+    limits: {
+      standard: {
+        fiveHour: { usedPercent: 100, windowEnd: new Date(BASE_NOW + 60 * 60_000).toISOString(), secondsRemaining: 2400 },
+        weekly: { usedPercent: 10, windowEnd: '2026-12-22T00:00:00Z', secondsRemaining: 360000 },
+        monthly: { usedPercent: 10, windowEnd: '2027-01-01T00:00:00Z', secondsRemaining: 1200000 },
+      },
+      core: {
+        fiveHour: { usedPercent: 100, windowEnd: new Date(coreFirst + 40 * 60_000).toISOString(), secondsRemaining: 2400 },
+        weekly: { usedPercent: 10, windowEnd: '2026-12-22T00:00:00Z', secondsRemaining: 360000 },
+        monthly: { usedPercent: 5, windowEnd: '2027-01-01T00:00:00Z', secondsRemaining: 1200000 },
+      },
+    },
+  });
+  h.setNow(coreFirst + 10_000);
+  h.setFactory(bothOutAgain);
+  w.status = 'done';
+  snap.screenRows = LIMIT_SCREEN_CORE;
+  delete snap.menu;
+  h.observe();
+  assert.equal(w.limitPause?.restoreModel, 'claude-opus-5-5');
+
+  // Standard resets -> restores Claude Opus 5.5 with original effort 'high' and sends continue!
+  const stdBack = BASE_NOW + 60 * 60_000 + 2000;
+  h.setNow(stdBack);
+  h.setFactory(makeFactory({ fetchedAt: stdBack }));
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(h.actions.slice(-2), ['switch:fallback-std:claude-opus-5-5:high', 'prompt:fallback-std:continue']);
+  h.coordinator.stop();
+});
+test('failed resume backs off 30s and caps retries after repeated errors', async () => {
+  const h = createHarness({ settings: { on: true, droidCoreFallback: 'allow', resumeOn: 'either' }, factory: makeFactory({}, false) });
+  const w = makeWorker('exited-err', { status: 'exited', model: 'glm-5.3-flash', activeModel: 'glm-5.3-flash' });
+  let resumeCalls = 0;
+  let coordinator!: LimitAutoContinueCoordinator;
+  const manager: LimitWorkerManager = {
+    listSnapshots: () => [{ info: w, hasActiveTool: false, screenRows: LIMIT_SCREEN_CORE }],
+    cancelTurn: () => true,
+    prompt: () => undefined,
+    resume: () => {
+      resumeCalls++;
+      return 'missing worktree';
+    },
+    switchModel: async () => ({ applied: 'now' }),
+    write: () => true,
+    answerMenu: async () => undefined,
+    setLimitPause: (id, pause, activity) => {
+      if (id !== w.id) return;
+      w.limitPause = pause;
+      if (activity !== undefined) w.activity = activity;
+    },
+  };
+  let now = BASE_NOW;
+  const toasts: string[] = [];
+  coordinator = new LimitAutoContinueCoordinator({
+    settings: () => ({ on: true, droidCoreFallback: 'allow', resumeOn: 'either' }),
+    factory: () => makeFactory({}, false),
+    recheckLimits: async () => {},
+    defaultModel: () => 'claude-opus-5-5',
+    modelName: async (id) => id,
+    modelIdByName: () => undefined,
+    isCustomModel: () => false,
+    toast: (_f, text) => toasts.push(text),
+    now: () => now,
+  });
+  // Observe while 'done' so pause enters, then worker exits before reset.
+  w.status = 'done';
+  coordinator.attachManager('f1', 'f1', manager);
+  w.status = 'exited';
+
+  const reset = BASE_NOW + 50 * 60_000 + 2000;
+  now = reset;
+  coordinator.observeManager('f1');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(resumeCalls, 1);
+
+  // Within 30s backoff, repeated observe ticks do not retry.
+  now = reset + 5_000;
+  coordinator.observeManager('f1');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(resumeCalls, 1);
+
+  // After 30s backoff, retries 2nd and 3rd times, then caps at MAX_NO_PROGRESS_RETRIES (3).
+  for (let i = 1; i <= 4; i++) {
+    now = reset + i * 35_000;
+    coordinator.observeManager('f1');
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.equal(resumeCalls, 3);
+  assert.equal(toasts.filter((t) => /Could not auto-continue/.test(t)).length, 3);
+  coordinator.stop();
+  h.coordinator.stop();
+});
+test('deliberate Raw TTY /model switch to Core at rest is not treated as a mid-turn fallback', () => {
+  const h = createHarness({ settings: { on: true, droidCoreFallback: 'block', resumeOn: 'either' } });
+  const w = makeWorker('tty-sw', { status: 'idle', model: 'claude-opus-5-5', activeModel: 'claude-opus-5-5' });
+  const snap: LimitManagedWorker = {
+    info: w,
+    hasActiveTool: false,
+    screenRows: ['ready  Claude Opus 5.5', '╭────╮', '│ >  │', '╰────╯', '? for help'],
+  };
+  h.addWorker(snap);
+  h.observe();
+
+  // User types /model in Raw TTY while idle and switches activeModel/screen to GLM-5.3-Flash.
+  h.coordinator.onManualInput('f1', w);
+  w.activeModel = 'glm-5.3-flash';
+  snap.screenRows = ['ready  GLM-5.3-Flash', '╭────╮', '│ >  │', '╰────╯', '? for help'];
+  h.observe();
+  assert.deepEqual(h.actions, []);
+  assert.equal(w.limitPause, undefined);
+  h.coordinator.stop();
+});
+test('Core downgrade observed during a tool approval prompt enforces block once the prompt resolves', () => {
+  const h = createHarness({ settings: { on: true, droidCoreFallback: 'block', resumeOn: 'either' } });
+  const w = makeWorker('tool-ask', { status: 'working', model: 'claude-opus-5-5', activeModel: 'claude-opus-5-5' });
+  h.addWorker({ info: w, hasActiveTool: false, screenRows: ['Allow Execute?'] });
+  h.coordinator.onTurnStart('f1', w);
+
+  // Downgrade occurs while worker is waiting on tool approval (needs_input, not standard_menu).
+  w.status = 'needs_input';
+  w.activeModel = 'glm-5.3-flash';
+  h.observe();
+  assert.deepEqual(h.actions, []);
+  assert.equal(w.limitPause, undefined);
+
+  // Owner approves tool; worker resumes running on Core -> block now cancels and pauses.
+  h.coordinator.onManualInput('f1', w);
+  w.status = 'working';
+  h.observe();
+  assert.deepEqual(h.actions, ['cancel:tool-ask']);
+  assert.equal(w.limitPause?.reason, 'core_blocked');
+  h.coordinator.stop();
+});
+test('blocked-fallback pause retains reported Standard reset countdown and recovers without Factory key', async () => {
+  const h = createHarness({ settings: { on: true, droidCoreFallback: 'block', resumeOn: 'either' }, factory: makeFactory({}, false) });
+  const w = makeWorker('blk-cnt', { status: 'working', model: 'claude-opus-5-5', activeModel: 'claude-opus-5-5' });
+  const snap: LimitManagedWorker = {
+    info: w,
+    hasActiveTool: false,
+    screenRows: ['Switched to Droid Core (GLM-5.3-Flash). You can retry your message.', "●  You've reached your 5-hour Standard usage limit (resets in 1h 0min)."],
+  };
+  h.addWorker(snap);
+  h.coordinator.onTurnStart('f1', w);
+  w.activeModel = 'glm-5.3-flash';
+  h.observe();
+  assert.equal(w.limitPause?.reason, 'core_blocked');
+  assert.equal(w.limitPause?.resetsAt, BASE_NOW + 60 * 60_000);
+
+  // After countdown elapses without a Factory key, worker restores Standard and continues.
+  h.setNow(BASE_NOW + 60 * 60_000 + 2000);
+  h.observe();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(h.actions, ['cancel:blk-cnt', 'switch:blk-cnt:claude-opus-5-5:', 'prompt:blk-cnt:continue']);
+  h.coordinator.stop();
+});
+test('rehydrated paused terminal preserves original reset deadline across server restart', async () => {
+  const h = createHarness({ settings: { on: true, droidCoreFallback: 'allow', resumeOn: 'either' }, factory: makeFactory({}, false) });
+  const originalHitAt = BASE_NOW - 40 * 60_000;
+  const originalResetAt = BASE_NOW + 10 * 60_000;
+  const w = makeWorker('rehydrated', {
+    status: 'done',
+    model: 'glm-5.3-flash',
+    activeModel: 'glm-5.3-flash',
+    limitPause: { tier: 'core', reason: 'limit_hit', resetsAt: originalResetAt, autoContinue: true },
+  });
+  h.addWorker({
+    info: w,
+    hasActiveTool: false,
+    screenRows: LIMIT_SCREEN_CORE,
+    limitPauseHitAt: originalHitAt,
+  });
+  h.observe();
+
+  // Must keep originalResetAt (10m left) rather than re-parsing 50m from BASE_NOW.
+  assert.equal(w.limitPause?.resetsAt, originalResetAt);
+  h.setNow(originalResetAt + 2000);
+  h.observe();
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(h.actions, ['prompt:rehydrated:continue']);
   h.coordinator.stop();
 });

@@ -32,40 +32,40 @@ import kotlinx.coroutines.launch
         val l = s.limits
         val active = FactoryLimits.active(l)
         Column(Modifier.fillMaxWidth().panel().padding(14.dp).tagged(Tags.Subscriptions.FACTORY), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Eyebrow("Factory limits & overage")
-        if (!active) {
-            Text(
-                when {
-                    l.error != null -> "Factory limits could not be read"
-                    l.usesTokenRateLimitsBilling == false || (l.fetchedAt != null && l.usesTokenRateLimitsBilling != true) -> "Token rate-limit windows do not apply to this Factory account"
-                    l.fetchedAt != null && l.limits.standard == null -> "Factory did not report Standard token rate-limit windows"
-                    else -> "Waiting for Factory limits…"
-                },
-                style = MaterialTheme.typography.bodyMedium, modifier = Modifier.tagged(Tags.Subscriptions.FACTORY_STATUS),
-            )
-        } else {
-            if (l.hasActiveSubscription == false) Text("Factory subscription is inactive", color = Palette.Warning, modifier = Modifier.tagged(Tags.Subscriptions.FACTORY_STATUS))
-            listOfNotNull(l.limits.standard?.let { "standard" to it }, l.limits.core?.let { "core" to it }).forEach { (tier, windows) -> val account = FactoryLimits.account(tier, windows, l.fetchedAt)
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
-                    QuotaRing(SubscriptionProvider(key = Subscriptions.FACTORY_KEY, name = "Factory"), account, pickedTier == tier) { pickedTier = if (pickedTier == tier) null else tier }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Factory ${account.label}", style = MaterialTheme.typography.titleSmall)
-                        windows.named().zip(account.windows).forEach { (raw, window) -> Column(Modifier.tagged(Tags.Subscriptions.factoryWindow(tier, raw.first))) {
-                                Text(window.line, style = MaterialTheme.typography.bodyMedium)
-                                Text(window.reset(now) ?: if (raw.second.windowEnd == null && raw.second.secondsRemaining == null && raw.second.usedPercent == 0.0) "Window has not started" else "Awaiting updated reset time", style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary)
+            Eyebrow("Factory limits & overage")
+            if (!active) {
+                Text(
+                    when {
+                        l.error != null -> "Factory limits could not be read"
+                        l.usesTokenRateLimitsBilling == false || (l.fetchedAt != null && l.usesTokenRateLimitsBilling != true) -> "Token rate-limit windows do not apply to this Factory account"
+                        l.fetchedAt != null && l.limits.standard == null -> "Factory did not report Standard token rate-limit windows"
+                        else -> "Waiting for Factory limits…"
+                    },
+                    style = MaterialTheme.typography.bodyMedium, modifier = Modifier.tagged(Tags.Subscriptions.FACTORY_STATUS),
+                )
+            } else {
+                if (l.hasActiveSubscription == false) Text("Factory subscription is inactive", color = Palette.Warning, modifier = Modifier.tagged(Tags.Subscriptions.FACTORY_STATUS))
+                listOfNotNull(l.limits.standard?.let { "standard" to it }, l.limits.core?.let { "core" to it }).forEach { (tier, windows) -> val account = FactoryLimits.account(tier, windows, l.fetchedAt)
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+                        QuotaRing(SubscriptionProvider(key = Subscriptions.FACTORY_KEY, name = "Factory"), account, pickedTier == tier) { pickedTier = if (pickedTier == tier) null else tier }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Factory ${account.label}", style = MaterialTheme.typography.titleSmall)
+                            windows.named().zip(account.windows).forEach { (raw, window) -> Column(Modifier.tagged(Tags.Subscriptions.factoryWindow(tier, raw.first))) {
+                                    Text(window.line, style = MaterialTheme.typography.bodyMedium)
+                                    Text(window.reset(now) ?: if (raw.second.windowEnd == null && raw.second.secondsRemaining == null && raw.second.usedPercent == 0.0) "Window has not started" else "Awaiting updated reset time", style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary)
+                                }
                             }
                         }
                     }
                 }
+                Text("Extra Usage balance: ${FactoryLimits.balance(l)}${if (!l.extraUsageAllowed) " · Not allowed" else ""}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.tagged(Tags.Subscriptions.FACTORY_BALANCE))
+                Text("Overage preference: ${FactoryLimits.mode(l)}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.tagged(Tags.Subscriptions.FACTORY_MODE))
+                if (l.canManageOverage) {
+                    val enabled = !busy && l.error == null && connection.connected && officeId != null && link.phase == ai.factory.droidoffice.session.Phase.Connected
+                    listOf("droidCore" to "Droid Core", "extraUsage" to "Extra Usage").forEach { (mode, label) -> Row(Modifier.fillMaxWidth().selectable(l.overagePreference == mode, enabled = enabled, role = Role.RadioButton) { if (l.overagePreference != mode) confirm = mode }.tagged(Tags.Subscriptions.overage(mode)).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { RadioButton(selected = l.overagePreference == mode, onClick = null, enabled = enabled); Text(label, style = MaterialTheme.typography.bodyMedium) }
+                    }
+                } else Text("Only a Factory billing administrator can change the overage preference", style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary)
             }
-            Text("Extra Usage balance: ${FactoryLimits.balance(l)}${if (!l.extraUsageAllowed) " · Not allowed" else ""}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.tagged(Tags.Subscriptions.FACTORY_BALANCE))
-            Text("Overage preference: ${FactoryLimits.mode(l)}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.tagged(Tags.Subscriptions.FACTORY_MODE))
-            if (l.canManageOverage) {
-                val enabled = !busy && l.error == null && connection.connected && officeId != null && link.phase == ai.factory.droidoffice.session.Phase.Connected
-                listOf("droidCore" to "Droid Core", "extraUsage" to "Extra Usage").forEach { (mode, label) -> Row(Modifier.fillMaxWidth().selectable(l.overagePreference == mode, enabled = enabled, role = Role.RadioButton) { if (l.overagePreference != mode) confirm = mode }.tagged(Tags.Subscriptions.overage(mode)).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { RadioButton(selected = l.overagePreference == mode, onClick = null, enabled = enabled); Text(label, style = MaterialTheme.typography.bodyMedium) }
-                }
-            } else Text("Only a Factory billing administrator can change the overage preference", style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary)
-        }
             l.error?.let { Text(it, color = Palette.Warning, modifier = Modifier.tagged(Tags.Subscriptions.FACTORY_ERROR)) }
             error?.let { Text(it, color = Palette.Warning, modifier = Modifier.tagged(Tags.Subscriptions.FACTORY_RESULT)) }
             if (error == null) result?.let { Text(it, color = Palette.TextSecondary, modifier = Modifier.tagged(Tags.Subscriptions.FACTORY_RESULT)) }

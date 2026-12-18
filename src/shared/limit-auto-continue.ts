@@ -168,9 +168,10 @@ export type LimitSnapshot = {
   overagePreference: FactoryOveragePreference | null;
   extraUsageAllowed: boolean;
 };
+export const hasActiveFactoryLimits = (factory: FactoryState): boolean => factory.connection.connected && !factory.connection.rejected && !factory.limits.error && factory.limits.fetchedAt !== null && factoryLimitsActive(factory.limits);
 const maxUsed = (factory: FactoryState, tier: FactoryModelTier): number => factoryWindows(factory.limits, tier).reduce((max, w) => (w.usedPercent > max ? w.usedPercent : max), 0);
 export function captureLimitSnapshot(factory: FactoryState, now: number): LimitSnapshot | undefined {
-  if (!factory.connection.connected || factory.connection.rejected || factory.limits.error || factory.limits.fetchedAt === null || !factoryLimitsActive(factory.limits)) return undefined;
+  if (!hasActiveFactoryLimits(factory)) return undefined;
   const stdAvail = factoryModelAvailability(factory, { id: 'auto' }, now);
   const coreAvail = factoryModelAvailability(factory, { id: 'glm-5.3-flash' }, now);
   return {
@@ -184,30 +185,29 @@ export function captureLimitSnapshot(factory: FactoryState, now: number): LimitS
   };
 }
 export function earliestExhaustedReset(factory: FactoryState, tier: FactoryModelTier, now: number): number | undefined {
-  if (!factory.connection.connected || factory.connection.rejected || factory.limits.error || factory.limits.fetchedAt === null || !factoryLimitsActive(factory.limits)) return undefined;
+  if (!hasActiveFactoryLimits(factory)) return undefined;
   const avail = factoryModelAvailability(factory, { id: tier === 'core' ? 'glm-5.3-flash' : 'auto' }, now);
   return avail?.state === 'exhausted' && avail.until !== null ? avail.until : undefined;
 }
-export function canResumeTier(params: { tier: FactoryModelTier; modelId: string; factory: FactoryState; hitAt: number; parsedResetAt?: number; snapshot?: LimitSnapshot; now: number }): { ready: boolean; resetsAt?: number } {
+export function canResumeTier(params: { tier: FactoryModelTier; modelId: string; factory: FactoryState; hitAt: number; parsedResetAt?: number; snapshot?: LimitSnapshot; now: number }): boolean {
   const { tier, modelId, factory, hitAt, parsedResetAt, snapshot, now } = params;
   const s = factory.limits;
-  if (factory.connection.connected && !factory.connection.rejected && !s.error && s.fetchedAt !== null && factoryLimitsActive(s) && s.limits[tier]) {
+  if (hasActiveFactoryLimits(factory) && s.limits[tier]) {
     const windows = factoryWindows(s, tier);
-    const pendingResets = windows.filter((w) => w.usedPercent >= 100 && w.resetsAt !== null).map((w) => w.resetsAt!);
-    const earliestReset = pendingResets.length ? Math.min(...pendingResets) : parsedResetAt;
-    if (s.fetchedAt < hitAt) return { ready: false, ...(earliestReset !== undefined ? { resetsAt: earliestReset } : {}) };
+    if (s.fetchedAt! < hitAt) return false;
     const avail = factoryModelAvailability(factory, { id: modelId }, now);
-    if (!avail) return parsedResetAt !== undefined ? { ready: now >= parsedResetAt, resetsAt: parsedResetAt } : { ready: false };
-    if (avail.state !== 'ok') return { ready: false, ...(avail.until !== null ? { resetsAt: avail.until } : earliestReset !== undefined ? { resetsAt: earliestReset } : {}) };
+    if (!avail) return parsedResetAt !== undefined && now >= parsedResetAt;
+    if (avail.state !== 'ok') return false;
     // Avoid trusting stale windowEnd timestamps that expired before the latest Factory limits fetch.
     const unconfirmedReset = windows.find((w) => w.usedPercent >= 100 && w.resetsAt !== null && s.fetchedAt! < w.resetsAt);
     const extraUsageCovers = tier === 'standard' && s.overagePreference === 'extraUsage' && s.extraUsageAllowed && s.extraUsageBalanceCents > 0;
-    if (unconfirmedReset && !extraUsageCovers) return { ready: false, resetsAt: unconfirmedReset.resetsAt! };
-    if (extraUsageCovers && snapshot?.overagePreference === 'extraUsage' && snapshot.extraUsageAllowed && snapshot.extraUsageBalanceCents > 0) {
+    if (unconfirmedReset && !extraUsageCovers) return false;
+    const extraWasCovering = snapshot?.overagePreference === 'extraUsage' && snapshot.extraUsageAllowed && snapshot.extraUsageBalanceCents > 0;
+    if (extraUsageCovers && extraWasCovering && snapshot) {
       const balanceGrew = s.extraUsageBalanceCents > snapshot.extraUsageBalanceCents;
       const usedDropped = maxUsed(factory, tier) < snapshot.standardMaxUsed - 0.5;
-      const resetConfirmed = parsedResetAt !== undefined && s.fetchedAt >= parsedResetAt;
-      if (!balanceGrew && !usedDropped && !resetConfirmed) return { ready: false, ...(parsedResetAt !== undefined ? { resetsAt: parsedResetAt } : {}) };
+      const resetConfirmed = parsedResetAt !== undefined && s.fetchedAt! >= parsedResetAt;
+      if (!balanceGrew && !usedDropped && !resetConfirmed) return false;
     }
     if (snapshot) {
       const wasExhausted = tier === 'standard' ? snapshot.standardExhausted : snapshot.coreExhausted;
@@ -215,13 +215,12 @@ export function canResumeTier(params: { tier: FactoryModelTier; modelId: string;
       if (!wasExhausted && (parsedResetAt !== undefined || prevMaxUsed >= 95)) {
         const curMaxUsed = maxUsed(factory, tier);
         const usedDropped = curMaxUsed < prevMaxUsed - 0.5;
-        const extraEnabled = tier === 'standard' && s.overagePreference === 'extraUsage' && s.extraUsageAllowed && s.extraUsageBalanceCents > snapshot.extraUsageBalanceCents;
-        const resetConfirmed = parsedResetAt !== undefined && s.fetchedAt >= parsedResetAt;
-        if (!usedDropped && !extraEnabled && !resetConfirmed) return { ready: false, ...(parsedResetAt !== undefined ? { resetsAt: parsedResetAt } : {}) };
+        const extraEnabled = extraUsageCovers && (!extraWasCovering || s.extraUsageBalanceCents > snapshot.extraUsageBalanceCents);
+        const resetConfirmed = parsedResetAt !== undefined && s.fetchedAt! >= parsedResetAt;
+        if (!usedDropped && !extraEnabled && !resetConfirmed) return false;
       }
     }
-    return { ready: true };
+    return true;
   }
-  if (parsedResetAt !== undefined) return { ready: now >= parsedResetAt, resetsAt: parsedResetAt };
-  return { ready: false };
+  return parsedResetAt !== undefined && now >= parsedResetAt;
 }

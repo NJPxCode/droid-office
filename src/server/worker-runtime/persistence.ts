@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { AskedQuestion, TeamBadge, TeamEmblem, WorkerAsk, WorkerInfo, WorkerRepo, WorkerStatus, WorkerTask } from '../../shared/protocol.js';
+import type { WorkerLimitPause } from '../../shared/limit-auto-continue.js';
 import { isAgentEffort } from '../../shared/protocol.js';
 import { TEAM_EMBLEMS, settleTeams } from '../../shared/team.js';
 import { DESK_BY_ID } from '../../shared/layout.js';
@@ -24,7 +25,7 @@ export class WorkerStateStore {
     if (state.closing && !state.onShutdown) return;
     const saved = [...workers]
       .filter((w) => !w.info.remote)
-      .map(({ info, hookToken, pty, bootBlocked, stopAt, interrupted, worktreeOwnership, launchPrompt, hiredSession, pendingFork, outbox, setupPlan, settingUp }) => ({
+      .map(({ info, hookToken, pty, bootBlocked, stopAt, interrupted, worktreeOwnership, launchPrompt, hiredSession, pendingFork, outbox, setupPlan, settingUp, limitPauseHitAt, limitPauseRestoreEffort }) => ({
         id: info.id,
         kind: info.kind,
         model: info.model,
@@ -55,7 +56,18 @@ export class WorkerStateStore {
         team: info.team,
         hookToken,
         pty: pty?.id
-          ? { id: pty.id, status: info.status, acked: info.acked, waitingSince: info.waitingSince, ...(info.status === 'needs_input' && info.ask ? { ask: info.ask } : {}), launchPrompt, ...(outbox.length ? { outbox } : {}) }
+          ? {
+              id: pty.id,
+              status: info.status,
+              acked: info.acked,
+              waitingSince: info.waitingSince,
+              ...(info.status === 'needs_input' && info.ask ? { ask: info.ask } : {}),
+              launchPrompt,
+              ...(outbox.length ? { outbox } : {}),
+              ...(info.limitPause ? { limitPause: info.limitPause } : {}),
+              ...(info.limitPause && limitPauseHitAt !== undefined ? { limitPauseHitAt } : {}),
+              ...(info.limitPause && limitPauseRestoreEffort !== undefined ? { limitPauseRestoreEffort } : {}),
+            }
           : undefined,
         midTurn: !state.stopping && (!!interrupted || midTurn({ info, bootBlocked, stopAt })),
       }));
@@ -128,6 +140,7 @@ export class WorkerStateStore {
         if (typeof s.pty?.id === 'string') {
           const status: WorkerStatus = RUNNING.has(s.pty.status) ? s.pty.status : 'idle';
           const launch = s.pty.launchPrompt;
+          const limitPause = validLimitPause(s.pty.limitPause);
           w.saved = {
             ptyId: s.pty.id,
             status,
@@ -136,6 +149,9 @@ export class WorkerStateStore {
             ask: status === 'needs_input' ? validAsk(s.pty.ask) : undefined,
             launchPrompt: typeof launch?.text === 'string' && launch.text && typeof launch.at === 'number' ? { text: launch.text, at: launch.at } : undefined,
             outbox: Array.isArray(s.pty.outbox) ? s.pty.outbox.filter((n: unknown): n is string => typeof n === 'string' && !!n) : undefined,
+            ...(limitPause ? { limitPause } : {}),
+            ...(limitPause && typeof s.pty.limitPauseHitAt === 'number' && Number.isFinite(s.pty.limitPauseHitAt) && s.pty.limitPauseHitAt > 0 ? { limitPauseHitAt: s.pty.limitPauseHitAt } : {}),
+            ...(limitPause && isAgentEffort(s.pty.limitPauseRestoreEffort) ? { limitPauseRestoreEffort: s.pty.limitPauseRestoreEffort } : {}),
           };
         }
         void ((w.interrupted = typeof s.midTurn === 'boolean' ? s.midTurn : s.pty?.status === 'working' || s.pty?.status === 'needs_input'), workers.set(info.id, w));
@@ -176,6 +192,20 @@ function legacyLastInputAt(lastInput: unknown): number | undefined {
 }
 function restoredModel(model: unknown): string | undefined {
   return isValidDroidModel(model) ? model : undefined;
+}
+function validLimitPause(raw: unknown): WorkerLimitPause | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const v = raw as Record<string, unknown>;
+  if ((v.tier !== 'standard' && v.tier !== 'core') || (v.reason !== 'limit_hit' && v.reason !== 'core_blocked' && v.reason !== 'switched_core') || typeof v.autoContinue !== 'boolean') return undefined;
+  const resetsAt = typeof v.resetsAt === 'number' && Number.isFinite(v.resetsAt) && v.resetsAt > 0 ? v.resetsAt : undefined;
+  const restoreModel = restoredModel(v.restoreModel);
+  return {
+    tier: v.tier,
+    reason: v.reason,
+    ...(resetsAt !== undefined ? { resetsAt } : {}),
+    ...(restoreModel ? { restoreModel } : {}),
+    autoContinue: v.autoContinue,
+  };
 }
 function validTeam(t: unknown): TeamBadge | undefined {
   const v = t as Partial<TeamBadge> | undefined;
