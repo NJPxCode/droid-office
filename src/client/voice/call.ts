@@ -104,7 +104,16 @@ const plain = (md: string) =>
     .replace(/\n\n(?=\s*(?:\d+\.|[-*•]) )/g, '\n')
     .trim();
 /** Calls in other tabs of this browser: starting one ends the rest, so only one speaks the Orchestrator's replies. */
-const tabs = typeof BroadcastChannel === 'undefined' ? undefined : new BroadcastChannel('droid-office:voice-call');
+let tabs: BroadcastChannel | null | undefined;
+function tabChannel(): BroadcastChannel | null {
+  if (tabs !== undefined) return tabs;
+  try {
+    tabs = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('droid-office:voice-call');
+  } catch {
+    tabs = null;
+  }
+  return tabs;
+}
 const tabId = Math.random().toString(36).slice(2);
 /** The voice call with the Orchestrator: Gemini Live hears the owner and relays to it. One per companion. */
 export function createVoiceCall(host: CallHost) {
@@ -516,7 +525,7 @@ export function createVoiceCall(host: CallHost) {
     if (!host.live()) return void refuse('Connect to the office first.');
     const mission = host.mission()?.orchestrator;
     if (mission && !mission.settings.on) return void refuse('The Orchestrator is off. Turn it on in Settings → Orchestrator to call it.');
-    tabs?.postMessage({ t: 'call', from: tabId });
+    tabChannel()?.postMessage({ t: 'call', from: tabId });
     returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     void ((lines = []), (current = undefined), closeTurn(), transcript.replaceChildren(), (hero.hidden = true), (heroText.textContent = ''), (phase = 'connecting'), (shown = { phase: 'connecting', at: 0 }));
     startedAt = 0;
@@ -651,7 +660,7 @@ export function createVoiceCall(host: CallHost) {
   function end() {
     stop();
   }
-  tabs?.addEventListener('message', (e: MessageEvent<{ t?: string; from?: string }>) => {
+  tabChannel()?.addEventListener('message', (e: MessageEvent<{ t?: string; from?: string }>) => {
     if (call && e.data?.t === 'call' && e.data.from !== tabId) stop('This call ended: you started one in another tab.');
   });
   window.addEventListener('keydown', (e) => {
