@@ -144,6 +144,7 @@ export class WorkerManager {
     const settings = new WorkerLaunchSettings(dataDir, {
       allowTools: () => this.allowTools,
       denyTask: () => this.denyTask?.() ?? true,
+      officeTools: () => this.officeMcpOn?.() ?? false,
       systemPrompt: () => this.systemPrompt,
       visitsOn: () => this.visitsOn?.() ?? false,
       userSettingsFile: () => this.droidSettingsFile,

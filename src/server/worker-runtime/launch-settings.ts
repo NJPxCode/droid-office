@@ -219,6 +219,8 @@ export function syncDroidProfile(file: string | undefined, opts: { platform?: No
 type LaunchSettingsContext = {
   allowTools(): { matcher: string; reason: string } | undefined;
   denyTask(): boolean;
+  /** Whether workers get the Office MCP tools that replace `droid exec`. */
+  officeTools?(): boolean;
   systemPrompt(): ((info: WorkerInfo) => string | undefined) | undefined;
   visitsOn(): boolean;
   userSettingsFile?: () => string | undefined;
@@ -253,13 +255,14 @@ export class WorkerLaunchSettings {
       `else printf '%s' "$body" | ${node} ${event} reply 2>/dev/null; fi; true`
     );
   }
-  private hookEntries(hookCommand = this.hookCommand, taskRefusal?: string): Record<string, unknown[]> {
+  private hookEntries(hookCommand = this.hookCommand, taskRefusal?: string, local = true): Record<string, unknown[]> {
     const hooks: Record<string, unknown[]> = {};
     for (const event of HOOK_EVENTS) hooks[event] = [{ hooks: [{ type: 'command', command: hookCommand(event) }] }];
     const allowTools = this.context.allowTools();
     if (allowTools) hooks.PreToolUse.unshift({ matcher: allowTools.matcher, hooks: [{ type: 'command', command: `printf '%s' ${shq(toolDecision('allow', allowTools.reason))}` }] });
     const refusal = taskRefusal ?? (this.context.denyTask() ? TASK_DENY : undefined);
     if (refusal) hooks.PreToolUse.unshift({ matcher: 'Task', hooks: [{ type: 'command', command: `printf '%s' ${shq(refusal)}` }] });
+    if (local && this.context.officeTools?.()) hooks.PreToolUse.unshift({ matcher: 'Execute', commandRegex: DROID_EXEC_COMMAND, hooks: [{ type: 'command', command: `printf '%s' ${shq(DROID_EXEC_DENY)}` }] });
     return hooks;
   }
   private writeDroidSettings() {
@@ -282,7 +285,7 @@ export class WorkerLaunchSettings {
   sshDroidSettings(info: WorkerInfo): string {
     const node = `node ${shq(`${SSH_REMOTE_DIR}/hook.cjs`)}`;
     const userSettings = readSshUserSettings(this.context.userSettingsFile?.());
-    const officeHooks = this.hookEntries((event) => this.hookCommandFor(node, event), SSH_TASK_DENY);
+    const officeHooks = this.hookEntries((event) => this.hookCommandFor(node, event), SSH_TASK_DENY, false);
     const merged = buildSshDroidSettings(userSettings, officeHooks, { model: info.model, effort: info.effort });
     return JSON.stringify(merged, null, 2);
   }
@@ -323,5 +326,11 @@ function toolDecision(permissionDecision: 'allow' | 'deny', permissionDecisionRe
 const TASK_DENY = toolDecision(
   'deny',
   "Droid Office refuses Droid's built-in Task tool. If you may hire, delegate with team_hire (Office MCP): the subagent gets its own desk, terminal and worktree the owner can watch. Otherwise do the work yourself.",
+);
+/** Droid's `commandRegex` for Execute calls: `droid exec` after whitespace, shell punctuation or a path (quoted paths included). A quoted search such as `rg "droid exec"` does not match. */
+const DROID_EXEC_COMMAND = '(^|[\\s;&|(`/])droid["\']?\\s+exec(\\s|$)';
+const DROID_EXEC_DENY = toolDecision(
+  'deny',
+  'Droid Office refuses `droid exec`: a headless Droid has no desk, terminal or report the owner can see. If you may hire, delegate with team_hire (Office MCP; pick a model from team_models, worktree: false for read-only work): the subagent gets its own desk and terminal, and its report comes back through the office. Otherwise ask your lead with team_report (question: true), or do the work yourself.',
 );
 const SSH_TASK_DENY = toolDecision('deny', 'Subagents are not available to SSH workers. Do the focused task yourself in the remote checkout.');
