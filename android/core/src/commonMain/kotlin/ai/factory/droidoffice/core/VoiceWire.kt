@@ -1,62 +1,118 @@
 package ai.factory.droidoffice.core
-import kotlinx.serialization.json.*
-/**
- * The office-hosted voice call (`/ws/voice`, `src/shared/voice-wire.ts`). The office holds the Gemini Live session and
- * the relay to the Orchestrator; the phone streams its microphone up as binary frames, plays the speech it gets back
- * and shows what the office says.
- */
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+/** JSON frames on the authenticated `/ws/voice` socket, matching `src/shared/voice-wire.ts`. */
 object VoiceWire {
     const val PATH = "ws/voice"
-    /** 16 kHz mono PCM16 up. */
-    const val MIC_RATE = 16_000
-    /** 24 kHz mono PCM16 down. */
-    const val SPEAKER_RATE = 24_000
-    /** 40 ms of mic audio per frame. */
-    const val MIC_FRAME_BYTES = MIC_RATE / 25 * 2
-    const val HANGUP = """{"t":"hangup"}"""
-    /** Text the owner typed, for the Orchestrator as written. */
-    fun type(text: String) = buildJsonObject { put("t", "type"); put("text", text) }.toString()
+    private val json = Json { classDiscriminator = "t"; ignoreUnknownKeys = true }
+    fun encode(message: VoiceUp): String = json.encodeToString(message)
+    fun parse(frame: String): VoiceDown? = runCatching { json.decodeFromString<VoiceDown>(frame) }.getOrNull()
 }
-/** One member of the Orchestrator's team the work strip lists. */
+
+@Serializable
+enum class VoiceAudioFormat {
+    @SerialName("mp3") Mp3,
+    @SerialName("wav") Wav,
+}
+
+@Serializable
+enum class VoiceWorkPhase(val label: String) {
+    @SerialName("idle") Idle("Ready"),
+    @SerialName("working") Working("Orchestrator is working"),
+    @SerialName("waiting") Waiting("Waiting on you"),
+}
+
+data class VoiceSentenceKey(val generationId: String, val messageId: String, val sentenceIndex: Int)
+
+@Serializable
+data class VoiceWordTiming(val text: String, val startMs: Double, val endMs: Double)
+
+@Serializable
+data class VoicePlaybackProgress(
+    val generationId: String,
+    val messageId: String,
+    val sentenceIndex: Int,
+    val completed: Boolean,
+    val wordsHeard: Int? = null,
+) {
+    constructor(key: VoiceSentenceKey, completed: Boolean, wordsHeard: Int?) :
+        this(key.generationId, key.messageId, key.sentenceIndex, completed, wordsHeard)
+}
+
+@Serializable
+data class VoiceHistorySentence(val sentenceIndex: Int, val text: String)
+
+@Serializable
+data class VoiceHistoryMessage(val messageId: String, val sentences: List<VoiceHistorySentence>)
+
+@Serializable
 data class VoiceWorker(val name: String, val floor: String, val doing: String? = null)
-/** What the dock's work strip shows: what the Orchestrator is on and the team still at it. [timed] while a turn from this call runs. */
-data class VoiceWork(val label: String, val team: List<VoiceWorker> = emptyList(), val more: Int = 0, val paused: Boolean = false, val timed: Boolean = false)
-/** What the office tells the phone about its call. */
-sealed interface VoiceDown {
-    data class Ready(val resumed: Boolean) : VoiceDown
-    data class State(val phase: VoicePhase, val reading: VoiceReading? = null, val cost: String? = null, val work: VoiceWork? = null) : VoiceDown
-    data class Heard(val text: String) : VoiceDown
-    data class Said(val text: String) : VoiceDown
-    data object Turn : VoiceDown
-    data object Interrupted : VoiceDown
-    data object Working : VoiceDown
-    data class Note(val text: String, val tone: VoiceTone) : VoiceDown
-    data class Reply(val text: String, val update: Boolean) : VoiceDown
-    data class Ended(val text: String, val failed: Boolean) : VoiceDown
-    companion object {
-        private fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.takeIf { it.isString }?.content
-        private fun JsonObject.bool(k: String) = (this[k] as? JsonPrimitive)?.booleanOrNull == true
-        private fun work(o: JsonObject?): VoiceWork? {
-            o ?: return null
-            val team = (o["team"] as? JsonArray).orEmpty().mapNotNull { m -> (m as? JsonObject)?.let { VoiceWorker(it.str("name") ?: return@mapNotNull null, it.str("floor").orEmpty(), it.str("doing")) } }
-            return VoiceWork(o.str("label") ?: return null, team, (o["more"] as? JsonPrimitive)?.intOrNull ?: 0, o.bool("paused"), o.bool("timed"))
-        }
-        /** Null for anything this app doesn't know, so a newer office never breaks the call. */
-        fun parse(text: String): VoiceDown? {
-            val m = runCatching { OfficeJson.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: return null
-            return when (m.str("t")) {
-                "ready" -> Ready(m.bool("resumed"))
-                "state" -> State(VoicePhase.of(m.str("phase")) ?: return null, VoiceReading.of(m.str("reading")), m.str("cost"), work(m["work"] as? JsonObject))
-                "heard" -> Heard(m.str("text") ?: return null)
-                "said" -> Said(m.str("text") ?: return null)
-                "turn" -> Turn
-                "interrupted" -> Interrupted
-                "working" -> Working
-                "note" -> Note(m.str("text") ?: return null, VoiceTone.of(m.str("tone")))
-                "reply" -> Reply(m.str("text") ?: return null, m.bool("update"))
-                "ended" -> Ended(m.str("text") ?: "The call ended.", m.bool("failed"))
-                else -> null
-            }
-        }
+
+@Serializable
+data class VoiceWork(
+    val label: String,
+    val paused: Boolean,
+    val timed: Boolean,
+    val team: List<VoiceWorker>,
+    val more: Int,
+)
+
+@Serializable
+sealed interface VoiceUp {
+    @Serializable @SerialName("start") data object Start : VoiceUp
+    @Serializable @SerialName("end") data object End : VoiceUp
+    @Serializable @SerialName("type") data class Type(val text: String) : VoiceUp
+    @Serializable @SerialName("playback-progress")
+    data class Progress(
+        val generationId: String,
+        val messageId: String,
+        val sentenceIndex: Int,
+        val completed: Boolean,
+        val wordsHeard: Int? = null,
+    ) : VoiceUp {
+        constructor(progress: VoicePlaybackProgress) :
+            this(progress.generationId, progress.messageId, progress.sentenceIndex, progress.completed, progress.wordsHeard)
     }
+    @Serializable @SerialName("interrupt")
+    data class Interrupt(val generationId: String, val turnId: String? = null, val progress: VoicePlaybackProgress? = null) : VoiceUp
+    @Serializable @SerialName("stop-speaking") data class StopSpeaking(val generationId: String) : VoiceUp
+    @Serializable @SerialName("replay") data class Replay(val messageId: String? = null) : VoiceUp
+    @Serializable @SerialName("history") data object History : VoiceUp
+}
+
+@Serializable
+sealed interface VoiceDown {
+    @Serializable @SerialName("started") data class Started(val startedAt: Long, val generationId: String) : VoiceDown
+    @Serializable @SerialName("state") data class State(val phase: VoiceWorkPhase, val turnId: String? = null, val work: VoiceWork? = null) : VoiceDown
+    @Serializable @SerialName("playback-reset") data class PlaybackReset(val generationId: String) : VoiceDown
+    @Serializable @SerialName("message") data class Message(val generationId: String, val messageId: String, val replay: Boolean) : VoiceDown
+    @Serializable @SerialName("sentence")
+    data class Sentence(
+        val generationId: String,
+        val messageId: String,
+        val sentenceIndex: Int,
+        val text: String,
+        val words: List<VoiceWordTiming>? = null,
+    ) : VoiceDown {
+        val key: VoiceSentenceKey get() = VoiceSentenceKey(generationId, messageId, sentenceIndex)
+    }
+    @Serializable @SerialName("audio")
+    data class Audio(
+        val generationId: String,
+        val messageId: String,
+        val sentenceIndex: Int,
+        val format: VoiceAudioFormat,
+        val sampleRate: Int,
+        val chunkIndex: Int,
+        @SerialName("final") val finalChunk: Boolean,
+        val data: String,
+    ) : VoiceDown {
+        val key: VoiceSentenceKey get() = VoiceSentenceKey(generationId, messageId, sentenceIndex)
+    }
+    @Serializable @SerialName("history") data class History(val messages: List<VoiceHistoryMessage>) : VoiceDown
+    @Serializable @SerialName("error") data class Error(val text: String) : VoiceDown
+    @Serializable @SerialName("ended") data class Ended(val text: String, val failed: Boolean) : VoiceDown
 }

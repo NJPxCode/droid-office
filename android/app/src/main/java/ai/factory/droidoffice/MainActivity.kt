@@ -24,6 +24,8 @@ class MainActivity : ComponentActivity() {
             DroidOfficeTheme { AppRoot(graph, incoming) }
         }
     }
+    override fun onStart() { super.onStart(); graph.voice.setForeground(true) }
+    override fun onStop() { graph.voice.setForeground(false); super.onStop() }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); read(intent)?.let { incoming.value = it } }
     private fun read(intent: Intent?): Incoming? {
         intent ?: return null
