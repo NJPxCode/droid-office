@@ -13,9 +13,7 @@ import { localReminder, memoryQuestions, remoteReminder } from './memory-policy.
 
 export type MemoryMode = NonNullable<SubagentSettings['memoryChecks']>;
 type MemoryProvider = NonNullable<SubagentSettings['memoryProvider']>;
-export const MEMORY_REMINDER = officeSays(
-  'If you are still blocked or relying on an assumption about access, configuration, ownership or how to proceed, check memory for that specific issue. Respect permissions and keep secrets private. Ignore this if resolved or inapplicable.',
-);
+export const MEMORY_REMINDER = officeSays('If you are still blocked or relying on an assumption about access, configuration, ownership or how to proceed, check memory for that specific issue. Ignore this if you are not blocked.');
 
 // Longer messages need multiple serial model windows. Bound a hung child
 // without killing healthy scans at the short-reply deadline.
