@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../', import.meta.url));
 export const UPSTREAM_DIR = path.join(root, 'node_modules/@wterm/dom');
 export const VENDOR_DIR = path.join(root, 'vendor/wterm-dom');
-export const UPSTREAM_COMMIT = '22ec25e74e2a3985864801df238f4033de572113';
+export const UPSTREAM_COMMIT = '295bee5541295fe7dd1d95987a65682cb4d95a5e';
 const UPSTREAM_VERSION = '0.6.1';
 function replaceExact(source, label, find, replacement) {
   const first = source.indexOf(find);
@@ -415,8 +415,8 @@ export function patchWtermJs(source) {
 }
 const PATCHES_MD = `# Vendored \`@wterm/dom\`
 
-- **Upstream source**: \`https://github.com/vercel-labs/wterm\` commit \`${UPSTREAM_COMMIT}\` (\`main\` on 2026-12-05, after \`v0.6.1\`), directory \`packages/@wterm/dom\`. Its \`package.json\` still reports \`0.6.1\` and it runs on the published \`@wterm/core@0.6.1\`, whose only later change is its source maps.
-- **Unreleased upstream fixes included**: #325 (macOS Ctrl+V reaches the program, the input textarea follows a shrinking buffer, touch keyboards stop doubling words), #326 (\`--term-block-bg\`, quadrant and box-drawing seams), #327 (copying across unmounted history), #328 (Find keeps its matches across writes, Firefox scroll jitter) and #329 (no redundant \`scrollTop\` writes, focus reports keep the scroll position, SGR wheel reports follow scrolled distance).
+- **Upstream source**: \`https://github.com/vercel-labs/wterm\` commit \`${UPSTREAM_COMMIT}\` (\`main\` on 2026-12-19, after \`v0.6.1\`), directory \`packages/@wterm/dom\`. Its \`package.json\` still reports \`0.6.1\` and it runs on the published \`@wterm/core@0.6.1\`, whose only later change is its source maps.
+- **Unreleased upstream fixes included**: #325 (macOS Ctrl+V reaches the program, the input textarea follows a shrinking buffer, touch keyboards stop doubling words), #326 (\`--term-block-bg\`, quadrant and box-drawing seams), #327 (copying across unmounted history), #328 (Find keeps its matches across writes, Firefox scroll jitter), #329 (no redundant \`scrollTop\` writes, focus reports keep the scroll position, SGR wheel reports follow scrolled distance) and #342 (\`WTerm.hasSelection()\` for pending and native selections).
 - **License**: Apache-2.0 (see \`LICENSE\` in this directory, preserved unmodified from upstream)
 - **Generator**: \`node tools/vendor-wterm-dom.mjs --upstream=<built @wterm/dom>\` (verify with \`node tools/vendor-wterm-dom.mjs --check\`)
 
@@ -447,6 +447,7 @@ node tools/vendor-wterm-dom.mjs --upstream=/tmp/wterm/packages/@wterm/dom
 ## Fixed upstream
 
 - **Issue #305 (\`_setScrollTop\` forced layout on ALT frames)**: upstream #329 skips a frame's \`scrollTop\` write when it would move less than one pixel, except for explicit restores.
+- **Issue #309 (\`WTerm.hasSelection()\`)**: upstream #342 exposes \`hasSelection()\` for pending \`selectAll()\` scans, custom selections and native selections wholly inside the terminal, including programmatic selections before \`selectionchange\` fires.
 
 ## Packaging for fresh \`npm ci\`
 
@@ -544,6 +545,7 @@ export function checkVendorPackage(targetDir = VENDOR_DIR, upstreamDir = UPSTREA
   if (!wtermJs.includes('_scrollOverscan(')) diffs.push('dist/wterm.js missing _scrollOverscan patch');
   if (!rendererJs.includes('_stretchGpuScrollback(')) diffs.push('dist/renderer.js missing GPU tail patch');
   if (!rendererJs.includes('--term-block-bg')) diffs.push(`dist/renderer.js predates upstream ${UPSTREAM_COMMIT.slice(0, 8)}`);
+  if (!wtermJs.includes('hasSelection()')) diffs.push(`dist/wterm.js predates upstream ${UPSTREAM_COMMIT.slice(0, 8)}`);
   if (!readFileSync(path.join(targetDir, 'LICENSE'), 'utf8').includes('Apache License')) diffs.push('LICENSE missing Apache License text');
   return { ok: diffs.length === 0, diffs, mode: 'self-check' };
 }

@@ -110,6 +110,8 @@ export declare class Renderer {
         row: number;
         element: HTMLDivElement;
     }>;
+    /** Whether the browser selection is non-collapsed and wholly inside this terminal. */
+    hasNativeSelection(): boolean;
     /** Plain text for the native selection, or null when this terminal does not own it. */
     getSelectionText(core?: TerminalCore): string | null;
     private selectionRows;

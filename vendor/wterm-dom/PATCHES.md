@@ -1,7 +1,7 @@
 # Vendored `@wterm/dom`
 
-- **Upstream source**: `https://github.com/vercel-labs/wterm` commit `22ec25e74e2a3985864801df238f4033de572113` (`main` on 2026-12-05, after `v0.6.1`), directory `packages/@wterm/dom`. Its `package.json` still reports `0.6.1` and it runs on the published `@wterm/core@0.6.1`, whose only later change is its source maps.
-- **Unreleased upstream fixes included**: #325 (macOS Ctrl+V reaches the program, the input textarea follows a shrinking buffer, touch keyboards stop doubling words), #326 (`--term-block-bg`, quadrant and box-drawing seams), #327 (copying across unmounted history), #328 (Find keeps its matches across writes, Firefox scroll jitter) and #329 (no redundant `scrollTop` writes, focus reports keep the scroll position, SGR wheel reports follow scrolled distance).
+- **Upstream source**: `https://github.com/vercel-labs/wterm` commit `295bee5541295fe7dd1d95987a65682cb4d95a5e` (`main` on 2026-12-19, after `v0.6.1`), directory `packages/@wterm/dom`. Its `package.json` still reports `0.6.1` and it runs on the published `@wterm/core@0.6.1`, whose only later change is its source maps.
+- **Unreleased upstream fixes included**: #325 (macOS Ctrl+V reaches the program, the input textarea follows a shrinking buffer, touch keyboards stop doubling words), #326 (`--term-block-bg`, quadrant and box-drawing seams), #327 (copying across unmounted history), #328 (Find keeps its matches across writes, Firefox scroll jitter), #329 (no redundant `scrollTop` writes, focus reports keep the scroll position, SGR wheel reports follow scrolled distance) and #342 (`WTerm.hasSelection()` for pending and native selections).
 - **License**: Apache-2.0 (see `LICENSE` in this directory, preserved unmodified from upstream)
 - **Generator**: `node tools/vendor-wterm-dom.mjs --upstream=<built @wterm/dom>` (verify with `node tools/vendor-wterm-dom.mjs --check`)
 
@@ -10,7 +10,7 @@
 The upstream build is reproducible: `v0.6.1` built this way matches the published npm `dist/` byte for byte.
 
 ```sh
-git clone https://github.com/vercel-labs/wterm /tmp/wterm && git -C /tmp/wterm checkout 22ec25e74e2a3985864801df238f4033de572113
+git clone https://github.com/vercel-labs/wterm /tmp/wterm && git -C /tmp/wterm checkout 295bee5541295fe7dd1d95987a65682cb4d95a5e
 (cd /tmp/wterm && pnpm install --frozen-lockfile --filter "@wterm/dom..." && pnpm --filter "@wterm/dom..." run build)
 node tools/vendor-wterm-dom.mjs --upstream=/tmp/wterm/packages/@wterm/dom
 ```
@@ -32,6 +32,7 @@ node tools/vendor-wterm-dom.mjs --upstream=/tmp/wterm/packages/@wterm/dom
 ## Fixed upstream
 
 - **Issue #305 (`_setScrollTop` forced layout on ALT frames)**: upstream #329 skips a frame's `scrollTop` write when it would move less than one pixel, except for explicit restores.
+- **Issue #309 (`WTerm.hasSelection()`)**: upstream #342 exposes `hasSelection()` for pending `selectAll()` scans, custom selections and native selections wholly inside the terminal, including programmatic selections before `selectionchange` fires.
 
 ## Packaging for fresh `npm ci`
 

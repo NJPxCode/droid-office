@@ -1041,6 +1041,17 @@ export class WTerm {
         this._scheduleRender();
         return captured;
     }
+    /**
+     * Whether this terminal holds a selection, including a Select All that is
+     * still scanning or a browser selection wholly inside it. Copy would use the
+     * same state, so a host can route Escape by it before Select All resolves.
+     */
+    hasSelection() {
+        if (this._destroyed)
+            return false;
+        return (this._historySelection.active ||
+            (this.renderer?.hasNativeSelection() ?? false));
+    }
     /** Read the terminal selection with terminal line and cell semantics. */
     getSelectionText() {
         if (this._destroyed)

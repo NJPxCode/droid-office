@@ -25,6 +25,8 @@ export interface SelectedRow {
  * rather than silently exporting incomplete history.
  */
 export declare function getSelectionText(terminal: HTMLElement, rows: Iterable<SelectedRow>, core?: TerminalCore): string | null;
+/** Whether the browser holds a non-collapsed selection this terminal owns. */
+export declare function ownsNativeSelection(terminal: HTMLElement): boolean;
 export declare function readSelection(terminal: HTMLElement, rows: Iterable<SelectedRow>, core?: TerminalCore): {
     text: string;
     first: {
