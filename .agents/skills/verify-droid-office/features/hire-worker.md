@@ -7,7 +7,6 @@ The owner walks to a free desk and hires a worker there: a Droid with a task and
 - `hire-shell` hires a Shell at a free desk with B.
 - `hire-run` runs a command in a Shell through its P window (`🐚 Run in <name>`).
 - `hire-terminal` opens the worker's live terminal with E and shows the command's output.
-- `memory-live` checks a local Droid's visible progress message and steers it during a running command.
 - `hire-companion` lists the worker in the web companion at `/dashboard`.
 - `crew-deck` opens the same worker from another floor via **All workers**.
 - `hire-send-home` sends the worker home with X and frees the desk.
@@ -28,13 +27,10 @@ The owner walks to a free desk and hires a worker there: a Droid with a task and
 Preconditions:
 
 - `doctor.sh "$RUN"` passes.
-- For `memory-live`, check `lsof ~/.factory/memcheck/.office.lock` first. If another office holds it, skip inference rather than stopping that office. Otherwise link the installed `~/.factory/memcheck/decider.py` and `.venv` individually into `$RUN/home/.factory/memcheck/`. Keep the clone's own HOME and hook settings.
 - The current floor has a free desk. The steps file picks the first desk in `office.list()` with no worker.
 
 - **Full journey.** Run `.agents/skills/verify-droid-office/scripts/drive.sh "$RUN" .agents/skills/verify-droid-office/scripts/steps/hire-shell.mjs hire-shell`. Exit code `0`. The transcript has one `step` line per check below, and `$EVIDENCE/hire-shell/proof.json` records them.
 - **Hire a Shell.** `office.goTo(desk)`, then `office.interact('B')`. Within 30 s, `office.state().workers` has an entry at that desk with `kind: "shell"`. `02-shell-hired.png` shows the desk prompt `<name> · READY  E OPEN TERMINAL  C CHANGES  P RUN COMMAND  X SEND HOME`.
-- **Memory settings.** At 1440×900 and 1024×700 use `office.open('settings')`, `#settings-tab-workers`, and the `Local memory reminders` radiogroup. Check that each selection persists to the clone's `subagents.json`, finishing on Messages. `lsof` should show the same lock holder across enabled modes and none after Off or shutdown.
-- **Memory steering.** Hire Haiku 5.5 to report a fictional local demo backend in place of QA, run `sleep 7`, then report a missing login token. Verify the Raw TTY notice arrives during the command. In a separate hire use “That needs you to sign in.” as the fictional final reply with no tool calls. Check the clone transcripts for exactly one reminder per hire, even if the worker reports another blocker. Send each worker home.
 - **Run a command.** `office.interact('P')` opens `[role=dialog][aria-label="🐚 Run in <name>"]`. Remove the previous probe file, fill `textarea[aria-label=Prompt]` with `echo <marker> | tee "$VERIFY_OUT/shell-wrote.txt"` (substitute the shell-quoted absolute output path), and click `button[type=submit]` (`Run ▶`). The window closes, and `shell-wrote.txt` holds the current marker within 15 s.
 - **Read the terminal.** `office.interact('E')` resolves with `terminal.workerId` equal to the worker's id and a modal labelled `<name> terminal`. `.office-wterm .term-grid` contains the marker. Shot `04-terminal.png`.
 - **Second view.** Open `/dashboard` in a second page and click `button.dash-floor-chip[data-floor="<floor id>"]` to select the worker's floor. `button.dash-row-open[data-worker="<id>"]` appears, with an `aria-label` that starts `Open <name>, ready: echo <marker>`. Shot `05-web-companion.png` records the companion view.
@@ -46,6 +42,22 @@ Preconditions:
 - **Library.** Write a draft, click **Resume a worker**, then click **New task instead**. Verify that the original draft, model and effort remain. Check that Escape and the close button also return to Workbench.
 - **Fork.** Hire Haiku 5.5 with a unique word to remember. Wait for its reply and send it home. Check `.hire-recent .list-row` on that floor. Click the row, verify `.lib-detail` and type a follow-up. Press Option+Enter in the search box. Verify a distinct local session ID, the remembered word and an unchanged original reply. Send the copy home.
 - **Resume.** On another floor, open **Resume a worker** and verify the conversation is absent from **This floor**. Choose **Everywhere**, search by the remembered word, filter by folder and check the saved model, effort and transcript. Use the arrows to select the original. Ask for the word and current directory without repeating either, then **Resume & send**. Check the original session ID and new reply in the clone's local history, then send the worker home.
+
+### Local memory reminders
+
+These are manual checks, separate from the `hire-shell.mjs` drive.
+
+- **Prepare the runtime.** Check `lsof ~/.factory/memcheck/.office.lock` first. If another office holds it, skip inference rather than stopping that office. Otherwise link the installed `~/.factory/memcheck/decider.py` and `.venv` individually into `$RUN/home/.factory/memcheck/`. Keep the clone's own HOME and hook settings.
+- **Memory settings.** At 1440×900 and 1024×700 use `office.open('settings')`, `#settings-tab-workers`, and the `Local memory reminders` radiogroup. Check that each selection persists as `memoryChecks` in the clone's `subagents.json`. `lsof` should show the same lock holder across enabled modes and none after Off or shutdown. Select Messages before checking steering.
+- **Memory steering.** Hire Haiku 5.5 to report a fictional local demo backend in place of QA, run `sleep 7`, then report a missing login token. Verify the Raw TTY notice arrives during the command. In a separate hire use “That needs you to sign in.” as the fictional final reply with no tool calls. Check the clone transcripts for exactly one reminder per hire, even if the worker reports another blocker. Send each worker home.
+
+The office keeps one offline Laya model warm across floors until Off or shutdown. The runtime uses `.venv/bin/python` and `decider.py` (`ROOT`, `exclusive()`, `load()`, `sentences()`, `words()`, `predict()`, `QUESTIONS` and `CONFIRM`) under `~/.factory/memcheck/`. A separate `.office.lock` prevents duplicate resident models.
+
+`bin/memory-checks.py` rejoins wrapped prose from rendered `⛬` replies and, when enabled, visible `Thinking:` blocks. Checks do not read tool calls or session files. Laya looks for explicit blockers and indirect cues such as sign-in requests, environment mismatches, operational handoffs and missing configuration context. Topic words select additional questions but never trigger a reminder alone.
+
+Checks run serially and may be skipped under load. A positive check sends a fixed steering prompt without interrupting the worker: a running command may finish before Droid acts on it, and a resting worker starts a follow-up. Drafts, menus and stale results are skipped. Replies to reminders are still checked, but only one reminder can be sent until new input.
+
+**Last live proof (2026-12-18):** On an owner clone, all modes saved at both sizes. One warm process stayed across enabled modes and workers, and none stayed on Off or shutdown. DroidProxy Haiku 5.5 received one reminder during a running command for a backend mismatch and one after a separate final sign-in request, without a reminder loop.
 
 ## Gotchas
 
