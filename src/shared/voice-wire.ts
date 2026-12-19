@@ -4,6 +4,42 @@
  * office says. Binary frames carry audio: 16 kHz mono PCM16 up, 24 kHz mono PCM16 down, little-endian.
  */
 export const VOICE_CALL_PATH = '/ws/voice';
+
+export type VoiceAudioFormat = 'mp3' | 'wav';
+export type VoiceSentenceKey = { generationId: string; messageId: string; sentenceIndex: number };
+export type VoiceWordTiming = { text: string; startMs: number; endMs: number };
+export type VoicePlaybackProgress = VoiceSentenceKey & {
+  /** Report completion once the sentence actually finishes playing. Word counts are relative to this sentence and include only fully played words. */
+  completed: boolean;
+  wordsHeard?: number;
+};
+export type VoiceHistoryMessage = { messageId: string; sentences: { sentenceIndex: number; text: string }[] };
+
+/** All narration frames are JSON. Clients must send start after upgrading. Closing the socket also ends the call. */
+export type VoiceClientMessage =
+  | { t: 'start' }
+  | { t: 'end' }
+  | { t: 'type'; text: string }
+  | ({ t: 'playback-progress' } & VoicePlaybackProgress)
+  | { t: 'interrupt'; generationId: string; turnId?: string; progress?: VoicePlaybackProgress }
+  | { t: 'stop-speaking'; generationId: string }
+  | { t: 'replay'; messageId?: string }
+  | { t: 'history' };
+
+/** The server owns work status. Clients show speaking and hide the composer only while playback is audible. */
+export type VoiceServerMessage =
+  | { t: 'started'; startedAt: number; generationId: string }
+  | { t: 'state'; phase: 'idle' | 'working' | 'waiting'; turnId?: string; work?: VoiceCallWork }
+  /** Clears playback and invalidates frames/progress from older generations, including on replay. */
+  | { t: 'playback-reset'; generationId: string }
+  | { t: 'message'; generationId: string; messageId: string; replay: boolean }
+  | ({ t: 'sentence'; text: string; words?: VoiceWordTiming[] } & VoiceSentenceKey)
+  /** Concatenate decoded data by chunkIndex (starting at zero) through final for one independently decodable sentence. */
+  | ({ t: 'audio'; format: VoiceAudioFormat; sampleRate: number; chunkIndex: number; final: boolean; data: string } & VoiceSentenceKey)
+  | { t: 'history'; messages: VoiceHistoryMessage[] }
+  | { t: 'error'; text: string }
+  | { t: 'ended'; text: string; failed: boolean };
+
 export const VOICE_MIC_RATE = 16_000;
 export const VOICE_SPEAKER_RATE = 24_000;
 /** What the call is doing, for the dock's header. */
