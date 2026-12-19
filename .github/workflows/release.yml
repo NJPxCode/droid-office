@@ -420,6 +420,21 @@ jobs:
           app="release/mac-arm64/Droid Office.app"
           test "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist")" = 14.0
 
+      # From a copy outside the checkout: run in place, the app's Node would also find packages in
+      # the checkout's node_modules (dev dependencies included) and pass with a package it doesn't ship.
+      - name: Copy the app out of the checkout
+        if: env.PUBLISHING == 'true'
+        run: |
+          dir="$RUNNER_TEMP/packaged"
+          d="$RUNNER_TEMP"
+          while [ "$d" != / ]; do
+            [ ! -e "$d/node_modules" ] || { echo "::error::$d/node_modules would hide packages the app doesn't ship"; exit 1; }
+            d="$(dirname "$d")"
+          done
+          rm -rf "$dir"
+          mkdir -p "$dir"
+          ditto "release/mac-arm64/Droid Office.app" "$dir/Droid Office.app"
+
       # The app's own main process, with no window: the macOS 14 and Apple silicon gates, the presenter module loading
       # from the bundle, then exit 0. A fresh user-data folder keeps it off any other instance's lock and settings, and
       # the browser folder is the runner's, so the app never touches the owner's own Chromium.
@@ -429,7 +444,7 @@ jobs:
         env:
           DROID_OFFICE_BROWSERS_PATH: ~/Library/Caches/droid-office/ci-browsers
         run: |
-          app="release/mac-arm64/Droid Office.app"
+          app="$RUNNER_TEMP/packaged/Droid Office.app"
           bin="$app/Contents/MacOS/Droid Office"
           # This check opens no windows. AppKit can block on talagentd before Electron is ready.
           "$bin" --startup-check --user-data-dir="$RUNNER_TEMP/startup-check" -ApplePersistence NO | tee startup-check.log
@@ -446,7 +461,7 @@ jobs:
           DROID_OFFICE_REMOTE_MCP: 'off'
           DROID_OFFICE_TAILNET_HTTPS: 'off'
         run: |
-          app="release/mac-arm64/Droid Office.app"
+          app="$RUNNER_TEMP/packaged/Droid Office.app"
           # A free port: more than one job can be running on this Mac at once.
           port="$(node "$GITHUB_WORKSPACE/.github/scripts/free-port.mjs")"
           ELECTRON_RUN_AS_NODE=1 "$app/Contents/Frameworks/Droid Office Helper.app/Contents/MacOS/Droid Office Helper" "$app/Contents/Resources/app/bin/droid-office.js" \
