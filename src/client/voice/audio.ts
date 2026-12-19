@@ -24,7 +24,6 @@ export class Speaker {
   private readonly queue = new Map<string, Queued>();
   private readonly seen = new Set<string>();
   private playing?: Playing;
-  private awaitingReset = false;
   private timer?: ReturnType<typeof setInterval>;
   private reported?: VoicePlaybackProgress;
 
@@ -39,20 +38,12 @@ export class Speaker {
 
   reset(generation?: string) {
     this.generation = generation;
-    this.awaitingReset = false;
     this.seen.clear();
     this.clearPlayback();
   }
 
   cut() {
-    this.awaitingReset = true;
     this.clearPlayback();
-  }
-
-  continueAfterError() {
-    if (!this.awaitingReset) return;
-    this.awaitingReset = false;
-    this.playNext();
   }
 
   private clearPlayback() {
@@ -129,7 +120,7 @@ export class Speaker {
   }
 
   private playNext() {
-    if (this.awaitingReset || this.playing || this.ctx.state !== 'running') return;
+    if (this.playing || this.ctx.state !== 'running') return;
     for (const [id, item] of this.queue) {
       if (item.failed) {
         this.queue.delete(id);

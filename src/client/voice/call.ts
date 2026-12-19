@@ -208,7 +208,6 @@ export function createVoiceCall(host: CallHost) {
         showHistory(frame.messages);
         return;
       case 'error':
-        speaker?.continueAfterError();
         notify(frame.text);
         return;
       case 'ended':

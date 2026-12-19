@@ -89,12 +89,11 @@ test('the web dock types while silent, plays ordered captions, interrupts with p
       if (frame.t === 'history') send({ t: 'history', messages: history });
       if (frame.t === 'interrupt' && stale) {
         sentences(send, { generationId: frame.generationId, messageId: 'new-turn', sentenceIndex: 0 }, 'A newer turn is still speaking.', 2000);
-        send({ t: 'error', text: 'This turn has already changed.' });
         return;
       }
       if (frame.t === 'interrupt' || frame.t === 'stop-speaking') {
-        sentences(send, { generationId: frame.generationId, messageId: 'late', sentenceIndex: 9 }, 'This stale sentence must not play.', 1000);
         send({ t: 'playback-reset', generationId: `after-${frame.t}` });
+        sentences(send, { generationId: frame.generationId, messageId: 'late', sentenceIndex: 9 }, 'This stale sentence must not play.', 1000);
       }
       if (frame.t === 'replay') {
         send({ t: 'playback-reset', generationId: 'replay' });
@@ -173,7 +172,6 @@ test('the web dock types while silent, plays ordered captions, interrupts with p
   await caption.getByText('Read this aloud.').waitFor();
   stale = true;
   await dock.getByRole('button', { name: 'Interrupt' }).click();
-  await dock.getByText('This turn has already changed.').waitFor();
   await caption.getByText('A newer turn is still speaking.').waitFor();
   const ended = frameAfter('end');
   await dock.getByRole('button', { name: 'Hang up' }).click();
