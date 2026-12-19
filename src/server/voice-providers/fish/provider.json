@@ -1,0 +1,8 @@
+{
+  "id": "fish",
+  "name": "Fish Audio",
+  "format": "mp3",
+  "sampleRate": 44100,
+  "wordTimestamps": false,
+  "runtime": "node"
+}

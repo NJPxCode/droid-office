@@ -40,6 +40,47 @@ export type VoiceServerMessage =
   | { t: 'error'; text: string }
   | { t: 'ended'; text: string; failed: boolean };
 
+const object = (v: unknown): Record<string, unknown> | undefined => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);
+const id = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 160;
+const index = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+function progress(v: unknown): VoicePlaybackProgress | undefined {
+  const p = object(v);
+  if (!p || !id(p.generationId) || !id(p.messageId) || !index(p.sentenceIndex) || typeof p.completed !== 'boolean' || (p.wordsHeard !== undefined && !index(p.wordsHeard))) return;
+  return { generationId: p.generationId, messageId: p.messageId, sentenceIndex: p.sentenceIndex, completed: p.completed, ...(p.wordsHeard === undefined ? {} : { wordsHeard: p.wordsHeard }) };
+}
+export function parseVoiceClientMessage(raw: string): VoiceClientMessage | undefined {
+  let v: Record<string, unknown> | undefined;
+  try {
+    v = object(JSON.parse(raw));
+  } catch {
+    return;
+  }
+  switch (v?.t) {
+    case 'start':
+    case 'end':
+    case 'history':
+      return { t: v.t };
+    case 'type':
+      if (typeof v.text === 'string' && v.text.length <= 20_000 && v.text.trim()) return { t: v.t, text: v.text };
+      return;
+    case 'replay':
+      if (v.messageId === undefined || id(v.messageId)) return { t: v.t, ...(v.messageId === undefined ? {} : { messageId: v.messageId }) };
+      return;
+    case 'stop-speaking':
+      if (id(v.generationId)) return { t: v.t, generationId: v.generationId };
+      return;
+    case 'interrupt': {
+      const heard = progress(v.progress);
+      if (id(v.generationId) && (v.turnId === undefined || id(v.turnId)) && (v.progress === undefined || heard?.generationId === v.generationId)) return { t: v.t, generationId: v.generationId, turnId: v.turnId, progress: heard };
+      return;
+    }
+    case 'playback-progress': {
+      const heard = progress(v);
+      if (heard) return { t: v.t, ...heard };
+    }
+  }
+}
+
 export const VOICE_MIC_RATE = 16_000;
 export const VOICE_SPEAKER_RATE = 24_000;
 /** What the call is doing, for the dock's header. */

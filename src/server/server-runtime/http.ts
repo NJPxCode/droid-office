@@ -16,12 +16,8 @@ import type { HotReload } from '../hot-reload.js';
 import { officeStatus } from '../office-status.js';
 import { orchestratorNeedsOwner, ORCHESTRATOR_ID, type MissionControlState } from '../../shared/mission-control.js';
 import { readGpuStats } from '../gpu-stats.js';
-import { mintGeminiLiveSession, validResumeHandle } from '../gemini-live.js';
 import { createDroidUsage } from '../droid-usage.js';
-import type { VoiceCallsState } from '../../shared/voice-cost.js';
-import type { VoiceOfficeSnapshot, VoiceStopResult, VoiceTerminalResult } from '../../shared/voice-relay.js';
-import type { VoiceSettingsState } from '../../shared/voice-settings.js';
-import { voiceResumeConfig, type VoiceSessionConfig } from '../voice-settings.js';
+import { VOICE_API, VOICE_LOCAL_MODELS, type VoiceAddProviderResponse, type VoiceApiError, type VoiceLocalModel, type VoiceProvidersResponse, type VoiceSettingsResponse, type VoiceTestPhraseResponse } from '../../shared/voice-settings.js';
 import { hireSessions } from '../hire-sessions.js';
 import type { WorkerInfo } from '../../shared/protocol.js';
 import { SEARCH_MAX } from '../../shared/search.js';
@@ -77,12 +73,13 @@ type HttpContext = {
   floorRequest: ReturnType<typeof createFloorHttp>;
   guestOwnerRequest: ReturnType<typeof createGuestHttp>['ownerRequest'];
   chatProfile: ChatProfile;
-  voiceSession(): VoiceSessionConfig;
-  voiceSettings(): VoiceSettingsState;
-  voiceCalls(): VoiceCallsState;
-  voiceOffice?(floor?: string): VoiceOfficeSnapshot | { error: string };
-  voiceTerminal?(name: string, floor?: string, lines?: number): VoiceTerminalResult | { error: string };
-  voiceStop?(name?: string, floor?: string): VoiceStopResult | { error: string };
+  voice: {
+    settings(): VoiceSettingsResponse;
+    change(value: unknown): VoiceSettingsResponse | VoiceApiError;
+    providers(): Promise<VoiceProvidersResponse>;
+    setup(description: string, device?: string, local?: VoiceLocalModel): Promise<VoiceAddProviderResponse | VoiceApiError>;
+    test(value: unknown, signal: AbortSignal): Promise<VoiceTestPhraseResponse | VoiceApiError>;
+  };
 };
 const PUBLIC_NO_CACHE = new Set(['/favicon.svg', '/factory-glyph.svg', '/manifest.webmanifest', '/dashboard.webmanifest']);
 export function createHttpHandler(ctx: HttpContext) {
@@ -121,9 +118,7 @@ export function createHttpHandler(ctx: HttpContext) {
     serveFile,
     publicFile,
     serveIndex,
-    voiceSession,
-    voiceSettings,
-    voiceCalls,
+    voice,
   } = ctx;
   const servePublic = (res: http.ServerResponse, req: http.IncomingMessage, p: string, cache: boolean | 'revalidate') => {
     const file = publicFile(p);
@@ -294,61 +289,37 @@ export function createHttpHandler(ctx: HttpContext) {
           ),
         );
       }
-      if (p === '/api/voice/calls') {
+      if (p === VOICE_API.settings && req.method === 'GET') return send(res, 200, voice.settings());
+      if (p === VOICE_API.providers) {
         if (req.method !== 'GET') return send(res, 405, { error: 'Use GET' }, { allow: 'GET' });
-        return send(res, 200, voiceCalls());
+        return send(res, 200, await voice.providers());
       }
-      if (p === '/api/voice/settings') {
-        if (req.method !== 'GET') return send(res, 405, { error: 'Use GET' }, { allow: 'GET' });
-        return send(res, 200, voiceSettings());
-      }
-      // Read-only like /api/voice/calls: browsers send no Origin on a same-origin GET, so the owner gate alone decides.
-      if (p === '/api/voice/office') {
-        if (req.method !== 'GET') return send(res, 405, { error: 'Use GET' }, { allow: 'GET' });
-        if (!ctx.voiceOffice) return send(res, 503, { error: 'Office status is unavailable.' });
-        const floor = url.searchParams.get('floor') ?? undefined;
-        return send(res, 200, ctx.voiceOffice(floor));
-      }
-      if (p === '/api/voice/terminal') {
-        if (req.method !== 'GET') return send(res, 405, { error: 'Use GET' }, { allow: 'GET' });
-        if (!ctx.voiceTerminal) return send(res, 503, { error: 'Worker terminals are unavailable.' });
-        const name = url.searchParams.get('name') ?? '';
-        const floor = url.searchParams.get('floor') ?? undefined;
-        const rawLines = url.searchParams.get('lines');
-        const lines = rawLines !== null && rawLines !== '' ? Number(rawLines) : undefined;
-        return send(res, 200, ctx.voiceTerminal(name, floor, Number.isFinite(lines) ? lines : undefined));
-      }
-      if (p === '/api/voice/stop') {
-        if (req.method !== 'POST') return send(res, 405, { error: 'Use POST' }, { allow: 'POST' });
-        if (!ownRequest()) return send(res, 403, { error: 'Stop work from the companion or the office itself.' });
-        if (!ctx.voiceStop) return send(res, 503, { error: 'Stopping work is unavailable.' });
-        let body: unknown;
-        try {
-          body = JSON.parse(await readBody(req, 1024));
-        } catch {}
-        // Anything but a JSON object with string fields must not fall through to the no-name default, which stops the Orchestrator.
-        const obj = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : undefined;
-        const field = (v: unknown) => (v === undefined || typeof v === 'string' ? (v?.trim() ?? '') : null);
-        const name = field(obj?.name);
-        const floor = field(obj?.floor);
-        if (!obj || name === null || floor === null) return send(res, 400, { error: 'Nothing was stopped. Send a JSON object with an optional string name and floor, such as {} or {"name":"Kai"}.' });
-        return send(res, 200, ctx.voiceStop(name || undefined, floor || undefined));
-      }
-      if (p === '/api/live/session') {
-        if (req.method !== 'POST') return send(res, 405, { error: 'Use POST' }, { allow: 'POST' });
-        if (!ownRequest()) return send(res, 403, { error: 'Start a call from the companion or the office itself.' });
-        const config = voiceSession();
-        if (!config.key) return send(res, 409, { error: 'Calls need a Gemini key. Connect one in the office under Settings → Voice calls.', noKey: true });
-        const body = await readJsonObj(req, 2048);
-        const handle = validResumeHandle(body?.handle);
-        const kept = handle ? voiceResumeConfig(body) : {};
-        const session = await mintGeminiLiveSession(config.key, {
-          handle,
-          model: kept.model ?? config.model,
-          tools: kept.tools ?? config.tools,
-          thinkingLevel: kept.thinkingLevel ?? config.thinkingLevel,
-        });
-        return 'error' in session ? send(res, 502, session) : send(res, 200, session);
+      if (p === VOICE_API.settings || p === VOICE_API.addProvider || p === VOICE_API.testPhrase || p === VOICE_API.downloadModel) {
+        if (req.method !== 'POST') return send(res, 405, { error: 'Use POST' }, { allow: p === VOICE_API.settings ? 'GET, POST' : 'POST' });
+        if (!ownRequest()) return send(res, 403, { error: 'Change voice settings from the companion or the office itself.' });
+        const body = await readJsonObj(req, p === VOICE_API.settings ? 768 * 1024 : 32 * 1024);
+        if (!body) return send(res, 400, { error: 'Send a JSON object.' });
+        if (p === VOICE_API.settings) {
+          const result = voice.change(body);
+          return send(res, 'error' in result ? 400 : 200, result);
+        }
+        if (p === VOICE_API.testPhrase) {
+          const cancel = new AbortController();
+          res.once('close', () => cancel.abort());
+          const result = await voice.test(body, cancel.signal);
+          return cancel.signal.aborted ? undefined : send(res, 'error' in result ? 400 : 200, result);
+        }
+        let result: VoiceAddProviderResponse | VoiceApiError;
+        if (p === VOICE_API.addProvider) {
+          const description = typeof body.description === 'string' ? body.description.trim() : '';
+          if (!description || description.length > 1_500) return send(res, 400, { error: 'Describe the provider in up to 1,500 characters. Do not include credentials.' });
+          result = await voice.setup(description, gate.device?.id);
+        } else {
+          const model = VOICE_LOCAL_MODELS.find((m) => m.id === body.model);
+          if (!model) return send(res, 400, { error: 'Choose a supported local model.' });
+          result = await voice.setup('', gate.device?.id, model.id);
+        }
+        return send(res, 'error' in result ? 400 : 200, result);
       }
       if (p === '/api/droid-usage' && req.method === 'GET') {
         try {
