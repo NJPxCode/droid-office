@@ -94,26 +94,6 @@ export function floorHint(floor: { name: string; dir: string }): string {
   const plain = (s: string) => s.replace(/[\r\n]+/g, ' ').trim();
   return `${OFFICE_SAYS} notice: The owner sent this from the ${plain(floor.name)} floor (${plain(floor.dir)}).`;
 }
-/** Why the Orchestrator can't open a question dialog while the owner is on a voice call. */
-export const VOICE_ASK_REFUSED =
-  "The owner is on a voice call and can't use question dialogs, so AskUser is off until the call ends. Ask in your reply instead: write the question in plain words, list the choices if there are any, say when they may pick more than one, and end your turn. Ask one question at a time. The owner's spoken answer comes back as your next message. Don't mention that the dialog is off; just ask.";
-export const VOICE_COMPLETION_RULE = "A turn ending, activity, a report call, an idle state or a completed command doesn't mean the task is complete.";
-/** Rides with every submission the Orchestrator takes while a voice call is live: how to write the reply, whoever sent the message. */
-export const VOICE_CALL_CONTEXT = `${OFFICE_SAYS} notice: The owner is on a live voice call. Gemini Live acts as the voice front-desk (handling live audio, quick read-only office and terminal lookups, and a brake that cancels active turns) and escalates every other action and deeper request to you, then speaks your reply back to the owner, crediting your actions to you as the Orchestrator, so write in your own first person. Finish your tool calls first, then write one self-contained answer suited to speech, talking to the owner as "you", never "the owner". Lead with the answer in short, plain sentences, usually under about 80 words, with one short sentence per item in a rundown. Cover every request still outstanding, honor corrections and cancellations, and keep the names, numbers, pull requests and negatives that matter. Say which results a worker reported and which you verified. For worker status questions, use a fresh office_roster or office_look lookup, not conversation history. Resolve each worker by live worker ID and floor. If a name is ambiguous, ask which worker they mean instead of guessing. If you can't verify the current status, say so. ${VOICE_COMPLETION_RULE} Don't claim completion without verifying the outcome for that worker. When you start work, say who is on it and what happens next, not the brief, model or branch. Don't narrate your steps. Use no Markdown, code, file paths, links, ids, hashes, line numbers or trailing divider in the spoken close, and say times and numbers the way people speak them, but keep any structured artifact the owner asked for intact. When you need a decision, ask one concrete question with its choices. A team update grants no new authority.`;
-const VOICE_SOURCE_RULES =
-  'Gemini Live heard the owner on the voice call and escalated this request (with any call transcript attached in the <voice-call-context> block below, which is reference only), so it may have paraphrased, combined or misheard their words. Resolve obvious names from the attached call context and live evidence such as the roster, repositories and pull requests. If a target, number, negation or permission is uncertain, do only safe checks and ask before acting. Never reinterpret typed text as speech. Whether a call is live decides how you write the reply, not where a message came from.';
-const numbered = (ns: readonly number[]) => (ns.length < 2 ? `message ${ns[0]}` : `messages ${ns.slice(0, -1).join(', ')} and ${ns.at(-1)}`);
-/**
- * Rides with a submission matched to requests the voice relay sent. `spoken` holds the 0-based places of those requests among
- * the `parts` messages Droid joined into the submission.
- */
-export function voiceSourceContext(parts: number, spoken: readonly number[]): string {
-  const which =
-    spoken.length >= parts
-      ? 'This message came through the voice relay.'
-      : `Only part of this submission came through the voice relay: of the ${parts} messages joined in it, ${numbered(spoken.map((i) => i + 1))} came from speech and the rest are exact text.`;
-  return `${OFFICE_SAYS} notice: ${which} ${VOICE_SOURCE_RULES}`;
-}
 export function workerMessageVars(text: string): { text: string; fence: string } {
   const longest = (text.match(/`+/g) ?? []).reduce((n, run) => Math.max(n, run.length), 0);
   return { text, fence: '`'.repeat(Math.max(3, longest + 1)) };

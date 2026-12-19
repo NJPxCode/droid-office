@@ -70,7 +70,8 @@ export class VoiceProviders {
     await mkdir(this.root, { recursive: true, mode: 0o700 });
     const dest = path.join(this.root, 'fish');
     await mkdir(dest, { recursive: true, mode: 0o700 });
-    await Promise.all(['provider.json', 'synth', 'notes.md'].map((name) => cp(path.join(ASSETS, name), path.join(dest, name), { force: false })));
+    if (!(await lstat(dest)).isDirectory()) throw new Error('Invalid bundled provider directory.');
+    await Promise.all(['provider.json', 'synth', 'notes.md'].map((name) => cp(path.join(ASSETS, name), path.join(dest, name))));
   }
 
   async get(id: string): Promise<VoiceProvider | undefined> {
@@ -127,7 +128,7 @@ export async function synthVoice(provider: VoiceProvider, voice: string, text: s
   if (!provider.ready) throw new Error('Set up this voice provider before using it.');
   const args = [voice];
   const dir = await mkdtemp(path.join(os.tmpdir(), 'office-voice-'));
-  const out = path.join(dir, 'sentence.' + provider.format);
+  const out = path.join(dir, `sentence.${provider.format}`);
   args.push(out);
   const script = path.join(provider.dir, 'synth');
   const node = provider.runtime === 'node';
@@ -172,7 +173,7 @@ export async function synthVoice(provider: VoiceProvider, voice: string, text: s
     if (!info.size) throw new Error('The provider returned no audio.');
     const audio = await readFile(out);
     if (!outputMatches(audio, provider)) throw new Error('The provider returned an unexpected audio format.');
-    const words = provider.wordTimestamps ? await readWords(out + '.words.json') : undefined;
+    const words = provider.wordTimestamps ? await readWords(`${out}.words.json`) : undefined;
     signal.throwIfAborted();
     return { audio, ...(words ? { words } : {}) };
   } finally {

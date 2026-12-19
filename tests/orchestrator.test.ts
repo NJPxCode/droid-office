@@ -11,7 +11,6 @@ import { Team } from '../src/server/team.js';
 import { HOOK_VERSION, WorkerManager } from '../src/server/workers.js';
 import { ORCHESTRATOR_ID, type OrchestratorBlock } from '../src/shared/mission-control.js';
 import { SUBAGENT_DEFAULTS, type WorkerInfo } from '../src/shared/protocol.js';
-import { floorHint, VOICE_CALL_CONTEXT, voiceSourceContext } from '../src/shared/prompts.js';
 type Launch = { args: string[]; token: string; stdin?: string };
 const fakeDroid = `#!/usr/bin/env node
 const fs = require('node:fs');
@@ -301,149 +300,38 @@ test('its team’s news is typed into an Orchestrator at rest, and handed over a
   assert.match(await until(() => r.typed(session)[2], 'the wake note once its turn ended'), /Byte finished its turn without reporting/);
   assert.equal(r.typed(session).length, 3, 'nothing was typed into the turn in progress');
 });
-test('while a companion is on a voice call, the Orchestrator asks its questions in its replies', async (t) => {
-  const o = rig(t);
-  const refused = () => o.orchestrator.workers.beforeTool?.(o.orchestrator.identity()!, 'AskUser');
-  assert.equal(refused(), undefined);
-  o.orchestrator.voiceCall('c1', true);
-  o.orchestrator.voiceCall('c2', true);
-  assert.match(String(refused()), /voice call/);
-  assert.equal(o.orchestrator.workers.beforeTool?.(o.orchestrator.identity()!, 'Read'), undefined);
-  o.orchestrator.voiceCall('c1', false);
-  assert.match(String(refused()), /voice call/, 'another companion is still on a call');
-  o.orchestrator.voiceCall('c2', false);
-  assert.equal(refused(), undefined);
-});
-test('calls watch even a new Orchestrator until the last hangup, independently of the companion terminal', async (t) => {
-  const { orchestrator: o, launched, hook } = rig(t);
-  o.voiceCall('phone', true);
-  assert.equal(o.prompt('List the floors'), undefined);
-  assert.equal(o.info?.open, true, 'the first prompt started a watched session');
-  o.voiceCall('web', true);
-  o.voiceCall('phone', false);
-  assert.equal(o.info?.open, true);
-  const first = await launched(1);
-  hook(first, 'SessionStart');
-  hook(first, 'UserPromptSubmit', { prompt: 'List the floors' });
-  o.voiceCall('web', false);
-  hook(first, 'Stop');
-  await until(() => o.info?.status === 'done', 'completion after hangup');
-  assert.equal(o.info?.acked, false, 'the call did not read the later completion');
-
-  o.voiceCall('web', true);
-  assert.equal(o.info?.acked, true);
-  assert.equal(o.reset(), true);
-  assert.equal(o.info?.open, true, 'a restart keeps the call watching');
-  o.voiceCall('web', false);
-  assert.equal(o.info?.open, false);
-
-  o.workers.attach(ORCHESTRATOR_ID, 'web');
-  o.voiceCall('web', true);
-  o.voiceCall('web', false);
-  assert.equal(o.workers.attach(ORCHESTRATOR_ID, 'other')?.shared, true, 'the terminal kept streaming across the call');
-  o.workers.detach(ORCHESTRATOR_ID, 'other');
-  o.voiceCall('web', true);
-  o.workers.detach(ORCHESTRATOR_ID, 'web');
-  assert.equal(o.info?.open, true, 'closing the pane leaves the call watching');
-  o.voiceCall('web', false);
-  assert.equal(o.info?.open, false);
-});
 const contextOf = (reply: string | undefined): string | undefined => {
   if (!reply) return undefined;
   return (JSON.parse(reply) as { hookSpecificOutput?: { additionalContext?: string } }).hookSpecificOutput?.additionalContext;
 };
-const SOURCE = /came through the voice relay/;
-test('a call shapes the reply to every submission; only a spoken request carries source guidance, and the owner’s words reach Droid unchanged', async (t) => {
-  const r = rig(t);
-  const o = r.orchestrator;
-  let at = 0;
-  // Types the next message the office sent and submits it as Droid would, recording the hook's context.
-  const submit = async (launch: Awaited<ReturnType<typeof r.launched>>, prompt?: string) => {
-    const text = await until(() => r.typed(launch)[at], `message ${at + 1}`);
-    at++;
-    return { text, context: contextOf(r.hook(launch, 'UserPromptSubmit', { prompt: prompt ?? text })) };
-  };
-  o.voiceCall('web', true);
-  assert.equal(o.prompt('List the floors', undefined, false, undefined, true), undefined);
-  const first = await r.launched(1);
-  r.hook(first, 'SessionStart', { source: 'startup' });
-  const opening = await submit(first);
-  assert.equal(opening.text, 'List the floors', 'the session’s first message is the owner’s words alone');
-  assert.ok(opening.context?.includes(VOICE_CALL_CONTEXT), 'the call shapes the reply');
-  assert.match(opening.context ?? '', SOURCE, 'the launch prompt kept its source across startup');
-  assert.equal(opening.context?.includes('List the floors'), false, 'context never repeats the message');
-  r.hook(first, 'Stop');
 
-  assert.equal(o.prompt('Check the build', undefined, false, undefined, true, true), undefined);
-  const dock = await submit(first);
-  void (assert.equal(dock.text, 'Check the build'), assert.equal(dock.context, VOICE_CALL_CONTEXT, 'typed in the dock: spoken reply, exact words'));
-  assert.match(dock.context, /short, plain sentences.*80 words.*one short sentence per item/, 'even a typed request gets the spoken rundown guidance');
-  assert.match(dock.context, /who is on it and what happens next, not the brief, model or branch/);
-  assert.match(dock.context, /say times and numbers the way people speak them/);
-  assert.match(dock.context, /keep any structured artifact the owner asked for intact/);
-  r.hook(first, 'Stop');
-  assert.equal(o.prompt('Open the README'), undefined);
-  assert.equal((await submit(first)).context, VOICE_CALL_CONTEXT, 'typed in the composer during a call');
-  r.hook(first, 'Stop');
-  assert.equal(o.tell('Droid Office notice: team update\nByte reported back.'), undefined);
-  assert.equal((await submit(first)).context, VOICE_CALL_CONTEXT, 'a team update typed in at rest');
-
-  // Mid-turn: a spoken request, a typed one and a spoken correction that Droid joins into one submission.
-  void (o.prompt('Merge PR 12', undefined, false, undefined, true), o.prompt('Also run the tests'), o.prompt('No, PR 13 instead', undefined, false, undefined, true));
-  const steers = [await until(() => r.typed(first)[at], 'steer 1'), await until(() => r.typed(first)[at + 1], 'steer 2'), await until(() => r.typed(first)[at + 2], 'steer 3')];
-  assert.deepEqual(steers, ['Merge PR 12', 'Also run the tests', 'No, PR 13 instead'], 'each is typed as it was sent');
-  at += 2;
-  const joined = await submit(first, steers.join('\n\n'));
-  assert.ok(joined.context?.includes(VOICE_CALL_CONTEXT), 'a mixed submission still gets the full spoken reply guidance');
-  assert.match(joined.context ?? '', /of the 3 messages joined in it, messages 1 and 3 came from speech/);
-  r.hook(first, 'Stop');
-
-  assert.equal(o.prompt('Merge the docs PR', undefined, false, undefined, true), undefined);
-  o.voiceCall('web', false);
-  const late = await submit(first);
-  void (assert.equal(late.context?.includes(VOICE_CALL_CONTEXT), false, 'after the hangup the reply is written for reading'), assert.match(late.context ?? '', SOURCE, 'but it was still spoken'));
-  r.hook(first, 'Stop');
-  assert.equal(o.prompt('Plain typed message'), undefined);
-  assert.equal((await submit(first)).context, undefined, 'no call and no speech: no voice context');
+test('a call prompt is exact text, and only its matching submission carries the interruption', async (t) => {
+  const { orchestrator: o, launched, typed, hook } = rig(t);
+  const firstPrompt = 'Plan the release';
+  const note = 'The owner interrupted. Heard up to "two checks".';
+  assert.equal(o.prompt(firstPrompt, undefined, false, undefined, {}), undefined);
+  const first = await launched(1);
+  hook(first, 'SessionStart', { source: 'startup' });
+  assert.equal(await until(() => typed(first)[0], 'first prompt'), firstPrompt);
+  assert.equal(contextOf(hook(first, 'UserPromptSubmit', { prompt: firstPrompt })), undefined);
+  assert.equal(o.prompt('Check one thing', undefined, false, undefined, { interruption: note }), undefined);
+  assert.equal(await until(() => typed(first)[1], 'unmodified follow-up'), 'Check one thing');
+  assert.equal(contextOf(hook(first, 'UserPromptSubmit', { prompt: 'Unrelated terminal prompt' })), undefined);
+  assert.match(contextOf(hook(first, 'UserPromptSubmit', { prompt: 'Check one thing' })) ?? '', /Heard up to "two checks"/);
+  assert.equal(contextOf(hook(first, 'UserPromptSubmit', { prompt: 'Check one thing' })), undefined);
 });
-test('a spoken request queued with a floor change carries only the floor inline, and its source still rides the hook', async (t) => {
-  const r = rig(t);
-  const beta = { name: 'beta', dir: '/p/beta' };
-  assert.equal(r.orchestrator.prompt('Plan the release'), undefined);
-  const first = await r.launched(1);
-  r.hook(first, 'SessionStart', { source: 'startup' });
-  r.hook(first, 'UserPromptSubmit', { prompt: await until(() => r.typed(first)[0], 'first') });
-  assert.equal(r.orchestrator.prompt('Then check beta', undefined, true, beta, true), undefined);
-  const queued = await until(() => r.typed(first)[1], 'queued');
-  assert.equal(queued, `Then check beta\n\n${floorHint(beta)}`, 'no voice copy is typed into the message');
-  void (r.hook(first, 'Stop'), assert.match(contextOf(r.hook(first, 'UserPromptSubmit', { prompt: queued })) ?? '', SOURCE));
-});
-test('refused, cancelled and reset voice requests carry no source guidance', async (t) => {
-  const r = rig(t);
-  const o = r.orchestrator;
-  assert.equal(o.prompt('Plan the release'), undefined);
-  const first = await r.launched(1);
-  r.hook(first, 'SessionStart', { source: 'startup' });
-  r.hook(first, 'UserPromptSubmit', { prompt: await until(() => r.typed(first)[0], 'first') });
-  r.hook(first, 'PreToolUse', { tool_name: 'AskUser', tool_input: { questions: [{ question: 'Which branch?', options: ['main', 'dev'] }] } });
-  assert.equal(o.info?.status, 'needs_input');
-  assert.match(o.prompt('Use main', undefined, false, undefined, true) ?? '', /Nothing was sent/, 'a spoken answer is never typed into the open menu');
-  r.hook(first, 'PostToolUse', { tool_name: 'AskUser' });
-  assert.equal(contextOf(r.hook(first, 'UserPromptSubmit', { prompt: 'Use main' })), undefined, 'the refused request left no record');
 
-  // A stop drops the steers still waiting in the turn, so a later identical message isn't taken for speech.
-  const cancelTurn = o.workers.cancelTurn;
-  o.workers.cancelTurn = () => true;
-  t.after(() => void (o.workers.cancelTurn = cancelTurn));
-  void (assert.equal(o.prompt('Deploy staging', undefined, false, undefined, true), undefined), assert.equal(o.interrupt(), true));
-  assert.equal(contextOf(r.hook(first, 'UserPromptSubmit', { prompt: 'Deploy staging' })), undefined);
-
-  assert.equal(o.prompt('Deploy production', undefined, false, undefined, true), undefined);
-  o.workers.cancelTurn = cancelTurn;
-  assert.equal(o.reset(), true);
-  const second = await r.launched(2);
-  r.hook(second, 'SessionStart', { source: 'startup' });
-  assert.equal(contextOf(r.hook(second, 'UserPromptSubmit', { prompt: 'Deploy production' })), undefined, 'a reset forgets what the old session never took');
+test('calls do not change AskUser, but refuse text that would answer its open menu', async (t) => {
+  const { orchestrator: o, launched, hook } = rig(t);
+  assert.equal(o.prompt('What branch?', undefined, false, undefined, {}), undefined);
+  const first = await launched(1);
+  hook(first, 'SessionStart', { source: 'startup' });
+  hook(first, 'UserPromptSubmit', { prompt: 'What branch?' });
+  assert.equal(hook(first, 'PreToolUse', { tool_name: 'AskUser', tool_input: { questions: [{ question: 'Which branch?', options: ['main', 'dev'] }] } }), '');
+  assert.equal(o.callTurn().waiting, true);
+  assert.match(o.prompt('Use main', undefined, false, undefined, { interruption: 'Never sent' }) ?? '', /Nothing was sent/);
+  hook(first, 'PostToolUse', { tool_name: 'AskUser' });
+  assert.equal(contextOf(hook(first, 'UserPromptSubmit', { prompt: 'Use main' })), undefined);
 });
 test('clearing the Orchestrator’s queue lets go of the messages it held', async (t) => {
   const r = rig(t);
@@ -452,28 +340,8 @@ test('clearing the Orchestrator’s queue lets go of the messages it held', asyn
   const first = await r.launched(1);
   r.hook(first, 'SessionStart', { source: 'startup' });
   r.hook(first, 'UserPromptSubmit', { prompt: await until(() => r.typed(first)[0], 'first') });
-  assert.equal(o.prompt('Deploy staging', undefined, false, undefined, true), undefined);
+  assert.equal(o.prompt('Deploy staging', undefined, false, undefined, { interruption: 'Only the accepted steer gets this.' }), undefined);
   await until(() => r.typed(first)[1], 'the steer');
   assert.equal((await o.workers.clearQueue(ORCHESTRATOR_ID)).error, undefined);
-  assert.equal(contextOf(r.hook(first, 'UserPromptSubmit', { prompt: 'Deploy staging' })), undefined, 'the same words typed later aren’t taken for speech');
-});
-test('a spoken worker status question gets the call notice and its source guidance', async (t) => {
-  const o = rig(t);
-  const prompt = 'Is Byte done?';
-  o.orchestrator.voiceCall('web', true);
-  assert.equal(o.orchestrator.prompt(prompt, undefined, false, undefined, true), undefined);
-  const session = await o.launched(1);
-  o.hook(session, 'SessionStart');
-  const context = contextOf(o.hook(session, 'UserPromptSubmit', { prompt }));
-  assert.equal(context, [VOICE_CALL_CONTEXT, voiceSourceContext(1, [0])].join('\n\n'), 'the call notice, which holds the worker status rules, rides with the spoken question');
-});
-test('voiceContext rides in UserPromptSubmit context without altering the prompt text', async (t) => {
-  const o = rig(t);
-  const prompt = 'Check whether Kai paused';
-  o.orchestrator.voiceCall('web', true);
-  assert.equal(o.orchestrator.prompt(prompt, undefined, false, undefined, true, false, 'Recent direct actions:\n- Sent message to Kai: Pause'), undefined);
-  const session = await o.launched(1);
-  o.hook(session, 'SessionStart');
-  const context = contextOf(o.hook(session, 'UserPromptSubmit', { prompt })) ?? '';
-  assert.match(context, /Sent message to Kai: Pause/);
+  assert.equal(contextOf(r.hook(first, 'UserPromptSubmit', { prompt: 'Deploy staging' })), undefined, 'the same words typed later don’t inherit an interruption');
 });

@@ -56,14 +56,13 @@ function exactWords(words: VoiceWordTiming[], count: number) {
 }
 
 function interruptNote(now: number, latest?: Narration, heard?: Map<number, Heard>) {
-  const lines = ['The owner interrupted at ' + new Date(now).toISOString() + '.'];
+  const lines = [`The owner interrupted at ${new Date(now).toISOString()}.`];
   if (latest) {
     for (const [i, sentence] of latest.sentences.entries()) {
       const playback = heard?.get(i);
-      if (playback?.completed) lines.push('Heard sentence ' + (i + 1) + ': ' + JSON.stringify(sentence.text));
-      else if (playback?.words && sentence.audio?.words?.length)
-        lines.push('Heard up to ' + JSON.stringify(exactWords(sentence.audio.words, playback.words)) + ' in sentence ' + (i + 1) + '. Did not hear the rest of ' + JSON.stringify(sentence.text));
-      else lines.push('Did not hear sentence ' + (i + 1) + ' in full: ' + JSON.stringify(sentence.text));
+      if (playback?.completed) lines.push(`Heard sentence ${i + 1}: ${JSON.stringify(sentence.text)}`);
+      else if (playback?.words && sentence.audio?.words?.length) lines.push(`Heard up to ${JSON.stringify(exactWords(sentence.audio.words, playback.words))} in sentence ${i + 1}. Did not hear the rest of ${JSON.stringify(sentence.text)}`);
+      else lines.push(`Did not hear sentence ${i + 1} in full: ${JSON.stringify(sentence.text)}`);
     }
   } else lines.push('No narration playback was reported.');
   return lines.join('\n').slice(0, 12_000);
@@ -121,17 +120,15 @@ export class VoiceSession {
     const state = this.office.mission().orchestrator;
     if (!state.settings.on) return this.stop('The Orchestrator is off. Turn it on in Settings \u2192 Orchestrator.', true);
     try {
-      const config = await this.office.config();
-      if (this.ended) return;
-      if ('error' in config) return this.stop(config.error, true);
-      this.config = config;
       this.watcher = this.office.watch(
         startedAt,
         (message) => this.enqueue(message),
         (active) => this.rewound(active),
       );
-      await this.watcher.start();
+      const [config] = await Promise.all([this.office.config(), this.watcher.start()]);
       if (this.ended) return;
+      if ('error' in config) return this.stop(config.error, true);
+      this.config = config;
       this.started = true;
       this.peer.send({ t: 'started', startedAt, generationId: this.current.id });
       this.missionChanged();
@@ -204,7 +201,7 @@ export class VoiceSession {
 
   private interrupt(message: Extract<VoiceClientMessage, { t: 'interrupt' }>) {
     const turn = this.office.turn();
-    if (this.current.id !== message.generationId || turn.id !== message.turnId) return this.error('That turn or playback has already changed.');
+    if (this.current.id !== message.generationId || turn.id !== message.turnId) return;
     if (message.progress) this.progress(message.progress);
     this.pendingNote = this.note();
     this.resetPlayback();

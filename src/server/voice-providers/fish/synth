@@ -22,6 +22,7 @@ function packet(value) {
 async function main() {
   const fs = await import('node:fs/promises');
   const path = await import('node:path');
+  const { homedir } = await import('node:os');
   const { createWriteStream } = await import('node:fs');
   const { Readable, Transform } = await import('node:stream');
   const { pipeline } = await import('node:stream/promises');
@@ -37,7 +38,15 @@ async function main() {
     const name = voice.slice('reference:'.length);
     if (!/^[a-z0-9-]{1,64}$/.test(name)) throw new Error('Invalid Fish reference name.');
     const file = path.join('references', name);
-    const [audio, referenceText] = await Promise.all([fs.readFile(file + '.mp3'), fs.readFile(file + '.txt', 'utf8')]);
+    const [audio, referenceText] = await Promise.all([fs.readFile(file + '.mp3'), fs.readFile(file + '.txt', 'utf8')]).catch(async (error) => {
+      if (name !== 'logic' && name !== 'inosuke') throw error;
+      const dir = path.join(homedir(), 'fish-voices');
+      const filename = 'ref_' + name + '.mp3';
+      const manifest = JSON.parse(await fs.readFile(path.join(dir, 'manifest.json'), 'utf8'));
+      const entry = Object.values(manifest).find((row) => typeof row?.ref_audio === 'string' && path.basename(row.ref_audio) === filename);
+      if (!entry?.ref_text) throw error;
+      return [await fs.readFile(path.join(dir, filename)), entry.ref_text];
+    });
     body = packet({ ...config, references: [{ audio, text: referenceText.trim() }] });
     contentType = 'application/msgpack';
   } else {

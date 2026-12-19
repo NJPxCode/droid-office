@@ -58,11 +58,14 @@ function changeSettings(now: VoiceNarrationSettings, value: unknown): VoiceNarra
 export class VoiceSettingsStore {
   readonly file: string;
   private settings = defaultVoiceNarrationSettings();
+  private key?: string;
 
   constructor(dataDir: string) {
     this.file = path.join(dataDir, 'voice-settings.json');
     try {
-      const saved = changeSettings(this.settings, JSON.parse(readFileSync(this.file, 'utf8')));
+      const raw = object(JSON.parse(readFileSync(this.file, 'utf8')));
+      const saved = changeSettings(this.settings, raw);
+      this.key = str(raw?.rewriteKey, 1024) || undefined;
       if (!('error' in saved)) this.settings = saved;
     } catch {
       // An unset or unreadable settings file uses the shipping profiles.
@@ -72,21 +75,28 @@ export class VoiceSettingsStore {
   get(): VoiceNarrationSettings {
     return { ...this.settings, customProfiles: this.settings.customProfiles.map((profile) => ({ ...profile })) };
   }
+  rewriteKey() {
+    return this.key;
+  }
 
-  change(change: unknown): { settings: VoiceNarrationSettings } | { error: string } {
+  change(change: unknown): string | undefined {
     const next = changeSettings(this.settings, change);
-    if ('error' in next) return next;
-    const temp = this.file + '.' + randomUUID() + '.tmp';
+    if ('error' in next) return next.error;
+    const rawKey = object(change)?.rewriteKey;
+    const value = str(rawKey, 1024);
+    if (rawKey !== undefined && (value === undefined || /[^\x21-\x7e]/.test(value))) return 'Enter a valid OpenRouter API key or clear it.';
+    const key = rawKey === undefined ? this.key : value || undefined;
+    const temp = `${this.file}.${randomUUID()}.tmp`;
     try {
-      void (mkdirSync(path.dirname(this.file), { recursive: true }), writeFileSync(temp, JSON.stringify(next, null, 2) + '\n', { mode: 0o600, flag: 'wx' }), renameSync(temp, this.file));
+      void (mkdirSync(path.dirname(this.file), { recursive: true }), writeFileSync(temp, `${JSON.stringify({ ...next, rewriteKey: key }, null, 2)}\n`, { mode: 0o600, flag: 'wx' }), renameSync(temp, this.file));
     } catch {
       try {
         unlinkSync(temp);
       } catch {}
-      return { error: 'Could not save voice settings to disk.' };
+      return 'Could not save voice settings to disk.';
     }
     this.settings = next;
-    return { settings: this.get() };
+    this.key = key;
   }
 }
 
@@ -106,15 +116,15 @@ export async function testVoicePhrase(store: VoiceSettingsStore, providers: Voic
   }
 }
 
-export function readRewriteEndpoint(root: string): VoiceRewriteEndpoint {
+export function readRewriteEndpoint(root: string, defaultKey?: string): VoiceRewriteEndpoint {
   try {
     const config = object(JSON.parse(readFileSync(path.join(root, 'rewrite.json'), 'utf8')));
     const key = str(config?.key, 1024);
-    if (config?.baseUrl === undefined) return { key };
+    if (config?.baseUrl === undefined) return { key: key ?? defaultKey };
     const url = parseLabelEndpointUrl(config.baseUrl);
-    return 'error' in url ? {} : { url: url.completionsUrl, key };
+    return 'error' in url ? { key: defaultKey } : { url: url.completionsUrl, key };
   } catch {
-    return {};
+    return { key: defaultKey };
   }
 }
 
@@ -124,12 +134,10 @@ const LOCAL_MODEL = {
 } satisfies Record<VoiceLocalModel, string>;
 
 export function voiceProviderSetupTask(root: string, description: string, local?: VoiceLocalModel) {
-  const target = local
-    ? 'Install the optional Apple Silicon local MLX-Audio model ' + LOCAL_MODEL[local] + '. Use the provider ID ' + local + '.'
-    : 'Set up a voice provider or model with the owner. Requested setup: ' + JSON.stringify(description);
+  const target = local ? `Install the optional Apple Silicon local MLX-Audio model ${LOCAL_MODEL[local]}. Use the provider ID ${local}.` : `Set up a voice provider or model with the owner. Requested setup: ${JSON.stringify(description)}`;
   return [
     target,
-    'Work in your own worktree. Do not modify its shared checkout or commit credentials or provider files. The office-wide provider directory is ' + root + '.',
+    `Work in your own worktree. Do not modify its shared checkout or commit credentials or provider files. The office-wide provider directory is ${root}.`,
     'Talk with the owner to determine the model, voices, tag/SSML support and how they want to supply the key. Ask them to put any credential in a mode 0600 file in the provider directory; do not ask them to paste it into chat or print a key in terminal output. Never read other provider credentials.',
     'Install a private directory named with a lowercase letters, numbers and hyphens identifier starting with a letter. Write provider.json with id (same as the directory name), name, format (mp3 or wav), integer sampleRate, and boolean wordTimestamps. Write notes.md with concise speech markup rules.',
     'Write an executable synth script. Its arguments are voice ID and the absolute output filename, and it reads UTF-8 text to speak from standard input. The working directory is the provider directory. It must write one complete audio file at the requested path. For wordTimestamps, also write <output>.words.json with an ordered array of {text,startMs,endMs} for fully spoken words, with times relative to audio start. Include no secrets in synth output or diagnostics.',

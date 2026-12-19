@@ -2,7 +2,8 @@
 
 Implemented. Droid Office belongs to one person, who works with AI agents at desks.
 The owner can invite named teammates to the web companion. There are no accounts,
-passwords, session cookies, voice or video calls, screen sharing, or 3D multiplayer.
+passwords, session cookies, person-to-person voice or video calls, screen sharing, or 3D multiplayer.
+Only the owner can use [Orchestrator narration calls](mission-control.md#voice-calls), which take typed input and do not capture audio.
 
 ## Server and browser responsibilities
 

@@ -438,7 +438,12 @@ export async function startServer(cfg: Config) {
   const geminiStore = new GeminiDecisionsStore(cfg.dataDir);
   const voiceSettings = new VoiceSettingsStore(cfg.dataDir);
   const voiceProviders = new VoiceProviders(cfg.dataDir);
-  const voiceRewrite = voiceRewriter(() => readRewriteEndpoint(voiceProviders.root));
+  const rewriteEndpoint = () => readRewriteEndpoint(voiceProviders.root, voiceSettings.rewriteKey());
+  const voiceRewrite = voiceRewriter(rewriteEndpoint);
+  const voiceState = () => {
+    const { key, url } = rewriteEndpoint();
+    return { settings: voiceSettings.get(), rewriteConfigured: !!(key || url) };
+  };
   const voiceFloor = (device?: string) => {
     let at: Floor | undefined;
     for (const c of clients.values()) if (device && c.device === device && c.floor) at = floorOf(c) ?? at;
@@ -493,7 +498,7 @@ export async function startServer(cfg: Config) {
     if (!desk) return { error: 'Every desk and bean bag on this floor is taken.' };
     const worker = floor.workers.spawn(desk, 'owner', voiceProviderSetupTask(voiceProviders.root, description, local), true, 'agent');
     if (typeof worker === 'string') return { error: worker };
-    toastFloor(floor, 'You hired ' + worker.name + ' to set up a voice provider', 'info', worker.id);
+    toastFloor(floor, `You hired ${worker.name} to set up a voice provider`, 'info', worker.id);
     return { workerId: worker.id, floorId: floor.id };
   };
   let wakeTelemetryTimer: NodeJS.Timeout | undefined;
@@ -1080,8 +1085,11 @@ export async function startServer(cfg: Config) {
     guestOwnerRequest: guestHttp.ownerRequest,
     chatProfile,
     voice: {
-      settings: () => ({ settings: voiceSettings.get() }),
-      change: (value) => voiceSettings.change(value),
+      settings: voiceState,
+      change: (value) => {
+        const error = voiceSettings.change(value);
+        return error ? { error } : voiceState();
+      },
       providers: async () => {
         const providers = await voiceProviders.list();
         const localModels = process.platform === 'darwin' && process.arch === 'arm64' ? VOICE_LOCAL_MODELS.map((model) => model.id).filter((id) => !providers.some((provider) => provider.id === id && provider.ready)) : [];

@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { appendFile, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { VoiceTranscript, type NarrationMessage } from '../src/server/voice-transcript.js';
+import { WorkerThreadReader } from '../src/server/worker-thread.js';
+
+const record = (id: string, role: 'user' | 'assistant', content: unknown, visibility?: string) => `${JSON.stringify({ type: 'message', id, timestamp: '2026-12-18T12:00:00.000Z', message: { role, content, visibility } })}\n`;
+
+test('a call narrates complete, grouped, visible root records after arming, once across appends and rewind', async (t) => {
+  const base = await mkdtemp(path.join(tmpdir(), 'office-transcript-voice-'));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const cwd = path.join(base, 'checkout');
+  const root = path.join(base, 'sessions');
+  const folder = path.join(root, cwd.replace(/[^a-zA-Z0-9-]/g, '-'));
+  await mkdir(cwd);
+  await mkdir(folder, { recursive: true });
+  const file = path.join(folder, 'root.jsonl');
+  const before = record('before', 'assistant', 'Do not read existing history.');
+  const request = record('q', 'user', 'Summarize the release.');
+  const one = record('visible', 'assistant', [
+    { type: 'text', text: 'Three tests passed.' },
+    { type: 'thinking', thinking: 'Not visible.' },
+    { type: 'text', text: 'I did not merge.' },
+  ]);
+  await writeFile(file, before + request);
+  const received: NarrationMessage[] = [];
+  const rewinds: ReadonlySet<string>[] = [];
+  const waiting = new Map<string, (message: NarrationMessage) => void>();
+  const next = (id: string) => new Promise<NarrationMessage>((resolve) => waiting.set(id, resolve));
+  const transcript = new VoiceTranscript(
+    {
+      reader: new WorkerThreadReader(root),
+      source: () => ({ sessionId: 'root', cwd, transcript: file }),
+      message: (m) => void (received.push(m), waiting.get(m.id)?.(m)),
+      rewound: (known) => void rewinds.push(known),
+    },
+    Date.parse('2026-12-18T12:00:10.000Z'),
+  );
+  t.after(() => transcript.close());
+  await transcript.start();
+  const visible = next('root:visible');
+  const hidden = record('hidden', 'assistant', 'Do not speak.', 'model_only');
+  await appendFile(file, hidden + one.slice(0, -1));
+  const read = new WorkerThreadReader(root).narrationCursor({ sessionId: 'root', cwd, transcript: file });
+  assert.equal(
+    (await read()).records.some((r) => r.id === 'visible'),
+    false,
+    'no record before its newline',
+  );
+  await appendFile(file, '\n');
+  transcript.wake();
+  assert.deepEqual(await visible, { id: 'root:visible', text: 'Three tests passed.\nI did not merge.', request: 'Summarize the release.' });
+  const final = next('root:final');
+  const tmp = path.join(folder, 'replacement');
+  await writeFile(tmp, before + request + record('final', 'assistant', 'No new failures.'));
+  await rename(tmp, file);
+  transcript.wake();
+  assert.equal((await final).text, 'No new failures.');
+  assert.equal(rewinds.length, 1);
+  assert.equal(rewinds[0].has('root:visible'), false);
+  assert.deepEqual(
+    received.map((m) => m.id),
+    ['root:visible', 'root:final'],
+  );
+});
