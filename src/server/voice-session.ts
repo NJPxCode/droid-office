@@ -75,7 +75,8 @@ export class VoiceSession {
   private starting = false;
   private ended = false;
   private shown = '';
-  private suppressTurn?: string;
+  private interruptedTurn?: string;
+  private pendingPrompt?: string;
   private current = generation();
   private queue: NarrationMessage[] = [];
   private readonly history = new Map<string, Narration>();
@@ -152,8 +153,8 @@ export class VoiceSession {
     const mission = this.office.mission().orchestrator;
     if (!mission.settings.on) return this.stop('The Orchestrator was turned off.', true);
     const { working, waiting, id } = this.office.turn();
-    if (id !== this.suppressTurn || !working) this.suppressTurn = undefined;
-    const busy = working && this.suppressTurn === undefined;
+    if (id !== this.interruptedTurn || !working) this.interruptedTurn = undefined;
+    const busy = working;
     const team = mission.team.filter((m) => m.status === 'working' || m.status === 'starting');
     const phase = waiting ? 'waiting' : busy ? 'working' : 'idle';
     const asked = mission.agent?.worker?.lastInputAt !== undefined;
@@ -178,16 +179,31 @@ export class VoiceSession {
       this.shown = json;
       this.peer.send(msg);
     }
+    if (!this.interruptedTurn && this.pendingPrompt) {
+      const text = this.pendingPrompt;
+      this.pendingPrompt = undefined;
+      this.sendPrompt(text);
+    }
   }
 
   private submit(text: string) {
     const { id, waiting, working } = this.office.turn();
     if (waiting) return this.error('Answer the Orchestrator\u2019s question in the office before sending a message.');
-    if (working && this.suppressTurn !== id) {
+    if (this.pendingPrompt) return this.error('A message is already waiting for the interrupted turn to stop.');
+    if (working && (!id || this.interruptedTurn !== id)) {
       this.pendingNote ??= this.note();
       this.resetPlayback();
       this.cancelTurn(id);
     }
+    // Droid can discard a paste that lands after Escape but before the cancelled turn settles.
+    if (id && this.interruptedTurn === id) {
+      this.pendingPrompt = text;
+      return;
+    }
+    this.sendPrompt(text);
+  }
+
+  private sendPrompt(text: string) {
     const error = this.office.prompt(text, this.caller.device, this.pendingNote);
     if (error) return this.error(error);
     this.pendingNote = undefined;
@@ -195,8 +211,7 @@ export class VoiceSession {
 
   private cancelTurn(id?: string) {
     if (!this.office.interrupt()) return;
-    this.suppressTurn = id;
-    this.missionChanged();
+    this.interruptedTurn = id;
   }
 
   private interrupt(message: Extract<VoiceClientMessage, { t: 'interrupt' }>) {

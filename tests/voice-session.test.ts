@@ -78,7 +78,7 @@ function rig(t: { after(fn: () => void): void }, modify?: (options: VoiceOffice)
     notify = new EventTarget();
   });
   send({ t: 'start' });
-  return { frames, send, wait, since, push: (m: NarrationMessage) => push(m), rewound: (ids: string[]) => rewound(new Set(ids)), turn, submissions, stops: () => stopped, closed: () => closed };
+  return { frames, send, wait, since, push: (m: NarrationMessage) => push(m), rewound: (ids: string[]) => rewound(new Set(ids)), turn, changed: () => calls.missionChanged(), submissions, stops: () => stopped, closed: () => closed };
 }
 
 test('sentences and cache replay in order; progress is word exact and only the next send gets the interruption note', async (t) => {
@@ -94,6 +94,11 @@ test('sentences and cache replay in order; progress is word exact and only the n
   assert.deepEqual(r.submissions, []);
   assert.equal(r.since('playback-reset').length, 1);
   r.send({ t: 'type', text: 'Run the third test again' });
+  r.changed();
+  assert.equal(r.since('state').at(-1)?.phase, 'working');
+  assert.deepEqual(r.submissions, [], 'do not paste while Escape is still settling');
+  r.turn.working = false;
+  r.changed();
   r.send({ t: 'type', text: 'Then check the logs' });
   assert.equal(r.stops(), 1);
   const [first, second] = r.submissions;
@@ -135,5 +140,8 @@ test('stale interrupts are silent and stop speaking drops a late synthesis witho
   assert.equal(r.since('sentence').length, 0);
   r.send({ t: 'type', text: 'Cancel and answer this instead' });
   assert.equal(r.stops(), 1);
+  assert.deepEqual(r.submissions, []);
+  r.turn.working = false;
+  r.changed();
   assert.match(r.submissions[0].note ?? '', /No narration playback was reported/);
 });
