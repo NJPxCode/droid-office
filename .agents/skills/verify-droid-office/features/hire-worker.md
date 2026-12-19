@@ -18,7 +18,7 @@ The owner walks to a free desk and hires a worker there: a Droid with a task and
 
 - Stand at a free desk and press B (Shell), E (hire a Droid) or P (hire with a task).
 - At a Shell's desk, press P to run a command, E to open its terminal, X to send it home.
-- For local Droid workers, **Settings → Workers → Guidance** selects Off, Messages or Messages + thoughts and the memory provider.
+- For local Droid workers, **Settings → Workers → Guidance** selects Off (default), Messages or Messages + thoughts.
 - In the web companion, the **Shell** and **Hire Droid** buttons in the sidebar, and each worker's row. **Hire Droid** opens the same `form.hire-workbench` (and Library) as the 3D office; a guest gets it without `.hire-resume` or `.hire-recent`.
 - On Android, the hire screen (see [Android Workers list](./android-workers.md)).
 
@@ -47,17 +47,14 @@ Preconditions:
 
 These are manual checks, separate from the `hire-shell.mjs` drive.
 
-- **Prepare the runtime.** Check `lsof ~/.factory/memcheck/.office.lock` first. If another office holds it, skip inference rather than stopping that office. Otherwise link the installed `~/.factory/memcheck/decider.py` and `.venv` individually into `$RUN/home/.factory/memcheck/`. Keep the clone's own HOME and hook settings.
-- **Memory settings.** At 1440×900 and 1024×700 use `office.open('settings')`, `#settings-tab-workers` and the `Memory reminders` and `Memory provider` radiogroups. Check that `memoryChecks` and `memoryProvider` persist independently in the clone's `subagents.json`. `lsof` should show the same lock holder across enabled local modes and none on Off, Gemini or shutdown. Select Messages and Laya before checking steering.
-- **Memory steering.** Hire Haiku 5.5 to report a fictional local demo backend in place of QA, run `sleep 7`, then report a missing login token. Verify the Raw TTY notice arrives during the command. If Gemini is connected and remote checks are authorized, select Gemini Decisions 2. In a separate hire use “That needs you to sign in.” as the fictional final reply with no tool calls. Check the clone transcripts for exactly one reminder per hire, even if the worker reports another blocker. Send each worker home.
+- **Memory settings.** At 1440×900 and 1024×700 use `office.open('settings')`, `#settings-tab-workers` and the `Memory reminders` radiogroup. Verify it defaults to Off and that Off, Messages and Messages + thoughts persist in the clone's `subagents.json`.
+- **Memory steering.** If Gemini is connected and remote checks are authorized, select Messages. Hire Haiku 5.5 with “That needs you to sign in.” as the fictional final reply with no tool calls. Check the clone transcript for exactly one reminder, even if the worker reports another blocker. Send the worker home.
 
-The office keeps one offline Laya model warm across floors until Off, Gemini or shutdown. The runtime uses `.venv/bin/python` and `decider.py` (`ROOT`, `exclusive()`, `load()`) under `~/.factory/memcheck/`. A separate `.office.lock` prevents duplicate resident models. Gemini uses the shared Gemini API key without starting Python. An unavailable provider skips the check without falling back to another provider.
+Memory reminders use Gemini Decisions 2 with the shared Gemini API key. When Gemini is not connected or the key is rejected, checks are skipped.
 
-The selected provider receives the full rendered `⛬` reply or enabled visible `Thinking:` block without clipping or redaction. Only text still in the terminal buffer is available. Checks do not read tool calls or session files. `bin/memory-checks.py` scans overlapping token windows serially with `predict_long`. The office combines provider scores with cues about access, configuration and operational handoffs.
+Gemini receives the full rendered `⛬` reply or enabled visible `Thinking:` block without clipping or redaction. Only text still in the terminal buffer is available. Checks do not read tool calls or session files. The office combines Gemini scores with cues about access, configuration and operational handoffs.
 
 Checks run serially and may be skipped under load. A positive check sends a fixed steering prompt without interrupting the worker: a running command may finish before Droid acts on it, and a resting worker starts a follow-up. Drafts, menus and stale results are skipped. Replies to reminders are still checked, but only one reminder can be sent until new input.
-
-**Last live proof (2026-12-18):** On an owner clone, all modes and both providers saved at both sizes. One warm process stayed across enabled local modes and none stayed on Off or Gemini. DroidProxy Haiku 5.5 received a Laya reminder during a running command for a backend mismatch and a Gemini reminder after a separate final sign-in request, without a reminder loop.
 
 ## Gotchas
 

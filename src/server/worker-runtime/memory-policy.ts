@@ -56,37 +56,18 @@ const cues = {
   resolved: near(/resolved|successfully|fixed|now works|working now|worked|verified|restored|passed/, /auth|authentication|login|access|credentials?|tokens?|permissions?|vpn/),
 };
 
-// The two models have different score ranges. These are logit coefficients
-// fitted on full replies, not thresholds for individual words or questions.
-const weights = {
-  laya: { person: 2.08, credentials: 1.01, live: 1.61, personalAccess: 2.53, delegation: 2.92, manual: 1.19, network: 1.91, verification: -1.36, accessError: 1.71, deploy: 3.96, requires: 1.93, unsure: 3.14, resolved: -2.85 },
-  gemini: { person: 1.24, credentials: 0.73, live: 2.58, personalAccess: 0.43, delegation: 1.19, manual: 1.78, network: 0.34, verification: -1.38, accessError: 2.26, deploy: 2.63, requires: 0.98, unsure: 1.75, resolved: -2.1 },
-};
+// Logit coefficients fitted on full replies, not thresholds for individual
+// words or questions.
+const weights = { person: 1.24, credentials: 0.73, live: 2.58, personalAccess: 0.43, delegation: 1.19, manual: 1.78, network: 0.34, verification: -1.38, accessError: 2.26, deploy: 2.63, requires: 0.98, unsure: 1.75, resolved: -2.1 };
 const operation = near(/how|where|which account|which profile|who owns/, /deploy\w*|configure\w*|run|launch|install|connect|clone|login|sign in|log in|access/, 60);
-function context(text: string, provider: keyof typeof weights) {
+function context(text: string) {
   const body = text.toLowerCase().replaceAll('’', "'");
   let score = 0;
   for (const key of Object.keys(cues) as (keyof typeof cues)[]) {
     if (key === 'deploy' && !operation.test(body)) continue;
-    if (cues[key].test(body)) score += weights[provider][key];
+    if (cues[key].test(body)) score += weights[key];
   }
   return score;
-}
-
-export function localReminder(text: string, line: string) {
-  try {
-    const { windows, obstacle, knowledge, personal, identity, handoff, setup, environment } = JSON.parse(line);
-    const scores = [obstacle, knowledge, personal, identity, handoff, setup, environment];
-    if (!Number.isSafeInteger(windows) || windows < 1 || scores.some((p) => !Number.isFinite(p) || p < 0 || p > 1)) return false;
-    // Max pooling raises even irrelevant scores on long replies.
-    const background = scores.reduce((sum, p) => sum + p, 0) / scores.length;
-    const model = 7.55 * obstacle + 2.3 * identity + 4.35 * environment - 6.03 * background - 1.44 * setup;
-    if (environment >= 0.3 && substitute.test(text.toLowerCase())) return true;
-    if (identity >= 0.55 && /\b(?:i|we) (?:still )?need (?:a |the )?(?:login|password|token|credentials|access|permission)\b/i.test(text)) return true;
-    return model > 0 && model + context(text, 'laya') >= 6.52 + 1.63 * Math.log(windows);
-  } catch {
-    return false;
-  }
 }
 
 export function remoteReminder(text: string, answers: Record<string, DecisionAnswer>) {
@@ -98,5 +79,5 @@ export function remoteReminder(text: string, answers: Record<string, DecisionAns
     model += scores[key] * answer.noul;
   }
   if (answers.environment.type === 'noul' && answers.environment.noul >= 0.6 && substitute.test(text.toLowerCase())) return true;
-  return model > 0 && model + context(text, 'gemini') >= 8.56;
+  return model > 0 && model + context(text) >= 8.56;
 }

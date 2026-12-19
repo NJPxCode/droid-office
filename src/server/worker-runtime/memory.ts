@@ -1,7 +1,3 @@
-import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import path from 'node:path';
-import { createInterface } from 'node:readline';
 import type { SubagentSettings } from '../../shared/protocol.js';
 import { officeSays } from '../../shared/prompts.js';
 import { readLiveScreen, screenMessages } from '../../shared/thread-live.js';
@@ -9,18 +5,13 @@ import type { TrackedTerminalPosition } from '@wterm/core';
 import { screenBuffer } from '../history.js';
 import type { ServerTerminal } from '../screen.js';
 import { callGeminiDecisions, type GeminiDecisionsStore } from '../gemini-decisions.js';
-import { localReminder, memoryQuestions, remoteReminder } from './memory-policy.js';
+import { memoryQuestions, remoteReminder } from './memory-policy.js';
 
 export type MemoryMode = NonNullable<SubagentSettings['memoryChecks']>;
-type MemoryProvider = NonNullable<SubagentSettings['memoryProvider']>;
 export const MEMORY_REMINDER = officeSays('If you are still blocked or relying on an assumption about access, configuration, ownership or how to proceed, check memory for that specific issue. Ignore this if you are not blocked.');
 
-// Longer messages need multiple serial model windows. Bound a hung child
-// without killing healthy scans at the short-reply deadline.
-const inferenceBudget = (text: string) => Math.min(30_000, 1500 + text.length);
+const GEMINI_TIMEOUT_MS = 2500;
 
-// Share the queue across all floors. The local runtime also checks machine
-// pressure and takes an interprocess lock before it imports MLX.
 export class MemoryDecisions {
   private pending = 0;
   private tail = Promise.resolve();
@@ -32,9 +23,8 @@ export class MemoryDecisions {
   submit(text: string, current: () => boolean, steer: () => void) {
     if (this.pending >= 8) return;
     this.pending++;
-    // A queued local message must never be sent to a newly selected remote provider.
     const signal = this.session?.();
-    const deadline = Date.now() + 500 + inferenceBudget(text);
+    const deadline = Date.now() + 500 + GEMINI_TIMEOUT_MS;
     const active = () => !signal?.aborted && current() && Date.now() < deadline;
     this.tail = this.tail
       .then(async () => {
@@ -51,118 +41,42 @@ export class MemoryDecisions {
 
 export class MemoryChecks {
   mode: MemoryMode = 'off';
-  private provider: MemoryProvider = 'laya';
   private apiKey?: string;
   private session = new AbortController();
-  private child?: ChildProcess;
-  private ready?: Promise<void>;
-  private stopping = false;
-  private retry?: NodeJS.Timeout;
-  private answer?: (line?: string) => void;
-  private readonly runtime: string;
-  private readonly python: string;
   readonly decisions = new MemoryDecisions(
     (text) => this.score(text),
     () => this.session.signal,
   );
 
-  constructor(
-    private readonly home: string,
-    private readonly appDir: string,
-    private readonly gemini?: Pick<GeminiDecisionsStore, 'apiKey' | 'rejected'>,
-  ) {
-    this.runtime = path.join(home, '.factory', 'memcheck');
-    this.python = path.join(this.runtime, '.venv', 'bin', 'python');
-  }
-
-  private get installed() {
-    return existsSync(this.python) && existsSync(path.join(this.runtime, 'decider.py'));
-  }
+  constructor(private readonly gemini?: Pick<GeminiDecisionsStore, 'apiKey' | 'rejected'>) {}
 
   get signal() {
     return this.session.signal;
   }
 
   connectionChanged() {
-    if (this.provider === 'gemini') this.setMode(this.mode, this.provider);
+    this.setMode(this.mode);
   }
 
-  setMode(mode: MemoryMode, provider: MemoryProvider = 'laya') {
-    const apiKey = mode !== 'off' && provider === 'gemini' && !this.gemini?.rejected() ? this.gemini?.apiKey() : undefined;
-    const reset = mode !== this.mode || provider !== this.provider || this.apiKey !== apiKey;
+  setMode(mode: MemoryMode) {
+    const apiKey = mode !== 'off' && !this.gemini?.rejected() ? this.gemini?.apiKey() : undefined;
+    const reset = mode !== this.mode || this.apiKey !== apiKey;
     this.mode = mode;
-    this.provider = provider;
     this.apiKey = apiKey;
     if (reset) {
       const previous = this.session;
       this.session = new AbortController();
       previous.abort();
     }
-    if (mode === 'off' || provider !== 'laya') {
-      clearTimeout(this.retry);
-      this.retry = undefined;
-      this.stopping = !!this.child;
-      this.child?.kill('SIGKILL');
-      return;
-    }
-    if (this.child || this.retry || !this.installed) return;
-    const script = path.join(this.appDir, 'bin', 'memory-checks.py');
-    const child = spawn(this.python, ['-I', '-u', script, this.runtime], { cwd: this.runtime, env: { HOME: this.home, PATH: '/usr/bin:/bin' }, stdio: ['pipe', 'pipe', 'ignore'] });
-    this.child = child;
-    let ready!: () => void;
-    this.ready = new Promise<void>((resolve) => (ready = resolve));
-    const kill = () => child.kill('SIGKILL');
-    const startup = setTimeout(kill, 3500).unref();
-    child.once('error', kill);
-    child.stdin.on('error', kill);
-    createInterface({ input: child.stdout }).on('line', (line) => {
-      if (line === 'ready') {
-        clearTimeout(startup);
-        ready();
-      } else this.answer?.(line);
-    });
-    child.once('close', () => {
-      clearTimeout(startup);
-      ready();
-      this.answer?.();
-      this.child = undefined;
-      if (this.stopping) {
-        this.stopping = false;
-        this.setMode(this.mode, this.provider);
-      } else if (this.mode !== 'off') {
-        this.retry = setTimeout(() => {
-          this.retry = undefined;
-          this.setMode(this.mode, this.provider);
-        }, 15_000).unref();
-      }
-    });
   }
 
   private async score(text: string): Promise<boolean> {
     if (this.mode === 'off') return false;
-    if (this.provider === 'gemini') {
-      const apiKey = this.apiKey;
-      if (!apiKey || this.gemini?.apiKey() !== apiKey || this.gemini.rejected()) return false;
-      return callGeminiDecisions({ apiKey, input: text, questions: memoryQuestions, timeoutMs: 2500, signal: this.signal }).then(
-        (r) => r.ok && !r.blockedReason && this.gemini?.apiKey() === apiKey && !this.gemini.rejected() && remoteReminder(text, r.answers),
-      );
-    }
-    const child = this.child;
-    const signal = this.signal;
-    // Start the inference timeout only after the separately bounded warm-up.
-    await this.ready;
-    if (!child?.stdin || child.killed || child !== this.child || signal.aborted) return false;
-    // Exactly one request can be in flight. Kill a stalled process so a late
-    // response cannot be mistaken for the next worker's decision.
-    return new Promise((resolve) => {
-      const timeout = setTimeout(() => child.kill('SIGKILL'), inferenceBudget(text)).unref();
-      this.answer = (line) => {
-        clearTimeout(timeout);
-        this.answer = undefined;
-        resolve(!!line && !child.killed && localReminder(text, line));
-      };
-      child.stdin?.write(`${JSON.stringify(text)}\n`);
-    });
+    const apiKey = this.apiKey;
+    if (!apiKey || this.gemini?.apiKey() !== apiKey || this.gemini.rejected()) return false;
+    return callGeminiDecisions({ apiKey, input: text, questions: memoryQuestions, timeoutMs: GEMINI_TIMEOUT_MS, signal: this.signal }).then(
+      (r) => r.ok && !r.blockedReason && this.gemini?.apiKey() === apiKey && !this.gemini.rejected() && remoteReminder(text, r.answers),
+    );
   }
 }
 

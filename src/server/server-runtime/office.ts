@@ -345,9 +345,9 @@ export async function startServer(cfg: Config) {
   };
   let wasPresentCardsOn = true;
   const geminiStore = new GeminiDecisionsStore(cfg.dataDir);
-  const memoryChecks = cfg.homeFloor && appDir ? new MemoryChecks(cfg.homeFloor, appDir, geminiStore) : undefined;
+  const memoryChecks = new MemoryChecks(geminiStore);
   const subagents = new Subagents(cfg.dataDir, (state) => {
-    memoryChecks?.setMode(state.memoryChecks ?? 'messages', state.memoryProvider);
+    memoryChecks?.setMode(state.memoryChecks ?? 'off');
     if (wasPresentCardsOn && !state.presentCards) whiteboardPresent.clearPending();
     void ((wasPresentCardsOn = state.presentCards), syncOfficeMcp(state.officeMcp), broadcast({ t: 'subagents', state }), missionChanged());
     for (const floor of floors.values()) floor.whiteboard.apps.settingsChanged();
@@ -2246,7 +2246,7 @@ export async function startServer(cfg: Config) {
         const before = subagents.settings;
         const err = subagents.set(msg.settings, who);
         if (err) return stop(err);
-        if (before.memoryChecks !== subagents.settings.memoryChecks || before.memoryProvider !== subagents.settings.memoryProvider) {
+        if (before.memoryChecks !== subagents.settings.memoryChecks) {
           toastAll(`${who} changed memory reminders`);
           break;
         }
@@ -2505,7 +2505,7 @@ export async function startServer(cfg: Config) {
   });
   const stopClientTimers = transport.startTimers((wid, c) => (wid === OFFICE_SHELL_ID ? floorOf(c)?.shell.attach(c.id) : attachTerminal(wid, c)), devices);
   await new Promise<void>((resolve, reject) => void (server.once('error', reject), server.listen(cfg.port, '127.0.0.1', () => resolve())));
-  memoryChecks?.setMode(subagents.settings.memoryChecks ?? 'messages', subagents.settings.memoryProvider);
+  memoryChecks.setMode(subagents.settings.memoryChecks ?? 'off');
   try {
     process.send?.({ t: 'office.listening', port: (server.address() as AddressInfo | null)?.port ?? cfg.port });
   } catch {}

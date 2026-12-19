@@ -169,23 +169,14 @@ export function workersRows(net: Net) {
       ['messages', 'Messages'],
       ['thoughts', 'Messages + thoughts'],
     ] as const,
-    () => store.subagents.memoryChecks ?? 'messages',
+    () => store.subagents.memoryChecks ?? 'off',
     (mode) => net.send({ t: 'subagents.set', settings: { ...subagentSettings(), memoryChecks: mode } }),
   );
-  const memoryProvider = radios<NonNullable<SubagentSettings['memoryProvider']>>(
-    'Memory provider',
-    [
-      ['laya', 'Laya (local)'],
-      ['gemini', 'Gemini Decisions 2'],
-    ] as const,
-    () => store.subagents.memoryProvider ?? 'laya',
-    (provider) => net.send({ t: 'subagents.set', settings: { ...subagentSettings(), memoryProvider: provider } }),
-  );
-  const providerNote = desc();
+  const memoryNote = desc();
   const paintMemory = () => {
-    void (memoryChecks.paint(), memoryProvider.paint());
+    memoryChecks.paint();
     const missing = !store.gemini.connected || store.gemini.rejected;
-    providerNote.textContent = `Laya requires ~/.factory/memcheck. Gemini sends full replies and any enabled visible thoughts to Google without redaction.${missing ? ' Connect a valid Gemini key in Connections to use it.' : ''}`;
+    memoryNote.textContent = `Remind local workers to check memory based on their replies and optionally visible thoughts. Uses Gemini Decisions 2 and sends full replies and any enabled visible thoughts to Google without redaction.${missing ? ' Connect a valid Gemini key in Connections to use it.' : ''}`;
   };
   const autoContinueOn = toggle(
     'Auto-continue on usage limits',
@@ -263,10 +254,9 @@ export function workersRows(net: Net) {
       group(
         'Guidance',
         card('Memory reminders', {
-          desc: desc('Remind local workers to check memory based on their replies and optionally visible thoughts. Off stops checks and releases the local model.'),
+          desc: memoryNote,
           control: memoryChecks.row,
         }),
-        card('Memory provider', { desc: providerNote, control: memoryProvider.row }),
         card('Prompts', { desc: promptsNote, control: promptsOpen }),
         card('Bundled skills', { desc: bundledSkillsNote, control: bundledSkillsOn.el, below: [bundledSkillsDisclosure] }),
         reviewRow,

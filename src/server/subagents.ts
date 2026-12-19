@@ -49,7 +49,6 @@ export function cleanSettings(raw: unknown, base: SubagentSettings = SUBAGENT_DE
     visits: bool('visits'),
     denyTask: bool('denyTask'),
     memoryChecks: r.memoryChecks === 'off' || r.memoryChecks === 'messages' || r.memoryChecks === 'thoughts' ? r.memoryChecks : base.memoryChecks,
-    memoryProvider: r.memoryProvider === 'gemini' || r.memoryProvider === 'laya' ? r.memoryProvider : base.memoryProvider,
     appCardBuilds: bool('appCardBuilds'),
     presentCards: bool('presentCards'),
     maxPerLead: max,

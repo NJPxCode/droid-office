@@ -263,7 +263,6 @@ export type SubagentSettings = {
   visits: boolean;
   denyTask: boolean;
   memoryChecks?: 'off' | 'messages' | 'thoughts';
-  memoryProvider?: 'laya' | 'gemini';
   appCardBuilds: boolean;
   presentCards: boolean;
 };
@@ -275,8 +274,7 @@ export const SUBAGENT_DEFAULTS: SubagentSettings = {
   wakeLead: true,
   visits: true,
   denyTask: true,
-  memoryChecks: 'messages',
-  memoryProvider: 'laya',
+  memoryChecks: 'off',
   appCardBuilds: true,
   presentCards: true,
 };
