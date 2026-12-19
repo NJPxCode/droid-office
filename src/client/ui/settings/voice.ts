@@ -20,8 +20,12 @@ import { playVoicePreview } from '../../voice/audio';
 import { h } from '../dom';
 import { disclosure, field } from '../kit';
 import { modelPicker } from '../model-picker';
-import { droidDisplayName, factoryModels, pickerModel } from '../models';
+import { pickerModel } from '../models';
 import { desc, group, setting } from './helpers';
+
+type RewriteSettingsRequest = VoiceSettingsRequest & { rewriteKey?: string };
+type RewriteSettingsResponse = VoiceSettingsResponse & { rewriteConfigured?: boolean };
+const rewritePickerEntry = (id: string) => ({ ...pickerModel({ id, displayName: id }), scope: 'OpenRouter', group: 'OpenRouter' });
 
 async function voiceApi<Response>(path: string, signal: AbortSignal, request?: object) {
   const res = await fetch(withToken(path), {
@@ -44,7 +48,7 @@ export function voiceRows() {
   let providers: VoiceProvidersResponse | undefined;
   let previewUrl: ReturnType<typeof playVoicePreview> | undefined;
   let pending = false;
-  let loadedModels = false;
+  let rewriteConfigured = false;
   let editing: VoiceProfile | undefined;
   const error = h('p.note.bad', { role: 'alert', hidden: true });
   const status = h('p.setting-note.info', { role: 'status', hidden: true });
@@ -63,6 +67,8 @@ export function voiceRows() {
   const personality = h('textarea.input', { rows: 3, required: true, maxlength: '4000' });
   const personalityPreset = h('select.select', {}, h('option', { value: '' }, 'Custom'), ...VOICE_PROFILES.map((p) => h('option', { value: p.id }, p.name)));
   const providerNotes = h('textarea.input', { rows: 2, maxlength: '4000' });
+  const rewriteStatus = desc();
+  const rewriteKey = h('input.input', { type: 'password', required: true, maxlength: '512', autocomplete: 'new-password', spellcheck: 'false' });
 
   function feedback(message = '', failure = '') {
     status.textContent = message;
@@ -94,6 +100,29 @@ export function voiceRows() {
   const saveProfile = h('button.btn.sm.accent', { type: 'submit' }, 'Save profile');
   const testPhrase = h('button.btn.sm', { type: 'submit' }, 'Play test phrase');
   const addProvider = h('button.btn.sm.accent', { type: 'submit' }, 'Add provider');
+  const saveKey = h('button.btn.sm', { type: 'submit' }, 'Set key');
+  const clearKey = h(
+    'button.btn.sm.ghost',
+    {
+      type: 'button',
+      onclick: () => {
+        if (confirm('Remove the OpenRouter key? Calls will use the speech fallback.')) void save({ rewriteKey: '' });
+      },
+    },
+    'Clear key',
+  );
+  const rewriteForm = h(
+    'form.stack.tight',
+    {
+      onsubmit: (e: Event) => {
+        e.preventDefault();
+        const key = rewriteKey.value.trim();
+        if (key) void save({ rewriteKey: key });
+      },
+    },
+    field('OpenRouter API key', rewriteKey),
+    h('div.row.wrap', {}, saveKey, clearKey),
+  );
   const editor = h(
     'form.stack.tight',
     {
@@ -127,7 +156,7 @@ export function voiceRows() {
   );
   const model = modelPicker({
     label: 'Rewrite model',
-    models: [],
+    models: [rewritePickerEntry(DEFAULT_VOICE_REWRITE_MODEL)],
     value: DEFAULT_VOICE_REWRITE_MODEL,
     allowCustom: true,
     onChange: (rewriteModel) => void save({ rewriteModel }),
@@ -146,6 +175,7 @@ export function voiceRows() {
   function paintDisabled() {
     profile.disabled = newProfile.disabled = editProfile.disabled = removeProfile.disabled = saveProfile.disabled = testPhrase.disabled = pending || !settings;
     addProvider.disabled = refresh.disabled = pending;
+    rewriteKey.disabled = saveKey.disabled = clearKey.disabled = pending || !settings;
     model.setDisabled(pending || !settings);
     for (const button of modelDownloads.querySelectorAll('button')) button.disabled = pending;
   }
@@ -157,7 +187,12 @@ export function voiceRows() {
     profileInfo.textContent = `${active.personality} · ${providers?.providers.find((p) => p.id === active.provider)?.name ?? active.provider}`;
     const custom = settings?.customProfiles.some((p) => p.id === active.id) ?? false;
     editProfile.hidden = removeProfile.hidden = !custom;
-    model.set(settings?.rewriteModel ?? DEFAULT_VOICE_REWRITE_MODEL);
+    const rewriteModel = settings?.rewriteModel ?? DEFAULT_VOICE_REWRITE_MODEL;
+    model.setModels([...new Set([DEFAULT_VOICE_REWRITE_MODEL, rewriteModel])].map(rewritePickerEntry));
+    model.set(rewriteModel);
+    rewriteStatus.textContent = !settings ? 'Reading rewrite settings…' : rewriteConfigured ? 'OpenRouter is configured.' : 'OpenRouter is not configured. Calls use the speech fallback.';
+    saveKey.textContent = rewriteConfigured ? 'Replace key' : 'Set key';
+    clearKey.hidden = !rewriteConfigured;
   }
 
   function paintProviders() {
@@ -209,10 +244,13 @@ export function voiceRows() {
     void save({ profileId: VOICE_PROFILES[0].id, customProfiles: settings.customProfiles.filter((p) => p.id !== current.id) }, true);
   }
 
-  async function save(request: VoiceSettingsRequest, close = false) {
+  async function save(request: RewriteSettingsRequest, close = false) {
     await run(async () => {
-      settings = (await voiceApi<VoiceSettingsResponse>(VOICE_API.settings, signal, request)).settings;
+      const result = await voiceApi<RewriteSettingsResponse>(VOICE_API.settings, signal, request);
       if (signal.aborted) return;
+      settings = result.settings;
+      rewriteConfigured = result.rewriteConfigured === true;
+      if (request.rewriteKey !== undefined) rewriteKey.value = '';
       if (close) closeEditor();
       feedback('Saved for the next call.');
     });
@@ -252,24 +290,12 @@ export function voiceRows() {
   }
 
   async function load() {
-    if (!loadedModels) {
-      loadedModels = true;
-      void factoryModels().then(
-        (list) => {
-          if (signal.aborted) return;
-          const fallback = { id: DEFAULT_VOICE_REWRITE_MODEL, displayName: droidDisplayName(DEFAULT_VOICE_REWRITE_MODEL) };
-          model.setModels((list.some((m) => m.id === fallback.id) ? list : [fallback, ...list]).map(pickerModel));
-        },
-        () => {
-          loadedModels = false;
-        },
-      );
-    }
     await run(async () => {
-      const [voiceSettings, voiceProviders] = await Promise.allSettled([voiceApi<VoiceSettingsResponse>(VOICE_API.settings, signal), voiceApi<VoiceProvidersResponse>(VOICE_API.providers, signal)]);
+      const [voiceSettings, voiceProviders] = await Promise.allSettled([voiceApi<RewriteSettingsResponse>(VOICE_API.settings, signal), voiceApi<VoiceProvidersResponse>(VOICE_API.providers, signal)]);
       if (signal.aborted) return;
       if (voiceSettings.status === 'fulfilled') {
         settings = voiceSettings.value.settings;
+        rewriteConfigured = voiceSettings.value.rewriteConfigured === true;
         paintProfiles();
       }
       if (voiceProviders.status === 'fulfilled') {
@@ -294,6 +320,7 @@ export function voiceRows() {
     personalityPreset.value = VOICE_PROFILES.find((p) => p.personality === personality.value)?.id ?? '';
   });
   paintDisabled();
+  paintProfiles();
   return {
     groups: [
       group(null, status, error),
@@ -304,10 +331,11 @@ export function voiceRows() {
           control: profile,
           below: [h('div.row.wrap', {}, newProfile, editProfile, removeProfile), editor],
         }),
-        setting('Rewrite model', { desc: desc(`Turns Orchestrator messages into speech. The default is the Thread-title model (${DEFAULT_VOICE_REWRITE_MODEL}).`), control: model.element }),
+        setting('Rewrite model', { desc: desc(`The default is the Thread-title model (${DEFAULT_VOICE_REWRITE_MODEL}). Enter an OpenRouter model ID to use a different model.`), control: model.element }),
+        setting('OpenRouter API key', { desc: rewriteStatus, below: [rewriteForm] }),
         setting('Test phrase', { desc: desc('Preview the selected profile, or the custom profile you are editing.'), below: [phraseForm] }),
       ),
-      group('Speech providers', setting('Voice providers', { control: refresh, below: [providerList, providerForm, modelDownloads, openWorker] })),
+      group('Speech providers', setting('Providers', { control: refresh, below: [providerList, providerForm, modelDownloads, openWorker] })),
     ],
     load,
     dispose() {

@@ -242,6 +242,7 @@ test('Voice settings independently choose a voice and personality, preview audio
   page.setDefaultTimeout(5000);
   await page.setViewportSize({ width: 1024, height: 700 });
   let settings = defaultVoiceNarrationSettings();
+  let rewriteConfigured = false;
   const requests: { path: string; method: string; body: unknown }[] = [];
   await ctx.route('**/*', (route) => route.abort());
   await ctx.route(`${origin}/`, (route) => route.fulfill({ contentType: 'text/html', body: '<main id="settings-pane-voice"></main>' }));
@@ -251,10 +252,13 @@ test('Voice settings independently choose a voice and personality, preview audio
     const method = req.method();
     const body = req.postDataJSON();
     requests.push({ path, method, body });
-    if (path === '/api/agents/droid/models') return route.fulfill({ json: { models: [{ id: 'claude-haiku-5-5', displayName: 'Claude Haiku 5.5', provider: 'anthropic' }] } });
     if (path === VOICE_API.settings) {
-      if (method === 'POST') settings = { ...settings, ...(body as VoiceSettingsRequest) };
-      return route.fulfill({ json: { settings } });
+      if (method === 'POST') {
+        const { rewriteKey, ...patch } = body as VoiceSettingsRequest & { rewriteKey?: string };
+        settings = { ...settings, ...patch };
+        if (rewriteKey !== undefined) rewriteConfigured = Boolean(rewriteKey);
+      }
+      return route.fulfill({ json: { settings, rewriteConfigured } });
     }
     if (path === VOICE_API.providers)
       return route.fulfill({
@@ -311,9 +315,26 @@ test('Voice settings independently choose a voice and personality, preview audio
   await page.waitForFunction(() => document.querySelector('audio')?.readyState === HTMLMediaElement.HAVE_ENOUGH_DATA);
   assert.deepEqual(requests.find(({ path }) => path === VOICE_API.testPhrase)?.body, { text: 'The checks are complete. Everything passed.', profileId: settings.profileId });
   await page.getByRole('button', { name: 'Rewrite model' }).click();
-  await page.getByText('Claude Haiku 5.5', { exact: true }).click();
+  await page.getByLabel('Search rewrite model').fill('z-ai/glm-5.3-flash');
+  await page.getByRole('option', { name: /Use z-ai\/glm-5.3-flash/ }).click();
   await page.getByText('Saved for the next call.').waitFor();
-  assert.equal(settings.rewriteModel, 'claude-haiku-5-5');
+  assert.equal(settings.rewriteModel, 'z-ai/glm-5.3-flash');
+  await page.getByText('OpenRouter is not configured. Calls use the speech fallback.').waitFor();
+  const key = page.getByLabel('OpenRouter API key', { exact: true });
+  await key.fill('stub-openrouter-key');
+  await page.getByRole('button', { name: 'Set key', exact: true }).click();
+  await page.getByText('OpenRouter is configured.', { exact: true }).waitFor();
+  assert.equal(await key.inputValue(), '');
+  await key.fill('stub-replacement-key');
+  await page.getByRole('button', { name: 'Replace key', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector<HTMLInputElement>('input[type=password]')?.value === '');
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Clear key', exact: true }).click();
+  await page.getByText('OpenRouter is not configured. Calls use the speech fallback.').waitFor();
+  assert.deepEqual(
+    requests.filter(({ path, body }) => path === VOICE_API.settings && body && typeof body === 'object' && 'rewriteKey' in body).map(({ body }) => body),
+    [{ rewriteKey: 'stub-openrouter-key' }, { rewriteKey: 'stub-replacement-key' }, { rewriteKey: '' }],
+  );
 
   await page.getByText('Set up a provider', { exact: true }).click();
   await page.getByLabel('What should the setup agent configure?').fill('Set up cloud TTS for PCM WAV.');
