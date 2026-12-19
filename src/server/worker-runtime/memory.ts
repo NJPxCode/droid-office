@@ -11,29 +11,8 @@ import type { ServerTerminal } from '../screen.js';
 
 export type MemoryMode = NonNullable<SubagentSettings['memoryChecks']>;
 export const MEMORY_REMINDER = officeSays(
-  'If you are still blocked on access, credentials, a location, ownership or how to proceed, check memory for that specific issue. Respect permissions and keep secrets private. Ignore this if resolved or inapplicable.',
+  'If you are still blocked or relying on an assumption about access, configuration, ownership or how to proceed, check memory for that specific issue. Respect permissions and keep secrets private. Ignore this if resolved or inapplicable.',
 );
-
-const program = `import fcntl, json, subprocess, sys
-sys.path.insert(0, sys.argv[1])
-import decider
-resident = (decider.ROOT / ".office.lock").open("a")
-fcntl.flock(resident, fcntl.LOCK_EX | fcntl.LOCK_NB)
-with decider.exclusive():
-    agent = decider.load()
-    decider.decide("Ready.", agent)
-print("ready")
-for line in sys.stdin:
-    admitted = False
-    try:
-        with decider.exclusive():
-            admitted = True
-            answer = decider.decide(json.loads(line), agent)
-    except (OSError, MemoryError, subprocess.SubprocessError):
-        if admitted:
-            raise
-        answer = False
-    print("remind" if answer else "ok")`;
 
 // Share the queue across all floors. The local runtime also checks machine
 // pressure and takes an interprocess lock before it imports MLX.
@@ -69,7 +48,10 @@ export class MemoryChecks {
   private readonly python: string;
   readonly decisions = new MemoryDecisions((text) => this.score(text));
 
-  constructor(private readonly home: string) {
+  constructor(
+    private readonly home: string,
+    private readonly appDir: string,
+  ) {
     this.runtime = path.join(home, '.factory', 'memcheck');
     this.python = path.join(this.runtime, '.venv', 'bin', 'python');
   }
@@ -88,7 +70,8 @@ export class MemoryChecks {
       return;
     }
     if (this.child || this.retry || !this.installed) return;
-    const child = spawn(this.python, ['-I', '-u', '-c', program, this.runtime], { cwd: this.runtime, env: { HOME: this.home, PATH: '/usr/bin:/bin' }, stdio: ['pipe', 'pipe', 'ignore'] });
+    const script = path.join(this.appDir, 'bin', 'memory-checks.py');
+    const child = spawn(this.python, ['-I', '-u', script, this.runtime], { cwd: this.runtime, env: { HOME: this.home, PATH: '/usr/bin:/bin' }, stdio: ['pipe', 'pipe', 'ignore'] });
     this.child = child;
     const kill = () => child.kill('SIGKILL');
     const startup = setTimeout(kill, 3500).unref();

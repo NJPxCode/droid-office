@@ -74,7 +74,7 @@ test('restored scrollback and tool-only messages do not trigger the model', () =
 test('the same decider handles both enabled modes and Off stops decisions', async (t) => {
   const home = mkdtempSync(path.join(tmpdir(), 'office-memory-'));
   const dir = path.join(home, '.factory', 'memcheck');
-  const checks = new MemoryChecks(home);
+  const checks = new MemoryChecks(home, process.cwd());
   t.after(() => void (checks.setMode('off'), rmSync(home, { recursive: true, force: true })));
   mkdirSync(path.join(dir, '.venv', 'bin'), { recursive: true });
   writeFileSync(path.join(dir, 'decider.py'), '');
@@ -89,6 +89,44 @@ test('the same decider handles both enabled modes and Off stops decisions', asyn
     );
   }
   assert.deepEqual(nudges, ['thoughts']);
+});
+
+test('the resident policy rejoins wrapped login requests and requires model confirmation, not keywords', async (t) => {
+  const home = mkdtempSync(path.join(tmpdir(), 'office-policy-'));
+  const dir = path.join(home, '.factory', 'memcheck');
+  const checks = new MemoryChecks(home, process.cwd());
+  t.after(() => void (checks.setMode('off'), rmSync(home, { recursive: true, force: true })));
+  mkdirSync(path.join(dir, '.venv', 'bin'), { recursive: true });
+  writeFileSync(path.join(dir, '.venv', 'bin', 'python'), '#!/bin/sh\nexec python3 "$@"\n', { mode: 0o700 });
+  writeFileSync(
+    path.join(dir, 'decider.py'),
+    `from contextlib import nullcontext
+from pathlib import Path
+ROOT = Path(__file__).parent
+exclusive = nullcontext
+load = object
+sentences = str.splitlines
+def words(s): return set(s.lower().rstrip(".").split())
+QUESTIONS = {"blocked": {}, "unsure": {}}
+CONFIRM = {"agent": {}}
+def predict(agent, sentence, questions):
+    if "check" in questions:
+        return {"check": {"noul": 0.656 if sentence == "That needs you to sign in." else 0.467}}
+    if "agent" in questions:
+        return {"agent": {"probabilities": {"stuck": 0.578}}, "access": {"noul": 0.34}}
+    return {"blocked": {"noul": 0.528 if sentence.startswith("I couldn't") else 0.2}, "unsure": {"noul": 0.58}}
+`,
+  );
+  checks.setMode('messages');
+  const nudges: string[] = [];
+  for (const text of ['Not quite', 'I used the other login.', 'That needs you to\nsign in.', "I couldn't check the code."]) {
+    await checks.decisions.submit(
+      text,
+      () => true,
+      () => nudges.push(text),
+    );
+  }
+  assert.deepEqual(nudges, ['That needs you to\nsign in.', "I couldn't check the code."]);
 });
 
 test('one inference at a time and no stale steering after input changes', async () => {

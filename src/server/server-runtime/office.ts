@@ -344,7 +344,7 @@ export async function startServer(cfg: Config) {
     });
   };
   let wasPresentCardsOn = true;
-  const memoryChecks = cfg.homeFloor ? new MemoryChecks(cfg.homeFloor) : undefined;
+  const memoryChecks = cfg.homeFloor && appDir ? new MemoryChecks(cfg.homeFloor, appDir) : undefined;
   const subagents = new Subagents(cfg.dataDir, (state) => {
     memoryChecks?.setMode(state.memoryChecks ?? 'messages');
     if (wasPresentCardsOn && !state.presentCards) whiteboardPresent.clearPending();
