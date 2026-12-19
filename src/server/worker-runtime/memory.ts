@@ -8,27 +8,40 @@ import { readLiveScreen, screenMessages } from '../../shared/thread-live.js';
 import type { TrackedTerminalPosition } from '@wterm/core';
 import { screenBuffer } from '../history.js';
 import type { ServerTerminal } from '../screen.js';
+import { callGeminiDecisions, type GeminiDecisionsStore } from '../gemini-decisions.js';
+import { localReminder, memoryQuestions, remoteReminder } from './memory-policy.js';
 
 export type MemoryMode = NonNullable<SubagentSettings['memoryChecks']>;
+type MemoryProvider = NonNullable<SubagentSettings['memoryProvider']>;
 export const MEMORY_REMINDER = officeSays(
   'If you are still blocked or relying on an assumption about access, configuration, ownership or how to proceed, check memory for that specific issue. Respect permissions and keep secrets private. Ignore this if resolved or inapplicable.',
 );
+
+// Longer messages need multiple serial model windows. Bound a hung child
+// without killing healthy scans at the short-reply deadline.
+const inferenceBudget = (text: string) => Math.min(30_000, 1500 + text.length);
 
 // Share the queue across all floors. The local runtime also checks machine
 // pressure and takes an interprocess lock before it imports MLX.
 export class MemoryDecisions {
   private pending = 0;
   private tail = Promise.resolve();
-  constructor(private readonly score: (text: string) => Promise<boolean>) {}
+  constructor(
+    private readonly score: (text: string) => Promise<boolean>,
+    private readonly session?: () => AbortSignal,
+  ) {}
 
   submit(text: string, current: () => boolean, steer: () => void) {
     if (this.pending >= 8) return;
     this.pending++;
-    const deadline = Date.now() + 2000;
+    // A queued local message must never be sent to a newly selected remote provider.
+    const signal = this.session?.();
+    const deadline = Date.now() + 500 + inferenceBudget(text);
+    const active = () => !signal?.aborted && current() && Date.now() < deadline;
     this.tail = this.tail
       .then(async () => {
         try {
-          if (current() && Date.now() < deadline && (await this.score(text)) && Date.now() < deadline && current()) steer();
+          if (active() && (await this.score(text)) && active()) steer();
         } finally {
           this.pending--;
         }
@@ -40,29 +53,54 @@ export class MemoryDecisions {
 
 export class MemoryChecks {
   mode: MemoryMode = 'off';
+  private provider: MemoryProvider = 'laya';
+  private apiKey?: string;
+  private session = new AbortController();
   private child?: ChildProcess;
+  private ready?: Promise<void>;
   private stopping = false;
   private retry?: NodeJS.Timeout;
-  private answer?: (positive: boolean) => void;
+  private answer?: (line?: string) => void;
   private readonly runtime: string;
   private readonly python: string;
-  readonly decisions = new MemoryDecisions((text) => this.score(text));
+  readonly decisions = new MemoryDecisions(
+    (text) => this.score(text),
+    () => this.session.signal,
+  );
 
   constructor(
     private readonly home: string,
     private readonly appDir: string,
+    private readonly gemini?: Pick<GeminiDecisionsStore, 'apiKey' | 'rejected'>,
   ) {
     this.runtime = path.join(home, '.factory', 'memcheck');
     this.python = path.join(this.runtime, '.venv', 'bin', 'python');
   }
 
-  get installed() {
+  private get installed() {
     return existsSync(this.python) && existsSync(path.join(this.runtime, 'decider.py'));
   }
 
-  setMode(mode: MemoryMode) {
+  get signal() {
+    return this.session.signal;
+  }
+
+  connectionChanged() {
+    if (this.provider === 'gemini') this.setMode(this.mode, this.provider);
+  }
+
+  setMode(mode: MemoryMode, provider: MemoryProvider = 'laya') {
+    const apiKey = mode !== 'off' && provider === 'gemini' && !this.gemini?.rejected() ? this.gemini?.apiKey() : undefined;
+    const reset = mode !== this.mode || provider !== this.provider || this.apiKey !== apiKey;
     this.mode = mode;
-    if (mode === 'off') {
+    this.provider = provider;
+    this.apiKey = apiKey;
+    if (reset) {
+      const previous = this.session;
+      this.session = new AbortController();
+      previous.abort();
+    }
+    if (mode === 'off' || provider !== 'laya') {
       clearTimeout(this.retry);
       this.retry = undefined;
       this.stopping = !!this.child;
@@ -73,44 +111,59 @@ export class MemoryChecks {
     const script = path.join(this.appDir, 'bin', 'memory-checks.py');
     const child = spawn(this.python, ['-I', '-u', script, this.runtime], { cwd: this.runtime, env: { HOME: this.home, PATH: '/usr/bin:/bin' }, stdio: ['pipe', 'pipe', 'ignore'] });
     this.child = child;
+    let ready!: () => void;
+    this.ready = new Promise<void>((resolve) => (ready = resolve));
     const kill = () => child.kill('SIGKILL');
     const startup = setTimeout(kill, 3500).unref();
     child.once('error', kill);
     child.stdin.on('error', kill);
     createInterface({ input: child.stdout }).on('line', (line) => {
-      if (line === 'ready') clearTimeout(startup);
-      else if (line === 'ok' || line === 'remind') this.answer?.(line === 'remind');
+      if (line === 'ready') {
+        clearTimeout(startup);
+        ready();
+      } else this.answer?.(line);
     });
     child.once('close', () => {
       clearTimeout(startup);
-      this.answer?.(false);
+      ready();
+      this.answer?.();
       this.child = undefined;
       if (this.stopping) {
         this.stopping = false;
-        this.setMode(this.mode);
+        this.setMode(this.mode, this.provider);
       } else if (this.mode !== 'off') {
         this.retry = setTimeout(() => {
           this.retry = undefined;
-          this.setMode(this.mode);
+          this.setMode(this.mode, this.provider);
         }, 15_000).unref();
       }
     });
   }
 
-  private score(text: string): Promise<boolean> {
+  private async score(text: string): Promise<boolean> {
+    if (this.mode === 'off') return false;
+    if (this.provider === 'gemini') {
+      const apiKey = this.apiKey;
+      if (!apiKey || this.gemini?.apiKey() !== apiKey || this.gemini.rejected()) return false;
+      return callGeminiDecisions({ apiKey, input: text, questions: memoryQuestions, timeoutMs: 2500, signal: this.signal }).then(
+        (r) => r.ok && !r.blockedReason && this.gemini?.apiKey() === apiKey && !this.gemini.rejected() && remoteReminder(text, r.answers),
+      );
+    }
     const child = this.child;
-    if (!child?.stdin || child.killed) return Promise.resolve(false);
+    const signal = this.signal;
+    // Start the inference timeout only after the separately bounded warm-up.
+    await this.ready;
+    if (!child?.stdin || child.killed || child !== this.child || signal.aborted) return false;
     // Exactly one request can be in flight. Kill a stalled process so a late
     // response cannot be mistaken for the next worker's decision.
     return new Promise((resolve) => {
-      const timeout = setTimeout(() => child.kill('SIGKILL'), 1500).unref();
-      this.answer = (positive) => {
+      const timeout = setTimeout(() => child.kill('SIGKILL'), inferenceBudget(text)).unref();
+      this.answer = (line) => {
         clearTimeout(timeout);
         this.answer = undefined;
-        resolve(positive && !child.killed);
+        resolve(!!line && !child.killed && localReminder(text, line));
       };
-      const input = text.length > 32768 ? `${text.slice(0, 16384)}\n${text.slice(-16383)}` : text;
-      child.stdin?.write(`${JSON.stringify(input)}\n`);
+      child.stdin?.write(`${JSON.stringify(text)}\n`);
     });
   }
 }
@@ -130,6 +183,10 @@ export class ReplyTracker {
 
   dispose() {
     this.anchor?.dispose();
+  }
+
+  nextRow() {
+    return (this.anchor ? (this.anchor.resolve()?.row ?? -1) : this.newest) + 1;
   }
 
   read(rows: string[], base: number, mode: MemoryMode, now: number, baseline = false) {
@@ -179,16 +236,18 @@ export function watchReplies(term: ServerTerminal, checks: MemoryChecks, valid: 
   let timer: NodeJS.Timeout | undefined;
   let streaming = false;
   let suffix = '';
+  let resizedUntil = 0;
+  let reprinting = false;
   const schedule = () => {
-    timer ??= setTimeout(sample, 90).unref();
+    timer ??= setTimeout(() => (reprinting ? reset() : sample()), 90).unref();
   };
   function sample(baseline = false) {
     timer = undefined;
     if (!valid()) return;
-    // Include scrollback so a tool panel following a reply in the same PTY
-    // write cannot push its marker off the top before the first sample.
+    // Start after the last completed marker, not a fixed distance from the
+    // bottom: a long reply or tool panel can fill the whole viewport.
     const buf = screenBuffer(term.screenView('normal'));
-    const start = Math.max(0, buf.length - 160);
+    const start = Math.min(buf.length, tracker.nextRow());
     const rows = Array.from({ length: buf.length - start }, (_, i) => buf.getLine(start + i)?.translateToString(true) ?? '');
     const result = tracker.read(rows, start, enabled() ? checks.mode : 'off', Date.now(), baseline);
     streaming = result.streaming;
@@ -199,22 +258,41 @@ export function watchReplies(term: ServerTerminal, checks: MemoryChecks, valid: 
     }
     if (result.pending) schedule();
   }
-  function dispose() {
+  function reset() {
     clearTimeout(timer);
+    timer = undefined;
+    reprinting = false;
+    suffix = '';
     tracker.dispose();
+    tracker = new ReplyTracker(term.core);
+    sample(true);
   }
+  function changed() {
+    reset();
+    checks.signal.addEventListener('abort', changed, { once: true });
+  }
+  checks.signal.addEventListener('abort', changed, { once: true });
   sample(true);
   return {
-    dispose,
+    dispose() {
+      clearTimeout(timer);
+      tracker.dispose();
+      checks.signal.removeEventListener('abort', changed);
+    },
     write(data: string) {
       const chunk = suffix + data;
       suffix = chunk.slice(-8);
-      if (streaming || chunk.includes('⛬') || chunk.includes('Thinking:')) schedule();
+      // SIGWINCH can cause a delayed clear and replay after the PTY resize.
+      if (Date.now() < resizedUntil && (reprinting || chunk.includes('\x1b[2J') || chunk.includes('\x1b[3J'))) {
+        reprinting = true;
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      if (reprinting || streaming || chunk.includes('⛬') || chunk.includes('Thinking:')) schedule();
     },
     resize() {
-      dispose();
-      tracker = new ReplyTracker(term.core);
-      sample(true);
+      reset();
+      resizedUntil = Date.now() + 1000;
     },
   };
 }

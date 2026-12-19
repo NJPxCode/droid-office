@@ -62,6 +62,7 @@ export function subagentSettings(): SubagentSettings {
     visits: visits ?? true,
     denyTask: denyTask ?? true,
     memoryChecks: store.subagents.memoryChecks ?? 'messages',
+    memoryProvider: store.subagents.memoryProvider ?? 'laya',
     appCardBuilds: appCardBuilds ?? true,
     presentCards: presentCards ?? true,
     ...(agent ? { agent } : {}),

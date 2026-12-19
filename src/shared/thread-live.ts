@@ -195,15 +195,16 @@ const paragraphs = (lines: readonly string[]): string =>
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 function screenBlock(transcript: readonly string[], row: number, thought: boolean, isolate = false) {
-  const body = thought ? [] : [transcript[row].replace(MESSAGE, '')];
+  const body = thought ? [] : [transcript[row].replace(isolate ? /^⛬ {0,2}/ : MESSAGE, '')];
   let end = row + 1;
   for (; end < transcript.length; end++) {
     const line = transcript[end];
     if (STEP_HEADER.test(line) || toolHeader(transcript, end) || MESSAGE.test(line) || THOUGHT.test(line)) break;
     if (isolate && /^ {0,3}(?:[>›] |Hooks (?:PreToolUse|PostToolUse|UserPromptSubmit|Stop)\b)/.test(line)) break;
-    body.push(line);
+    body.push(isolate ? dedent(line) : line);
   }
-  return { text: paragraphs(body), end };
+  if (isolate && !body.at(-1)) body.pop();
+  return { text: isolate ? body.join('\n') : paragraphs(body), end };
 }
 export function screenMessages(transcript: readonly string[]) {
   const blocks: { row: number; kind: 'thinking' | 'text'; text: string; closed: boolean }[] = [];

@@ -32,7 +32,7 @@ export function createWorkerTurns(ctx: WorkerTurnsDependencies) {
   function write(id: string, data: string) {
     const w = ctx.workers.get(id);
     if (!w?.pty) return false;
-    w.inputEpoch = (w.inputEpoch ?? 0) + 1;
+    if (!/^(?:\x1b\[[IO])+$/.test(data)) w.inputEpoch = (w.inputEpoch ?? 0) + 1;
     w.pty.write(data);
     if (w.info.kind === 'agent' && w.info.status === 'working') w.queued += countCtrlEnterInputs(data);
     if (isClearQueueInput(data)) void ((w.queued = 0), (w.sentQueue = []));

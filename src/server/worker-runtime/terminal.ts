@@ -160,7 +160,7 @@ export function createTerminal(ctx: TerminalDependencies) {
       // A reminder can elicit another blocked reply even while a tool is running.
       if (!ctx.steer(info.id, MEMORY_REMINDER)) steeredAt = epoch();
     };
-    const replies = info.kind === 'agent' && !info.ssh && checks?.installed ? watchReplies(term, checks, current, () => info.status !== 'starting' && !w.settingUp, steer, epoch) : undefined;
+    const replies = info.kind === 'agent' && !info.ssh && checks ? watchReplies(term, checks, current, () => info.status !== 'starting' && !w.settingUp, steer, epoch) : undefined;
     if (!proc.id)
       setTerminalResponder(term, (reply) => {
         if (w.pty === proc) proc.write(reply);

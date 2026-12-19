@@ -344,9 +344,10 @@ export async function startServer(cfg: Config) {
     });
   };
   let wasPresentCardsOn = true;
-  const memoryChecks = cfg.homeFloor && appDir ? new MemoryChecks(cfg.homeFloor, appDir) : undefined;
+  const geminiStore = new GeminiDecisionsStore(cfg.dataDir);
+  const memoryChecks = cfg.homeFloor && appDir ? new MemoryChecks(cfg.homeFloor, appDir, geminiStore) : undefined;
   const subagents = new Subagents(cfg.dataDir, (state) => {
-    memoryChecks?.setMode(state.memoryChecks ?? 'messages');
+    memoryChecks?.setMode(state.memoryChecks ?? 'messages', state.memoryProvider);
     if (wasPresentCardsOn && !state.presentCards) whiteboardPresent.clearPending();
     void ((wasPresentCardsOn = state.presentCards), syncOfficeMcp(state.officeMcp), broadcast({ t: 'subagents', state }), missionChanged());
     for (const floor of floors.values()) floor.whiteboard.apps.settingsChanged();
@@ -438,7 +439,6 @@ export async function startServer(cfg: Config) {
     threadImages: (...a) => ownerOffice.threadImages?.(...a) ?? Promise.resolve([]),
     act: (...a) => ownerOffice.act(...a),
   };
-  const geminiStore = new GeminiDecisionsStore(cfg.dataDir);
   const voiceSettings = new VoiceSettingsStore(cfg.dataDir);
   const voiceProviders = new VoiceProviders(cfg.dataDir);
   const rewriteEndpoint = (model: string) => readRewriteEndpoint(voiceProviders.root, model, voiceSettings.rewriteKey());
@@ -684,7 +684,14 @@ export async function startServer(cfg: Config) {
       if (next !== workerLabelsSent) void ((workerLabelsSent = next), broadcast({ t: 'workerLabels', state }));
     },
   });
-  const gemini = new GeminiConnection({ store: geminiStore, broadcastGemini: (state) => broadcast({ t: 'gemini', state }), wakeTelemetry: () => wakeFilter.telemetry() });
+  const gemini = new GeminiConnection({
+    store: geminiStore,
+    broadcastGemini: (state) => {
+      memoryChecks?.connectionChanged();
+      broadcast({ t: 'gemini', state });
+    },
+    wakeTelemetry: () => wakeFilter.telemetry(),
+  });
   const setup = mountSetup({
     dataDir: cfg.dataDir,
     agentCmd: cfg.agentCmd,
@@ -2239,8 +2246,8 @@ export async function startServer(cfg: Config) {
         const before = subagents.settings;
         const err = subagents.set(msg.settings, who);
         if (err) return stop(err);
-        if (before.memoryChecks !== subagents.settings.memoryChecks) {
-          toastAll(`${who} changed local memory reminders`);
+        if (before.memoryChecks !== subagents.settings.memoryChecks || before.memoryProvider !== subagents.settings.memoryProvider) {
+          toastAll(`${who} changed memory reminders`);
           break;
         }
         toastAll(before.on !== subagents.settings.on ? (subagents.settings.on ? `🧭 ${who} let workers hire subagents` : `🧭 ${who} turned subagents off: nobody hires new ones`) : `🧭 ${who} changed the Subagents settings`);
@@ -2498,7 +2505,7 @@ export async function startServer(cfg: Config) {
   });
   const stopClientTimers = transport.startTimers((wid, c) => (wid === OFFICE_SHELL_ID ? floorOf(c)?.shell.attach(c.id) : attachTerminal(wid, c)), devices);
   await new Promise<void>((resolve, reject) => void (server.once('error', reject), server.listen(cfg.port, '127.0.0.1', () => resolve())));
-  memoryChecks?.setMode(subagents.settings.memoryChecks ?? 'messages');
+  memoryChecks?.setMode(subagents.settings.memoryChecks ?? 'messages', subagents.settings.memoryProvider);
   try {
     process.send?.({ t: 'office.listening', port: (server.address() as AddressInfo | null)?.port ?? cfg.port });
   } catch {}
