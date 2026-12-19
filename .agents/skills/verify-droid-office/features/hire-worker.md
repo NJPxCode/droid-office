@@ -18,6 +18,7 @@ The owner walks to a free desk and hires a worker there: a Droid with a task and
 
 - Stand at a free desk and press B (Shell), E (hire a Droid) or P (hire with a task).
 - At a Shell's desk, press P to run a command, E to open its terminal, X to send it home.
+- For local Droid workers, **Settings → Workers → Guidance** selects Off (default), Messages or Messages + thoughts.
 - In the web companion, the **Shell** and **Hire Droid** buttons in the sidebar, and each worker's row. **Hire Droid** opens the same `form.hire-workbench` (and Library) as the 3D office; a guest gets it without `.hire-resume` or `.hire-recent`.
 - On Android, the hire screen (see [Android Workers list](./android-workers.md)).
 
@@ -41,6 +42,19 @@ Preconditions:
 - **Library.** Write a draft, click **Resume a worker**, then click **New task instead**. Verify that the original draft, model and effort remain. Check that Escape and the close button also return to Workbench.
 - **Fork.** Hire Haiku 5.5 with a unique word to remember. Wait for its reply and send it home. Check `.hire-recent .list-row` on that floor. Click the row, verify `.lib-detail` and type a follow-up. Press Option+Enter in the search box. Verify a distinct local session ID, the remembered word and an unchanged original reply. Send the copy home.
 - **Resume.** On another floor, open **Resume a worker** and verify the conversation is absent from **This floor**. Choose **Everywhere**, search by the remembered word, filter by folder and check the saved model, effort and transcript. Use the arrows to select the original. Ask for the word and current directory without repeating either, then **Resume & send**. Check the original session ID and new reply in the clone's local history, then send the worker home.
+
+### Memory reminders
+
+These are manual checks, separate from the `hire-shell.mjs` drive.
+
+- **Memory settings.** At 1440×900 and 1024×700 use `office.open('settings')`, `#settings-tab-workers` and the `Memory reminders` radiogroup. Verify it defaults to Off and that Off, Messages and Messages + thoughts persist in the clone's `subagents.json`.
+- **Memory steering.** If Gemini is connected and remote checks are authorized, select Messages. Hire Haiku 5.5 with “That needs you to sign in.” as the fictional final reply with no tool calls. Check the clone transcript for exactly one reminder, even if the worker reports another blocker. Send the worker home.
+
+Memory reminders use Gemini Decisions 2 with the shared Gemini API key. When Gemini is not connected or the key is rejected, checks are skipped.
+
+Gemini receives the full rendered `⛬` reply or enabled visible `Thinking:` block without clipping or redaction. Only text still in the terminal buffer is available. Checks do not read tool calls or session files. The office combines Gemini scores with cues about access, configuration and operational handoffs.
+
+Checks run serially and may be skipped under load. A positive check sends a fixed steering prompt without interrupting the worker: a running command may finish before Droid acts on it, and a resting worker starts a follow-up. Drafts, menus and stale results are skipped. Replies to reminders are still checked, but only one reminder can be sent until new input.
 
 ## Gotchas
 

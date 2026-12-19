@@ -194,6 +194,29 @@ const paragraphs = (lines: readonly string[]): string =>
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+function screenBlock(transcript: readonly string[], row: number, thought: boolean, isolate = false) {
+  const body = thought ? [] : [transcript[row].replace(isolate ? /^⛬ {0,2}/ : MESSAGE, '')];
+  let end = row + 1;
+  for (; end < transcript.length; end++) {
+    const line = transcript[end];
+    if (STEP_HEADER.test(line) || toolHeader(transcript, end) || MESSAGE.test(line) || THOUGHT.test(line)) break;
+    if (isolate && /^ {0,3}(?:[>›] |Hooks (?:PreToolUse|PostToolUse|UserPromptSubmit|Stop)\b)/.test(line)) break;
+    body.push(isolate ? dedent(line) : line);
+  }
+  if (isolate && !body.at(-1)) body.pop();
+  return { text: isolate ? body.join('\n') : paragraphs(body), end };
+}
+export function screenMessages(transcript: readonly string[]) {
+  const blocks: { row: number; kind: 'thinking' | 'text'; text: string; closed: boolean }[] = [];
+  for (let i = 0; i < transcript.length; i++) {
+    const thought = THOUGHT.test(transcript[i]);
+    if (!thought && !MESSAGE.test(transcript[i])) continue;
+    const { text, end } = screenBlock(transcript, i, thought, true);
+    blocks.push({ row: i, kind: thought ? 'thinking' : 'text', text, closed: end < transcript.length });
+    i = end - 1;
+  }
+  return blocks;
+}
 export function readScreenStream(transcript: readonly string[]): { kind: 'thinking' | 'text'; text: string } | undefined {
   let message = -1;
   let thought = -1;
@@ -203,13 +226,7 @@ export function readScreenStream(transcript: readonly string[]): { kind: 'thinki
   }
   const start = Math.max(message, thought);
   if (start < 0) return undefined;
-  const body: string[] = [];
-  if (start === message && start !== thought) body.push(transcript[start].replace(MESSAGE, ''));
-  for (let i = start + 1; i < transcript.length; i++) {
-    if (STEP_HEADER.test(transcript[i]) || toolHeader(transcript, i) || MESSAGE.test(transcript[i]) || THOUGHT.test(transcript[i])) break;
-    body.push(transcript[i]);
-  }
-  const text = paragraphs(body);
+  const { text } = screenBlock(transcript, start, start === thought);
   return !text ? undefined : { kind: start === thought ? 'thinking' : 'text', text };
 }
 export function readScreenToolOutput(transcript: readonly string[], name: string, matches: (args: string) => boolean = () => true): { output: string; more?: number } | undefined {

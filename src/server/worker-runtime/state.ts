@@ -11,6 +11,7 @@ import type { ServerTerminal } from '../screen.js';
 import type { DroidScreen } from '../droid-screen.js';
 import type { TodoItem } from '../../shared/todos.js';
 export type Worker = {
+  inputEpoch?: number;
   info: WorkerInfo;
   pty?: Pty;
   term?: ServerTerminal;
