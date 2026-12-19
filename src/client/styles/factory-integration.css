@@ -101,4 +101,3 @@
 .modal textarea.env-code-in { font: 400 var(--text-small)/1.55 var(--font-mono); resize: vertical; } .env-script-label { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); }
 .env-count { flex: none; font: 400 var(--text-label) var(--font-mono); color: var(--text-tertiary); text-transform: none; letter-spacing: 0; } .env-count.bad { color: var(--danger); }
 @media (max-width: 720px) { .env-compare { grid-template-columns: minmax(0, 1fr); } }
-.voice-tool-name { display: block; margin-top: var(--space-1); font: 400 var(--text-label)/1.4 var(--font-mono); color: var(--text-tertiary); }

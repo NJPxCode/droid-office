@@ -7,17 +7,14 @@ import type { ScreenFrame } from './screen-frame.js';
 import { missionTeam } from './building-agent.js';
 import { BUILDING_TOOLS, ORCHESTRATOR_WHITEBOARD_TOOLS } from './office-mcp/index.js';
 import { officePrompt, type PromptSource } from './prompts.js';
-import { floorHint, VOICE_ASK_REFUSED, VOICE_CALL_CONTEXT, voiceSourceContext } from '../shared/prompts.js';
+import { floorHint } from '../shared/prompts.js';
 import { SubmissionLog } from './orchestrator-sources.js';
 /** A message accepted this close to a turn's end may still be on its way into Droid's next submission. */
 const REST_GRACE_MS = 15_000;
-import { ASK_TOOLS } from './worker-runtime/hooks.js';
 import type { Team } from './team.js';
 import { WorkerManager, type HookEnv } from './workers.js';
 const ORCHESTRATOR_FILE = 'orchestrator.json';
 const ORCHESTRATOR_DIR = 'orchestrator';
-// A call and a terminal can share a connection. Only the terminal owns that connection's stream.
-const VOICE_VIEWER = 'orchestrator:voice';
 const ORCHESTRATOR_ALLOWED_TOOLS = `^droid-office__(${[...BUILDING_TOOLS, ...ORCHESTRATOR_WHITEBOARD_TOOLS].join('|')})$`;
 const ALLOWED = 'The Orchestrator works through the Office MCP: its own tools there need no approval.';
 export type OrchestratorFloor = { id: string; def: { name: string }; workers: Pick<WorkerManager, 'list'>; team: Pick<Team, 'leadRested' | 'beforePrompt' | 'beforeStop'> };
@@ -31,6 +28,7 @@ export type OrchestratorOptions = {
   unready(): OrchestratorBlock | undefined;
   modelGate?(model: string | undefined): string | undefined;
   changed(): void;
+  narrationWake?(): void;
   data(workerId: string, data: string, connectionIds: string[]): void;
   resize?(workerId: string, cols: number, rows: number, connectionIds: string[]): void;
   screen(workerId: string, frame: ScreenFrame): unknown;
@@ -57,10 +55,8 @@ export class Orchestrator {
   private restartAtRest = false;
   private hint?: string;
   private pendingHint?: string;
-  /** What the owner sent that Droid hasn't submitted yet, so its hook can tell spoken requests from typed ones. */
   private readonly submissions = new SubmissionLog();
-  /** Companions on a voice call with the Orchestrator: while any is, it asks its questions in its replies. */
-  private calls = new Set<string>();
+  private turnSerial = 0;
   constructor(private readonly opts: OrchestratorOptions) {
     void ((this.file = path.join(opts.dataDir, ORCHESTRATOR_FILE)), (this.settings = readSettings(this.file)), (this.cwd = path.join(opts.dataDir, ORCHESTRATOR_DIR)));
     const stateDir = path.join(this.cwd, '.droid-office');
@@ -92,15 +88,16 @@ export class Orchestrator {
       const hint = this.pendingHint;
       this.pendingHint = undefined;
       if (hint) this.hint = hint;
-      const spoken = prompt === undefined ? undefined : this.submissions.match(prompt);
-      const notes = [hint, this.calls.size ? VOICE_CALL_CONTEXT : undefined, spoken?.spoken.length ? voiceSourceContext(spoken.parts, spoken.spoken) : undefined, ...(spoken?.contexts ?? [])];
+      const notes = [hint, ...(prompt === undefined ? [] : this.submissions.match(prompt))];
       return [...notes, ...opts.floors().map((f) => f.team.beforePrompt(info))].filter(Boolean).join('\n\n') || undefined;
     };
     this.workers.queueCleared = (_id, cleared) => {
       if (cleared) cleared.forEach((m) => this.submissions.drop(m));
       else this.submissions.forget();
     };
-    this.workers.beforeTool = (_info, tool) => (this.calls.size && ASK_TOOLS.has(tool) ? VOICE_ASK_REFUSED : undefined);
+    this.workers.onTurnStart = () => void (this.turnSerial++, opts.narrationWake?.());
+    this.workers.nextTurn = () => void (this.turnSerial++, opts.narrationWake?.());
+    this.workers.onStop = () => opts.narrationWake?.();
     this.workers.beforeStop = (info) => {
       const notes = opts.floors().flatMap((f) => f.team.beforeStop(info) ?? []);
       return notes.length ? notes.join('\n\n') : undefined;
@@ -154,33 +151,30 @@ export class Orchestrator {
     const why = this.opts.modelGate?.(this.choice().model);
     return why ? { why } : undefined;
   }
-  prompt(text: string, images?: readonly string[], queue = false, floor?: { name: string; dir: string }, voice = false, typed = false, voiceContext?: string): string | undefined {
+  prompt(text: string, images?: readonly string[], queue = false, floor?: { name: string; dir: string }, viaCall?: { interruption?: string }): string | undefined {
     if (!this.settings.on) return 'The Orchestrator is off. Turn it on in ⚙️ Settings → Orchestrator.';
     const blocked = this.blocked();
     if (blocked) return blocked.why;
-    // A spoken request would be typed into the open menu as its answer.
-    if (voice && this.info?.status === 'needs_input') return 'The Orchestrator is waiting for an answer in the office. Nothing was sent.';
+    if (viaCall && this.callTurn().waiting) return 'The Orchestrator is waiting for an answer in the office. Nothing was sent.';
     const hint = floor ? floorHint(floor) : undefined;
     const give = hint !== undefined && hint !== (this.pendingHint ?? this.hint);
     const inline = give && ((queue && this.running() && this.info?.status === 'working') || this.workers.legacyHooks(ORCHESTRATOR_ID));
-    const error = this.send(inline ? `${text}\n\n${hint}` : text, images, queue);
+    const error = this.send(inline ? `${text}\n\n${hint}` : text, images, queue, !!viaCall);
     if (error) return error;
     if (give)
       if (inline) void ((this.hint = hint), (this.pendingHint = undefined));
       else this.pendingHint = hint;
-    // Text typed on a call is guarded like speech, yet it is the owner's exact words.
-    this.submissions.accept(text, voice && !typed ? 'speech' : 'typed', { queued: queue, images: !!images?.length, ...(voice ? { voiceContext } : {}) });
+    this.submissions.accept(text, { queued: queue, images: !!images?.length, interruption: viaCall?.interruption });
     return undefined;
   }
-  private send(text: string, images: readonly string[] | undefined, queue: boolean): string | undefined {
+  private send(text: string, images: readonly string[] | undefined, queue: boolean, avoidMenu: boolean): string | undefined {
     if (!this.info) return this.spawn(text, images);
-    return !this.running() ? this.workers.resume(ORCHESTRATOR_ID, text, images) : this.workers.prompt(ORCHESTRATOR_ID, text, images, queue);
+    return !this.running() ? this.workers.resume(ORCHESTRATOR_ID, text, images) : this.workers.prompt(ORCHESTRATOR_ID, text, images, queue, { avoidMenu });
   }
   private spawn(text: string | undefined, images?: readonly string[]): string | undefined {
     const { model, effort } = this.choice();
     const started = this.workers.spawnDeskless(ORCHESTRATOR_ID, ORCHESTRATOR_NAME, ORCHESTRATOR_COLOR, 'owner', text, model, effort, images);
     if (typeof started === 'string') return started;
-    if (this.calls.size) this.workers.open(ORCHESTRATOR_ID, VOICE_VIEWER);
   }
   private running(): boolean {
     return this.workers.running(ORCHESTRATOR_ID);
@@ -188,12 +182,11 @@ export class Orchestrator {
   tell(text: string): string | undefined {
     return !this.settings.on ? 'The Orchestrator is off' : !this.running() ? 'The Orchestrator has no session running' : this.workers.tell(ORCHESTRATOR_ID, text);
   }
-  /** A companion started or ended a voice call with the Orchestrator. */
-  voiceCall(client: string, on: boolean) {
-    if (on) {
-      this.calls.add(client);
-      this.workers.open(ORCHESTRATOR_ID, VOICE_VIEWER);
-    } else if (this.calls.delete(client) && !this.calls.size) this.workers.detach(ORCHESTRATOR_ID, VOICE_VIEWER);
+  callTurn() {
+    const info = this.info;
+    const working = info?.status === 'working' || info?.status === 'starting';
+    const waiting = info?.status === 'needs_input' || this.workers.turnScreen(ORCHESTRATOR_ID) === 'asking';
+    return { id: info ? (info.sessionId ?? info.createdAt) + ':' + this.turnSerial : undefined, working, waiting };
   }
   interrupt(): boolean {
     const stopped = this.workers.cancelTurn(ORCHESTRATOR_ID);
@@ -243,6 +236,7 @@ export class Orchestrator {
   private updated(w: WorkerInfo) {
     const was = this.lastStatus;
     this.lastStatus = w.status;
+    if (w.status === 'working' && was !== 'working' && was !== 'needs_input') this.turnSerial++;
     if (isAsleep(w.status)) this.restartAtRest = false;
     const rested = (w.status === 'done' || w.status === 'idle') && was !== w.status && was !== 'done' && was !== 'idle';
     if (rested) {

@@ -13,7 +13,6 @@ export type Config = {
   remoteMcp?: boolean;
   tailnetHttps?: boolean;
   guestSharing?: boolean;
-  geminiLiveKey?: string;
   telemetry?: boolean;
   tailscaleBin?: string;
   renders?: boolean;

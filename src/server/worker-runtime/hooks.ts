@@ -26,6 +26,7 @@ type HookContext = {
   /** Context for the submission Droid is about to run; `prompt` is its text as submitted. */
   beforePrompt?(info: WorkerInfo, prompt: string | undefined): string | undefined;
   onTurnStart?(info: WorkerInfo): void;
+  onStop?(info: WorkerInfo): void;
   onTurnProgress?(info: WorkerInfo): void;
   sessionStart?(info: WorkerInfo): string | undefined;
   beforeStop(info: WorkerInfo): string | undefined;
@@ -121,7 +122,7 @@ export class WorkerHooks {
       if (report.notification_type === 'idle_prompt' && (w.info.status === 'working' || (w.info.status === 'needs_input' && !w.bootBlocked))) {
         if (!this.awaitingBackground(w, Date.now(), 'idle_prompt')) this.context.setStatus(w, 'done');
       } else this.notified(w, session, report);
-    else if (event === 'Stop') void (w.activeTool.delete(session), (reply = this.stopped(w, report, replies)));
+    else if (event === 'Stop') void (this.context.onStop?.(w.info), w.activeTool.delete(session), (reply = this.stopped(w, report, replies)));
     else if (event === 'SubagentStop') {
       w.activeTool.delete(session);
       if (w.info.status === 'needs_input' && w.asking && w.asking.session !== session) this.context.setStatus(w, 'working');

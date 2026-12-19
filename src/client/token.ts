@@ -5,6 +5,13 @@ let guestToken = '';
 export const setBrowserAuth = (device: string, bootstrap = '') => void void ((deviceToken = device), (bootstrapToken = bootstrap));
 export const setGuestAuth = (token: string) => void void ((guestToken = token), (deviceToken = ''), (bootstrapToken = ''));
 export const lanToken = (): string => (bootstrapToken !== undefined ? bootstrapToken : typeof location === 'undefined' ? '' : (new URLSearchParams(location.search).get('t') ?? ''));
+export function ownerSocketUrl(path: string, client: string): string {
+  const qs = new URLSearchParams({ client });
+  const t = lanToken();
+  if (deviceToken) qs.set('d', deviceToken);
+  else if (t) qs.set('t', t);
+  return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${path}?${qs}`;
+}
 export function withToken(path: string): string {
   if (!path.startsWith('/api/') || path.startsWith('//')) return path;
   if (guestToken) return `${path}${path.includes('?') ? '&' : '?'}${GUEST_QUERY_KEY}=${encodeURIComponent(guestToken)}`;

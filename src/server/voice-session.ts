@@ -1,459 +1,483 @@
-import { randomBytes } from 'node:crypto';
-import type { LiveConnectConfig, LiveConnectParameters, LiveSendRealtimeInputParameters, LiveSendToolResponseParameters, LiveServerMessage, Session } from '@google/genai';
-import { WebSocket, type RawData } from 'ws';
-import { LiveCall, type LiveTransport } from '../shared/live-call.js';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { WebSocket } from 'ws';
 import type { MissionControlState } from '../shared/mission-control.js';
-import { formatCost, LiveUsageMeter, voiceCost, type VoiceVia } from '../shared/voice-cost.js';
-import { activityWords, declaredVoiceTools, VoiceRelay, type VoiceOfficeSnapshot, type VoiceRelayEvent, type VoiceStopResult, type VoiceTerminalResult } from '../shared/voice-relay.js';
-import { parseVoiceCallUp, stillWorkingLabel, VOICE_MIC_RATE, VOICE_SPEAKER_RATE, type VoiceCallDown, type VoiceCallPhase, type VoiceCallWork, type VoiceNoteTone } from '../shared/voice-wire.js';
-import type { ThreadEntry } from '../shared/worker-thread.js';
-import type { VoiceUsageReport } from './voice-calls.js';
-import type { ThreadPage, ThreadSession } from './worker-thread.js';
-/** A phase shows at least this long, so the header doesn't flicker between turns. */
-const PHASE_HOLD_MS = 800;
-const PAINT_MS = 200;
-/** Mic level that counts as the owner talking, how long it must last, and how long hearing lingers after. */
-const VOICE_LEVEL = 0.04;
-const VOICE_ONSET_MS = 150;
-const VOICE_TAIL_MS = 500;
-/** How long after the mic last heard the owner they still count as talking: replies wait. */
-const TALKING_MS = 1_200;
-/** Gemini closes a call that hears nothing for a while: a companion without a microphone gets silence this often. */
-const KEEPALIVE_MS = 30_000;
-const SILENCE = Buffer.alloc((VOICE_MIC_RATE / 10) * 2).toString('base64');
-/** The longest mic frame a companion may send (one second). */
-const MAX_FRAME = VOICE_MIC_RATE * 2;
-const PING_MS = 15_000;
-/** What a call needs from the office's voice settings: the key and setup it connects with, or why it can't. */
-export type HostedVoiceConfig = { key: string; model: string; setup(handle?: string): unknown } | { error: string };
-/** What the office does for a call it hosts. */
+import {
+  parseVoiceClientMessage,
+  stillWorkingLabel,
+  type VoiceAudioFormat,
+  type VoiceClientMessage,
+  type VoiceHistoryMessage,
+  type VoicePlaybackProgress,
+  type VoiceSentenceKey,
+  type VoiceServerMessage,
+  type VoiceWordTiming,
+} from '../shared/voice-wire.js';
+import { caption } from './voice-rewrite.js';
+import type { SynthesizedVoice } from './voice-providers.js';
+import type { NarrationMessage } from './voice-transcript.js';
+
+type Caller = { device?: string; dashboard: boolean };
+type Audio = SynthesizedVoice & { format: VoiceAudioFormat; sampleRate: number };
+type CallConfig = {
+  rewrite(message: NarrationMessage, cancel: AbortSignal): Promise<string[]>;
+  synth(text: string, cancel: AbortSignal): Promise<Audio>;
+};
+type Watcher = { start(): Promise<void>; wake(): void; close(): void };
 export type VoiceOffice = {
-  config(): HostedVoiceConfig;
-  mission(): MissionControlState | undefined;
-  /** Sends a voice prompt to the Orchestrator; the refusal, if any. `device` is the paired device on the call, whose office connection says which floor the owner is on. */
-  prompt(text: string, typed: boolean, device?: string, context?: string): string | undefined;
-  /** One page of the Orchestrator's Thread, newest last, before `before`. */
-  readThread(before?: number): Promise<{ sessionId?: string; entries: readonly ThreadEntry[]; hasMore: boolean; error?: string }>;
-  /** Read-only snapshot of every open floor, its workers and title cards, and the Orchestrator's status. */
-  officeSnapshot?(floor?: string): VoiceOfficeSnapshot | { error: string };
-  /** Read-only last N plain-text terminal lines for any agent worker on any floor, or the Orchestrator. */
-  terminal?(name: string, floor?: string, lines?: number): VoiceTerminalResult | { error: string };
-  /** Cancels the active turn of the Orchestrator (no name) or a named agent worker. */
-  stop?(name?: string, floor?: string): VoiceStopResult | { error: string };
-  /** A call went live or ended: the Orchestrator asks its questions in its replies while one is live. */
-  voiceCall(id: string, on: boolean): void;
-  usage(id: string, via: VoiceVia, report: VoiceUsageReport): void;
-  /** Opens the connection to Gemini; tests stand in for Gemini here. */
-  gemini?: LiveTransport['open'];
+  config(): Promise<CallConfig | { error: string }>;
+  mission(): MissionControlState;
+  turn(): { id?: string; working: boolean; waiting: boolean };
+  prompt(text: string, device?: string, interruption?: string): string | undefined;
+  interrupt(): boolean;
+  watch(startedAt: number, message: (message: NarrationMessage) => void, rewound: (active: ReadonlySet<string>) => void): Watcher;
   now?(): number;
 };
-/** What the call says to its companion. */
-export type VoicePeer = { send(msg: VoiceCallDown): void; audio(pcm: Buffer): void; close(): void };
-type Caller = { device?: string; dashboard: boolean };
-/** Team members the work strip lists before "and N more". */
-const TEAM_SHOWN = 4;
-const clock = (ms: number) => {
-  const s = Math.max(0, Math.floor(ms / 1000));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+export type VoicePeer = { send(message: VoiceServerMessage): void; close(): void };
+type Sentence = { spoken: string; text: string; audio?: Omit<Audio, 'audio'> & { file: string } };
+type Narration = { messageId: string; sentences: Sentence[] };
+type NarrationJob = NarrationMessage & { nextSentence?: number };
+type Heard = { started: boolean; completed: boolean; words: number };
+type Generation = {
+  id: string;
+  cancel: AbortController;
+  sent: Map<string, Set<number>>;
+  heard: Map<string, Map<number, Heard>>;
+  last?: string;
+  replayId?: string;
+  replaying?: true;
 };
-/** RMS of little-endian PCM16, scaled as the companions' meters are. */
-export function pcmLevel(pcm: Buffer): number {
-  let sum = 0;
-  const n = pcm.length >> 1;
-  for (let i = 0; i < n; i++) {
-    const v = pcm.readInt16LE(i * 2) / 32768;
-    sum += v * v;
-  }
-  return n ? Math.min(1, Math.sqrt(sum / n) * 4) : 0;
+const generation = (): Generation => ({ id: randomUUID(), cancel: new AbortController(), sent: new Map(), heard: new Map() });
+const AUDIO_CHUNK_BYTES = 24 * 1024;
+const MAX_SOCKET_BUFFER = 16 * 1024 * 1024;
+const PING_MS = 15_000;
+const PROMPT_RETRY_MS = 200;
+
+function exactWords(words: VoiceWordTiming[], count: number) {
+  return words
+    .slice(0, count)
+    .map((word) => word.text)
+    .join(' ');
 }
-/**
- * Reads a page of the Orchestrator's current Thread for a hosted call. A page read across a restart belongs to the
- * session that ended, so it is refused rather than numbered as the new one's.
- */
-export function orchestratorThread(session: () => ThreadSession | undefined, read: (source: ThreadSession, before: number | undefined, busy: boolean) => Promise<ThreadPage>, busy: () => boolean): VoiceOffice['readThread'] {
-  return async (before) => {
-    const source = session();
-    if (!source) return { entries: [], hasMore: false, error: 'The Orchestrator has no conversation yet.' };
-    const page = await read(source, before, busy());
-    if (session()?.sessionId !== source.sessionId) return { entries: [], hasMore: false, error: 'The Orchestrator’s conversation changed. Read the thread again.' };
-    return { ...page, sessionId: source.sessionId };
-  };
+
+function interruptNote(now: number, latest?: Narration, heard?: Map<number, Heard>) {
+  const lines = [`The owner interrupted at ${new Date(now).toISOString()}.`];
+  if (latest) {
+    for (const [i, sentence] of latest.sentences.entries()) {
+      const playback = heard?.get(i);
+      if (playback?.completed) lines.push(`Heard sentence ${i + 1}: ${JSON.stringify(sentence.text)}`);
+      else if (playback?.words && sentence.audio?.words?.length) lines.push(`Heard up to ${JSON.stringify(exactWords(sentence.audio.words, playback.words))} in sentence ${i + 1}. Did not hear the rest of ${JSON.stringify(sentence.text)}`);
+      else lines.push(`Did not hear sentence ${i + 1} in full: ${JSON.stringify(sentence.text)}`);
+    }
+  } else lines.push('No narration playback was reported.');
+  return lines.join('\n').slice(0, 12_000);
 }
-/** Every Thread entry newer than `after`, paging back as far as it takes; without `after`, the latest page. */
-export async function readThreadSince(read: VoiceOffice['readThread'], after?: number): Promise<readonly ThreadEntry[]> {
-  let page = await read();
-  if (page.error) throw new Error(page.error);
-  if (after === undefined) return page.entries;
-  const pages = [page.entries];
-  const session = page.sessionId;
-  while (page.hasMore && page.entries.length && page.entries[0].seq > after + 1) {
-    const before = page.entries[0].seq;
-    page = await read(before);
-    if (page.error) throw new Error(page.error);
-    if (page.sessionId !== session || (page.entries.at(-1)?.seq ?? Infinity) >= before) throw new Error('The Orchestrator’s conversation changed.');
-    pages.push(page.entries);
-  }
-  return pages.reverse().flat();
-}
-const text = (data: RawData) => (Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data)).toString('utf8');
-/** The SDK's form of a BidiGenerateContent setup: its generation settings sit at the top of `config`. */
-export function liveConnectParams(setup: unknown): Pick<LiveConnectParameters, 'model' | 'config'> {
-  const { model, generationConfig, ...rest } = setup as { model: string; generationConfig?: Record<string, unknown> } & Record<string, unknown>;
-  return { model, config: { ...generationConfig, ...rest } as LiveConnectConfig };
-}
-/**
- * The office's own connection to Gemini through the official SDK, with the office's key. The SDK sends the
- * setup itself, so the call never sees `opened`; it hears Gemini's messages as they arrive, `setupComplete`
- * included, and its realtime input and tool responses go out through the SDK's session.
- */
-export function geminiSdk(key: string, httpOptions?: { baseUrl: string }): LiveTransport['open'] {
-  return (target, on) => {
-    let live = true;
-    let gone = false;
-    let session: Session | undefined;
-    let pending: { socket?: WebSocket } | undefined;
-    // The SDK hands over messages that arrived during setup before `connect` resolves: hold them until the
-    // session can send, so a reply flushed on `setupComplete` isn't dropped.
-    const held: string[] = [];
-    const deliver = (m: LiveServerMessage) => {
-      if (!live) return;
-      const raw = JSON.stringify(m);
-      if (session) on.text(raw);
-      else held.push(raw);
-    };
-    void (async () => {
-      try {
-        const { GoogleGenAI, Live } = await import('@google/genai');
-        // connect() has no working abortSignal and exposes no Session before setupComplete. Retain the socket from
-        // the exported Live constructor's factory so hanging up can also terminate a pending connection.
-        class CancellableGemini extends GoogleGenAI {
-          socket?: WebSocket;
-          override readonly live = new Live(this.apiClient, this.apiClient.clientOptions.auth, {
-            supportsHeaders: true,
-            create: (url, headers, callbacks) => {
-              const socket = new WebSocket(url, { headers });
-              this.socket = socket;
-              return {
-                connect: () => Object.assign(socket, callbacks),
-                send: (message) => socket.send(message),
-                close: () => socket.terminate(),
-              };
-            },
-          });
-        }
-        // The SDK defaults to v1, where the Live endpoint answers 404; the setup is the v1beta one the browser uses too.
-        const ai = new CancellableGemini({ apiKey: key, httpOptions: { apiVersion: 'v1beta', ...httpOptions } });
-        pending = ai;
-        if (!live) return;
-        const s = await ai.live.connect({
-          ...liveConnectParams(target.setup),
-          callbacks: {
-            onmessage: deliver,
-            onerror: () => live && on.failed(),
-            onclose: (e) => void ((gone = true), live && on.closed(e.code, e.reason)),
-          },
-        });
-        if (!live) return s.close();
-        session = s;
-        for (const raw of held.splice(0)) if (live) on.text(raw);
-      } catch {
-        if (live && !gone) on.failed();
-      }
-    })();
-    return {
-      get open() {
-        return live && !gone && !!session;
-      },
-      send: (data) => {
-        if (!session) return;
-        const m = JSON.parse(data) as { realtimeInput?: LiveSendRealtimeInputParameters; toolResponse?: LiveSendToolResponseParameters };
-        if (m.realtimeInput) session.sendRealtimeInput(m.realtimeInput);
-        else if (m.toolResponse) session.sendToolResponse(m.toolResponse);
-      },
-      close: () => {
-        if (!live) return;
-        live = false;
-        if (session && !gone) session.close();
-        else if (!session) pending?.socket?.terminate();
-      },
-    };
-  };
-}
-/**
- * One voice call the office hosts for a companion: it holds the Gemini Live session, runs the shared
- * {@link VoiceRelay} against the Orchestrator, meters usage into the office's ledger, and tells the companion only
- * what to play and show.
- */
+
 export class VoiceSession {
-  readonly id = `call-${Date.now().toString(36)}-${randomBytes(5).toString('hex')}`;
-  private live?: LiveCall;
-  private mission?: MissionControlState;
-  private relay?: VoiceRelay;
-  private meter = new LiveUsageMeter();
-  private model?: string;
-  private link: 'connecting' | 'live' | 'reconnecting' = 'connecting';
-  private startedAt = 0;
-  private done = false;
-  private heardAt = 0;
-  private voiceAt = 0;
-  private loudFrom = 0;
-  private micAt = 0;
-  /** When the speech already sent to the companion finishes playing, by its length. */
-  private speakingUntil = 0;
-  /** Gemini is reading out a reply or question the dock already shows: its words don't repeat it in the transcript. */
-  private relaying?: 'reply' | 'question';
-  /** A reply or question is on its way to Gemini (since when): its reading starts once the transport hands it over. */
-  private relayDue?: { what: 'reply' | 'question'; at: number };
-  private shown: { phase: VoiceCallPhase; at: number } = { phase: 'connecting', at: 0 };
-  private painted = '';
-  private timers: ReturnType<typeof setInterval>[] = [];
+  private watcher?: Watcher;
+  private config?: CallConfig;
+  private started = false;
+  private starting = false;
+  private ended = false;
+  private shown = '';
+  private interruptedTurn?: { id?: string };
+  private pendingPrompt?: { text: string; turnId?: string };
+  private promptRetry?: NodeJS.Timeout;
+  private current = generation();
+  private cacheDir?: Promise<string>;
+  private queue: NarrationJob[] = [];
+  private readonly history = new Map<string, Narration>();
+  private active?: NarrationJob;
+  private pendingNote?: string;
+
   constructor(
     private readonly office: VoiceOffice,
     private readonly peer: VoicePeer,
-    readonly via: VoiceVia,
-    private readonly closed: () => void = () => undefined,
-    private readonly caller: Caller = { dashboard: false },
+    private readonly closed: () => void,
+    private readonly caller: Caller,
   ) {}
+
+  command(raw: string) {
+    if (this.ended) return;
+    const message = parseVoiceClientMessage(raw);
+    if (!message) return;
+    if (message.t === 'end') return this.stop();
+    if (message.t === 'start') return void this.start();
+    if (!this.started) return;
+    switch (message.t) {
+      case 'history':
+        return this.sendHistory();
+      case 'type':
+        return this.submit(message.text);
+      case 'playback-progress':
+        return this.progress(message);
+      case 'stop-speaking':
+        if (message.generationId === this.current.id) {
+          this.resetPlayback(true, this.current.last ?? this.current.replayId ?? this.current.sent.keys().next().value ?? this.active?.id);
+          this.next();
+        }
+        return;
+      case 'interrupt':
+        return this.interrupt(message);
+      case 'replay':
+        return void this.replay(message.messageId);
+    }
+  }
+
+  private async start() {
+    if (this.started || this.starting) return;
+    this.starting = true;
+    const startedAt = this.now();
+    const state = this.office.mission().orchestrator;
+    if (!state.settings.on) return this.stop('The Orchestrator is off. Turn it on in Settings \u2192 Orchestrator.', true);
+    try {
+      this.watcher = this.office.watch(
+        startedAt,
+        (message) => this.enqueue(message),
+        (active) => this.rewound(active),
+      );
+      const [config] = await Promise.all([this.office.config(), this.watcher.start()]);
+      if (this.ended) return;
+      if ('error' in config) return this.stop(config.error, true);
+      this.config = config;
+      this.started = true;
+      this.peer.send({ t: 'started', startedAt, generationId: this.current.id });
+      this.missionChanged();
+      this.next();
+    } catch {
+      this.stop('Could not start a narration call.', true);
+    }
+  }
+
   private now() {
     return (this.office.now ?? Date.now)();
   }
-  async start() {
-    this.mission = this.office.mission();
-    const o = this.mission?.orchestrator;
-    if (o && !o.settings.on) return this.stop('The Orchestrator is off. Turn it on in Settings → Orchestrator to call it.', true);
-    this.paint();
-    const office = this.office;
-    const c = office.config();
-    if ('error' in c) return this.stop(c.error, true);
-    this.model = c.model;
-    let tools: string[] | undefined;
-    const transport: LiveTransport = {
-      // The SDK picks Gemini's endpoint; the key stays with the opener.
-      connect: async (handle) => {
-        const setup = c.setup(handle);
-        tools = declaredVoiceTools(setup);
-        return { url: '', setup };
-      },
-      open: office.gemini ?? geminiSdk(c.key),
+
+  wake() {
+    this.watcher?.wake();
+    this.flushPrompt();
+  }
+
+  missionChanged() {
+    if (!this.started || this.ended) return;
+    const mission = this.office.mission().orchestrator;
+    if (!mission.settings.on) return this.stop('The Orchestrator was turned off.', true);
+    const { working, waiting, id } = this.office.turn();
+    if (id !== this.interruptedTurn?.id || !working) this.interruptedTurn = undefined;
+    const team = mission.team.filter((m) => m.status === 'working' || m.status === 'starting');
+    const phase = waiting ? 'waiting' : working ? 'working' : 'idle';
+    const asked = mission.agent?.worker?.lastInputAt !== undefined;
+    const msg: VoiceServerMessage = {
+      t: 'state',
+      phase,
+      turnId: id,
+      ...(waiting || working || team.length
+        ? {
+            work: {
+              label: waiting ? 'Paused until you answer' : working ? (asked ? 'Working on your request' : 'Working on an update') : stillWorkingLabel(team.map((m) => m.name)),
+              paused: waiting,
+              timed: working && !waiting,
+              team: team.slice(0, 4).map((m) => ({ name: m.name, floor: m.floorName, doing: m.activity || (m.status === 'starting' ? 'Starting' : undefined) })),
+              more: Math.max(0, team.length - 4),
+            },
+          }
+        : {}),
     };
-    const live = (this.live = new LiveCall(
-      {
-        ready: (resumed) => {
-          void ((this.link = 'live'), this.relay?.reconnected(), this.peer.send({ t: 'ready', resumed }));
-          if (resumed) return void (this.note('Reconnected. The conversation carries on.'), this.paint());
-          void ((this.startedAt = this.now()), office.voiceCall(this.id, true), this.relay?.started(), this.paint());
-        },
-        audio: (data) => {
-          const pcm = Buffer.from(data, 'base64');
-          const now = this.now();
-          this.speakingUntil = Math.max(now, this.speakingUntil) + (pcm.length / 2 / VOICE_SPEAKER_RATE) * 1000;
-          this.peer.audio(pcm);
-        },
-        heard: (words) => void ((this.heardAt = this.now()), this.relay?.heard(words), this.peer.send({ t: 'heard', text: words })),
-        // While Gemini reads out a reply or question the dock shows, its words would only repeat it: the whole turn
-        // that starts once the transport hands it over.
-        said: (words) => {
-          if (this.relayDue && live.handedAt >= this.relayDue.at) void ((this.relaying = this.relayDue.what), (this.relayDue = undefined));
-          if (!this.relaying) void (this.relay?.said(words), this.peer.send({ t: 'said', text: words }));
-        },
-        turnEnded: () => void (this.relay?.turnEnded(), this.meter.turnEnded(), this.report(), (this.relaying = undefined), this.peer.send({ t: 'turn' }), this.paint()),
-        interrupted: () => {
-          this.speakingUntil = 0;
-          this.relay?.turnEnded();
-          this.peer.send({ t: 'interrupted' });
-          // A barge-in before Gemini read a word sends the reply again: only that re-send is its reading.
-          if (this.relayDue && !this.relaying) this.relayDue.at = this.now() + 1;
-        },
-        toolCall: (calls) => this.relay?.toolCall(calls),
-        toolCancelled: (ids) => this.relay?.cancelled(ids),
-        usage: (usage) => void (this.meter.usage(usage), this.paint()),
-        reconnecting: () => void ((this.link = 'reconnecting'), this.paint()),
-        ended: (error) => this.stop(error ?? 'The call ended.', true),
-        // The mic's own voice detection: Gemini's transcript of the owner arrives only once they finish.
-        talking: () => this.now() - this.voiceAt < TALKING_MS,
-      },
-      transport,
-    ));
-    this.relay = new VoiceRelay({
-      prompt: async (words, typed, context) => office.prompt(words, !!typed, this.caller.device, context),
-      readThread: (after) => readThreadSince(office.readThread, after),
-      ...(office.officeSnapshot ? { checkOffice: (floor) => office.officeSnapshot!(floor) } : {}),
-      ...(office.terminal ? { readTerminal: (name, floor, lines) => office.terminal!(name, floor, lines) } : {}),
-      ...(office.stop ? { stopWork: (name, floor) => office.stop!(name, floor) } : {}),
-      mission: () => office.mission(),
-      respond: (responses) => live.respond(responses),
-      update: (words) => live.sendText(words),
-      tools: () => tools,
-      event: (e) => this.relayEvent(e),
-      now: () => this.now(),
-    });
-    this.timers.push(
-      setInterval(() => this.paint(), PAINT_MS),
-      setInterval(() => void (this.now() - this.micAt >= KEEPALIVE_MS - 5_000 && live.sendAudioData(SILENCE)), KEEPALIVE_MS),
-    );
-    for (const t of this.timers) t.unref?.();
+    const json = JSON.stringify(msg);
+    if (json !== this.shown) {
+      this.shown = json;
+      this.peer.send(msg);
+    }
+    this.flushPrompt();
+  }
+
+  private submit(text: string) {
+    const { id, waiting } = this.office.turn();
+    if (waiting) return this.error('Answer the Orchestrator\u2019s question in the office before sending a message.');
+    if (this.pendingPrompt) return this.error('A message is already waiting for the interrupted turn to stop.');
+    this.pendingPrompt = { text, turnId: id };
+    this.flushPrompt();
+  }
+
+  private flushPrompt() {
+    const prompt = this.pendingPrompt;
+    if (this.ended || !prompt) return;
+    const { id, waiting, working } = this.office.turn();
+    if (waiting || working) {
+      if (!waiting && working && prompt.turnId === id && (!this.interruptedTurn || this.interruptedTurn.id !== id) && this.cancelTurn(id)) {
+        this.pendingNote ??= this.note();
+        this.resetPlayback();
+      }
+      // Escape returns before Droid accepts another paste. The screen can settle without a Stop hook.
+      this.promptRetry ??= setTimeout(() => {
+        this.promptRetry = undefined;
+        this.flushPrompt();
+      }, PROMPT_RETRY_MS).unref();
+      return;
+    }
+    clearTimeout(this.promptRetry);
+    this.promptRetry = undefined;
+    this.pendingPrompt = undefined;
+    const error = this.office.prompt(prompt.text, this.caller.device, this.pendingNote);
+    if (error) return this.error(error);
+    this.pendingNote = undefined;
+  }
+
+  private cancelTurn(id?: string) {
+    if (!this.office.interrupt()) return false;
+    this.interruptedTurn = { id };
+    return true;
+  }
+
+  private interrupt(message: Extract<VoiceClientMessage, { t: 'interrupt' }>) {
+    const turn = this.office.turn();
+    if (this.current.id !== message.generationId || turn.id !== message.turnId) return;
+    if (message.progress) this.progress(message.progress);
+    this.pendingNote = this.note();
+    this.resetPlayback();
+    if (turn.working) this.cancelTurn(turn.id);
+  }
+
+  private note() {
+    const id = this.current.last;
+    return interruptNote(this.now(), id ? this.history.get(id) : undefined, id ? this.current.heard.get(id) : undefined);
+  }
+
+  private progress(progress: VoicePlaybackProgress) {
+    const current = this.current;
+    if (progress.generationId !== current.id || !current.sent.get(progress.messageId)?.has(progress.sentenceIndex)) return;
+    const sentence = this.history.get(progress.messageId)?.sentences[progress.sentenceIndex];
+    if (!sentence?.audio) return;
+    let heard = current.heard.get(progress.messageId);
+    if (!heard) current.heard.set(progress.messageId, (heard = new Map()));
+    const previous = heard.get(progress.sentenceIndex);
+    const words = sentence.audio.words?.length ?? 0;
+    const completed = progress.completed || previous?.completed === true;
+    heard.set(progress.sentenceIndex, { started: true, completed, words: completed ? words : Math.max(previous?.words ?? 0, Math.min(progress.wordsHeard ?? 0, words)) });
+    current.last = progress.messageId;
+  }
+
+  private resetPlayback(keepQueue = false, skip?: string, kept?: ReadonlySet<string>) {
+    if (keepQueue) {
+      const resume = new Map<string, NarrationJob>();
+      const eligible = (id: string) => id !== skip && (!kept || kept.has(id));
+      for (const [id, indices] of this.current.sent) {
+        if (!eligible(id) || id === this.current.replayId) continue;
+        const nextSentence = [...indices].find((index) => !this.current.heard.get(id)?.get(index)?.completed);
+        if (nextSentence !== undefined) resume.set(id, { id, text: '', nextSentence });
+      }
+      if (this.active && eligible(this.active.id) && !resume.has(this.active.id)) {
+        const sent = this.current.sent.get(this.active.id);
+        resume.set(this.active.id, sent?.size ? { ...this.active, nextSentence: Math.max(...sent) + 1 } : this.active);
+      }
+      this.queue = [...resume.values(), ...this.queue];
+    } else this.queue = [];
+    this.current.cancel.abort();
+    this.current = generation();
+    this.active = undefined;
+    this.peer.send({ t: 'playback-reset', generationId: this.current.id });
+  }
+
+  private rewound(kept: ReadonlySet<string>) {
+    this.queue = this.queue.filter((m) => kept.has(m.id));
+    if ((this.active && !kept.has(this.active.id)) || [...this.current.sent].some(([id, indices]) => !kept.has(id) && [...indices].some((index) => !this.current.heard.get(id)?.get(index)?.completed))) {
+      this.resetPlayback(true, undefined, kept);
+      this.next();
+    }
+  }
+
+  private enqueue(message: NarrationMessage) {
+    this.queue.push(message);
+    this.next();
+  }
+
+  private next() {
+    if (!this.started || this.ended || this.active || this.current.replaying || !this.config) return;
+    const message = this.queue.shift();
+    if (!message) return;
+    const gen = this.current;
+    this.active = message;
+    void this.narrate(message, gen, this.config)
+      .catch(() => {
+        if (!gen.cancel.signal.aborted) this.error('Could not narrate this message.');
+      })
+      .finally(() => {
+        if (this.current !== gen) return;
+        this.active = undefined;
+        this.next();
+      });
+  }
+
+  private async narrate(message: NarrationJob, gen: Generation, config: CallConfig) {
+    const signal = gen.cancel.signal;
+    let item = this.history.get(message.id);
+    if (!item) {
+      const result = await config.rewrite(message, signal);
+      signal.throwIfAborted();
+      const sentences = result.map((spoken) => ({ spoken, text: caption(spoken) })).filter((s) => s.text);
+      if (!sentences.length) return;
+      item = { messageId: message.id, sentences };
+    }
+    let announced = false;
+    for (let index = message.nextSentence ?? 0; index < item.sentences.length; index++) {
+      const sentence = item.sentences[index];
+      const cached = !!sentence.audio;
+      let audio: Buffer;
+      try {
+        if (sentence.audio) audio = await readFile(sentence.audio.file, { signal });
+        else {
+          const { audio: bytes, ...info } = await config.synth(sentence.spoken, signal);
+          signal.throwIfAborted();
+          const dir = await (this.cacheDir ??= mkdtemp(path.join(tmpdir(), 'office-voice-history-')).catch((error: unknown) => {
+            this.cacheDir = undefined;
+            throw error;
+          }));
+          const file = path.join(dir, randomUUID());
+          await writeFile(file, bytes, { mode: 0o600, signal });
+          signal.throwIfAborted();
+          sentence.audio = { ...info, file };
+          audio = bytes;
+        }
+      } catch {
+        if (signal.aborted) return;
+        this.error('The voice provider could not synthesize a sentence.');
+        continue;
+      }
+      signal.throwIfAborted();
+      if (!announced) {
+        announced = true;
+        this.history.set(message.id, item);
+        this.peer.send({ t: 'message', generationId: gen.id, messageId: message.id, replay: false });
+      }
+      this.deliver(gen, item, index, audio);
+      if (!cached) this.sendHistory(item);
+    }
+  }
+
+  private deliver(gen: Generation, item: Narration, sentenceIndex: number, bytes: Buffer) {
+    const sentence = item.sentences[sentenceIndex];
+    const audio = sentence.audio;
+    if (!audio) return;
+    const key: VoiceSentenceKey = { generationId: gen.id, messageId: item.messageId, sentenceIndex };
+    this.peer.send({ t: 'sentence', ...key, text: sentence.text, words: audio.words });
+    for (let start = 0; start < bytes.length; start += AUDIO_CHUNK_BYTES) {
+      const end = Math.min(start + AUDIO_CHUNK_BYTES, bytes.length);
+      this.peer.send({ t: 'audio', ...key, format: audio.format, sampleRate: audio.sampleRate, chunkIndex: start / AUDIO_CHUNK_BYTES, final: end === bytes.length, data: bytes.subarray(start, end).toString('base64') });
+    }
+    let sent = gen.sent.get(item.messageId);
+    if (!sent) gen.sent.set(item.messageId, (sent = new Set()));
+    sent.add(sentenceIndex);
+  }
+
+  private async replay(id?: string) {
+    const replayable = (item: Narration) => item.sentences.some((sentence) => sentence.audio);
+    const item = id ? this.history.get(id) : Array.from(this.history.values()).reverse().find(replayable);
+    if (!item || !replayable(item)) return this.error('No narration is available to replay.');
+    this.resetPlayback(true, item.messageId);
+    const gen = this.current;
+    gen.replayId = item.messageId;
+    gen.replaying = true;
+    const signal = gen.cancel.signal;
+    this.peer.send({ t: 'message', generationId: gen.id, messageId: item.messageId, replay: true });
     try {
-      await live.start();
-    } catch (err) {
-      if (this.done) return;
-      this.stop(err instanceof Error ? err.message : 'The call couldn’t start.', true);
+      for (const [i, sentence] of item.sentences.entries()) {
+        if (!sentence.audio) continue;
+        const bytes = await readFile(sentence.audio.file, { signal });
+        signal.throwIfAborted();
+        this.deliver(gen, item, i, bytes);
+      }
+    } catch {
+      if (!signal.aborted) this.error('Could not replay this message.');
+    } finally {
+      gen.replaying = undefined;
+      this.next();
     }
   }
-  private note(words: string, tone: VoiceNoteTone = 'info') {
-    this.peer.send({ t: 'note', text: words, tone });
+
+  private sendHistory(item?: Narration) {
+    const messages: VoiceHistoryMessage[] = (item ? [item] : [...this.history.values()]).flatMap(({ messageId, sentences }) => {
+      const cached = sentences.flatMap((sentence, sentenceIndex) => (sentence.audio ? [{ sentenceIndex, text: sentence.text }] : []));
+      return cached.length ? [{ messageId, sentences: cached }] : [];
+    });
+    this.peer.send({ t: 'history', messages, ...(item ? { append: true } : {}) });
   }
-  /**
-   * Gemini's next words are its reading of what the dock shows only when it answers at once. Thinking in the
-   * background, it may speak a filler or an earlier answer first, and those words belong in the transcript.
-   */
-  private readingDue(what: 'reply' | 'question') {
-    return this.live?.delivery === 'scheduled' ? { what, at: this.now() } : undefined;
+
+  private error(text: string) {
+    this.peer.send({ t: 'error', text });
   }
-  private relayEvent(e: VoiceRelayEvent) {
-    if (e.kind === 'sent') {
-      if (!e.typed) this.note(e.text, 'sent');
-    } else if (e.kind === 'refused') this.note(e.text, 'warn');
-    else if (e.kind === 'replied') void (this.peer.send({ t: 'reply', text: e.text, update: e.update }), (this.relayDue = this.readingDue('reply')));
-    else if (e.kind === 'asking') this.relayDue = this.readingDue('question');
-    else if (e.kind === 'working') this.peer.send({ t: 'working' });
-    this.paint();
-  }
-  /** One frame of the owner's microphone: 16 kHz mono PCM16. */
-  mic(pcm: Buffer) {
-    if (this.done || !pcm.length || pcm.length > MAX_FRAME || pcm.length % 2) return;
-    const now = this.now();
-    this.micAt = now;
-    if (pcmLevel(pcm) > VOICE_LEVEL) {
-      this.loudFrom ||= now;
-      if (now - this.loudFrom >= VOICE_ONSET_MS) this.voiceAt = now;
-    } else this.loudFrom = 0;
-    this.live?.sendAudioData(pcm.toString('base64'));
-  }
-  /** A JSON message from the companion. */
-  command(raw: string) {
-    if (this.done) return;
-    const m = parseVoiceCallUp(raw);
-    if (m?.t === 'hangup') return this.stop();
-    if (m?.t !== 'type') return;
-    const words = m.text.trim().slice(0, 4000);
-    if (!words || !this.relay || !this.startedAt) return;
-    void this.relay.typed(words);
-  }
-  missionChanged(state: MissionControlState | undefined) {
-    if (this.done) return;
-    this.mission = state;
-    this.relay?.missionChanged();
-    this.paint();
-  }
-  private waitingOnOwner() {
-    return this.mission?.orchestrator.agent?.worker?.status === 'needs_input';
-  }
-  private livePhase(): VoiceCallPhase {
-    if (this.link !== 'live') return this.link;
-    const now = this.now();
-    if (now < this.speakingUntil) return 'speaking';
-    if (now - this.voiceAt < VOICE_TAIL_MS || now - this.heardAt < VOICE_TAIL_MS) return 'hearing';
-    if (this.waitingOnOwner()) return 'waiting';
-    if (this.relay?.working || (this.relay?.waiting ?? 0) > 0) return 'working';
-    return 'listening';
-  }
-  /** The phase the dock shows: it holds each one a moment so short gaps between turns don't flash. */
-  private phase(): VoiceCallPhase {
-    const next = this.livePhase();
-    const now = this.now();
-    const urgent = next === 'connecting' || next === 'reconnecting' || this.shown.phase === 'connecting' || this.shown.phase === 'reconnecting';
-    if (next !== this.shown.phase && (urgent || now - this.shown.at >= PHASE_HOLD_MS)) this.shown = { phase: next, at: now };
-    return this.shown.phase;
-  }
-  /** What the Orchestrator is on for this call, and who on its team is still at work. */
-  private work(): VoiceCallWork | undefined {
-    const team = (this.mission?.orchestrator.team ?? []).filter((m) => m.status === 'working' || m.status === 'starting');
-    const asked = (this.relay?.waiting ?? 0) > 0;
-    const busy = !!this.relay?.working || asked;
-    if (!busy && !team.length) return undefined;
-    const paused = this.waitingOnOwner();
-    const label = paused ? 'Paused until you answer' : busy ? (asked ? 'Working on your request' : 'Working on an update') : stillWorkingLabel(team.map((m) => m.name));
-    return {
-      label,
-      paused,
-      timed: busy && !paused,
-      team: team.slice(0, TEAM_SHOWN).map((m) => {
-        const doing = activityWords(m.activity) ?? (m.status === 'starting' ? 'Starting' : undefined);
-        return { name: m.name, floor: m.floorName, ...(doing ? { doing } : {}) };
-      }),
-      more: Math.max(0, team.length - TEAM_SHOWN),
-    };
-  }
-  private cost() {
-    const usd = this.model ? voiceCost(this.model, this.meter.tokens) : undefined;
-    return usd === undefined ? undefined : formatCost(usd);
-  }
-  private paint() {
-    if (this.done) return;
-    const phase = this.phase();
-    const cost = this.startedAt ? this.cost() : undefined;
-    const work = this.work();
-    const state: VoiceCallDown = { t: 'state', phase, ...(phase === 'speaking' && this.relaying ? { reading: this.relaying } : {}), ...(cost ? { cost } : {}), ...(work ? { work } : {}) };
-    const json = JSON.stringify(state);
-    if (json !== this.painted) void ((this.painted = json), this.peer.send(state));
-  }
-  /** Reports totals, not deltas, so the ledger always holds the call so far. */
-  private report(final = false) {
-    if (!this.startedAt) return;
-    const elapsed = this.now() - this.startedAt;
-    this.office.usage(this.id, this.via, { call: this.id, model: this.model, elapsed, turns: this.meter.turns, tokens: this.meter.tokens, ...(final ? { duration: elapsed } : {}) });
-  }
-  /** Ends the call; `why` when it didn't end by hanging up. The Orchestrator keeps working on anything it was asked. */
-  stop(why?: string, failed = false) {
-    if (this.done) return;
-    const wasLive = !!this.startedAt;
-    const duration = clock(wasLive ? this.now() - this.startedAt : 0);
-    if (wasLive) {
-      // The latest report also stands for a turn cut short by hanging up.
-      void (this.meter.turnEnded(), this.report(true), this.office.voiceCall(this.id, false));
-    }
-    const cost = wasLive ? this.cost() : undefined;
-    void ((this.done = true), this.timers.forEach(clearInterval), this.relay?.close(), this.live?.close());
-    const told = wasLive ? ` · ${duration}${cost ? ` · ${cost}` : ''}` : '';
-    const words = why ? `${why}${told}` : wasLive ? `Call ended${told}. The Orchestrator keeps working on anything you asked.` : 'Call ended.';
-    void (this.peer.send({ t: 'ended', text: words, failed }), this.peer.close(), this.closed());
+
+  stop(why = 'Call ended.', failed = false) {
+    if (this.ended) return;
+    this.ended = true;
+    this.current.cancel.abort();
+    this.watcher?.close();
+    this.queue = [];
+    this.history.clear();
+    void this.cacheDir?.then((dir) => rm(dir, { recursive: true, force: true })).catch(() => undefined);
+    this.pendingNote = undefined;
+    this.pendingPrompt = undefined;
+    clearTimeout(this.promptRetry);
+    this.peer.send({ t: 'ended', text: why, failed });
+    this.peer.close();
+    this.closed();
   }
 }
-/** Every call the office hosts on `/ws/voice`. */
+
 export class VoiceCalls {
   private calls = new Map<VoiceSession, Caller>();
+
   constructor(private readonly office: VoiceOffice) {}
-  /** Starts a call for a companion's socket: binary frames are its microphone, text frames its commands. */
-  accept(ws: WebSocket, via: VoiceVia, caller: Caller = { dashboard: false }): VoiceSession {
-    const send = (data: string | Buffer) => void (ws.readyState === WebSocket.OPEN && ws.send(data));
-    const call = this.open({ send: (m) => send(JSON.stringify(m)), audio: send, close: () => ws.close(1000, 'Call ended') }, via, caller);
+
+  accept(ws: WebSocket, caller: Caller) {
+    const call = this.open(
+      {
+        send: (message) => {
+          if (ws.readyState !== WebSocket.OPEN) return;
+          if (ws.bufferedAmount > MAX_SOCKET_BUFFER) return ws.terminate();
+          ws.send(JSON.stringify(message));
+        },
+        close: () => ws.close(1000, 'Call ended'),
+      },
+      caller,
+    );
     let alive = true;
     const ping = setInterval(() => {
-      if (!alive) return void ws.terminate();
-      void ((alive = false), ws.ping());
-    }, PING_MS);
-    ping.unref?.();
-    ws.on('pong', () => (alive = true));
-    ws.on('message', (data, binary) => (binary ? call.mic(Buffer.isBuffer(data) ? data : Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data)) : call.command(text(data))));
+      if (!alive) return ws.terminate();
+      alive = false;
+      if (ws.readyState === WebSocket.OPEN) ws.ping();
+    }, PING_MS).unref();
+    ws.on('pong', () => {
+      alive = true;
+    });
+    ws.on('message', (data, binary) => {
+      if (binary) return ws.close(1003, 'Voice calls use JSON messages');
+      call.command((Array.isArray(data) ? Buffer.concat(data) : Buffer.isBuffer(data) ? data : Buffer.from(data)).toString('utf8'));
+    });
     ws.on('close', () => void (clearInterval(ping), call.stop()));
     ws.on('error', () => ws.terminate());
     return call;
   }
-  open(peer: VoicePeer, via: VoiceVia, caller: Caller = { dashboard: false }): VoiceSession {
-    const call = new VoiceSession(this.office, peer, via, () => this.calls.delete(call), caller);
+
+  open(peer: VoicePeer, caller: Caller = { dashboard: false }) {
+    const call = new VoiceSession(this.office, peer, () => this.calls.delete(call), caller);
     this.calls.set(call, caller);
-    void call.start();
     return call;
   }
-  get size() {
-    return this.calls.size;
+
+  wake() {
+    for (const call of this.calls.keys()) call.wake();
   }
-  missionChanged(state = this.office.mission()) {
-    for (const c of this.calls.keys()) c.missionChanged(state);
+
+  missionChanged() {
+    for (const call of this.calls.keys()) call.missionChanged();
   }
+
   closeWhere(matches: (caller: Caller) => boolean, why: string) {
     for (const [call, caller] of this.calls) if (matches(caller)) call.stop(why, true);
   }
+
   closeAll(why: string) {
     this.closeWhere(() => true, why);
   }

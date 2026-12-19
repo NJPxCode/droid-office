@@ -34,7 +34,6 @@ cfg.renders = true;
 cfg.remoteMcp = !/^(0|off|false|no)$/i.test(process.env.DROID_OFFICE_REMOTE_MCP?.trim() ?? '');
 cfg.tailnetHttps = !/^(0|off|false|no)$/i.test(process.env.DROID_OFFICE_TAILNET_HTTPS?.trim() ?? '');
 cfg.guestSharing = !/^(0|off|false|no)$/i.test(process.env.DROID_OFFICE_GUEST_SHARING?.trim() ?? '');
-cfg.geminiLiveKey = process.env.DROID_OFFICE_GEMINI_LIVE_KEY?.trim() || undefined;
 await ensureSelfSigned(cfg);
 if (!cfg.project) {
   const { interactive, welcome } = await import('./setup.js');

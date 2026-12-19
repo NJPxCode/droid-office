@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { open, readFile, readdir, realpath, stat, type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
@@ -19,6 +20,8 @@ const SESSION_ID = /^[a-zA-Z0-9-]{1,160}$/;
 const OFFICE_MESSAGE = /^Droid Office (?:notice|delivery)\b/;
 export type ThreadSession = { sessionId: string; cwd: string; since?: number; drops?: string; transcript?: string };
 export type ThreadPage = { sessionId?: string; entries: ThreadEntry[]; hasMore: boolean; presentation?: ThreadPresentation; error?: string };
+export type ThreadNarrationRecord = { id: string; role: 'user' | 'assistant'; text: string; at?: number };
+export type ThreadNarrationRead = { file?: string; rebuilt: boolean; records: ThreadNarrationRecord[] };
 type Projection = { text: string; since: number; entries: ThreadEntry[]; tools: Map<string, ThreadEntry>; bytes: number; seq: number; dropped: boolean; before: number; drops?: string; blocked?: string; lastAt?: number };
 type CachedSession = {
   file?: string;
@@ -79,6 +82,17 @@ function stamp(row: Record<string, unknown>): { at?: number } {
 const leaf = (name = '') => name.split(/[.:/]/).at(-1)?.toLowerCase() ?? '';
 const projection = (before = Infinity, since = 0, drops?: string): Projection => ({ text: '', since, entries: [], tools: new Map(), bytes: 0, seq: 0, dropped: false, before, drops });
 const entryBytes = (entry: ThreadEntry) => Buffer.byteLength(JSON.stringify(entry));
+function visibleMessage(row: Record<string, unknown>): { message: Record<string, unknown>; role: 'user' | 'assistant' } | undefined {
+  if (row.type !== 'message') return;
+  const message = object(row.message);
+  const role = message.role;
+  if (role !== 'user' && role !== 'assistant') return;
+  if ([message, row].some((item) => Object.keys(item).some((key) => key.startsWith('hook')))) return;
+  if ([message.visibility, row.visibility].some((value) => value !== undefined && value !== 'both' && value !== 'user_only')) return;
+  if (message.userMessageSource && message.userMessageSource !== 'cli_tui') return;
+  if (role === 'user' && message.visibility === 'user_only' && /^Skill "[^"\r\n]+" activated$/.test(contentText(message.content))) return;
+  return { message, role };
+}
 export class WorkerThreadReader {
   private sessions = new Map<string, CachedSession>();
   private files = new WorkspaceTexts();
@@ -129,6 +143,62 @@ export class WorkerThreadReader {
     const cached = this.sessions.get(JSON.stringify([source.cwd, source.sessionId, source.since ?? 0]));
     return !cached?.projection.text ? undefined : { text: cached.projection.text, stamp: cached.stamp };
   }
+  narrationCursor(source: ThreadSession) {
+    const state = this.empty(source.since);
+    const occurrences = new Map<string, number>();
+    return async (): Promise<ThreadNarrationRead> => {
+      const records: (ThreadNarrationRecord & { synthetic?: true })[] = [];
+      const collect = (line: string) => {
+        let row: Record<string, unknown>;
+        try {
+          row = object(JSON.parse(line));
+        } catch {
+          return;
+        }
+        const visible = visibleMessage(row);
+        if (!visible) return;
+        const { message, role } = visible;
+        const when = stamp(row);
+        const { at } = when;
+        if (source.since && (at ?? 0) < source.since) return;
+        const parts =
+          typeof message.content === 'string'
+            ? [message.content]
+            : Array.isArray(message.content)
+              ? message.content
+                  .slice(0, 1024)
+                  .map(object)
+                  .filter((part) => part.type === 'text')
+                  .map((part) => part.text)
+              : [];
+        const text = clean(
+          parts
+            .map((part) => clean(part, FIELD_CHARS, role === 'user'))
+            .filter(Boolean)
+            .join('\n'),
+        );
+        if (!text || (role === 'user' && OFFICE_MESSAGE.test(text))) return;
+        const id = clean(row.id, 160);
+        const hash = () =>
+          createHash('sha256')
+            .update(JSON.stringify([row.seq, row.parentId, at, role, text]))
+            .digest('base64url');
+        records.push({ id: id || hash(), role, text, ...when, ...(!id ? { synthetic: true } : {}) });
+      };
+      const rebuilt = await this.refresh(state, source, collect);
+      if (rebuilt) occurrences.clear();
+      return {
+        file: state.file,
+        rebuilt,
+        records: records.map(({ synthetic, ...record }) => {
+          if (!synthetic) return record;
+          const n = (occurrences.get(record.id) ?? 0) + 1;
+          occurrences.set(record.id, n);
+          return { ...record, id: `record:${record.id}:${n}` };
+        }),
+      };
+    };
+  }
   async read(source: ThreadSession, before?: number, busy = false): Promise<ThreadPage> {
     const { sessionId, cwd } = source;
     if (!SESSION_ID.test(sessionId) || !path.isAbsolute(cwd)) return this.unavailable();
@@ -146,7 +216,10 @@ export class WorkerThreadReader {
     void (this.sessions.delete(key), this.sessions.set(key, cached));
     const state = cached;
     try {
-      if (!state.refresh) state.refresh = this.refresh(state, source).finally(() => (state.refresh = undefined));
+      if (!state.refresh)
+        state.refresh = this.refresh(state, source)
+          .then(() => undefined)
+          .finally(() => (state.refresh = undefined));
       await state.refresh;
       if (!state.file) return this.unavailable('The local conversation file is not available yet.');
       const oldest = state.projection.entries[0]?.seq ?? Infinity;
@@ -328,15 +401,15 @@ export class WorkerThreadReader {
     }
     return undefined;
   }
-  private async refresh(state: CachedSession, source: ThreadSession): Promise<void> {
+  private async refresh(state: CachedSession, source: ThreadSession, record?: (line: string, offset: number) => void): Promise<boolean> {
     state.file ??= await this.find(source);
-    if (!state.file) return;
+    if (!state.file) return false;
     const handle = await open(state.file, 'r');
     try {
       const info = await handle.stat();
       const inode = `${info.dev}:${info.ino}`;
       const stamp = `${inode}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
-      if (stamp === state.stamp) return;
+      if (stamp === state.stamp) return false;
       let reset = state.inode !== inode || info.size <= state.size;
       if (!reset && state.position) {
         const head = await this.bytes(handle, 0, state.head.length);
@@ -344,8 +417,9 @@ export class WorkerThreadReader {
         reset = !head.equals(state.head) || !tail.equals(state.tail);
       }
       if (reset) void ((state.position = 0), (state.pending = Buffer.alloc(0)), (state.oversized = false), (state.projection = projection(Infinity, state.projection.since, state.projection.drops)));
-      void (await this.consume(handle, state, info.size), (state.head = await this.bytes(handle, 0, Math.min(256, state.position))));
+      void (await this.consume(handle, state, info.size, record), (state.head = await this.bytes(handle, 0, Math.min(256, state.position))));
       void ((state.tail = await this.bytes(handle, Math.max(0, state.position - 256), Math.min(256, state.position))), (state.inode = inode), (state.size = info.size), (state.stamp = stamp));
+      return reset;
     } finally {
       await handle.close();
     }
@@ -355,7 +429,7 @@ export class WorkerThreadReader {
     const { bytesRead } = await handle.read(buffer, 0, size, position);
     return buffer.subarray(0, bytesRead);
   }
-  private async consume(handle: FileHandle, state: CachedSession, end: number): Promise<void> {
+  private async consume(handle: FileHandle, state: CachedSession, end: number, record?: (line: string, offset: number) => void): Promise<void> {
     while (state.position < end) {
       const chunk = await this.bytes(handle, state.position, Math.min(CHUNK_BYTES, end - state.position));
       if (!chunk.length) break;
@@ -364,8 +438,12 @@ export class WorkerThreadReader {
       let start = 0;
       for (let at = chunk.indexOf(10); at >= 0; at = chunk.indexOf(10, start)) {
         const part = chunk.subarray(start, at);
-        if (!state.oversized && state.pending.length + part.length <= LINE_BYTES) await this.record(state.projection, Buffer.concat([state.pending, part]).toString('utf8'), chunkStart + start - state.pending.length);
-        else this.add(state.projection, { id: `oversized:${state.projection.seq}`, role: 'system', kind: 'notice', text: 'A conversation record was too large to display.' });
+        if (!state.oversized && state.pending.length + part.length <= LINE_BYTES) {
+          const line = Buffer.concat([state.pending, part]).toString('utf8');
+          const offset = chunkStart + start - state.pending.length;
+          if (record) record(line, offset);
+          else await this.record(state.projection, line, offset);
+        } else if (!record) this.add(state.projection, { id: `oversized:${state.projection.seq}`, role: 'system', kind: 'notice', text: 'A conversation record was too large to display.' });
         void ((state.pending = Buffer.alloc(0)), (state.oversized = false), (start = at + 1));
       }
       if (start < chunk.length && !state.oversized)
@@ -437,16 +515,13 @@ export class WorkerThreadReader {
       return;
     }
     if (row.type !== 'message') return;
-    const message = object(row.message);
-    if (message.role !== 'user' && message.role !== 'assistant') return;
-    if ([message, row].some((item) => Object.keys(item).some((key) => key.startsWith('hook')))) {
-      if (!this.textOnly) this.officeHook(state, message);
+    const visible = visibleMessage(row);
+    if (!visible) {
+      const message = object(row.message);
+      if (!this.textOnly && (message.role === 'user' || message.role === 'assistant')) this.officeHook(state, message);
       return;
     }
-    if ([message.visibility, row.visibility].some((visibility) => visibility !== undefined && visibility !== 'both' && visibility !== 'user_only')) return;
-    if (message.userMessageSource && message.userMessageSource !== 'cli_tui') return;
-    if (message.role === 'user' && message.visibility === 'user_only' && /^Skill "[^"\r\n]+" activated$/.test(contentText(message.content))) return;
-    const role = message.role;
+    const { message, role } = visible;
     const timestamp = at ?? NaN;
     if (this.textOnly && (!state.since || (Number.isFinite(timestamp) && timestamp >= state.since))) {
       const parts =

@@ -9,8 +9,7 @@ import type { Client } from '../src/server/server-runtime/client.js';
 import { createClientTransport } from '../src/server/server-runtime/transport.js';
 import { createHttpHandler } from '../src/server/server-runtime/http.js';
 import { isFloorHttpPath } from '../src/server/server-runtime/floor-http.js';
-import { voiceSessionConfig } from '../src/server/voice-settings.js';
-import { defaultVoiceSettings } from '../src/shared/voice-settings.js';
+import { VOICE_API, defaultVoiceNarrationSettings } from '../src/shared/voice-settings.js';
 function connection(id: string, floor = 'a') {
   const sent: unknown[] = [];
   let pings = 0;
@@ -120,143 +119,33 @@ test('HTTP rejects foreign origins before floor resource dispatch', async () => 
   const { res, output } = response();
   void (await handler(request('/api/docs', 'GET', 'https://foreign.example'), res), assert.equal(output.status, 403), assert.deepEqual(calls, ['access']));
 });
-test('/api/voice/calls serves every owner session the office lets in: paired, or an office link without pairing', async () => {
-  const state = { calls: [], today: { calls: 1 } };
+test('voice settings and provider lists are read-only for owner links; only same-origin or paired-header writes run', async () => {
+  const settings = defaultVoiceNarrationSettings();
+  const got: unknown[] = [];
   const { calls, handler } = httpContext({
-    access: (req) => (req.url?.includes('d=') ? { ok: true, device: { id: 'browser', kind: 'browser' }, header: false } : req.url?.includes('t=') ? { ok: true } : { ok: false }),
-    voiceCalls: () => state,
+    access: (req) => ({ ok: req.url?.includes('t=') === true }),
+    voice: {
+      settings: () => ({ settings, rewriteConfigured: false, hasRewriteKey: false }),
+      change: (body) => (got.push(body), { settings, rewriteConfigured: true, hasRewriteKey: true }),
+      providers: async () => ({ providers: [], localModels: [] }),
+      setup: async () => ({ workerId: 'worker', floorId: 'floor' }),
+      test: async () => ({ format: 'wav', sampleRate: 24000, data: 'AA==' }),
+    },
   });
-  const hit = async (path: string, method = 'GET') => {
-    const { res, output } = response();
-    await handler(request(path, method), res);
-    return { ...output, body: output.body ? JSON.parse(output.body) : undefined };
+  const hit = async (url: string, method = 'GET', origin?: string, body = '') => {
+    const r = response();
+    const req = Object.assign(Readable.from([Buffer.from(body)]), request(url, method, origin));
+    await handler(req, r.res);
+    return { ...r.output, body: r.output.body ? JSON.parse(r.output.body) : undefined };
   };
-  await hit('/api/voice/calls');
+  await hit(VOICE_API.settings);
   assert.deepEqual(calls, ['refused']);
-  const link = await hit('/api/voice/calls?t=office-link');
-  void (assert.equal(link.status, 200), assert.deepEqual(link.body, state));
-  const paired = await hit('/api/voice/calls?d=paired-token');
-  void (assert.equal(paired.status, 200), assert.deepEqual(paired.body, state));
-  const post = await hit('/api/voice/calls?d=paired-token', 'POST');
-  void (assert.equal(post.status, 405), assert.equal(new Headers(post.headers).get('allow'), 'GET'));
-});
-test('/api/voice/settings serves the voice settings to owner sessions, never the key', async () => {
-  const state = { model: 'gemini-4-live', off: ['read_terminal'], envKey: 'AIza…abcd' };
-  const { calls, handler } = httpContext({ access: (req) => (req.url?.includes('t=') ? { ok: true } : { ok: false }), voiceSettings: () => state as never });
-  const hit = async (path: string, method = 'GET') => {
-    const { res, output } = response();
-    await handler(request(path, method), res);
-    return { ...output, body: output.body ? JSON.parse(output.body) : undefined };
-  };
-  void (await hit('/api/voice/settings'), assert.deepEqual(calls, ['refused']));
-  const ok = await hit('/api/voice/settings?t=office-link');
-  void (assert.equal(ok.status, 200), assert.deepEqual(ok.body, state));
-  assert.equal((await hit('/api/voice/settings?t=office-link', 'POST')).status, 405);
-});
-test('/api/voice/office and /api/voice/terminal answer owner GETs without an Origin header and forward query params', async () => {
-  const officeSnap = { orchestrator: { status: 'idle' }, floors: [{ name: 'web', workers: [] }] };
-  const seen: { office?: string; terminal?: [string, string | undefined, number | undefined] } = {};
-  const { calls, handler } = httpContext({
-    access: (req) => (req.url?.includes('t=') ? { ok: true } : { ok: false }),
-    voiceOffice: (floor) => ((seen.office = floor), officeSnap),
-    voiceTerminal: (name, floor, lines) => ((seen.terminal = [name, floor, lines]), { worker: name, floor, status: 'working', lines: 1, terminal: 'ok' }),
-  });
-  const hit = async (path: string, method = 'GET', origin?: string) => {
-    const { res, output } = response();
-    await handler(request(path, method, origin), res);
-    return { ...output, body: output.body ? JSON.parse(output.body) : undefined };
-  };
-  void (await hit('/api/voice/office'), assert.deepEqual(calls, ['refused'], 'the owner gate still applies'));
-  assert.equal((await hit('/api/voice/office?t=link', 'POST', 'http://localhost:1234')).status, 405);
-  const office = await hit('/api/voice/office?t=link&floor=web');
-  void (assert.equal(office.status, 200, 'a same-origin browser GET carries no Origin'), assert.deepEqual(office.body, officeSnap), assert.equal(seen.office, 'web'));
-  const terminal = await hit('/api/voice/terminal?t=link&name=Kai&floor=web&lines=25');
-  void (assert.equal(terminal.status, 200), assert.deepEqual(seen.terminal, ['Kai', 'web', 25]), assert.equal(terminal.body.terminal, 'ok'));
-  assert.equal((await hit('/api/voice/terminal?t=link&name=Kai', 'POST', 'http://localhost:1234')).status, 405);
-  const { res, output } = response();
-  await handler(request('/api/voice/scrollback?t=link&name=Kai', 'GET'), res);
-  assert.notEqual(output.status, 200, 'the old route is gone');
-});
-test('/api/voice/stop takes only an owner POST with the office Origin or a paired device header', async () => {
-  const stops: [string | undefined, string | undefined][] = [];
-  const { handler } = httpContext({
-    access: (req) => (req.url?.includes('d=') ? { ok: true, device: { id: 'phone', kind: 'phone' }, header: req.headers['x-device'] === '1' } : req.url?.includes('t=') ? { ok: true } : { ok: false }),
-    voiceStop: (name, floor) => (stops.push([name, floor]), name ? { stopped: name, floor: floor ?? 'web', result: `I stopped ${name}’s current turn on web.` } : { error: 'Nothing was stopped.' }),
-  });
-  const hit = async (path: string, method: string, body: unknown, origin?: string, headers: Record<string, string> = {}) => {
-    const { res, output } = response();
-    const req = Object.assign(Readable.from([Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))]), request(path, method, origin));
-    Object.assign(req.headers, headers);
-    await handler(req, res);
-    return { ...output, body: output.body ? JSON.parse(output.body) : undefined };
-  };
-  const get = await hit('/api/voice/stop?t=link', 'GET', {});
-  void (assert.equal(get.status, 405), assert.equal(new Headers(get.headers).get('allow'), 'POST'));
-  assert.equal((await hit('/api/voice/stop?t=link', 'POST', { name: 'Kai' })).status, 403, 'no Origin');
-  assert.equal((await hit('/api/voice/stop?t=link', 'POST', { name: 'Kai' }, 'https://foreign.example')).status, 403, 'another site');
-  assert.equal((await hit('/api/voice/stop?d=tok', 'POST', { name: 'Kai' })).status, 403, 'a device token without its header');
-  for (const raw of ['', 'not json', '42', 'null', '[]', '"Kai"', '{"name":123}', '{"floor":["web"]}'])
-    assert.equal((await hit('/api/voice/stop?t=link', 'POST', raw, 'http://localhost:1234')).status, 400, `an unreadable body (${JSON.stringify(raw)}) never defaults to stopping the Orchestrator`);
-  assert.deepEqual(stops, [], 'nothing refused was stopped');
-  const ok = await hit('/api/voice/stop?t=link', 'POST', { name: ' Kai ', floor: 'web', extra: 1 }, 'http://localhost:1234');
-  void (assert.equal(ok.status, 200), assert.deepEqual(ok.body, { stopped: 'Kai', floor: 'web', result: 'I stopped Kai’s current turn on web.' }));
-  const phone = await hit('/api/voice/stop?d=tok', 'POST', {}, undefined, { 'x-device': '1' });
-  void (assert.equal(phone.status, 200), assert.deepEqual(phone.body, { error: 'Nothing was stopped.' }));
-  assert.deepEqual(stops, [
-    ['Kai', 'web'],
-    [undefined, undefined],
-  ]);
-});
-test('/api/live/session requires an owner POST and distinguishes a missing key from a failed mint', async (t) => {
-  let key: string | undefined;
-  const { handler } = httpContext({ voiceSession: () => voiceSessionConfig(defaultVoiceSettings(), { office: key }) });
-  const mint = t.mock.method(globalThis, 'fetch', async () => Response.json({ error: { message: `API key not valid: ${key}` } }, { status: 400 }));
-  const hit = async (method: string, origin?: string) => {
-    const { res, output } = response();
-    const req = Object.assign(Readable.from([Buffer.from('{"handle":"not valid"}')]), request('/api/live/session', method, origin));
-    await handler(req, res);
-    return { ...output, body: JSON.parse(output.body) };
-  };
-  const get = await hit('GET');
-  assert.equal(get.status, 405);
-  assert.equal(new Headers(get.headers).get('allow'), 'POST');
-  assert.equal((await hit('POST')).status, 403);
-  const missing = await hit('POST', 'http://localhost:1234');
-  assert.equal(missing.status, 409);
-  assert.equal(missing.body.noKey, true);
-  assert.equal(mint.mock.callCount(), 0);
-  key = 'test-office-key';
-  const failed = await hit('POST', 'http://localhost:1234');
-  assert.equal(failed.status, 502);
-  assert.deepEqual(failed.body, { error: 'Gemini refused the voice session (400): API key not valid: [redacted]' });
-  assert.equal(mint.mock.callCount(), 1);
-  assert.deepEqual(JSON.parse(String(mint.mock.calls[0].arguments[1]?.body)).bidiGenerateContentSetup.sessionResumption, {});
-});
-test('/api/live/session mints a new call with the voice settings and lets a resumed call keep its own', async (t) => {
-  const settings = { model: 'gemini-4-live', off: ['check_office' as const], thinkingLevel: 'HIGH' as const };
-  const { handler } = httpContext({ voiceSession: () => voiceSessionConfig(settings, { office: 'test-office-key' }) });
-  const mint = t.mock.method(globalThis, 'fetch', async () => Response.json({ name: 'auth_tokens/test' }));
-  const hit = async (body: unknown) => {
-    const { res, output } = response();
-    const req = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), request('/api/live/session', 'POST', 'http://localhost:1234'));
-    await handler(req, res);
-    const setup = JSON.parse(String(mint.mock.calls.at(-1)?.arguments[1]?.body)).bidiGenerateContentSetup;
-    return {
-      session: JSON.parse(output.body),
-      model: setup.model,
-      tools: setup.tools[0].functionDeclarations.map((d: { name: string }) => d.name),
-      thinkingLevel: setup.generationConfig?.thinkingConfig?.thinkingLevel,
-    };
-  };
-  const fresh = await hit({});
-  void (assert.equal(fresh.model, 'models/gemini-4-live'), assert.deepEqual(fresh.tools, ['escalate', 'read_terminal', 'stop_work']), assert.equal(fresh.thinkingLevel, 'HIGH'));
-  void (assert.equal(fresh.session.model, 'gemini-4-live'), assert.deepEqual(fresh.session.tools, fresh.tools));
-  const resumed = await hit({ handle: 'h1', model: 'gemini-live-1', tools: ['escalate', 'check_office', 'read_terminal'], thinkingLevel: 'MINIMAL' });
-  void (assert.equal(resumed.model, 'models/gemini-live-1'), assert.deepEqual(resumed.tools, ['escalate', 'check_office', 'read_terminal']), assert.equal(resumed.thinkingLevel, 'MINIMAL'));
-  const resumedFallback = await hit({ handle: 'h1', thinkingLevel: 'XHIGH' });
-  assert.equal(resumedFallback.thinkingLevel, 'HIGH');
-  const ignored = await hit({ model: 'gemini-live-1', tools: ['escalate'], thinkingLevel: 'MINIMAL' });
-  void (assert.equal(ignored.model, 'models/gemini-4-live', 'only a resumed call keeps its own'), assert.deepEqual(ignored.tools, ['escalate', 'read_terminal', 'stop_work']), assert.equal(ignored.thinkingLevel, 'HIGH'));
+  assert.deepEqual((await hit(`${VOICE_API.settings}?t=owner`)).body, { settings, rewriteConfigured: false, hasRewriteKey: false });
+  assert.deepEqual((await hit(`${VOICE_API.providers}?t=owner`)).body, { providers: [], localModels: [] });
+  assert.equal((await hit(`${VOICE_API.settings}?t=owner`, 'POST', undefined, '{"profileId":"plain"}')).status, 403);
+  assert.deepEqual(got, []);
+  assert.equal((await hit(`${VOICE_API.settings}?t=owner`, 'POST', 'http://localhost:1234', '{"profileId":"plain"}')).status, 200);
+  assert.deepEqual(got, [{ profileId: 'plain' }]);
 });
 test('asynchronous extracted floor failures retain the HTTP handler error response', async (t) => {
   const errors = t.mock.method(console, 'error', () => {});

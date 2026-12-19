@@ -1,137 +1,164 @@
-/** Downsamples the mic to 16 kHz mono PCM16 in 40 ms frames, the format Gemini Live takes. */
-const CAPTURE_WORKLET = `class VoiceCapture extends AudioWorkletProcessor {
-  constructor() { super(); this.ratio = sampleRate / 16000; this.frame = new Int16Array(640); this.n = 0; this.sum = 0; this.count = 0; this.pos = 0; }
-  process(inputs) {
-    const ch = inputs[0] && inputs[0][0];
-    if (!ch) return true;
-    for (let i = 0; i < ch.length; i++) {
-      this.sum += ch[i]; this.count++; this.pos += 1;
-      if (this.pos < this.ratio) continue;
-      this.pos -= this.ratio;
-      const v = Math.max(-1, Math.min(1, this.sum / this.count));
-      this.frame[this.n++] = v < 0 ? v * 0x8000 : v * 0x7fff;
-      this.sum = 0; this.count = 0;
-      if (this.n === this.frame.length) { this.port.postMessage(this.frame.buffer, [this.frame.buffer]); this.frame = new Int16Array(640); this.n = 0; }
-    }
-    return true;
-  }
-}
-registerProcessor('voice-capture', VoiceCapture);`;
-export const level = (pcm: Int16Array): number => {
-  let sum = 0;
-  for (let i = 0; i < pcm.length; i++) sum += (pcm[i] / 0x8000) ** 2;
-  return Math.min(1, Math.sqrt(sum / Math.max(1, pcm.length)) * 4);
+import type { VoicePlaybackProgress, VoiceSentenceKey, VoiceServerMessage, VoiceWordTiming } from '../../shared/voice-wire';
+
+type Sentence = Extract<VoiceServerMessage, { t: 'sentence' }>;
+type AudioChunk = Extract<VoiceServerMessage, { t: 'audio' }>;
+type Queued = { sentence: Sentence; parts: Uint8Array[]; nextChunk: number; final?: boolean; buffer?: AudioBuffer; failed?: boolean };
+type Playing = { sentence: Sentence; source: AudioBufferSourceNode; startedAt: number; duration: number };
+type SpeakerEvents = {
+  caption?(text: string): void;
+  progress?(progress: VoicePlaybackProgress): void;
+  error?(text: string): void;
 };
-export function pcmToBase64(pcm: Int16Array): string {
-  const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength);
-  let s = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(s);
+
+function chunkBytes(data: string): Uint8Array {
+  const raw = atob(data);
+  return Uint8Array.from(raw, (ch) => ch.charCodeAt(0));
 }
-export function base64ToPcm(data: string): Int16Array {
-  const s = atob(data);
-  const bytes = new Uint8Array(s.length);
-  for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i);
-  return new Int16Array(bytes.buffer, 0, bytes.length >> 1);
-}
-export type MicError = 'denied' | 'missing' | 'insecure' | 'failed';
-export class Mic {
-  private ctx?: AudioContext;
-  private stream?: MediaStream;
-  muted = false;
-  constructor() {
-    try {
-      this.ctx = new AudioContext();
-      void this.ctx.resume().catch(() => this.close());
-    } catch {
-      this.close();
-    }
-  }
-  async open(onFrame: (pcm: Int16Array) => void): Promise<MicError | undefined> {
-    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) return 'insecure';
-    const ctx = this.ctx;
-    if (!ctx) return 'failed';
-    try {
-      this.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-    } catch (err) {
-      const name = (err as DOMException).name;
-      return name === 'NotAllowedError' || name === 'SecurityError' ? 'denied' : name === 'NotFoundError' || name === 'OverconstrainedError' ? 'missing' : 'failed';
-    }
-    if (!this.ctx) return 'failed';
-    try {
-      const url = URL.createObjectURL(new Blob([CAPTURE_WORKLET], { type: 'text/javascript' }));
-      await ctx.audioWorklet.addModule(url).finally(() => URL.revokeObjectURL(url));
-      const node = new AudioWorkletNode(ctx, 'voice-capture');
-      node.port.onmessage = (e: MessageEvent<ArrayBuffer>) => {
-        const pcm = new Int16Array(e.data);
-        // Muted keeps sending silence: Gemini closes a call that hears nothing for two minutes.
-        if (this.muted) pcm.fill(0);
-        onFrame(pcm);
-      };
-      ctx.createMediaStreamSource(this.stream).connect(node);
-    } catch {
-      return 'failed';
-    }
-  }
-  close() {
-    for (const t of this.stream?.getTracks() ?? []) t.stop();
-    void this.ctx?.close().catch(() => undefined);
-    this.ctx = this.stream = undefined;
-  }
-}
-/** Plays Gemini's 24 kHz PCM16 replies back to back, and drops them all when the owner barges in. */
+
+export const fullyPlayedWords = (words: readonly VoiceWordTiming[], elapsedMs: number): number => words.filter(({ endMs }) => endMs <= elapsedMs).length;
+const sentenceId = ({ messageId, sentenceIndex }: VoiceSentenceKey) => JSON.stringify([messageId, sentenceIndex]);
+
 export class Speaker {
-  private readonly ctx = new AudioContext({ sampleRate: 24000 });
-  private readonly analyser = this.ctx.createAnalyser();
-  private readonly samples = new Float32Array(512);
-  private sources = new Set<AudioBufferSourceNode>();
-  private next = 0;
-  constructor() {
-    this.analyser.fftSize = 512;
-    this.analyser.connect(this.ctx.destination);
-    void this.ctx.resume().catch(() => undefined);
+  private readonly ctx = new AudioContext();
+  private generation?: string;
+  private readonly queue = new Map<string, Queued>();
+  private readonly seen = new Set<string>();
+  private playing?: Playing;
+  private timer?: ReturnType<typeof setInterval>;
+  private reported?: VoicePlaybackProgress;
+
+  constructor(private readonly events: SpeakerEvents) {
+    this.ctx.onstatechange = () => this.playNext();
+    this.resume();
   }
-  play(pcm: Int16Array) {
-    if (!pcm.length) return;
-    const buffer = this.ctx.createBuffer(1, pcm.length, 24000);
-    const ch = buffer.getChannelData(0);
-    for (let i = 0; i < pcm.length; i++) ch[i] = pcm[i] / 0x8000;
-    const src = this.ctx.createBufferSource();
-    src.buffer = buffer;
-    src.connect(this.analyser);
-    const at = Math.max(this.ctx.currentTime + 0.02, this.next);
-    src.start(at);
-    this.next = at + buffer.duration;
-    this.sources.add(src);
-    src.onended = () => this.sources.delete(src);
+
+  resume() {
+    if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') void this.ctx.resume().catch(() => undefined);
   }
-  get speaking(): boolean {
-    return this.next > this.ctx.currentTime;
+
+  reset(generation?: string) {
+    this.generation = generation;
+    this.seen.clear();
+    this.clearPlayback();
   }
-  level(): number {
-    if (!this.speaking) return 0;
-    this.analyser.getFloatTimeDomainData(this.samples);
-    let sum = 0;
-    for (const v of this.samples) sum += v * v;
-    return Math.min(1, Math.sqrt(sum / this.samples.length) * 4);
+
+  cut() {
+    this.clearPlayback();
   }
-  /** A soft rising two-note chime for a connected call. */
-  chime() {
-    const t = this.ctx.currentTime + 0.02;
-    [660, 880].forEach((hz, i) => {
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      void ((osc.type = 'sine'), (osc.frequency.value = hz), osc.connect(gain), gain.connect(this.ctx.destination));
-      const at = t + i * 0.11;
-      void (gain.gain.setValueAtTime(0, at), gain.gain.linearRampToValueAtTime(0.07, at + 0.015), gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.22), osc.start(at), osc.stop(at + 0.24));
-    });
+
+  private clearPlayback() {
+    const playing = this.playing;
+    this.playing = this.reported = undefined;
+    this.queue.clear();
+    clearInterval(this.timer);
+    if (playing) {
+      playing.source.onended = null;
+      playing.source.stop();
+      playing.source.disconnect();
+      this.events.caption?.('');
+    }
   }
-  interrupt() {
-    for (const s of this.sources) s.stop();
-    void (this.sources.clear(), (this.next = 0));
+
+  sentence(sentence: Sentence) {
+    if (sentence.generationId !== this.generation) return;
+    const id = sentenceId(sentence);
+    if (this.seen.has(id)) return;
+    this.seen.add(id);
+    this.queue.set(id, { sentence, parts: [], nextChunk: 0 });
   }
+
+  async audio(chunk: AudioChunk) {
+    if (chunk.generationId !== this.generation) return;
+    const id = sentenceId(chunk);
+    const item = this.queue.get(id);
+    if (!item || item.final || item.failed || chunk.chunkIndex < item.nextChunk) return;
+    try {
+      if (chunk.chunkIndex !== item.nextChunk) throw new Error('Missing audio chunk');
+      item.parts.push(chunkBytes(chunk.data));
+      item.nextChunk++;
+      if (!chunk.final) return;
+      item.final = true;
+      const file = new Uint8Array(item.parts.reduce((n, part) => n + part.length, 0));
+      let offset = 0;
+      for (const part of item.parts) {
+        file.set(part, offset);
+        offset += part.length;
+      }
+      item.parts = [];
+      const buffer = await this.ctx.decodeAudioData(file.buffer);
+      // A reset may replace the same message and sentence while its previous file is decoding.
+      if (this.queue.get(id) !== item) return;
+      item.buffer = buffer;
+    } catch {
+      if (this.queue.get(id) !== item) return;
+      item.failed = true;
+      item.parts = [];
+      this.events.error?.('Couldn’t play a narrated sentence.');
+    }
+    this.playNext();
+  }
+
+  get speaking() {
+    return this.playing !== undefined;
+  }
+
+  progress(completed = false): VoicePlaybackProgress | undefined {
+    const playing = this.playing;
+    if (!playing) return this.reported;
+    const { generationId, messageId, sentenceIndex, words } = playing.sentence;
+    const elapsed = completed ? playing.duration : Math.min(playing.duration, Math.max(0, this.ctx.currentTime - playing.startedAt));
+    return { generationId, messageId, sentenceIndex, completed, ...(words ? { wordsHeard: fullyPlayedWords(words, elapsed * 1000) } : {}) };
+  }
+
+  private report(completed = false) {
+    const progress = this.progress(completed);
+    if (!progress) return;
+    const last = this.reported;
+    if (last && sentenceId(last) === sentenceId(progress) && last.completed === progress.completed && last.wordsHeard === progress.wordsHeard) return;
+    this.reported = progress;
+    this.events.progress?.(progress);
+  }
+
+  private playNext() {
+    if (this.playing || this.ctx.state !== 'running') return;
+    for (const [id, item] of this.queue) {
+      if (item.failed) {
+        this.queue.delete(id);
+        continue;
+      }
+      if (!item.buffer) return;
+      this.queue.delete(id);
+      const source = this.ctx.createBufferSource();
+      source.buffer = item.buffer;
+      const startedAt = this.ctx.currentTime;
+      const playing = { sentence: item.sentence, source, startedAt, duration: item.buffer.duration };
+      this.playing = playing;
+      source.connect(this.ctx.destination);
+      source.onended = () => {
+        if (this.playing !== playing) return;
+        this.report(true);
+        clearInterval(this.timer);
+        source.disconnect();
+        this.playing = undefined;
+        this.playNext();
+        if (!this.playing) this.events.caption?.('');
+      };
+      source.start(startedAt);
+      this.events.caption?.(item.sentence.text);
+      this.report();
+      if (item.sentence.words) this.timer = setInterval(() => this.report(), 80);
+      return;
+    }
+  }
+
   close() {
-    this.interrupt();
+    this.reset();
+    this.ctx.onstatechange = null;
     void this.ctx.close().catch(() => undefined);
   }
+}
+
+export function playVoicePreview(data: string, format: 'mp3' | 'wav') {
+  const url = URL.createObjectURL(new Blob([chunkBytes(data) as Uint8Array<ArrayBuffer>], { type: format === 'mp3' ? 'audio/mpeg' : 'audio/wav' }));
+  return { url, dispose: () => URL.revokeObjectURL(url) };
 }

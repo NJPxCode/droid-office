@@ -46,19 +46,18 @@ test('a newer same-tab worker link supersedes a card waiting on reconnect', () =
 });
 test('Quick Send opens a fixed companion destination once, without changing floors', () => {
   const { navigation, sent, follow } = setup();
-  for (const quick of ['gemini', 'answer']) {
-    const link = parseDashboardLink(`#quick=${quick}`);
-    assert.deepEqual(link, { quick });
-    navigation.set(link!);
-    assert.deepEqual(follow(), { step: 'open', link });
-    assert.equal(follow().step, 'wait');
-  }
+  const link = parseDashboardLink('#quick=answer');
+  assert.deepEqual(link, { quick: 'answer' });
+  navigation.set(link!);
+  assert.deepEqual(follow(), { step: 'open', link });
+  assert.equal(follow().step, 'wait');
   assert.deepEqual(sent, []);
+  assert.equal(parseDashboardLink('#quick=gemini'), undefined);
   assert.equal(parseDashboardLink('#quick=other'), undefined);
   assert.equal(parseDashboardLink('#quick=answer&quick=gemini'), undefined);
 });
 test('shared views recognize only exact Quick Send links for the owner-only warning', () => {
-  assert.deepEqual(parseDashboardLink('#quick=gemini', true), { quick: 'gemini' });
+  assert.equal(parseDashboardLink('#quick=gemini', true), undefined);
   assert.deepEqual(parseDashboardLink('#quick=answer', true), { quick: 'answer' });
   for (const hash of ['#worker=lead&floor=alpha', '#card=c1', '#quick=answer&worker=lead', '#quick=other', '#quick=answer&quick=gemini']) assert.equal(parseDashboardLink(hash, true), undefined, hash);
 });

@@ -15,8 +15,7 @@ import { VOICE_CALL_PATH } from '../src/shared/voice-wire.js';
 async function startOffice(t: { after(fn: () => unknown): unknown }) {
   const home = mkdtempSync(path.join(os.tmpdir(), 'voice-ws-'));
   const cfg = loadConfig(['--home', home, '--projects', home, '--weather', 'clear', '--host', '127.0.0.1']);
-  // The office's own key would let a call reach Gemini; these tests stop at the office.
-  void ((cfg.port = 0), (cfg.geminiLiveKey = undefined));
+  cfg.port = 0;
   const office = await startServer(cfg);
   t.after(async () => {
     const done = once(office.server, 'close');
@@ -31,6 +30,7 @@ const call = (url: string, opts: { headers?: Record<string, string>; protocols?:
     const ws = new WebSocket(url, opts.protocols ?? [], { headers: opts.headers });
     const got: { t: string; text?: string }[] = [];
     ws.on('message', (raw, binary) => void (!binary && got.push(JSON.parse(String(raw)))));
+    ws.once('open', () => ws.send(JSON.stringify({ t: 'start' })));
     ws.once('unexpected-response', (_req, res) => void (resolve({ status: res.statusCode, got }), ws.terminate()));
     ws.once('close', () => resolve({ got }));
     ws.once('error', () => resolve({ status: -1, got }));
@@ -41,8 +41,8 @@ test('only the owner reaches an office-hosted call: a paired phone by header or 
   const voice = `ws://${host}${VOICE_CALL_PATH}`;
   const paired = (await (await fetch(`${base}/api/mobile/pair`, { method: 'POST', body: '{"device":"Pixel"}' })).json()) as { deviceId: string; token: string };
   const bearer = { authorization: `Bearer ${paired.token}` };
-  // An owner's call gets as far as Gemini's key: the office says why it can't start and hangs up.
-  const noKey = 'Calls need a Gemini key. Connect one in the office under Settings → Voice calls.';
+  // No provider credential was configured in this isolated office.
+  const noKey = 'Set up the selected voice provider in Settings → Voice to make a call.';
   const phone = await call(voice, { headers: bearer });
   void (assert.equal(phone.status, undefined), assert.equal(phone.got.at(-1)?.t, 'ended'), assert.equal(phone.got.at(-1)?.text, noKey));
   const page = await call(voice, { headers: { origin: base } });

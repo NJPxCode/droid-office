@@ -1,0 +1,114 @@
+// Fish only accepts inline reference bytes in MessagePack. Catalog voices use JSON.
+function packet(value) {
+  const sized = (byte, data, size = data.length) => {
+    const head = Buffer.alloc(5);
+    head[0] = byte;
+    head.writeUInt32BE(size, 1);
+    return Buffer.concat([head, data]);
+  };
+  if (Buffer.isBuffer(value)) return sized(0xc6, value);
+  if (typeof value === 'string') return sized(0xdb, Buffer.from(value));
+  if (typeof value === 'number') {
+    const data = Buffer.alloc(5);
+    data[0] = 0xce;
+    data.writeUInt32BE(value, 1);
+    return data;
+  }
+  if (Array.isArray(value)) return sized(0xdd, Buffer.concat(value.map(packet)), value.length);
+  const entries = Object.entries(value);
+  return sized(0xdf, Buffer.concat(entries.flatMap(([key, item]) => [packet(key), packet(item)])), entries.length);
+}
+
+async function main() {
+  const { randomUUID } = await import('node:crypto');
+  const fs = await import('node:fs/promises');
+  const path = await import('node:path');
+  const { homedir } = await import('node:os');
+  const { createWriteStream } = await import('node:fs');
+  const { Readable, Transform } = await import('node:stream');
+  const { pipeline } = await import('node:stream/promises');
+  const [voice, out] = process.argv.slice(2);
+  const parts = [];
+  for await (const part of process.stdin) parts.push(part);
+  const text = Buffer.concat(parts).toString('utf8');
+  const apiKey = (await fs.readFile('api.key', 'utf8')).trim();
+  const config = { text, format: 'mp3', sample_rate: 44100, latency: 'balanced', chunk_length: 200 };
+  const headers = { Authorization: 'Bearer ' + apiKey };
+  const post = (route, body, extra = {}) => fetch('https://api.fish.audio/' + route, {
+    method: 'POST',
+    redirect: 'error',
+    headers: { ...headers, ...extra },
+    body,
+  });
+  const tts = (referenceId) => post('v1/tts', JSON.stringify({ ...config, reference_id: referenceId }), { 'Content-Type': 'application/json', model: 's3-pro-free' });
+  const isModelId = (value) => typeof value === 'string' && /^[a-f0-9]{32}$/i.test(value);
+  let response;
+  if (voice.startsWith('reference:')) {
+    const name = voice.slice('reference:'.length);
+    if (!/^[a-z0-9-]{1,64}$/.test(name)) throw new Error('Invalid Fish reference name.');
+    const file = path.join('references', name);
+    const idFile = file + '.model.json';
+    const cached = await fs.readFile(idFile, 'utf8').then(JSON.parse).catch(() => undefined);
+    if (isModelId(cached?.id)) {
+      response = await tts(cached.id);
+      if (response.status === 404) {
+        await response.body?.cancel();
+        await fs.rm(idFile, { force: true });
+        response = undefined;
+      }
+    }
+    if (!response) {
+      const [audio, referenceText] = await Promise.all([fs.readFile(file + '.mp3'), fs.readFile(file + '.txt', 'utf8')]).catch(async (error) => {
+        if (name !== 'logic' && name !== 'inosuke') throw error;
+        const dir = path.join(homedir(), 'fish-voices');
+        const filename = 'ref_' + name + '.mp3';
+        const manifest = JSON.parse(await fs.readFile(path.join(dir, 'manifest.json'), 'utf8'));
+        const entry = Object.values(manifest).find((row) => typeof row?.ref_audio === 'string' && path.basename(row.ref_audio) === filename);
+        if (!entry?.ref_text) throw error;
+        return [await fs.readFile(path.join(dir, filename)), entry.ref_text];
+      });
+      const transcript = referenceText.trim();
+      const form = new FormData();
+      form.set('type', 'tts');
+      form.set('title', 'Droid Office: ' + name);
+      form.set('train_mode', 'fast');
+      form.set('voices', new Blob([audio], { type: 'audio/mpeg' }), name + '.mp3');
+      if (transcript) form.set('texts', transcript);
+      const create = async (visibility) => {
+        form.set('visibility', visibility);
+        const created = await post('model', form);
+        if (!created.ok) {
+          const reason = await created.text();
+          if (visibility === 'private' && (created.status === 402 || created.status === 403 || (/visibility|subscription|plan/i.test(reason) && created.status < 500))) return create('public');
+          return;
+        }
+        const model = await created.json();
+        if (model.state !== 'failed' && isModelId(model._id)) return { id: model._id, visibility: model.visibility ?? visibility };
+      };
+      const model = await create('private').catch(() => undefined);
+      if (model) {
+        const temp = idFile + '.' + randomUUID();
+        await fs.mkdir(path.dirname(idFile), { recursive: true, mode: 0o700 });
+        await fs.writeFile(temp, JSON.stringify(model) + '\n', { mode: 0o600 });
+        await fs.rename(temp, idFile).finally(() => fs.rm(temp, { force: true }));
+        response = await tts(model.id);
+      } else {
+        response = await post('v1/tts', packet({ ...config, references: [{ audio, text: transcript }] }), { 'Content-Type': 'application/msgpack', model: 's3-pro-free' });
+      }
+    }
+  } else {
+    response = await tts(voice === 'stock:plain' ? '933563129e564b19a115bedd57b7406a' : voice);
+  }
+  if (!response.ok || !response.body) throw new Error('Fish Audio returned HTTP ' + response.status);
+  let bytes = 0;
+  await pipeline(Readable.fromWeb(response.body), new Transform({
+    transform(data, _encoding, callback) {
+      bytes += data.length;
+      callback(bytes > 16 * 1024 * 1024 ? new Error('Fish Audio file was too large.') : null, data);
+    },
+  }), createWriteStream(out, { mode: 0o600 }));
+}
+
+main().catch(() => {
+  process.exitCode = 1;
+});

@@ -78,6 +78,7 @@ export class WorkerManager {
   beforeStop?: (info: WorkerInfo) => string | undefined;
   beforeTool?: (info: WorkerInfo, tool: string) => string | undefined;
   onTurnStart?: (info: WorkerInfo) => void;
+  onStop?: (info: WorkerInfo) => void;
   onTurnProgress?: (info: WorkerInfo) => void;
   onManualInput?: (info: WorkerInfo) => void;
   onManualModelSwitch?: (info: WorkerInfo, modelId: string, effort: AgentEffort | undefined) => void;
@@ -187,6 +188,7 @@ export class WorkerManager {
       notePrompt: (w, text) => this.turns.notePrompt(w, text),
       beforePrompt: (info, prompt) => this.beforePrompt?.(info, prompt),
       onTurnStart: (info) => this.onTurnStart?.(info),
+      onStop: (info) => this.onStop?.(info),
       onTurnProgress: (info) => this.onTurnProgress?.(info),
       sessionStart: (info) => (plain || info.ssh || this.systemPrompt ? undefined : floorBranchNotice(!!info.worktree, this.trees.selectedBranch())),
       beforeStop: (info) => this.beforeStop?.(info),

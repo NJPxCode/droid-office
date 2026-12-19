@@ -1,43 +1,8 @@
-/* The native panel supplies the clipping, orange rim, shadow and top-left anchor. */
+/* The native panel supplies the border, shadow and header drag target. */
 .quick-call { --bg: #1a1a1d; --surface: #252528; --surface-raised: var(--bg); --text-secondary: #b9b9be; --text-tertiary: #9c9ca3; --accent: #ff9f27; --danger: #fa3939; --font-sans: -apple-system, system-ui, sans-serif; }
-.quick-call .voice-dock, .quick-call .voice-dock.folded:not(.placed) { inset: 0; width: 100%; height: 100%; max-height: none; border: 0; border-radius: 0; box-shadow: none; animation: none; }
-.quick-call :is(.voice-controls, .voice-grabber, .voice-orb-core .icon) { display: none; }
-.quick-call .voice-head { flex: none; gap: 6px; min-height: 54px; padding: 6px 10px 6px 4px; }
-.quick-call .voice-mini { display: flex; }
-.quick-call .voice-orb { width: 40px; height: 40px; }
-.quick-call .voice-orb-core { background: var(--surface-raised) url('../../../skills/whiteboard-guide/assets/rotor-white.svg') center / 22px no-repeat; }
-.quick-call .btn { font: 500 var(--text-small)/1.2 var(--font-sans); text-transform: none; letter-spacing: normal; border-radius: 7px; }
-.quick-call .btn.icon.voice-round { width: 30px; min-width: 30px; height: 30px; border-radius: 50%; }
-.quick-call .btn.voice-mini-mute[aria-pressed='false'] { background: var(--surface); }
-.quick-call .btn.icon.voice-fold { position: absolute; inset: 5px auto auto 4px; width: calc(100% - 98px); height: 44px; border-radius: 16px; background: transparent; }
-.quick-call .voice-fold .icon { display: none; }
-.quick-call .voice-dock.folded .voice-head { min-height: 36px; height: 36px; padding: 0 6px 0 12px; gap: 7px; cursor: pointer; }
-.quick-call .voice-dock.folded .voice-orb { width: 9px; height: 9px; }
-.quick-call .voice-dock.folded .voice-orb-core { width: 8px; height: 8px; border: 0; background: var(--voice-tint); }
-.quick-call .voice-dock.folded .voice-orb-ring { inset: -3px; }
-.quick-call .voice-dock.folded .voice-titles b { display: none; }
-/* The 214 px notch fits the phase and clock; the cost shows expanded and when the call ends. */
-.quick-call .voice-dock.folded :is(.voice-cost, .voice-cost-dot) { display: none; }
-.quick-call .voice-dock.folded .voice-sub { font-size: 12px; }
-.quick-call .voice-dock.folded .voice-phase { color: var(--text); }
-.quick-call .voice-dock.folded .voice-mini { gap: 5px; }
-.quick-call .voice-dock.folded .btn.icon.voice-round { width: 25px; min-width: 25px; height: 25px; min-height: 25px; }
-.quick-call .voice-dock.folded .btn.voice-fold { inset: 4px auto auto 5px; width: calc(100% - 74px); height: 28px; }
-.quick-call .voice-empty { margin: auto; max-width: 300px; text-align: center; font-size: 14px; line-height: 1.5; }
-.quick-call .voice-empty:not([hidden]) ~ .voice-transcript:empty { flex: none; }
-.quick-call .voice-work { padding: 7px 14px; }
-.quick-call .voice-needs { padding: 8px 12px; margin-top: 8px; max-height: 146px; }
-.quick-call .voice-needs > * { flex: none; }
-.quick-call .voice-needs-question { font-size: 14px; }
-.quick-call .voice-needs-open { margin-top: 2px; color: var(--ink); }
-.quick-call .voice-hero { padding: 8px 12px; gap: 4px; margin-bottom: 8px; }
-.quick-call .voice-hero-text { -webkit-line-clamp: 3; line-clamp: 3; font-size: 14px; line-height: 1.35; }
-.quick-call .voice-hero[data-open='true'] .voice-hero-text { max-height: 158px; }
-.quick-call .voice-thread { color: var(--accent); }
-.quick-call .voice-type { gap: 6px; padding: 4px 12px 12px; }
-.quick-call .voice-input { font-size: 13px; background: #111113; border-radius: 8px; }
-.quick-call .voice-send { background: var(--surface); width: 30px; height: 30px; }
-@media (prefers-reduced-motion: reduce) {
-  .quick-call .voice-orb-ring { transform: none; }
-  .quick-call * { transition: none; }
-}
+.quick-call .voice-dock { inset: 0; width: 100%; height: 100%; max-height: none; border: 0; border-radius: 0; box-shadow: none; }
+.quick-call .voice-head { height: 46px; }
+.quick-call .voice-orb { background: var(--surface) url('../../../skills/whiteboard-guide/assets/rotor-white.svg') center / 18px no-repeat; }
+.quick-call .voice-orb .icon { display: none; }
+.quick-call .voice-input { font-size: var(--text-body); }
+.quick-call .voice-caption { max-height: 4lh; }

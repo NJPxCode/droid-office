@@ -6,7 +6,5 @@
     <string name="channel_done">Finished</string>
     <string name="channel_done_desc">A worker finished its turn</string>
     <string name="channel_connection">Stay connected</string>
-    <string name="channel_call">Calls</string>
-    <string name="channel_call_desc">Shows a call with the Orchestrator while it runs</string>
     <string name="channel_connection_desc">Keeps the office connection open while the app is in the background</string>
 </resources>

@@ -1,143 +1,63 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { voiceResumeConfig, voiceSessionConfig, VoiceSettingsStore, voiceSettingsState, type VoiceSessionConfig } from '../src/server/voice-settings.js';
-import { VoiceCallLedger } from '../src/server/voice-calls.js';
-import { changeVoiceSettings, defaultVoiceSettings, readVoiceSettings, voiceToolOn, VOICE_GROUPS, type VoiceToolName } from '../src/shared/voice-settings.js';
-import { emptyTokens, LIVE_PRICES } from '../src/shared/voice-cost.js';
-import { resolveSettingsPane, searchSettings, settingsPaneFromHash } from '../src/shared/settings-nav.js';
-import { GEMINI_LIVE_MODEL, VOICE_TOOLS } from '../src/shared/voice-relay.js';
-const tempDir = (t: { after: (fn: () => void) => void }) => {
-  const d = mkdtempSync(path.join(tmpdir(), 'voice-settings-'));
-  t.after(() => rmSync(d, { recursive: true, force: true }));
-  return d;
-};
-const error = (r: unknown) => (r as { error?: string }).error ?? '';
-test('saved voice settings are read defensively: unknown values fall back and only optional tools stay off', () => {
-  assert.deepEqual(defaultVoiceSettings(), { model: 'gemini-live-1', off: [], thinkingLevel: 'HIGH' });
-  assert.deepEqual(readVoiceSettings(undefined), defaultVoiceSettings());
-  assert.deepEqual(readVoiceSettings({ model: 'gemini-4-live', off: ['escalate', 'stop_work', 'read_terminal', 'nope', 'check_scrollback'], thinkingLevel: 'LOW' }), {
-    model: 'gemini-4-live',
-    off: ['read_terminal', 'stop_work'],
-    thinkingLevel: 'LOW',
+import { readRewriteEndpoint, VoiceSettingsStore, selectedVoiceProfile } from '../src/server/voice-settings.js';
+import { VoiceProviders, synthVoice } from '../src/server/voice-providers.js';
+import { DEFAULT_VOICE_REWRITE_MODEL, VOICE_PROFILES } from '../src/shared/voice-settings.js';
+import { resolveSettingsPane, searchSettings } from '../src/shared/settings-nav.js';
+
+test('voice settings persist custom personalities privately and protect shipping preset ids', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'voice-settings-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const store = new VoiceSettingsStore(dir);
+  assert.equal(DEFAULT_VOICE_REWRITE_MODEL, 'custom:meta:muse-ember-1.1');
+  assert.equal(selectedVoiceProfile(store.get())?.id, 'shinobu');
+  const custom = { ...VOICE_PROFILES[1], id: 'friend', personality: 'Dry wit.' };
+  assert.equal(store.change({ profileId: custom.id, customProfiles: [custom], rewriteModel: 'example/flash', rewriteKey: 'test-key' }), undefined);
+  assert.equal(new VoiceSettingsStore(dir).rewriteKey(), 'test-key');
+  assert.equal('rewriteKey' in store.get(), false);
+  assert.deepEqual(selectedVoiceProfile(new VoiceSettingsStore(dir).get()), custom);
+  assert.equal(new VoiceSettingsStore(dir).get().rewriteModel, 'example/flash');
+  assert.equal(statSync(store.file).mode & 0o777, 0o600);
+  assert.match(store.change({ customProfiles: [VOICE_PROFILES[0]] }) ?? '', /unique/);
+  assert.match(store.change({ profileId: 'missing' }) ?? '', /existing/);
+  assert.match(store.change({ rewriteModel: 'not a slug' }) ?? '', /identifier/);
+  assert.equal(store.change({ customProfiles: [], rewriteKey: '' }), undefined);
+  assert.equal(new VoiceSettingsStore(dir).rewriteKey(), undefined);
+  assert.equal(selectedVoiceProfile(store.get())?.id, 'shinobu');
+});
+
+test('Muse and optional OpenRouter use separate rewrite credentials', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'voice-rewrite-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const muse = DEFAULT_VOICE_REWRITE_MODEL;
+  assert.deepEqual(readRewriteEndpoint(root, muse, 'router-key'), {});
+  writeFileSync(path.join(root, 'rewrite.json'), JSON.stringify({ model: 'muse-ember-1.1', baseUrl: 'https://api.meta.ai/v1', key: 'muse-key' }));
+  assert.deepEqual(readRewriteEndpoint(root, muse, 'router-key'), {
+    model: 'muse-ember-1.1',
+    url: 'https://api.meta.ai/v1/chat/completions',
+    key: 'muse-key',
+    effort: 'minimal',
   });
-  assert.equal(voiceToolOn(readVoiceSettings({ off: ['read_terminal'] }), VOICE_TOOLS.office), true);
-  assert.equal(voiceToolOn(readVoiceSettings({ off: ['read_terminal'] }), VOICE_TOOLS.terminal), false);
-  assert.deepEqual(readVoiceSettings({ model: 'gemini-live-duplex-1', off: 'check_office', thinkingLevel: 'XHIGH' }), defaultVoiceSettings());
+  assert.deepEqual(readRewriteEndpoint(root, 'z-ai/glm-5.3-flash', 'router-key'), { key: 'router-key' });
+  assert.deepEqual(readRewriteEndpoint(root, 'custom:other:model', 'router-key'), {});
 });
-test('the tool groups are Check the office, Read worker terminals and Stop active work, with escalate always on', () => {
-  assert.deepEqual(
-    VOICE_GROUPS.map((g) => [g.id, g.tools]),
-    [
-      ['office', ['check_office']],
-      ['terminal', ['read_terminal']],
-      ['stop', ['stop_work']],
-    ],
-  );
+
+test('bundled Fish is listed but cannot synthesize without its private key', async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'voice-provider-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const providers = new VoiceProviders(dir);
+  assert.deepEqual(await providers.list(), [{ id: 'fish', name: 'Fish Audio', format: 'mp3', sampleRate: 44100, wordTimestamps: false, ready: false }]);
+  const fish = await providers.get('fish');
+  assert.ok(fish);
+  await assert.rejects(synthVoice(fish, 'stock:plain', 'Hello.', new AbortController().signal), /Set up/);
+  assert.equal(await providers.get('../fish'), undefined);
 });
-test('a change sets the model and thinking, turns optional tools on and off, and never turns off escalate', () => {
-  const now = defaultVoiceSettings();
-  assert.deepEqual(changeVoiceSettings(now, { tools: { stop_work: false, read_terminal: false, check_office: false } }), { ...now, off: ['check_office', 'read_terminal', 'stop_work'] });
-  assert.deepEqual(changeVoiceSettings({ ...now, off: ['check_office'] }, { tools: { check_office: true }, model: 'gemini-4-live', thinkingLevel: 'MINIMAL' }), {
-    model: 'gemini-4-live',
-    off: [],
-    thinkingLevel: 'MINIMAL',
-  });
-  assert.match(error(changeVoiceSettings(now, { tools: { escalate: false } })), /can’t be turned off/);
-  assert.deepEqual(changeVoiceSettings(now, { tools: { escalate: true } }), now);
-  assert.match(error(changeVoiceSettings(now, { tools: { hang_up: false } })), /No voice tool named hang_up/);
-  assert.match(error(changeVoiceSettings(now, { tools: { check_office: 'no' } })), /true or false/);
-  assert.match(error(changeVoiceSettings(now, { tools: ['check_office'] })), /Send tools/);
-  assert.match(error(changeVoiceSettings(now, { model: 'gemini-3.1-flash-live-preview' })), /gemini-live-1, gemini-4-live/);
-  assert.match(error(changeVoiceSettings(now, { thinkingLevel: 'XHIGH' })), /MINIMAL, LOW, MEDIUM, HIGH/);
-});
-test('the store saves privately, keeps its settings when a change is refused, and reloads them', (t) => {
-  const d = tempDir(t);
-  const store = new VoiceSettingsStore(d);
-  assert.deepEqual(store.get(), defaultVoiceSettings());
-  assert.equal(store.change({ model: 'gemini-4-live', tools: { read_terminal: false }, thinkingLevel: 'MEDIUM' }), undefined);
-  const saved = { model: 'gemini-4-live', off: ['read_terminal'], thinkingLevel: 'MEDIUM' };
-  const file = path.join(d, 'voice-settings.json');
-  void (assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), saved), assert.equal(statSync(file).mode & 0o777, 0o600));
-  assert.match(store.change({ tools: { escalate: false } }) ?? '', /can’t be turned off/);
-  void (assert.deepEqual(store.get(), saved), assert.deepEqual(new VoiceSettingsStore(d).get(), saved));
-  store.get().off.push('check_office');
-  assert.deepEqual(store.get().off, ['read_terminal'], 'callers can’t change the store through what it returns');
-  writeFileSync(file, '{not json');
-  assert.deepEqual(new VoiceSettingsStore(d).get(), defaultVoiceSettings());
-});
-test('a change that can’t be saved leaves the settings as they were', (t) => {
-  const d = tempDir(t);
-  writeFileSync(path.join(d, 'blocked'), 'a file where the office directory should be');
-  const store = new VoiceSettingsStore(path.join(d, 'blocked'));
-  assert.equal(store.change({ model: 'gemini-4-live' }), 'Could not save voice settings to disk.');
-  assert.deepEqual(store.get(), defaultVoiceSettings());
-});
-test('a session config prefers the env key, lists only enabled tools with escalate first, and carries model and thinking', () => {
-  const settings = { model: 'gemini-4-live', off: ['check_office' as VoiceToolName], thinkingLevel: 'LOW' as const };
-  assert.deepEqual(voiceSessionConfig(settings, { env: 'AIzaEnvKey000000000000', office: 'AIzaOfficeKey00000000' }), {
-    key: 'AIzaEnvKey000000000000',
-    model: 'gemini-4-live',
-    tools: ['escalate', 'read_terminal', 'stop_work'],
-    thinkingLevel: 'LOW',
-  });
-  assert.deepEqual(voiceSessionConfig(settings, { office: 'AIzaOfficeKey00000000' }).key, 'AIzaOfficeKey00000000');
-  const none = voiceSessionConfig(defaultVoiceSettings(), {});
-  assert.equal('key' in none, false);
-  void (assert.deepEqual(none.tools, ['escalate', 'check_office', 'read_terminal', 'stop_work']), assert.equal(none.thinkingLevel, 'HIGH'));
-});
-test('a session config declares only escalate when every optional tool is off', () => {
-  const settings = readVoiceSettings({ off: ['check_office', 'read_terminal', 'stop_work'] });
-  assert.deepEqual(voiceSessionConfig(settings, {}).tools, ['escalate']);
-  const partial: VoiceSessionConfig = voiceSessionConfig({ model: 'gemini-live-1', off: ['read_terminal'], thinkingLevel: 'HIGH' }, {});
-  assert.deepEqual(partial.tools, ['escalate', 'check_office', 'stop_work']);
-});
-test('a resumed call keeps only a known model, a set of known tools and a known thinking level', () => {
-  assert.deepEqual(voiceResumeConfig({ model: 'gemini-4-live', tools: ['stop_work', 'read_terminal', 'escalate'], thinkingLevel: 'MINIMAL' }), {
-    model: 'gemini-4-live',
-    tools: ['escalate', 'read_terminal', 'stop_work'],
-    thinkingLevel: 'MINIMAL',
-  });
-  assert.deepEqual(voiceResumeConfig({ model: 'gemini-live-duplex-1', tools: ['escalate', 'hang_up'], thinkingLevel: 'XHIGH' }), {});
-  assert.deepEqual(voiceResumeConfig({ tools: 'escalate', thinkingLevel: 'low' }), {});
-  assert.deepEqual(voiceResumeConfig(undefined), {});
-});
-test('companions see the settings and an env key’s fingerprint, never a key', () => {
-  const state = voiceSettingsState(defaultVoiceSettings(), 'AIzaSyEnvironmentKey1234');
-  void (assert.deepEqual(state, { ...defaultVoiceSettings(), envKey: 'AIza…1234' }), assert.equal(JSON.stringify(state).includes('EnvironmentKey'), false));
-  assert.equal('envKey' in voiceSettingsState(defaultVoiceSettings(), undefined), false);
-});
-test('a call is recorded on the model its session runs on, whatever Settings says, and keeps it', () => {
-  const now = 1_800_000_000_000;
-  const ledger = new VoiceCallLedger(undefined, () => now);
-  const tokens = { ...emptyTokens(), inAudio: 1_000_000, cachedText: 1_000_000 };
-  const first = ledger.report('client', 'web', { call: 'call-four-live', model: 'gemini-4-live', elapsed: 1000, turns: 1, tokens });
-  const later = ledger.report('client', 'web', { call: 'call-four-live', model: 'gemini-live-1', elapsed: 2000, turns: 2, tokens });
-  void (assert.equal(first?.model, 'gemini-4-live'), assert.equal(later?.model, 'gemini-4-live', 'a later report doesn’t relabel or reprice the call'));
-  assert.equal(later?.cost, LIVE_PRICES['gemini-4-live'].input.audio + LIVE_PRICES['gemini-4-live'].input.text);
-  for (const model of ['gemini-9-live', 'constructor']) {
-    const rec = ledger.report('client', 'web', { call: `call-model-${model}`, model, elapsed: 1000, turns: 1, tokens });
-    void (assert.equal(rec?.model, model), assert.equal(rec?.cost, undefined, `${model} has no price row`));
-  }
-  for (const model of [undefined, 42, '', 'models/../x', 'x'.repeat(65)])
-    assert.equal(ledger.report('client', 'web', { call: `call-model-${String(model).length}${typeof model}`, model, elapsed: 1000, turns: 1, tokens })?.model, GEMINI_LIVE_MODEL, String(model));
-});
-test('Settings finds every voice card in Voice calls, and #settings=calls opens it', () => {
-  for (const q of ['gemini key', 'voice model', 'thinking level', 'read_terminal', 'stop_work', 'call costs']) assert.equal(searchSettings(q)[0]?.pane, 'voice', q);
-  assert.deepEqual(
-    searchSettings('noise gate').map((h) => h.title),
-    ['Gemini API'],
-  );
-  assert.equal(resolveSettingsPane('calls'), 'voice');
-  for (const [hash, pane] of [
-    ['#settings=calls', 'voice'],
-    ['#settings=voice', 'voice'],
-    ['#settings=factory', 'connections'],
-    ['#settings=nope', undefined],
-    ['#worker=orchestrator', undefined],
-    ['', undefined],
-  ] as const)
-    assert.equal(settingsPaneFromHash(hash), pane, hash);
+
+test('settings search finds the current rewrite and Gemini cards', () => {
+  assert.equal(resolveSettingsPane('voice'), 'voice');
+  assert.equal(searchSettings('rewrite model')[0]?.pane, 'voice');
+  assert.equal(searchSettings('gemini api')[0]?.pane, 'connections');
 });

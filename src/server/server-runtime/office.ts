@@ -62,10 +62,11 @@ import { Telemetry } from '../telemetry.js';
 import { ThreadLiveTracker } from '../thread-live.js';
 import { ThreadWatchHub } from '../thread-watch.js';
 import { Upgrader } from '../upgrade.js';
-import { VoiceCallLedger } from '../voice-calls.js';
-import { buildVoiceOfficeSnapshot, readVoiceTerminal, stopVoiceWork, type VoiceOfficeSource } from '../voice-office.js';
-import { orchestratorThread, VoiceCalls, type HostedVoiceConfig } from '../voice-session.js';
-import { voiceSessionConfig, VoiceSettingsStore, voiceSettingsState } from '../voice-settings.js';
+import { VoiceProviders, synthVoice } from '../voice-providers.js';
+import { voiceRewriter } from '../voice-rewrite.js';
+import { VoiceCalls } from '../voice-session.js';
+import { VoiceSettingsStore, readRewriteEndpoint, selectedVoiceProfile, testVoicePhrase, voiceProviderSetupTask } from '../voice-settings.js';
+import { VoiceTranscript } from '../voice-transcript.js';
 import { WakeFilter } from '../wake-filter.js';
 import { WebCompanion } from '../web-companion.js';
 import { RenderEngine } from '../whiteboard-render.js';
@@ -91,7 +92,7 @@ import { NO_PIPELINES } from '../../shared/pipelines.js';
 import { PROMPTS, PROMPT_MAX, isPromptId } from '../../shared/prompts.js';
 import { AUTO_DESK, isAgentEffort, type Arrival, type ClientMsg, type FloorInfo, type FloorView, type WorkerInfo } from '../../shared/protocol.js';
 import { VOICE_CALL_PATH } from '../../shared/voice-wire.js';
-import { geminiLiveSetup } from '../gemini-live.js';
+import { VOICE_LOCAL_MODELS, type VoiceLocalModel } from '../../shared/voice-settings.js';
 import { ROOF } from '../../shared/rooftop.js';
 import { droidReady } from '../../shared/setup.js';
 import { isAsleep } from '../../shared/status.js';
@@ -375,7 +376,9 @@ export async function startServer(cfg: Config) {
         : subagents.settings.officeMcp === false
           ? { why: 'Office tools (the Office MCP) are off. Turn them on in ⚙️ Settings → Subagents & visits → Office MCP.', pane: 'subagents' }
           : undefined,
+    narrationWake: () => voiceSessions.wake(),
     changed: () => {
+      voiceSessions.wake();
       telemetry.worker(undefined, orchestrator.info ?? ORCHESTRATOR_ID);
       answers.changed(ORCHESTRATOR_ID, orchestrator.info?.status);
       if (orchestrator.info) threadWatches?.notifyWorker(ORCHESTRATOR_ID);
@@ -415,7 +418,7 @@ export async function startServer(cfg: Config) {
       missionTimer = undefined;
       const state = missionState();
       const json = JSON.stringify(state);
-      if (json !== missionSent) void ((missionSent = json), broadcast({ t: 'missionControl', state }), voiceSessions.missionChanged(state));
+      if (json !== missionSent) void ((missionSent = json), broadcast({ t: 'missionControl', state }), voiceSessions.missionChanged());
     }, 150);
   };
   const officeMcpFloor = (id: string) => {
@@ -434,50 +437,71 @@ export async function startServer(cfg: Config) {
   };
   const geminiStore = new GeminiDecisionsStore(cfg.dataDir);
   const voiceSettings = new VoiceSettingsStore(cfg.dataDir);
-  const voiceCalls = new VoiceCallLedger(path.join(cfg.dataDir, 'voice-calls.json'));
-  const voiceState = () => voiceSettingsState(voiceSettings.get(), cfg.geminiLiveKey);
-  const voiceSession = () => voiceSessionConfig(voiceSettings.get(), { env: cfg.geminiLiveKey, office: geminiStore.apiKey() });
-  /** The key and setup an office-hosted call connects with, read once per call so a settings change waits for the next one. */
-  const voiceConfig = (): HostedVoiceConfig => {
-    const { key, model, tools, thinkingLevel } = voiceSession();
-    return key ? { key, model, setup: (handle) => geminiLiveSetup(handle, { model, tools, thinkingLevel }) } : { error: 'Calls need a Gemini key. Connect one in the office under Settings → Voice calls.' };
+  const voiceProviders = new VoiceProviders(cfg.dataDir);
+  const rewriteEndpoint = (model: string) => readRewriteEndpoint(voiceProviders.root, model, voiceSettings.rewriteKey());
+  const voiceRewrite = voiceRewriter(rewriteEndpoint);
+  const voiceState = () => {
+    const settings = voiceSettings.get();
+    const { key, url } = rewriteEndpoint(settings.rewriteModel);
+    return { settings, rewriteConfigured: !!(key || url), hasRewriteKey: Boolean(voiceSettings.rewriteKey()) };
   };
-  const voiceOfficeSource: VoiceOfficeSource = {
-    floors: () =>
-      [...floors.values()].map((f) => ({
-        id: f.id,
-        name: f.def.name,
-        ...(f.plain ? {} : { branch: f.project.branch }),
-        workers: f.everyone(),
-      })),
-    mission: () => missionState(),
-    tail: (id, lines) => workersOf(id)?.tail(id, lines),
-    interrupt: () => orchestrator.interrupt(),
-    cancelTurn: (id, floorId) => floors.get(floorId)?.workers.cancelTurn(id) ?? false,
+  const voiceFloor = (device?: string) => {
+    let at: Floor | undefined;
+    for (const c of clients.values()) if (device && c.device === device && c.floor) at = floorOf(c) ?? at;
+    return at;
   };
-  const voiceOfficeSnapshot = (floor?: string) => buildVoiceOfficeSnapshot(voiceOfficeSource, floor);
-  const voiceTerminal = (name: string, floor?: string, lines?: number) => readVoiceTerminal(voiceOfficeSource, name, floor, lines);
-  const voiceStop = (name?: string, floor?: string) => stopVoiceWork(voiceOfficeSource, name, floor);
   const voiceSessions = new VoiceCalls({
-    config: voiceConfig,
-    mission: () => missionState(),
-    prompt: (text, typed, device, context) => {
-      // The call's own socket carries no floor: the device's office connection says where the owner is.
-      let at: Floor | undefined;
-      for (const c of clients.values()) if (device && c.device === device && c.floor) at = floorOf(c) ?? at;
-      return orchestrator.prompt(text.slice(0, 20000), undefined, false, at && { name: at.def.name, dir: at.dir }, true, typed, context);
+    config: async () => {
+      const saved = voiceSettings.get();
+      const selected = selectedVoiceProfile(saved);
+      if (!selected) return { error: 'Choose a voice profile in Settings → Voice.' };
+      const provider = await voiceProviders.get(selected.provider);
+      if (!provider?.ready) return { error: 'Set up the selected voice provider in Settings → Voice to make a call.' };
+      const profile = { ...selected, providerNotes: [provider.notes, selected.providerNotes].filter(Boolean).join('\n\n') };
+      return {
+        rewrite: (message, cancel) => voiceRewrite(message, profile, saved.rewriteModel, cancel),
+        synth: async (text, cancel) => ({ ...(await synthVoice(provider, profile.voice, text, cancel)), format: provider.format, sampleRate: provider.sampleRate }),
+      };
     },
-    readThread: orchestratorThread(
-      () => orchestrator.workers.threadSession(ORCHESTRATOR_ID),
-      (source, before, busy) => workerThreads.read(source, before, busy),
-      () => orchestrator.workers.threadBusy(ORCHESTRATOR_ID),
-    ),
-    officeSnapshot: voiceOfficeSnapshot,
-    terminal: voiceTerminal,
-    stop: voiceStop,
-    voiceCall: (id, on) => orchestrator.voiceCall(id, on),
-    usage: (id, via, report) => void voiceCalls.report(id, via, report),
+    mission: missionState,
+    turn: () => orchestrator.callTurn(),
+    interrupt: () => orchestrator.interrupt(),
+    prompt: (text, device, interruption) => {
+      const at = voiceFloor(device);
+      return orchestrator.prompt(text, undefined, false, at && { name: at.def.name, dir: at.dir }, { interruption });
+    },
+    watch: (startedAt, message, rewound) =>
+      new VoiceTranscript(
+        {
+          source: () => orchestrator.workers.threadSession(ORCHESTRATOR_ID),
+          reader: workerThreads,
+          message,
+          rewound,
+        },
+        startedAt,
+      ),
   });
+  const voiceSetup = async (description: string, device?: string, local?: VoiceLocalModel) => {
+    if (!droidReady(setup.state())) return { error: 'Install and sign in to Droid from Settings → Connections before hiring a setup worker.' };
+    if (local && (process.platform !== 'darwin' || process.arch !== 'arm64')) return { error: 'Local voice models need a Mac with Apple silicon.' };
+    const current = voiceFloor(device);
+    const floor = current && !current.plain ? current : [...floors.values()].find((floor) => !floor.plain);
+    if (!floor) return { error: 'Open a git project floor where the setup worker can use its own worktree.' };
+    if (!floor.workers.pickSeat(nextFreeSeat)) return { error: 'Every desk and bean bag on this floor is taken.' };
+    await voiceProviders.initialize();
+    try {
+      await floor.workers.fetchBase();
+    } catch {
+      return { error: 'Could not refresh the setup worker’s starting branch.' };
+    }
+    if (floors.get(floor.id) !== floor) return { error: 'The project floor was closed before hiring.' };
+    const desk = floor.workers.pickSeat(nextFreeSeat)?.id;
+    if (!desk) return { error: 'Every desk and bean bag on this floor is taken.' };
+    const worker = floor.workers.spawn(desk, 'owner', voiceProviderSetupTask(voiceProviders.root, description, local), true, 'agent');
+    if (typeof worker === 'string') return { error: worker };
+    toastFloor(floor, `You hired ${worker.name} to set up a voice provider`, 'info', worker.id);
+    return { workerId: worker.id, floorId: floor.id };
+  };
   let wakeTelemetryTimer: NodeJS.Timeout | undefined;
   const flushWakeHolds = () => {
     for (const f of floors.values()) f.team.flushHolds();
@@ -1061,12 +1085,20 @@ export async function startServer(cfg: Config) {
     floorRequest,
     guestOwnerRequest: guestHttp.ownerRequest,
     chatProfile,
-    voiceSession,
-    voiceSettings: voiceState,
-    voiceCalls: () => voiceCalls.state(),
-    voiceOffice: voiceOfficeSnapshot,
-    voiceTerminal,
-    voiceStop,
+    voice: {
+      settings: voiceState,
+      change: (value) => {
+        const error = voiceSettings.change(value);
+        return error ? { error } : voiceState();
+      },
+      providers: async () => {
+        const providers = await voiceProviders.list();
+        const localModels = process.platform === 'darwin' && process.arch === 'arm64' ? VOICE_LOCAL_MODELS.map((model) => model.id).filter((id) => !providers.some((provider) => provider.id === id && provider.ready)) : [];
+        return { providers, localModels };
+      },
+      setup: voiceSetup,
+      test: (value, signal) => testVoicePhrase(voiceSettings, voiceProviders, value, signal),
+    },
     remoteMcp: () => remoteMcp,
     tailnetHttps: () => httpsGateway,
     access,
@@ -1125,7 +1157,6 @@ export async function startServer(cfg: Config) {
       prompts: prompts.state(),
       factory: factory.state(),
       gemini: { ...gemini.state(), ...legacyUsage },
-      voice: voiceState(),
       benchmarks: benchmarks.state(),
       setup: setup.state(),
       subscriptions: subscriptions.state(),
@@ -1228,7 +1259,7 @@ export async function startServer(cfg: Config) {
       telemetry.session(client, 'close', code, reason.toString());
       void (clients.delete(id), floorOf(client)?.chat.leave(client), unregisterGuest?.());
       for (const r of client.phoneSizes?.restores((wid) => workersOf(wid)?.targetSize(wid)) ?? []) workersOf(r.workerId)?.resize(r.workerId, r.size.cols, r.size.rows);
-      void (orchestrator.workers.detachAll(id), orchestrator.voiceCall(id, false), automation.disconnect(id), voiceCalls.disconnected(id));
+      void (orchestrator.workers.detachAll(id), automation.disconnect(id));
       for (const f of floors.values()) void (f.workers.detachAll(id), f.shell.detach(id), f.cloud.detachAll(id), f.changes.unwatchAll(id));
       void (factory.drop(id), threadWatches.unwatchClient(id), floorsChanged());
     });
@@ -1269,10 +1300,7 @@ export async function startServer(cfg: Config) {
     const dashboard = gate.device?.kind === 'browser' || url.searchParams.get('client') === 'dashboard';
     if (!companion.on && dashboard) return refuseUpgrade(socket);
     if (gate.device) devices.seen(gate.device.id);
-    if (voice) {
-      const via = gate.device && gate.device.kind !== 'browser' ? 'android' : url.searchParams.get('client') === 'quick-call' ? 'quick-send' : 'web';
-      return voiceWss.handleUpgrade(req, socket, head, (ws) => voiceSessions.accept(ws, via, { device: gate.device?.id, dashboard }));
-    }
+    if (voice) return voiceWss.handleUpgrade(req, socket, head, (ws) => voiceSessions.accept(ws, { device: gate.device?.id, dashboard }));
     wss.handleUpgrade(req, socket, head, (ws) => onConnection(ws, url, ownPage(req), gate.device));
   });
   const handleMessage = (c: Client, msg: ClientMsg, finish?: (error?: string, worker?: string) => void) => {
@@ -1447,12 +1475,11 @@ export async function startServer(cfg: Config) {
       const error = target.workers.closeSideChat(target.wid);
       return error ? refuse(error) : done(undefined, target.wid);
     };
-    const promptOrchestrator = (m: { prompt: string; images?: string[]; queue?: boolean; voice?: boolean; typed?: boolean; voiceContext?: string }) => {
+    const promptOrchestrator = (m: { prompt: string; images?: string[]; queue?: boolean }) => {
       const images = imageIds(m.images);
       const at = floorOf(c);
       const blocked = c.guest ? orchestrator.blocked()?.why : undefined;
-      const voice = m.voice === true && !c.guest;
-      const said = orchestrator.prompt(str(m.prompt, 20000), images, m.queue === true, at && { name: at.def.name, dir: at.dir }, voice, m.typed === true, voice ? str(m.voiceContext, 4000) || undefined : undefined);
+      const said = orchestrator.prompt(str(m.prompt, 20000), images, m.queue === true, at && { name: at.def.name, dir: at.dir });
       const err = blocked !== undefined && said === blocked ? GUEST_ORCHESTRATOR_BLOCKED : said;
       void (orchestrator.workers.unstage(images), warn(c, err), done(err, ORCHESTRATOR_ID));
     };
@@ -2276,13 +2303,6 @@ export async function startServer(cfg: Config) {
       case 'gemini.check':
         void gemini.check((reply) => sendTo(c, reply)).catch(() => sendTo(c, { t: 'gemini.setup', ok: false, error: 'Gemini connection check failed.' }));
         break;
-      case 'voice.settings': {
-        const err = voiceSettings.change({ model: msg.model, tools: msg.tools, thinkingLevel: msg.thinkingLevel });
-        // The pane already shows the rejected click: send the saved settings back so it repaints.
-        if (err) return void (sendTo(c, { t: 'voice.settings', state: voiceState() }), stop(err));
-        void (broadcast({ t: 'voice.settings', state: voiceState() }), done());
-        break;
-      }
       case 'gemini.wakeFilter': {
         if (typeof msg.on !== 'boolean') return stop('Send {"on": true} or {"on": false}.');
         const err = gemini.setWakeFilterOn(msg.on);
@@ -2419,18 +2439,6 @@ export async function startServer(cfg: Config) {
         done(orchestrator.interrupt() ? undefined : 'The Orchestrator isn’t in the middle of a turn. Nothing was stopped.');
         break;
 
-      case 'orchestrator.voice':
-        if (c.guest) return done('Only the owner calls the Orchestrator.');
-        orchestrator.voiceCall(c.id, msg.on === true);
-        done();
-        break;
-      case 'voice.usage': {
-        if (c.guest) return done('Only the owner can record call usage.');
-        const via = c.quickCall ? 'quick-send' : c.surface === 'android' ? 'android' : 'web';
-        if (!voiceCalls.report(c.id, via, msg)) return stop('Send the call id, how long it has run, its turns and token totals.');
-        done();
-        break;
-      }
       case 'orchestrator.reset':
         threadWatches.unwatchWorker(ORCHESTRATOR_ID);
         toastAll(orchestrator.reset() ? `${who} restarted the Orchestrator in a fresh session` : `${who} restarted the Orchestrator. A fresh session starts on the next prompt`);

@@ -7,17 +7,15 @@ struct Office: Decodable {
     var callPage: URL { URL(string: "http://127.0.0.1:\(port)/quick-call.html")! }
 
     enum Destination {
-        case thread, answer, settings
+        case thread, answer
 
         var companion: String {
             switch self {
             case .thread: "worker=orchestrator&view=thread"
             case .answer: "quick=answer"
-            case .settings: "quick=gemini"
             }
         }
 
-        var office: String { self == .settings ? "settings=voice" : "worker=orchestrator" }
     }
 
     private struct Hello: Decodable {
@@ -31,7 +29,7 @@ struct Office: Decodable {
         request.timeoutInterval = 2
         let reply = try? await URLSession.shared.data(for: request)
         let off = reply.flatMap { try? JSONDecoder().decode(Hello.self, from: $0.0) }?.companionOff == true
-        return URL(string: off ? "\(origin)/#\(destination.office)" : "\(origin)/dashboard#\(destination.companion)")!
+        return URL(string: off ? "\(origin)/#worker=orchestrator" : "\(origin)/dashboard#\(destination.companion)")!
     }
 
     @MainActor static func current() async throws -> Office {
