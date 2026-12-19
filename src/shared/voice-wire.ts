@@ -31,7 +31,7 @@ export type VoiceServerMessage =
   | ({ t: 'sentence'; text: string; words?: VoiceWordTiming[] } & VoiceSentenceKey)
   /** Concatenate decoded data by chunkIndex (starting at zero) through final for one independently decodable sentence. */
   | ({ t: 'audio'; format: VoiceAudioFormat; sampleRate: number; chunkIndex: number; final: boolean; data: string } & VoiceSentenceKey)
-  | { t: 'history'; messages: VoiceHistoryMessage[] }
+  | { t: 'history'; messages: VoiceHistoryMessage[]; append?: true }
   | { t: 'error'; text: string }
   | { t: 'ended'; text: string; failed: boolean };
 

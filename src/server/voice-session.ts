@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { WebSocket } from 'ws';
 import type { MissionControlState } from '../shared/mission-control.js';
 import {
@@ -33,8 +36,9 @@ export type VoiceOffice = {
   now?(): number;
 };
 export type VoicePeer = { send(message: VoiceServerMessage): void; close(): void };
-type Sentence = { spoken: string; text: string; audio?: Audio };
+type Sentence = { spoken: string; text: string; audio?: Omit<Audio, 'audio'> & { file: string } };
 type Narration = { messageId: string; sentences: Sentence[] };
+type NarrationJob = NarrationMessage & { nextSentence?: number };
 type Heard = { started: boolean; completed: boolean; words: number };
 type Generation = {
   id: string;
@@ -42,11 +46,14 @@ type Generation = {
   sent: Map<string, Set<number>>;
   heard: Map<string, Map<number, Heard>>;
   last?: string;
+  replayId?: string;
+  replaying?: true;
 };
 const generation = (): Generation => ({ id: randomUUID(), cancel: new AbortController(), sent: new Map(), heard: new Map() });
 const AUDIO_CHUNK_BYTES = 24 * 1024;
 const MAX_SOCKET_BUFFER = 16 * 1024 * 1024;
 const PING_MS = 15_000;
+const PROMPT_RETRY_MS = 200;
 
 function exactWords(words: VoiceWordTiming[], count: number) {
   return words
@@ -75,12 +82,14 @@ export class VoiceSession {
   private starting = false;
   private ended = false;
   private shown = '';
-  private interruptedTurn?: string;
-  private pendingPrompt?: string;
+  private interruptedTurn?: { id?: string };
+  private pendingPrompt?: { text: string; turnId?: string };
+  private promptRetry?: NodeJS.Timeout;
   private current = generation();
-  private queue: NarrationMessage[] = [];
+  private cacheDir?: Promise<string>;
+  private queue: NarrationJob[] = [];
   private readonly history = new Map<string, Narration>();
-  private active?: string;
+  private active?: NarrationJob;
   private pendingNote?: string;
 
   constructor(
@@ -105,12 +114,15 @@ export class VoiceSession {
       case 'playback-progress':
         return this.progress(message);
       case 'stop-speaking':
-        if (message.generationId === this.current.id) this.resetPlayback();
+        if (message.generationId === this.current.id) {
+          this.resetPlayback(true, this.current.last ?? this.current.replayId ?? this.current.sent.keys().next().value ?? this.active?.id);
+          this.next();
+        }
         return;
       case 'interrupt':
         return this.interrupt(message);
       case 'replay':
-        return this.replay(message.messageId);
+        return void this.replay(message.messageId);
     }
   }
 
@@ -133,7 +145,6 @@ export class VoiceSession {
       this.started = true;
       this.peer.send({ t: 'started', startedAt, generationId: this.current.id });
       this.missionChanged();
-      this.sendHistory();
       this.next();
     } catch {
       this.stop('Could not start a narration call.', true);
@@ -146,6 +157,7 @@ export class VoiceSession {
 
   wake() {
     this.watcher?.wake();
+    this.flushPrompt();
   }
 
   missionChanged() {
@@ -153,21 +165,20 @@ export class VoiceSession {
     const mission = this.office.mission().orchestrator;
     if (!mission.settings.on) return this.stop('The Orchestrator was turned off.', true);
     const { working, waiting, id } = this.office.turn();
-    if (id !== this.interruptedTurn || !working) this.interruptedTurn = undefined;
-    const busy = working;
+    if (id !== this.interruptedTurn?.id || !working) this.interruptedTurn = undefined;
     const team = mission.team.filter((m) => m.status === 'working' || m.status === 'starting');
-    const phase = waiting ? 'waiting' : busy ? 'working' : 'idle';
+    const phase = waiting ? 'waiting' : working ? 'working' : 'idle';
     const asked = mission.agent?.worker?.lastInputAt !== undefined;
     const msg: VoiceServerMessage = {
       t: 'state',
       phase,
       turnId: id,
-      ...(waiting || busy || team.length
+      ...(waiting || working || team.length
         ? {
             work: {
-              label: waiting ? 'Paused until you answer' : busy ? (asked ? 'Working on your request' : 'Working on an update') : stillWorkingLabel(team.map((m) => m.name)),
+              label: waiting ? 'Paused until you answer' : working ? (asked ? 'Working on your request' : 'Working on an update') : stillWorkingLabel(team.map((m) => m.name)),
               paused: waiting,
-              timed: busy && !waiting,
+              timed: working && !waiting,
               team: team.slice(0, 4).map((m) => ({ name: m.name, floor: m.floorName, doing: m.activity || (m.status === 'starting' ? 'Starting' : undefined) })),
               more: Math.max(0, team.length - 4),
             },
@@ -179,39 +190,45 @@ export class VoiceSession {
       this.shown = json;
       this.peer.send(msg);
     }
-    if (!this.interruptedTurn && this.pendingPrompt) {
-      const text = this.pendingPrompt;
-      this.pendingPrompt = undefined;
-      this.sendPrompt(text);
-    }
+    this.flushPrompt();
   }
 
   private submit(text: string) {
-    const { id, waiting, working } = this.office.turn();
+    const { id, waiting } = this.office.turn();
     if (waiting) return this.error('Answer the Orchestrator\u2019s question in the office before sending a message.');
     if (this.pendingPrompt) return this.error('A message is already waiting for the interrupted turn to stop.');
-    if (working && (!id || this.interruptedTurn !== id)) {
-      this.pendingNote ??= this.note();
-      this.resetPlayback();
-      this.cancelTurn(id);
-    }
-    // Droid can discard a paste that lands after Escape but before the cancelled turn settles.
-    if (id && this.interruptedTurn === id) {
-      this.pendingPrompt = text;
-      return;
-    }
-    this.sendPrompt(text);
+    this.pendingPrompt = { text, turnId: id };
+    this.flushPrompt();
   }
 
-  private sendPrompt(text: string) {
-    const error = this.office.prompt(text, this.caller.device, this.pendingNote);
+  private flushPrompt() {
+    const prompt = this.pendingPrompt;
+    if (this.ended || !prompt) return;
+    const { id, waiting, working } = this.office.turn();
+    if (waiting || working) {
+      if (!waiting && working && prompt.turnId === id && (!this.interruptedTurn || this.interruptedTurn.id !== id) && this.cancelTurn(id)) {
+        this.pendingNote ??= this.note();
+        this.resetPlayback();
+      }
+      // Escape returns before Droid accepts another paste. The screen can settle without a Stop hook.
+      this.promptRetry ??= setTimeout(() => {
+        this.promptRetry = undefined;
+        this.flushPrompt();
+      }, PROMPT_RETRY_MS).unref();
+      return;
+    }
+    clearTimeout(this.promptRetry);
+    this.promptRetry = undefined;
+    this.pendingPrompt = undefined;
+    const error = this.office.prompt(prompt.text, this.caller.device, this.pendingNote);
     if (error) return this.error(error);
     this.pendingNote = undefined;
   }
 
   private cancelTurn(id?: string) {
-    if (!this.office.interrupt()) return;
-    this.interruptedTurn = id;
+    if (!this.office.interrupt()) return false;
+    this.interruptedTurn = { id };
+    return true;
   }
 
   private interrupt(message: Extract<VoiceClientMessage, { t: 'interrupt' }>) {
@@ -242,21 +259,31 @@ export class VoiceSession {
     current.last = progress.messageId;
   }
 
-  private resetPlayback() {
+  private resetPlayback(keepQueue = false, skip?: string, kept?: ReadonlySet<string>) {
+    if (keepQueue) {
+      const resume = new Map<string, NarrationJob>();
+      const eligible = (id: string) => id !== skip && (!kept || kept.has(id));
+      for (const [id, indices] of this.current.sent) {
+        if (!eligible(id) || id === this.current.replayId) continue;
+        const nextSentence = [...indices].find((index) => !this.current.heard.get(id)?.get(index)?.completed);
+        if (nextSentence !== undefined) resume.set(id, { id, text: '', nextSentence });
+      }
+      if (this.active && eligible(this.active.id) && !resume.has(this.active.id)) {
+        const sent = this.current.sent.get(this.active.id);
+        resume.set(this.active.id, sent?.size ? { ...this.active, nextSentence: Math.max(...sent) + 1 } : this.active);
+      }
+      this.queue = [...resume.values(), ...this.queue];
+    } else this.queue = [];
     this.current.cancel.abort();
     this.current = generation();
-    this.queue = [];
     this.active = undefined;
     this.peer.send({ t: 'playback-reset', generationId: this.current.id });
-    this.sendHistory();
   }
 
   private rewound(kept: ReadonlySet<string>) {
     this.queue = this.queue.filter((m) => kept.has(m.id));
-    if ((this.active && !kept.has(this.active)) || [...this.current.sent].some(([id, indices]) => !kept.has(id) && [...indices].some((index) => !this.current.heard.get(id)?.get(index)?.completed))) {
-      const queued = this.queue;
-      this.resetPlayback();
-      this.queue = queued;
+    if ((this.active && !kept.has(this.active.id)) || [...this.current.sent].some(([id, indices]) => !kept.has(id) && [...indices].some((index) => !this.current.heard.get(id)?.get(index)?.completed))) {
+      this.resetPlayback(true, undefined, kept);
       this.next();
     }
   }
@@ -267,11 +294,11 @@ export class VoiceSession {
   }
 
   private next() {
-    if (!this.started || this.ended || this.active || !this.config) return;
+    if (!this.started || this.ended || this.active || this.current.replaying || !this.config) return;
     const message = this.queue.shift();
     if (!message) return;
     const gen = this.current;
-    this.active = message.id;
+    this.active = message;
     void this.narrate(message, gen, this.config)
       .catch(() => {
         if (!gen.cancel.signal.aborted) this.error('Could not narrate this message.');
@@ -279,23 +306,37 @@ export class VoiceSession {
       .finally(() => {
         if (this.current !== gen) return;
         this.active = undefined;
-        this.sendHistory();
         this.next();
       });
   }
 
-  private async narrate(message: NarrationMessage, gen: Generation, config: CallConfig) {
+  private async narrate(message: NarrationJob, gen: Generation, config: CallConfig) {
     const signal = gen.cancel.signal;
-    const result = await config.rewrite(message, signal);
-    signal.throwIfAborted();
-    const sentences = result.map((spoken) => ({ spoken, text: caption(spoken) })).filter((s) => s.text);
-    if (!sentences.length) return;
-    const item: Narration = { messageId: message.id, sentences };
-    this.history.set(message.id, item);
+    let item = this.history.get(message.id);
+    if (!item) {
+      const result = await config.rewrite(message, signal);
+      signal.throwIfAborted();
+      const sentences = result.map((spoken) => ({ spoken, text: caption(spoken) })).filter((s) => s.text);
+      if (!sentences.length) return;
+      item = { messageId: message.id, sentences };
+    }
     let announced = false;
-    for (const [index, sentence] of item.sentences.entries()) {
+    for (let index = message.nextSentence ?? 0; index < item.sentences.length; index++) {
+      const sentence = item.sentences[index];
+      const cached = !!sentence.audio;
+      let audio: Buffer;
       try {
-        sentence.audio = await config.synth(sentence.spoken, signal);
+        if (sentence.audio) audio = await readFile(sentence.audio.file, { signal });
+        else {
+          const { audio: bytes, ...info } = await config.synth(sentence.spoken, signal);
+          signal.throwIfAborted();
+          const dir = await (this.cacheDir ??= mkdtemp(path.join(tmpdir(), 'office-voice-history-')));
+          const file = path.join(dir, randomUUID());
+          await writeFile(file, bytes, { mode: 0o600, signal });
+          signal.throwIfAborted();
+          sentence.audio = { ...info, file };
+          audio = bytes;
+        }
       } catch {
         if (signal.aborted) return;
         this.error('The voice provider could not synthesize a sentence.');
@@ -304,44 +345,60 @@ export class VoiceSession {
       signal.throwIfAborted();
       if (!announced) {
         announced = true;
+        this.history.set(message.id, item);
         this.peer.send({ t: 'message', generationId: gen.id, messageId: message.id, replay: false });
       }
-      this.deliver(gen, item, index);
+      this.deliver(gen, item, index, audio);
+      if (!cached) this.sendHistory(item);
     }
-    if (!announced) this.history.delete(message.id);
   }
 
-  private deliver(gen: Generation, item: Narration, sentenceIndex: number) {
+  private deliver(gen: Generation, item: Narration, sentenceIndex: number, bytes: Buffer) {
     const sentence = item.sentences[sentenceIndex];
     const audio = sentence.audio;
     if (!audio) return;
     const key: VoiceSentenceKey = { generationId: gen.id, messageId: item.messageId, sentenceIndex };
     this.peer.send({ t: 'sentence', ...key, text: sentence.text, words: audio.words });
-    for (let start = 0; start < audio.audio.length; start += AUDIO_CHUNK_BYTES) {
-      const end = Math.min(start + AUDIO_CHUNK_BYTES, audio.audio.length);
-      this.peer.send({ t: 'audio', ...key, format: audio.format, sampleRate: audio.sampleRate, chunkIndex: start / AUDIO_CHUNK_BYTES, final: end === audio.audio.length, data: audio.audio.subarray(start, end).toString('base64') });
+    for (let start = 0; start < bytes.length; start += AUDIO_CHUNK_BYTES) {
+      const end = Math.min(start + AUDIO_CHUNK_BYTES, bytes.length);
+      this.peer.send({ t: 'audio', ...key, format: audio.format, sampleRate: audio.sampleRate, chunkIndex: start / AUDIO_CHUNK_BYTES, final: end === bytes.length, data: bytes.subarray(start, end).toString('base64') });
     }
     let sent = gen.sent.get(item.messageId);
     if (!sent) gen.sent.set(item.messageId, (sent = new Set()));
     sent.add(sentenceIndex);
   }
 
-  private replay(id?: string) {
+  private async replay(id?: string) {
     const replayable = (item: Narration) => item.sentences.some((sentence) => sentence.audio);
     const item = id ? this.history.get(id) : Array.from(this.history.values()).reverse().find(replayable);
     if (!item || !replayable(item)) return this.error('No narration is available to replay.');
-    this.resetPlayback();
+    this.resetPlayback(true, item.messageId);
     const gen = this.current;
+    gen.replayId = item.messageId;
+    gen.replaying = true;
+    const signal = gen.cancel.signal;
     this.peer.send({ t: 'message', generationId: gen.id, messageId: item.messageId, replay: true });
-    for (let i = 0; i < item.sentences.length; i++) this.deliver(gen, item, i);
+    try {
+      for (const [i, sentence] of item.sentences.entries()) {
+        if (!sentence.audio) continue;
+        const bytes = await readFile(sentence.audio.file, { signal });
+        signal.throwIfAborted();
+        this.deliver(gen, item, i, bytes);
+      }
+    } catch {
+      if (!signal.aborted) this.error('Could not replay this message.');
+    } finally {
+      gen.replaying = undefined;
+      this.next();
+    }
   }
 
-  private sendHistory() {
-    const messages: VoiceHistoryMessage[] = [...this.history.values()].flatMap(({ messageId, sentences }) => {
+  private sendHistory(item?: Narration) {
+    const messages: VoiceHistoryMessage[] = (item ? [item] : [...this.history.values()]).flatMap(({ messageId, sentences }) => {
       const cached = sentences.flatMap((sentence, sentenceIndex) => (sentence.audio ? [{ sentenceIndex, text: sentence.text }] : []));
       return cached.length ? [{ messageId, sentences: cached }] : [];
     });
-    this.peer.send({ t: 'history', messages });
+    this.peer.send({ t: 'history', messages, ...(item ? { append: true } : {}) });
   }
 
   private error(text: string) {
@@ -355,7 +412,10 @@ export class VoiceSession {
     this.watcher?.close();
     this.queue = [];
     this.history.clear();
+    void this.cacheDir?.then((dir) => rm(dir, { recursive: true, force: true })).catch(() => undefined);
     this.pendingNote = undefined;
+    this.pendingPrompt = undefined;
+    clearTimeout(this.promptRetry);
     this.peer.send({ t: 'ended', text: why, failed });
     this.peer.close();
     this.closed();

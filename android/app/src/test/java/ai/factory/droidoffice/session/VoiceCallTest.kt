@@ -235,6 +235,18 @@ class VoiceCallTest {
         assertEquals("Current turn.", env.voice.state.value.caption)
     }
 
+    @Test fun ignoredStopSpeakingDoesNotHoldTheCurrentGenerationForever() = withCall(FakeOffice("office-a", "https://office-a.example")) { env ->
+        env.ready()
+        env.call.deliver("g1", "m1", "Cut this sentence.")
+        env.platform.played.receive().audible()
+        env.voice.stopSpeaking()
+        assertNull(env.voice.state.value.caption)
+        delay(1_100)
+        env.call.deliver("g1", "m2", "Narration recovered.")
+        withTimeout(2_000) { env.platform.played.receive().audible() }
+        assertEquals("Narration recovered.", env.voice.state.value.caption)
+    }
+
     @Test fun stopsSpeakingWithoutInterruptingAndReplaysLastOrAnEarlierMessage() = withCall(FakeOffice("office-a", "https://office-a.example")) { env ->
         env.ready()
         env.call.deliver("g1", "m1", "First.")
@@ -247,7 +259,11 @@ class VoiceCallTest {
         assertNull(env.voice.state.value.caption)
 
         env.call.frame("""{"t":"playback-reset","generationId":"g2"}""")
-        env.call.sync(env.voice, "m2")
+        env.call.sync(env.voice, "m1")
+        env.call.frame("""{"t":"history","append":true,"messages":[{"messageId":"m2","sentences":[{"sentenceIndex":0,"text":"Latest."}]}]}""")
+        env.call.frame("""{"t":"history","append":true,"messages":[{"messageId":"m1","sentences":[{"sentenceIndex":0,"text":"First."}]}]}""")
+        val history = env.voice.state.first { it.history.firstOrNull()?.sentences?.singleOrNull()?.text == "First." }.history
+        assertEquals(listOf("m1", "m2"), history.map { it.messageId })
         env.voice.requestHistory()
         assertEquals("""{"t":"history"}""", env.call.sent.last())
         env.voice.replay()

@@ -78,7 +78,20 @@ function rig(t: { after(fn: () => void): void }, modify?: (options: VoiceOffice)
     notify = new EventTarget();
   });
   send({ t: 'start' });
-  return { frames, send, wait, since, push: (m: NarrationMessage) => push(m), rewound: (ids: string[]) => rewound(new Set(ids)), turn, changed: () => calls.missionChanged(), submissions, stops: () => stopped, closed: () => closed };
+  return {
+    frames,
+    send,
+    wait,
+    since,
+    push: (m: NarrationMessage) => push(m),
+    rewound: (ids: string[]) => rewound(new Set(ids)),
+    turn,
+    changed: () => calls.missionChanged(),
+    wake: () => calls.wake(),
+    submissions,
+    stops: () => stopped,
+    closed: () => closed,
+  };
 }
 
 test('sentences and cache replay in order; progress is word exact and only the next send gets the interruption note', async (t) => {
@@ -111,9 +124,55 @@ test('sentences and cache replay in order; progress is word exact and only the n
   const reset = r.since('playback-reset').at(-1);
   assert.notEqual(reset?.generationId, generationId);
   assert.equal(r.since('message').at(-1)?.replay, true);
-  assert.equal(Buffer.from(r.since('audio', beforeReplay)[0]?.data ?? '', 'base64').toString(), 'Two of three tests passed.');
+  assert.equal(Buffer.from((await r.wait('audio', beforeReplay)).data, 'base64').toString(), 'Two of three tests passed.');
+  assert.equal(r.since('history', beforeReplay).length, 0);
   r.send({ t: 'end' });
   assert.equal(r.closed(), true);
+});
+
+test('a silent prompt is held when Escape cannot cancel, then delivered after the turn settles on a wake', async (t) => {
+  const r = rig(t, (opts) => {
+    opts.interrupt = () => false;
+  });
+  await r.wait('started');
+  r.send({ t: 'type', text: 'Check the logs' });
+  assert.deepEqual(r.submissions, []);
+  assert.equal(r.since('playback-reset').length, 0);
+  r.turn.working = false;
+  r.wake();
+  assert.deepEqual(r.submissions, [{ text: 'Check the logs', note: undefined }]);
+});
+
+test('stop speaking keeps waiting messages and history deltas do not repeat the call history', async (t) => {
+  let started!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const r = rig(t, (opts) => {
+    opts.config = async () => ({
+      rewrite: async ({ text }) => [text],
+      synth: async (text, signal) => {
+        if (text === 'Cut this playback.')
+          await new Promise<void>((_resolve, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+            started();
+          });
+        return { audio: Buffer.from(text), format: 'mp3', sampleRate: 44100 };
+      },
+    });
+  });
+  const { generationId } = await r.wait('started');
+  r.push({ id: 'first', text: 'Cut this playback.' });
+  await blocked;
+  r.push({ id: 'second', text: 'This later message still plays.' });
+  r.send({ t: 'stop-speaking', generationId });
+  assert.equal((await r.wait('audio')).messageId, 'second');
+  const delta = await r.wait('history');
+  assert.equal(delta.append, true);
+  assert.deepEqual(
+    delta.messages.map((item) => item.messageId),
+    ['second'],
+  );
 });
 
 test('stale interrupts are silent and stop speaking drops a late synthesis without cancelling the turn', async (t) => {
@@ -144,4 +203,25 @@ test('stale interrupts are silent and stop speaking drops a late synthesis witho
   r.turn.working = false;
   r.changed();
   assert.match(r.submissions[0].note ?? '', /No narration playback was reported/);
+});
+
+test('stop speaking skips the playing message but keeps later buffered audio in order', async (t) => {
+  const r = rig(t);
+  const { generationId } = await r.wait('started');
+  const push = (id: string, body: string) => {
+    const from = r.frames.length;
+    r.push({ id, text: body });
+    return r.wait('history', from);
+  };
+  await push('first', 'Stop this message.');
+  await push('second', 'Play this next.');
+  await push('third', 'Then play this.');
+  r.send({ t: 'playback-progress', generationId, messageId: 'first', sentenceIndex: 0, completed: false });
+  const from = r.frames.length;
+  r.send({ t: 'stop-speaking', generationId });
+  const second = await r.wait('audio', from);
+  const third = await r.wait('audio', r.frames.indexOf(second) + 1);
+  assert.deepEqual([second.messageId, third.messageId], ['second', 'third']);
+  assert.equal(r.since('history', from).length, 0);
+  assert.equal(r.stops(), 0);
 });

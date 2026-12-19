@@ -112,7 +112,7 @@ sealed interface VoiceDown {
     ) : VoiceDown {
         val key: VoiceSentenceKey get() = VoiceSentenceKey(generationId, messageId, sentenceIndex)
     }
-    @Serializable @SerialName("history") data class History(val messages: List<VoiceHistoryMessage>) : VoiceDown
+    @Serializable @SerialName("history") data class History(val messages: List<VoiceHistoryMessage>, val append: Boolean = false) : VoiceDown
     @Serializable @SerialName("error") data class Error(val text: String) : VoiceDown
     @Serializable @SerialName("ended") data class Ended(val text: String, val failed: Boolean) : VoiceDown
 }

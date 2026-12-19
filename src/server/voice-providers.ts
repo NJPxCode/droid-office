@@ -71,7 +71,7 @@ export class VoiceProviders {
     const dest = path.join(this.root, 'fish');
     await mkdir(dest, { recursive: true, mode: 0o700 });
     if (!(await lstat(dest)).isDirectory()) throw new Error('Invalid bundled provider directory.');
-    await Promise.all(['provider.json', 'synth', 'notes.md'].map((name) => cp(path.join(ASSETS, name), path.join(dest, name))));
+    await Promise.all(['provider.json', 'synth', 'notes.md'].map((name) => cp(path.join(ASSETS, name), path.join(dest, name), { force: false })));
   }
 
   async get(id: string): Promise<VoiceProvider | undefined> {

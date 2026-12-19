@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { open, readFile, readdir, realpath, stat, type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
@@ -144,9 +145,10 @@ export class WorkerThreadReader {
   }
   narrationCursor(source: ThreadSession) {
     const state = this.empty(source.since);
+    const occurrences = new Map<string, number>();
     return async (): Promise<ThreadNarrationRead> => {
-      const records: ThreadNarrationRecord[] = [];
-      const collect = (line: string, offset: number) => {
+      const records: (ThreadNarrationRecord & { synthetic?: true })[] = [];
+      const collect = (line: string) => {
         let row: Record<string, unknown>;
         try {
           row = object(JSON.parse(line));
@@ -175,10 +177,26 @@ export class WorkerThreadReader {
             .filter(Boolean)
             .join('\n'),
         );
-        if (text && !(role === 'user' && OFFICE_MESSAGE.test(text))) records.push({ id: clean(row.id, 160) || `offset:${offset}`, role, text, ...when });
+        if (!text || (role === 'user' && OFFICE_MESSAGE.test(text))) return;
+        const id = clean(row.id, 160);
+        const hash = () =>
+          createHash('sha256')
+            .update(JSON.stringify([row.seq, row.parentId, at, role, text]))
+            .digest('base64url');
+        records.push({ id: id || hash(), role, text, ...when, ...(!id ? { synthetic: true } : {}) });
       };
       const rebuilt = await this.refresh(state, source, collect);
-      return { file: state.file, rebuilt, records };
+      if (rebuilt) occurrences.clear();
+      return {
+        file: state.file,
+        rebuilt,
+        records: records.map(({ synthetic, ...record }) => {
+          if (!synthetic) return record;
+          const n = (occurrences.get(record.id) ?? 0) + 1;
+          occurrences.set(record.id, n);
+          return { ...record, id: `record:${record.id}:${n}` };
+        }),
+      };
     };
   }
   async read(source: ThreadSession, before?: number, busy = false): Promise<ThreadPage> {

@@ -35,6 +35,7 @@ export function createVoiceCall(host: CallHost) {
   let returnFocus: HTMLElement | null = null;
   let restoreComposerFocus = false;
   const listeners = new Set<() => void>();
+  const cachedHistory = new Map<string, VoiceHistoryMessage>();
 
   const button = (classes: string, label: string, run: () => void) => h(`button.btn.sm.${classes}`, { type: 'button', onclick: run }, label) as HTMLButtonElement;
   const phaseEl = h('span.voice-phase', { role: 'status' });
@@ -112,10 +113,15 @@ export function createVoiceCall(host: CallHost) {
     clamp();
   }
 
-  function showHistory(messages: VoiceHistoryMessage[]) {
+  function showHistory(messages: VoiceHistoryMessage[], append = false) {
+    if (!append) cachedHistory.clear();
+    messages.forEach((message) => cachedHistory.set(message.messageId, message));
+    historyEmpty.hidden = !!cachedHistory.size;
+    replayButton.disabled = !cachedHistory.size;
+    if (historyPanel.hidden) return;
     const focused = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.message : undefined;
     history.replaceChildren(
-      ...messages.map(({ messageId, sentences }, i) => {
+      ...Array.from(cachedHistory.values(), ({ messageId, sentences }, i) => {
         const label = sentences.map(({ text }) => text).join(' ');
         const replay = button('ghost.voice-history-replay', `Replay ${i + 1}`, () => {
           send({ t: 'replay', messageId });
@@ -129,8 +135,6 @@ export function createVoiceCall(host: CallHost) {
       Array.from(history.querySelectorAll('button'))
         .find((btn) => btn.dataset.message === focused)
         ?.focus({ preventScroll: true });
-    historyEmpty.hidden = messages.length > 0;
-    replayButton.disabled = !messages.length;
   }
 
   function paintWork() {
@@ -205,7 +209,7 @@ export function createVoiceCall(host: CallHost) {
         void speaker?.audio(frame);
         return;
       case 'history':
-        showHistory(frame.messages);
+        showHistory(frame.messages, frame.append);
         return;
       case 'error':
         notify(frame.text);

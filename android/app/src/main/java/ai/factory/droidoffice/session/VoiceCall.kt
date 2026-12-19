@@ -83,6 +83,7 @@ class VoiceCall(private val scope: CoroutineScope, private val connection: Offic
     private var officeId: String? = null
     private var generationId: String? = null
     private var awaitingReset: PlaybackResetReason? = null
+    private var resetTimeout: Job? = null
     private var turnId: String? = null
     private var messageId: String? = null
     private val missed = mutableSetOf<String>()
@@ -226,8 +227,23 @@ class VoiceCall(private val scope: CoroutineScope, private val connection: Offic
     }
 
     private fun cutAndWait(sent: Boolean, reason: PlaybackResetReason = PlaybackResetReason.Control) {
-        if (sent) awaitingReset = reason
+        if (sent) {
+            clearResetWait()
+            awaitingReset = reason
+            val job = jobs
+            if (job != null) resetTimeout = CoroutineScope(scope.coroutineContext + job).launch {
+                delay(1000)
+                awaitingReset = null
+                resetTimeout = null
+            }
+        }
         clearPlayback()
+    }
+
+    private fun clearResetWait() {
+        resetTimeout?.cancel()
+        resetTimeout = null
+        awaitingReset = null
     }
 
     private fun clearPlayback() {
@@ -242,7 +258,7 @@ class VoiceCall(private val scope: CoroutineScope, private val connection: Offic
     private fun reset(generation: String) {
         clearPlayback()
         generationId = generation
-        awaitingReset = null
+        clearResetWait()
         messageId = null
         missed.clear()
         seen.clear()
@@ -261,7 +277,7 @@ class VoiceCall(private val scope: CoroutineScope, private val connection: Offic
             is VoiceDown.State -> {
                 val newTurn = turnId != frame.turnId
                 // An accepted interrupt resets playback before advancing the turn; a stale one has no acknowledgment.
-                if (newTurn && awaitingReset == PlaybackResetReason.Interrupt) awaitingReset = null
+                if (newTurn && awaitingReset == PlaybackResetReason.Interrupt) clearResetWait()
                 turnId = frame.turnId
                 update {
                     it.copy(
@@ -290,9 +306,14 @@ class VoiceCall(private val scope: CoroutineScope, private val connection: Offic
                 }
                 playNext()
             }
-            is VoiceDown.History -> update { it.copy(history = frame.messages) }
+            is VoiceDown.History -> update {
+                val history = if (frame.append) {
+                    (it.history + frame.messages).associateBy { message -> message.messageId }.values.toList()
+                } else frame.messages
+                it.copy(history = history)
+            }
             is VoiceDown.Error -> {
-                awaitingReset = null
+                clearResetWait()
                 update { it.copy(error = frame.text) }
             }
             is VoiceDown.Ended -> finish(frame.text, frame.failed, remote = true)
@@ -342,7 +363,7 @@ class VoiceCall(private val scope: CoroutineScope, private val connection: Offic
         generationId = null
         turnId = null
         messageId = null
-        awaitingReset = null
+        clearResetWait()
         missed.clear()
         seen.clear()
         connection.release(HOLD)

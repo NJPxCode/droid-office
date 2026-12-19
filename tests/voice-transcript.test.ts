@@ -65,3 +65,24 @@ test('a call narrates complete, grouped, visible root records after arming, once
     ['root:visible', 'root:final'],
   );
 });
+
+test('id-less records survive relocated offsets and do not shadow new records at the same offset', async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'office-voice-id-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'root.jsonl');
+  const row = (text: string) => record('', 'assistant', text);
+  const padding = record('padding', 'user', 'A prompt that changes the record offsets.');
+  await writeFile(file, padding);
+  const read = new WorkerThreadReader(dir).narrationCursor({ sessionId: 'root', cwd: dir, transcript: file });
+  assert.equal((await read()).records.length, 1);
+  await appendFile(file, row('The blue compass is ready.') + row('The blue compass is ready.'));
+  const initial = (await read()).records;
+  assert.notEqual(initial[0].id, initial[1].id);
+  const replacement = path.join(dir, 'replacement');
+  await writeFile(replacement, row('The blue compass is ready.') + row('The blue compass is ready.') + row('The amber label is ready.'));
+  await rename(replacement, file);
+  const rebuild = await read();
+  assert.equal(rebuild.rebuilt, true);
+  assert.deepEqual(rebuild.records.slice(0, 2), initial);
+  assert.ok(!initial.some(({ id }) => id === rebuild.records[2].id));
+});
