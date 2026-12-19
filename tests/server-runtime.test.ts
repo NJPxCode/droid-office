@@ -125,8 +125,8 @@ test('voice settings and provider lists are read-only for owner links; only same
   const { calls, handler } = httpContext({
     access: (req) => ({ ok: req.url?.includes('t=') === true }),
     voice: {
-      settings: () => ({ settings, rewriteConfigured: false }),
-      change: (body) => (got.push(body), { settings, rewriteConfigured: true }),
+      settings: () => ({ settings, rewriteConfigured: false, hasRewriteKey: false }),
+      change: (body) => (got.push(body), { settings, rewriteConfigured: true, hasRewriteKey: true }),
       providers: async () => ({ providers: [], localModels: [] }),
       setup: async () => ({ workerId: 'worker', floorId: 'floor' }),
       test: async () => ({ format: 'wav', sampleRate: 24000, data: 'AA==' }),
@@ -140,7 +140,7 @@ test('voice settings and provider lists are read-only for owner links; only same
   };
   await hit(VOICE_API.settings);
   assert.deepEqual(calls, ['refused']);
-  assert.deepEqual((await hit(`${VOICE_API.settings}?t=owner`)).body, { settings, rewriteConfigured: false });
+  assert.deepEqual((await hit(`${VOICE_API.settings}?t=owner`)).body, { settings, rewriteConfigured: false, hasRewriteKey: false });
   assert.deepEqual((await hit(`${VOICE_API.providers}?t=owner`)).body, { providers: [], localModels: [] });
   assert.equal((await hit(`${VOICE_API.settings}?t=owner`, 'POST', undefined, '{"profileId":"plain"}')).status, 403);
   assert.deepEqual(got, []);

@@ -80,7 +80,7 @@ export function speechFallback(markdown: string): string[] {
 }
 
 export type VoiceRewrite = (message: NarrationMessage, profile: VoiceProfile, model: string, signal: AbortSignal) => Promise<string[]>;
-export type VoiceRewriteEndpoint = { url?: string; key?: string };
+export type VoiceRewriteEndpoint = { url?: string; key?: string; model?: string; effort?: 'minimal' };
 
 function parseSentences(raw: unknown): string[] {
   if (typeof raw !== 'string') throw new Error('Invalid rewrite response');
@@ -89,12 +89,12 @@ function parseSentences(raw: unknown): string[] {
   return (parsed as string[]).map((item) => item.replace(/\s+/g, ' ').trim()).filter((item) => caption(item));
 }
 
-export function voiceRewriter(endpoint: () => VoiceRewriteEndpoint, fetcher: typeof fetch = fetch): VoiceRewrite {
+export function voiceRewriter(endpoint: (model: string) => VoiceRewriteEndpoint, fetcher: typeof fetch = fetch): VoiceRewrite {
   return async ({ text, request }, profile, model, cancelled) => {
     try {
-      const { url, key } = endpoint();
+      const { url, key, model: endpointModel, effort } = endpoint(model);
       if (!url && !key) return speechFallback(text);
-      const modelId = !url && model.startsWith('glm-') ? 'z-ai/' + model : model;
+      const modelId = endpointModel ?? (!url && model.startsWith('glm-') ? `z-ai/${model}` : model);
       const response = await fetcher(url ?? ROUTER, {
         method: 'POST',
         redirect: 'error',
@@ -111,7 +111,7 @@ export function voiceRewriter(endpoint: () => VoiceRewriteEndpoint, fetcher: typ
           ],
           stream: false,
           max_tokens: 2048,
-          ...(!url ? { reasoning: { effort: 'low', exclude: true } } : {}),
+          ...(!url ? { reasoning: { effort: 'low', exclude: true } } : effort ? { reasoning_effort: effort } : {}),
         }),
       });
       if (!response.ok) {

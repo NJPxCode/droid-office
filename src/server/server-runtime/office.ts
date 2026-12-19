@@ -438,11 +438,12 @@ export async function startServer(cfg: Config) {
   const geminiStore = new GeminiDecisionsStore(cfg.dataDir);
   const voiceSettings = new VoiceSettingsStore(cfg.dataDir);
   const voiceProviders = new VoiceProviders(cfg.dataDir);
-  const rewriteEndpoint = () => readRewriteEndpoint(voiceProviders.root, voiceSettings.rewriteKey());
+  const rewriteEndpoint = (model: string) => readRewriteEndpoint(voiceProviders.root, model, voiceSettings.rewriteKey());
   const voiceRewrite = voiceRewriter(rewriteEndpoint);
   const voiceState = () => {
-    const { key, url } = rewriteEndpoint();
-    return { settings: voiceSettings.get(), rewriteConfigured: !!(key || url) };
+    const settings = voiceSettings.get();
+    const { key, url } = rewriteEndpoint(settings.rewriteModel);
+    return { settings, rewriteConfigured: !!(key || url), hasRewriteKey: Boolean(voiceSettings.rewriteKey()) };
   };
   const voiceFloor = (device?: string) => {
     let at: Floor | undefined;

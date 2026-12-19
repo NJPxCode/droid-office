@@ -1,5 +1,4 @@
 import type { VoiceAudioFormat } from './voice-wire.js';
-import { WORKER_LABEL_DEFAULTS } from './worker-labels.js';
 
 export type VoiceProfile = {
   id: string;
@@ -10,7 +9,7 @@ export type VoiceProfile = {
   personality: string;
   providerNotes: string;
 };
-export const DEFAULT_VOICE_REWRITE_MODEL = WORKER_LABEL_DEFAULTS.model;
+export const DEFAULT_VOICE_REWRITE_MODEL = 'custom:meta:muse-ember-1.1';
 export const VOICE_PROFILES: readonly VoiceProfile[] = [
   { id: 'shinobu', name: 'Shinobu', provider: 'fish', voice: 'b109e1de22404224ae65cb3ac1251907', personality: 'Polite, elegant and softly teasing. Stay calm even with bad news.', providerNotes: '' },
   { id: 'logic', name: 'Logic', provider: 'fish', voice: 'reference:logic', personality: 'Conversational, expressive and high energy.', providerNotes: '' },
@@ -42,7 +41,7 @@ export const VOICE_API = {
   downloadModel: '/api/voice/models/download',
 } as const;
 export type VoiceProvidersResponse = { providers: VoiceProviderInfo[]; localModels: VoiceLocalModel[] };
-export type VoiceSettingsResponse = { settings: VoiceNarrationSettings; rewriteConfigured: boolean };
+export type VoiceSettingsResponse = { settings: VoiceNarrationSettings; rewriteConfigured: boolean; hasRewriteKey: boolean };
 export type VoiceSettingsRequest = Partial<VoiceNarrationSettings> & { rewriteKey?: string };
 export type VoiceAddProviderRequest = { description: string };
 export type VoiceAddProviderResponse = { workerId: string; floorId: string };

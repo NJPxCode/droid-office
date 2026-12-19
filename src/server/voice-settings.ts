@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { defaultVoiceNarrationSettings, VOICE_PROFILES, type VoiceLocalModel, type VoiceNarrationSettings, type VoiceProfile } from '../shared/voice-settings.js';
+import { DEFAULT_VOICE_REWRITE_MODEL, defaultVoiceNarrationSettings, VOICE_PROFILES, type VoiceLocalModel, type VoiceNarrationSettings, type VoiceProfile } from '../shared/voice-settings.js';
 import { parseLabelEndpointUrl } from '../shared/worker-labels.js';
 import { VOICE_PROVIDER_ID, type VoiceProviders, synthVoice } from './voice-providers.js';
 import type { VoiceRewriteEndpoint } from './voice-rewrite.js';
@@ -116,15 +116,16 @@ export async function testVoicePhrase(store: VoiceSettingsStore, providers: Voic
   }
 }
 
-export function readRewriteEndpoint(root: string, defaultKey?: string): VoiceRewriteEndpoint {
+export function readRewriteEndpoint(root: string, modelId: string, openRouterKey?: string): VoiceRewriteEndpoint {
+  if (modelId !== DEFAULT_VOICE_REWRITE_MODEL) return modelId.startsWith('custom:') ? {} : { key: openRouterKey };
   try {
     const config = object(JSON.parse(readFileSync(path.join(root, 'rewrite.json'), 'utf8')));
     const key = str(config?.key, 1024);
-    if (config?.baseUrl === undefined) return { key: key ?? defaultKey };
-    const url = parseLabelEndpointUrl(config.baseUrl);
-    return 'error' in url ? { key: defaultKey } : { url: url.completionsUrl, key };
+    const model = str(config?.model, 161);
+    const url = parseLabelEndpointUrl(config?.baseUrl);
+    return 'error' in url || !key || !model || !MODEL.test(model) ? {} : { url: url.completionsUrl, key, model, effort: 'minimal' };
   } catch {
-    return { key: defaultKey };
+    return {};
   }
 }
 

@@ -123,7 +123,7 @@ export const SETTINGS_CARDS = [
   { pane: 'connections', title: "This floor's Jira epic", keywords: 'jira epic floor issue board tickets' },
   { pane: 'voice', title: 'Voice profile', keywords: 'voice call narration preset personality custom shinobu logic inosuke plain' },
   { pane: 'voice', title: 'Providers', keywords: 'voice audio tts fish add setup test phrase local model download kokoro drama' },
-  { pane: 'voice', title: 'Rewrite model', keywords: 'voice call narration rewrite glm model thread title' },
+  { pane: 'voice', title: 'Rewrite model', keywords: 'voice call narration rewrite muse ember openrouter glm model key' },
   { pane: 'office', title: 'Workspace folder', keywords: 'workspace folder projects elevator floors git look for' },
   { pane: 'office', title: 'Outside', keywords: 'outside sky weather clock time city' },
   { pane: 'office', title: 'Host desktop app', keywords: 'host desktop mac app update version install restart' },
