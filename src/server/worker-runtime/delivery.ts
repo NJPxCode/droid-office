@@ -47,7 +47,10 @@ export class WorkerDelivery {
     const typed = text.replace(/\r\n?/g, '\n').trim();
     const clean = images?.length ? withImages(typed, this.context.drops.adopt(id, images)) : typed;
     if (!clean) return 'Empty prompt';
-    if (!internal) this.context.onManualPrompt?.(w.info);
+    if (!internal) {
+      w.inputEpoch = (w.inputEpoch ?? 0) + 1;
+      this.context.onManualPrompt?.(w.info);
+    }
     const side = w.term && w.info.kind === 'agent' ? readSideChat(screenRows(w.term)) : undefined;
     const question = side ? sideQuestion(clean) : undefined;
     if (question) this.typeIn(w, question, '\r', false, undefined, avoidMenu);

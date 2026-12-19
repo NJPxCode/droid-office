@@ -10,10 +10,15 @@ import { snapshotScreen, type ScreenFrame } from '../screen-frame.js';
 import { readScreenMenu } from '../../shared/asks.js';
 import { midTurn, screenRows, type Worker } from './state.js';
 import { truncate } from './activity.js';
+import { emptyComposer, MEMORY_REMINDER, watchReplies, type MemoryChecks } from './memory.js';
+import { readDroidScreen } from '../droid-screen.js';
+import { readSideChat } from '../../shared/thread-live.js';
 import type { WorkerEvents } from './contracts.js';
 import { offlineBanner, clamp, BOOT_BLOCKED, BOOT_BLOCKED_MS } from './clock-and-banners.js';
 const KEYFRAME_MS = 8000;
 type TerminalDependencies = {
+  readonly memoryChecks: () => MemoryChecks | undefined;
+  readonly steer: (id: string, text: string) => string | undefined;
   readonly closing: () => boolean;
   readonly command: (info: WorkerInfo) => string;
   readonly emitUpdate: (w: Worker) => void;
@@ -143,6 +148,19 @@ export function createTerminal(ctx: TerminalDependencies) {
   function follow(w: Worker, proc: Pty, term: ServerTerminal) {
     const { info } = w;
     w.pty = proc;
+    const current = () => !ctx.closing() && w.pty === proc && w.term === term && ctx.workers.get(info.id) === w;
+    const checks = ctx.memoryChecks();
+    let steeredAt: number | undefined;
+    const epoch = () => w.inputEpoch ?? 0;
+    const steer = () => {
+      if (w.rewind || w.bootBlocked || w.inFlight.size || w.queued || w.asking || info.status === 'needs_input' || steeredAt === epoch()) return;
+      const rows = screenRows(term);
+      const status = readDroidScreen(rows);
+      if (!emptyComposer(rows) || readSideChat(rows) || !status || status === 'asking' || readDroidQueue(rows)?.some((item) => item.text.startsWith('Droid Office notice:'))) return;
+      // A reminder can elicit another blocked reply even while a tool is running.
+      if (!ctx.steer(info.id, MEMORY_REMINDER)) steeredAt = epoch();
+    };
+    const replies = info.kind === 'agent' && !info.ssh && checks?.installed ? watchReplies(term, checks, current, () => info.status !== 'starting' && !w.settingUp, steer, epoch) : undefined;
     if (!proc.id)
       setTerminalResponder(term, (reply) => {
         if (w.pty === proc) proc.write(reply);
@@ -151,13 +169,16 @@ export function createTerminal(ctx: TerminalDependencies) {
       if (w.pty !== proc || w.term !== term) return;
       if (w.requestedSize && w.requestedSize.cols === cols && w.requestedSize.rows === rows) w.requestedSize = undefined;
       commitSize(w, term, cols, rows);
+      replies?.resize();
     });
     proc.onData((data) => {
       void (term.write(data), (w.outputAt = Date.now()), (w.screenDirty = true), (w.unsaved = true));
+      replies?.write(data);
       const targets = subscriberIds(info.id);
       if (targets.length) ctx.events.data(info.id, data, targets);
     });
     proc.onExit(({ exitCode, error, lost }) => {
+      replies?.dispose();
       if (w.pty !== proc || ctx.workers.get(info.id) !== w) return;
       w.pty = undefined;
       if (error) {

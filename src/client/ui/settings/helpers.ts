@@ -61,6 +61,7 @@ export function subagentSettings(): SubagentSettings {
     wakeLead,
     visits: visits ?? true,
     denyTask: denyTask ?? true,
+    memoryChecks: store.subagents.memoryChecks ?? 'messages',
     appCardBuilds: appCardBuilds ?? true,
     presentCards: presentCards ?? true,
     ...(agent ? { agent } : {}),

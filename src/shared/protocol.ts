@@ -262,10 +262,11 @@ export type SubagentSettings = {
   wakeLead: boolean;
   visits: boolean;
   denyTask: boolean;
+  memoryChecks?: 'off' | 'messages' | 'thoughts';
   appCardBuilds: boolean;
   presentCards: boolean;
 };
-export const SUBAGENT_DEFAULTS: SubagentSettings = { officeMcp: true, on: true, worktree: true, maxPerLead: 4, wakeLead: true, visits: true, denyTask: true, appCardBuilds: true, presentCards: true };
+export const SUBAGENT_DEFAULTS: SubagentSettings = { officeMcp: true, on: true, worktree: true, maxPerLead: 4, wakeLead: true, visits: true, denyTask: true, memoryChecks: 'messages', appCardBuilds: true, presentCards: true };
 export const SUBAGENT_MAX_PER_LEAD = 8;
 export const MAX_REPOS = 8;
 export const SUBAGENT_MODELS_MAX = 100;

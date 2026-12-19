@@ -48,6 +48,7 @@ export function cleanSettings(raw: unknown, base: SubagentSettings = SUBAGENT_DE
     wakeLead: bool('wakeLead'),
     visits: bool('visits'),
     denyTask: bool('denyTask'),
+    memoryChecks: r.memoryChecks === 'off' || r.memoryChecks === 'messages' || r.memoryChecks === 'thoughts' ? r.memoryChecks : base.memoryChecks,
     appCardBuilds: bool('appCardBuilds'),
     presentCards: bool('presentCards'),
     maxPerLead: max,

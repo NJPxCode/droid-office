@@ -92,6 +92,7 @@ export const SETTINGS_CARDS = [
   { pane: 'workers', title: 'Prompts', keywords: 'prompts edit wording handoffs reviews sign writer subagent visit brief' },
   { pane: 'workers', title: 'Bundled skills', keywords: 'bundled skills full-send full-stop council review-loop file-pr babysit-pr leaving-pr-comments whiteboard-droid-office slash commands workflows' },
   { pane: 'workers', title: 'Review model', keywords: 'review loop reviewer model review-loop full-send full-stop sol' },
+  { pane: 'workers', title: 'Local memory reminders', keywords: 'laya mlx decision model memory steer messages thoughts terminal' },
   { pane: 'workers', title: 'Worker labels', keywords: 'subject task summary activity sign writer model reasoning interval refresh conversation' },
   { pane: 'models', title: 'Default worker', keywords: 'default worker model effort agent new hire' },
   { pane: 'models', title: 'Remember models at desks', keywords: 'remember seat desk model effort hire' },

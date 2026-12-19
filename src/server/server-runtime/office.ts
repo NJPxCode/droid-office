@@ -55,6 +55,7 @@ import { FreshMain, SavedSwitch } from '../saved-switch.js';
 import { mountSetup } from '../setup/index.js';
 import { Sky } from '../sky.js';
 import { Subagents, removeBundledSkills } from '../subagents.js';
+import { MemoryChecks } from '../worker-runtime/memory.js';
 import { mountSubscriptions } from '../subscriptions/index.js';
 import { TailnetHttps } from '../tailnet-https.js';
 import { TailscaleWatch, useTailscaleBinary } from '../tailscale.js';
@@ -343,7 +344,9 @@ export async function startServer(cfg: Config) {
     });
   };
   let wasPresentCardsOn = true;
+  const memoryChecks = cfg.homeFloor ? new MemoryChecks(cfg.homeFloor) : undefined;
   const subagents = new Subagents(cfg.dataDir, (state) => {
+    memoryChecks?.setMode(state.memoryChecks ?? 'messages');
     if (wasPresentCardsOn && !state.presentCards) whiteboardPresent.clearPending();
     void ((wasPresentCardsOn = state.presentCards), syncOfficeMcp(state.officeMcp), broadcast({ t: 'subagents', state }), missionChanged());
     for (const floor of floors.values()) floor.whiteboard.apps.settingsChanged();
@@ -719,6 +722,7 @@ export async function startServer(cfg: Config) {
   const localDaemon = cfg.skillsDir ? new LocalDaemon({ dataDir: cfg.dataDir, agentCmd: () => agentPath ?? cfg.agentCmd, apiKey: () => factory.office.key(), home: path.dirname(path.dirname(cfg.skillsDir)) }) : undefined;
   void ((orchestrator.workers.sessionProvisioner = localDaemon), (orchestrator.workers.officeMcpOn = () => subagents.settings.officeMcp));
   orchestrator.workers.denyTask = () => subagents.settings.denyTask && subagents.settings.on && subagents.settings.officeMcp;
+  orchestrator.workers.memoryChecks = memoryChecks;
   const worksIn = (from: Floor, on: Floor) => from.workers.list().some((w) => w.repos?.some((r) => r.floor === on.id));
   const namesElsewhere = (floor: Floor, liveOnly: boolean) => [
     ...[...floors.values()]
@@ -790,6 +794,7 @@ export async function startServer(cfg: Config) {
     onAppFirstBuild: (floorId, card, ok) => (ok ? Boolean(whiteboardPresent.flushPending(floorId, card)) : whiteboardPresent.dropPending(floorId, card)),
     appCacheDir: path.join(cfg.dataDir, 'whiteboard-app-cache'),
     subagents: () => subagents.settings,
+    memoryChecks,
     droidModels: droidModels.get,
     modelGate,
     modelAvailability: (m) => subscriptions.availability(m),
@@ -2234,6 +2239,10 @@ export async function startServer(cfg: Config) {
         const before = subagents.settings;
         const err = subagents.set(msg.settings, who);
         if (err) return stop(err);
+        if (before.memoryChecks !== subagents.settings.memoryChecks) {
+          toastAll(`${who} changed local memory reminders`);
+          break;
+        }
         toastAll(before.on !== subagents.settings.on ? (subagents.settings.on ? `🧭 ${who} let workers hire subagents` : `🧭 ${who} turned subagents off: nobody hires new ones`) : `🧭 ${who} changed the Subagents settings`);
         break;
       }
@@ -2489,6 +2498,7 @@ export async function startServer(cfg: Config) {
   });
   const stopClientTimers = transport.startTimers((wid, c) => (wid === OFFICE_SHELL_ID ? floorOf(c)?.shell.attach(c.id) : attachTerminal(wid, c)), devices);
   await new Promise<void>((resolve, reject) => void (server.once('error', reject), server.listen(cfg.port, '127.0.0.1', () => resolve())));
+  memoryChecks?.setMode(subagents.settings.memoryChecks ?? 'messages');
   try {
     process.send?.({ t: 'office.listening', port: (server.address() as AddressInfo | null)?.port ?? cfg.port });
   } catch {}
@@ -2496,6 +2506,7 @@ export async function startServer(cfg: Config) {
   const httpsReady = cfg.tailnetHttps ? httpsGateway.start() : Promise.resolve(httpsGateway.state());
   void guestFunnel.start(guestLinks.on);
   const shutdown = (keep = false) => {
+    memoryChecks?.setMode('off');
     void ((closed = true), threadWatches.close(), voiceSessions.closeAll('The office is shutting down.'));
     const labelsStopped = workerLabels.stop();
     void (hostUpdates.dispose(), stopClientTimers(), clearTimeout(floorsTimer), transport.clearOffFloorScreens(), upgrader.stop());

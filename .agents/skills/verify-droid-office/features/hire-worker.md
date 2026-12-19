@@ -7,6 +7,7 @@ The owner walks to a free desk and hires a worker there: a Droid with a task and
 - `hire-shell` hires a Shell at a free desk with B.
 - `hire-run` runs a command in a Shell through its P window (`🐚 Run in <name>`).
 - `hire-terminal` opens the worker's live terminal with E and shows the command's output.
+- `memory-live` checks a local Droid's visible progress message and steers it during a running command.
 - `hire-companion` lists the worker in the web companion at `/dashboard`.
 - `crew-deck` opens the same worker from another floor via **All workers**.
 - `hire-send-home` sends the worker home with X and frees the desk.
@@ -18,6 +19,7 @@ The owner walks to a free desk and hires a worker there: a Droid with a task and
 
 - Stand at a free desk and press B (Shell), E (hire a Droid) or P (hire with a task).
 - At a Shell's desk, press P to run a command, E to open its terminal, X to send it home.
+- For local Droid workers, **Settings → Workers → Guidance → Local memory reminders** selects Off, Messages or Messages + thoughts.
 - In the web companion, the **Shell** and **Hire Droid** buttons in the sidebar, and each worker's row. **Hire Droid** opens the same `form.hire-workbench` (and Library) as the 3D office; a guest gets it without `.hire-resume` or `.hire-recent`.
 - On Android, the hire screen (see [Android Workers list](./android-workers.md)).
 
@@ -26,10 +28,13 @@ The owner walks to a free desk and hires a worker there: a Droid with a task and
 Preconditions:
 
 - `doctor.sh "$RUN"` passes.
+- For `memory-live`, check `lsof ~/.factory/memcheck/.office.lock` first. If another office holds it, skip inference rather than stopping that office. Otherwise link the installed `~/.factory/memcheck/decider.py` and `.venv` individually into `$RUN/home/.factory/memcheck/`. Keep the clone's own HOME and hook settings.
 - The current floor has a free desk. The steps file picks the first desk in `office.list()` with no worker.
 
 - **Full journey.** Run `.agents/skills/verify-droid-office/scripts/drive.sh "$RUN" .agents/skills/verify-droid-office/scripts/steps/hire-shell.mjs hire-shell`. Exit code `0`. The transcript has one `step` line per check below, and `$EVIDENCE/hire-shell/proof.json` records them.
 - **Hire a Shell.** `office.goTo(desk)`, then `office.interact('B')`. Within 30 s, `office.state().workers` has an entry at that desk with `kind: "shell"`. `02-shell-hired.png` shows the desk prompt `<name> · READY  E OPEN TERMINAL  C CHANGES  P RUN COMMAND  X SEND HOME`.
+- **Memory settings.** At 1440×900 and 1024×700 use `office.open('settings')`, `#settings-tab-workers`, and the `Local memory reminders` radiogroup. Check that each selection persists to the clone's `subagents.json`, finishing on Messages. `lsof` should show the same lock holder across enabled modes and none after Off or shutdown.
+- **Memory steering.** Hire Haiku 5.5 to say “I didn't run the production smoke test because I don't have a production login token.” as fictional progress, run `sleep 7`, then repeat the blocker. Verify the Raw TTY notice arrives during the command. In a separate hire use the same fictional blocker as the final reply with no tool calls. Check the clone transcripts for exactly one reminder per hire, even if the worker repeats the blocker. Send each worker home.
 - **Run a command.** `office.interact('P')` opens `[role=dialog][aria-label="🐚 Run in <name>"]`. Remove the previous probe file, fill `textarea[aria-label=Prompt]` with `echo <marker> | tee "$VERIFY_OUT/shell-wrote.txt"` (substitute the shell-quoted absolute output path), and click `button[type=submit]` (`Run ▶`). The window closes, and `shell-wrote.txt` holds the current marker within 15 s.
 - **Read the terminal.** `office.interact('E')` resolves with `terminal.workerId` equal to the worker's id and a modal labelled `<name> terminal`. `.office-wterm .term-grid` contains the marker. Shot `04-terminal.png`.
 - **Second view.** Open `/dashboard` in a second page and click `button.dash-floor-chip[data-floor="<floor id>"]` to select the worker's floor. `button.dash-row-open[data-worker="<id>"]` appears, with an `aria-label` that starts `Open <name>, ready: echo <marker>`. Shot `05-web-companion.png` records the companion view.

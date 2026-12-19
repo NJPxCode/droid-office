@@ -162,6 +162,16 @@ export function workersRows(net: Net) {
   });
   const sendLimitSettings = (patch: Partial<LimitAutoContinueSettings>) => net.send({ t: 'limitAutoContinue.set', settings: { ...limitSettings(), ...patch } });
   const autoContinueNote = desc();
+  const memoryChecks = radios<NonNullable<SubagentSettings['memoryChecks']>>(
+    'Local memory reminders',
+    [
+      ['off', 'Off'],
+      ['messages', 'Messages'],
+      ['thoughts', 'Messages + thoughts'],
+    ] as const,
+    () => store.subagents.memoryChecks ?? 'messages',
+    (mode) => net.send({ t: 'subagents.set', settings: { ...subagentSettings(), memoryChecks: mode } }),
+  );
   const autoContinueOn = toggle(
     'Auto-continue on usage limits',
     () => limitSettings().on,
@@ -212,6 +222,7 @@ export function workersRows(net: Net) {
           : 'Send “continue” as soon as either Standard or Droid Core resets. If Standard resets first for a worker that dropped down, it switches back to its Standard model first.';
   };
   paintLimits();
+  memoryChecks.paint();
   const offs = [
     store.on('leaveOnMerge', paintLeave),
     store.on('freshMain', paintFresh),
@@ -221,6 +232,7 @@ export function workersRows(net: Net) {
     store.on('subagents', paintReview),
     store.on('workerLabels', paintLabels),
     store.on('limitAutoContinue', paintLimits),
+    store.on('subagents', () => memoryChecks.paint()),
     store.on('factory', paintLimits),
   ];
   return {
@@ -234,6 +246,10 @@ export function workersRows(net: Net) {
       group('Usage limits', card('Auto-continue on usage limits', { desc: autoContinueNote, control: autoContinueOn.el }), card('Droid Core fallback', { desc: coreFallbackNote, control: coreFallback.row }), resumeOnRow),
       group(
         'Guidance',
+        card('Local memory reminders', {
+          desc: desc('Keep Laya running to remind stuck workers to check memory. Uses local replies and optionally visible thoughts. Requires ~/.factory/memcheck. Off frees the model.'),
+          control: memoryChecks.row,
+        }),
         card('Prompts', { desc: promptsNote, control: promptsOpen }),
         card('Bundled skills', { desc: bundledSkillsNote, control: bundledSkillsOn.el, below: [bundledSkillsDisclosure] }),
         reviewRow,
