@@ -24,8 +24,11 @@ import { pickerModel } from '../models';
 import { desc, group, setting } from './helpers';
 
 type RewriteSettingsRequest = VoiceSettingsRequest & { rewriteKey?: string };
-type RewriteSettingsResponse = VoiceSettingsResponse & { rewriteConfigured?: boolean };
-const rewritePickerEntry = (id: string) => ({ ...pickerModel({ id, displayName: id }), scope: 'OpenRouter', group: 'OpenRouter' });
+type RewriteSettingsResponse = VoiceSettingsResponse & { rewriteConfigured: boolean; hasRewriteKey: boolean };
+const rewritePickerEntry = (id: string) => {
+  const displayName = id === DEFAULT_VOICE_REWRITE_MODEL ? 'Muse Ember 1.1' : id;
+  return { ...pickerModel({ id, displayName }), scope: 'Narration', group: 'Narration' };
+};
 
 async function voiceApi<Response>(path: string, signal: AbortSignal, request?: object) {
   const res = await fetch(withToken(path), {
@@ -49,6 +52,7 @@ export function voiceRows() {
   let previewUrl: ReturnType<typeof playVoicePreview> | undefined;
   let pending = false;
   let rewriteConfigured = false;
+  let hasRewriteKey = false;
   let editing: VoiceProfile | undefined;
   const error = h('p.note.bad', { role: 'alert', hidden: true });
   const status = h('p.setting-note.info', { role: 'status', hidden: true });
@@ -106,7 +110,7 @@ export function voiceRows() {
     {
       type: 'button',
       onclick: () => {
-        if (confirm('Remove the OpenRouter key? Calls will use the speech fallback.')) void save({ rewriteKey: '' });
+        if (confirm('Remove the rewrite model key? Calls will use plain speech.')) void save({ rewriteKey: '' });
       },
     },
     'Clear key',
@@ -120,7 +124,7 @@ export function voiceRows() {
         if (key) void save({ rewriteKey: key });
       },
     },
-    field('OpenRouter API key', rewriteKey),
+    field('Rewrite model key', rewriteKey, 'Optional for alternate rewrite models. The stored key is never displayed.'),
     h('div.row.wrap', {}, saveKey, clearKey),
   );
   const editor = h(
@@ -186,13 +190,14 @@ export function voiceRows() {
     profile.value = active.id;
     profileInfo.textContent = `${active.personality} · ${providers?.providers.find((p) => p.id === active.provider)?.name ?? active.provider}`;
     const custom = settings?.customProfiles.some((p) => p.id === active.id) ?? false;
-    editProfile.hidden = removeProfile.hidden = !custom;
+    editProfile.classList.toggle('hidden', !custom);
+    removeProfile.classList.toggle('hidden', !custom);
     const rewriteModel = settings?.rewriteModel ?? DEFAULT_VOICE_REWRITE_MODEL;
     model.setModels([...new Set([DEFAULT_VOICE_REWRITE_MODEL, rewriteModel])].map(rewritePickerEntry));
     model.set(rewriteModel);
-    rewriteStatus.textContent = !settings ? 'Reading rewrite settings…' : rewriteConfigured ? 'OpenRouter is configured.' : 'OpenRouter is not configured. Calls use the speech fallback.';
-    saveKey.textContent = rewriteConfigured ? 'Replace key' : 'Set key';
-    clearKey.hidden = !rewriteConfigured;
+    rewriteStatus.textContent = !settings ? 'Reading rewrite settings…' : rewriteConfigured ? 'Rewrite is configured.' : 'Rewrite is not configured. Calls use plain speech.';
+    saveKey.textContent = hasRewriteKey ? 'Replace key' : 'Set key';
+    clearKey.classList.toggle('hidden', !hasRewriteKey);
   }
 
   function paintProviders() {
@@ -250,6 +255,7 @@ export function voiceRows() {
       if (signal.aborted) return;
       settings = result.settings;
       rewriteConfigured = result.rewriteConfigured === true;
+      hasRewriteKey = result.hasRewriteKey === true;
       if (request.rewriteKey !== undefined) rewriteKey.value = '';
       if (close) closeEditor();
       feedback('Saved for the next call.');
@@ -296,6 +302,7 @@ export function voiceRows() {
       if (voiceSettings.status === 'fulfilled') {
         settings = voiceSettings.value.settings;
         rewriteConfigured = voiceSettings.value.rewriteConfigured === true;
+        hasRewriteKey = voiceSettings.value.hasRewriteKey === true;
         paintProfiles();
       }
       if (voiceProviders.status === 'fulfilled') {
@@ -331,8 +338,8 @@ export function voiceRows() {
           control: profile,
           below: [h('div.row.wrap', {}, newProfile, editProfile, removeProfile), editor],
         }),
-        setting('Rewrite model', { desc: desc(`The default is the Thread-title model (${DEFAULT_VOICE_REWRITE_MODEL}). Enter an OpenRouter model ID to use a different model.`), control: model.element }),
-        setting('OpenRouter API key', { desc: rewriteStatus, below: [rewriteForm] }),
+        setting('Rewrite model', { desc: desc('Muse Ember 1.1 at minimal effort is the default. Enter a model ID to use a different model.'), control: model.element }),
+        setting('Rewrite model key', { desc: rewriteStatus, below: [rewriteForm] }),
         setting('Test phrase', { desc: desc('Preview the selected profile, or the custom profile you are editing.'), below: [phraseForm] }),
       ),
       group('Speech providers', setting('Providers', { control: refresh, below: [providerList, providerForm, modelDownloads, openWorker] })),

@@ -5,7 +5,7 @@ import { buildSync } from 'esbuild';
 import { browserStatus, closeBrowser, launchBrowser, newIsolatedContext } from '../src/server/whiteboard-browser.js';
 import type { VoiceClientMessage, VoiceSentenceKey, VoiceServerMessage } from '../src/shared/voice-wire.js';
 import { fullyPlayedWords } from '../src/client/voice/audio.js';
-import { defaultVoiceNarrationSettings, VOICE_API, type VoiceSettingsRequest } from '../src/shared/voice-settings.js';
+import { DEFAULT_VOICE_REWRITE_MODEL, defaultVoiceNarrationSettings, VOICE_API, type VoiceSettingsRequest } from '../src/shared/voice-settings.js';
 
 const origin = 'http://127.0.0.1:4677';
 const browser = browserStatus();
@@ -242,7 +242,7 @@ test('Voice settings independently choose a voice and personality, preview audio
   page.setDefaultTimeout(5000);
   await page.setViewportSize({ width: 1024, height: 700 });
   let settings = defaultVoiceNarrationSettings();
-  let rewriteConfigured = false;
+  let hasRewriteKey = false;
   const requests: { path: string; method: string; body: unknown }[] = [];
   await ctx.route('**/*', (route) => route.abort());
   await ctx.route(`${origin}/`, (route) => route.fulfill({ contentType: 'text/html', body: '<main id="settings-pane-voice"></main>' }));
@@ -256,9 +256,9 @@ test('Voice settings independently choose a voice and personality, preview audio
       if (method === 'POST') {
         const { rewriteKey, ...patch } = body as VoiceSettingsRequest & { rewriteKey?: string };
         settings = { ...settings, ...patch };
-        if (rewriteKey !== undefined) rewriteConfigured = Boolean(rewriteKey);
+        if (rewriteKey !== undefined) hasRewriteKey = Boolean(rewriteKey);
       }
-      return route.fulfill({ json: { settings, rewriteConfigured } });
+      return route.fulfill({ json: { settings, rewriteConfigured: settings.rewriteModel === DEFAULT_VOICE_REWRITE_MODEL || hasRewriteKey, hasRewriteKey } });
     }
     if (path === VOICE_API.providers)
       return route.fulfill({
@@ -314,23 +314,27 @@ test('Voice settings independently choose a voice and personality, preview audio
   await page.getByRole('button', { name: 'Play test phrase' }).click();
   await page.waitForFunction(() => document.querySelector('audio')?.readyState === HTMLMediaElement.HAVE_ENOUGH_DATA);
   assert.deepEqual(requests.find(({ path }) => path === VOICE_API.testPhrase)?.body, { text: 'The checks are complete. Everything passed.', profileId: settings.profileId });
-  await page.getByRole('button', { name: 'Rewrite model' }).click();
+  const model = page.getByRole('button', { name: 'Rewrite model' });
+  assert.match(await model.innerText(), /Muse Ember 1.1/);
+  await page.getByText('Rewrite is configured.', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Clear key', exact: true }).isVisible(), false);
+  await model.click();
   await page.getByLabel('Search rewrite model').fill('z-ai/glm-5.3-flash');
   await page.getByRole('option', { name: /Use z-ai\/glm-5.3-flash/ }).click();
   await page.getByText('Saved for the next call.').waitFor();
   assert.equal(settings.rewriteModel, 'z-ai/glm-5.3-flash');
-  await page.getByText('OpenRouter is not configured. Calls use the speech fallback.').waitFor();
-  const key = page.getByLabel('OpenRouter API key', { exact: true });
+  await page.getByText('Rewrite is not configured. Calls use plain speech.').waitFor();
+  const key = page.getByLabel('Rewrite model key', { exact: true });
   await key.fill('stub-openrouter-key');
   await page.getByRole('button', { name: 'Set key', exact: true }).click();
-  await page.getByText('OpenRouter is configured.', { exact: true }).waitFor();
+  await page.getByText('Rewrite is configured.', { exact: true }).waitFor();
   assert.equal(await key.inputValue(), '');
   await key.fill('stub-replacement-key');
   await page.getByRole('button', { name: 'Replace key', exact: true }).click();
   await page.waitForFunction(() => document.querySelector<HTMLInputElement>('input[type=password]')?.value === '');
   page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: 'Clear key', exact: true }).click();
-  await page.getByText('OpenRouter is not configured. Calls use the speech fallback.').waitFor();
+  await page.getByText('Rewrite is not configured. Calls use plain speech.').waitFor();
   assert.deepEqual(
     requests.filter(({ path, body }) => path === VOICE_API.settings && body && typeof body === 'object' && 'rewriteKey' in body).map(({ body }) => body),
     [{ rewriteKey: 'stub-openrouter-key' }, { rewriteKey: 'stub-replacement-key' }, { rewriteKey: '' }],
