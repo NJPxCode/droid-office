@@ -1,688 +1,375 @@
-import { ORCHESTRATOR_ID, type MissionControlState } from '../../shared/mission-control';
-import type { ClientMsg, ServerMsg } from '../../shared/protocol';
-import { activityWords, declaredVoiceTools, VoiceRelay, type VoiceOfficeSnapshot, type VoiceRelayEvent, type VoiceStopResult, type VoiceTerminalResult } from '../../shared/voice-relay';
-import { formatCost, LiveUsageMeter, voiceCostAt, type LiveModelPrices, type LiveUsageMetadata, type VoiceTokens } from '../../shared/voice-cost';
-import { stillWorkingLabel } from '../../shared/voice-wire';
-import type { ThreadEntry } from '../../shared/worker-thread';
-import type { Net } from '../net';
-import { withToken } from '../token';
+import type { MissionControlState } from '../../shared/mission-control';
+import { VOICE_CALL_PATH, type VoiceCallWork, type VoiceClientMessage, type VoiceHistoryMessage, type VoiceServerMessage } from '../../shared/voice-wire';
+import { read, remember } from '../dashboard/storage';
+import { ownerSocketUrl } from '../token';
 import { h, toast } from '../ui/dom';
 import { icon } from '../ui/icons';
-import { read, remember } from '../dashboard/storage';
-import { level, Mic, Speaker, type MicError } from './audio';
-import { LiveCall, LiveCallError } from './live';
+import { Speaker } from './audio';
+
 const DOCK_KEY = 'droid-office:voice-dock';
-/** Fetches the read-only office snapshot (`check_office`) from the office's owner-only endpoint. */
-export async function fetchVoiceOffice(floor?: string, fetchImpl: typeof fetch = fetch): Promise<VoiceOfficeSnapshot | { error: string }> {
-  const q = floor?.trim() ? `?floor=${encodeURIComponent(floor.trim())}` : '';
-  try {
-    const res = await fetchImpl(withToken(`/api/voice/office${q}`), { credentials: 'same-origin', cache: 'no-store' });
-    const body = (await res.json().catch(() => undefined)) as VoiceOfficeSnapshot | { error?: string } | undefined;
-    if (!res.ok) return { error: (body && 'error' in body && typeof body.error === 'string' && body.error) || `The office answered ${res.status}.` };
-    return (body as VoiceOfficeSnapshot | { error: string }) ?? { error: 'The office returned an empty snapshot.' };
-  } catch (err) {
-    return { error: err instanceof Error ? err.message : 'Couldn’t reach the office.' };
-  }
-}
-/** Fetches a worker's trailing terminal lines (`read_terminal`) from the office's owner-only endpoint. */
-export async function fetchVoiceTerminal(name: string, floor?: string, lines?: number, fetchImpl: typeof fetch = fetch): Promise<VoiceTerminalResult | { error: string }> {
-  const params = new URLSearchParams({ name });
-  if (floor?.trim()) params.set('floor', floor.trim());
-  if (lines !== undefined) params.set('lines', String(lines));
-  try {
-    const res = await fetchImpl(withToken(`/api/voice/terminal?${params.toString()}`), { credentials: 'same-origin', cache: 'no-store' });
-    const body = (await res.json().catch(() => undefined)) as VoiceTerminalResult | { error?: string } | undefined;
-    if (!res.ok) return { error: (body && 'error' in body && typeof body.error === 'string' && body.error) || `The office answered ${res.status}.` };
-    return (body as VoiceTerminalResult | { error: string }) ?? { error: 'The office returned an empty terminal.' };
-  } catch (err) {
-    return { error: err instanceof Error ? err.message : 'Couldn’t reach the office.' };
-  }
-}
-/** Cancels the active turn of the Orchestrator (no name) or a named agent worker (`stop_work`). */
-export async function postVoiceStop(name?: string, floor?: string, fetchImpl: typeof fetch = fetch): Promise<VoiceStopResult | { error: string }> {
-  try {
-    const res = await fetchImpl(withToken('/api/voice/stop'), {
-      method: 'POST',
-      credentials: 'same-origin',
-      cache: 'no-store',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ ...(name ? { name } : {}), ...(floor ? { floor } : {}) }),
-    });
-    const body = (await res.json().catch(() => undefined)) as VoiceStopResult | { error?: string } | undefined;
-    if (!res.ok) return { error: `Nothing was stopped. ${(body && 'error' in body && typeof body.error === 'string' && body.error) || `The office answered ${res.status}.`}` };
-    return (body as VoiceStopResult | { error: string }) ?? { error: 'Nothing was stopped. The office returned no answer.' };
-  } catch (err) {
-    return { error: `Nothing was stopped. ${err instanceof Error ? err.message : 'Couldn’t reach the office.'}` };
-  }
-}
-export type CallHost = {
-  net: Net;
-  mission(): MissionControlState | undefined;
-  live(): boolean;
-  openOrchestrator(): void;
-  /** Opens the Orchestrator's pane at its answer sheet. */
-  answerOrchestrator(): void;
-  /** Opens Settings at the card that fixes a missing Gemini key. */
-  geminiSettings(): void;
-  /** In Quick Send the dock is the entire window. Its host owns resizing and dismissal. */
-  panel?: { fold(expanded: boolean): void; ended(duration: string, error?: string, cost?: string): void };
-};
-type Phase = 'connecting' | 'listening' | 'hearing' | 'speaking' | 'working' | 'waiting' | 'reconnecting';
-type Who = 'you' | 'gemini' | 'note' | 'reply';
-type Line = { who: Who; text: string; el: HTMLElement };
-const MIC_WORDS: Record<MicError, string> = {
-  denied: 'Microphone access is blocked. Allow it for this site in the browser’s address bar, then call again.',
-  missing: 'No microphone found. Plug one in, then call again.',
-  insecure: 'Calls need a secure page (HTTPS or localhost) for the microphone.',
-  failed: 'The microphone couldn’t start.',
-};
-const PHASE_WORDS: Record<Phase, string> = {
-  connecting: 'Connecting…',
-  listening: 'Listening',
-  hearing: 'Hearing you',
-  speaking: 'Gemini is speaking',
-  working: 'Orchestrator is working',
-  waiting: 'Waiting on you',
-  reconnecting: 'Reconnecting…',
-};
-/** A phase shows at least this long, so the header doesn't flicker between turns. */
-const PHASE_HOLD_MS = 800;
-/** Mic level that counts as the owner talking, how long it must last, and how long hearing lingers after. */
-const VOICE_LEVEL = 0.04;
-const VOICE_ONSET_MS = 150;
-const VOICE_TAIL_MS = 500;
-/** Final reports kept for an unreachable office. */
-const MAX_UNSENT = 20;
-const clock = (ms: number) => {
+const CLOCK = (ms: number) => {
   const s = Math.max(0, Math.floor(ms / 1000));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 };
-/** Elapsed work in coarse words, so the dock has one ticking clock. */
-const lasted = (ms: number) => (ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))}s` : `${Math.floor(ms / 60_000)}m`);
+const PHASE = { connecting: 'Connecting…', idle: 'Ready', speaking: 'Speaking', working: 'Working', waiting: 'Waiting on you' };
 const phone = () => window.matchMedia('(max-width: 560px)').matches;
-/** Replies are written for the Thread: the card shows them without markdown punctuation. */
-const plain = (md: string) =>
-  md
-    .replace(/```[\w-]*\n?/g, '')
-    .replace(/`([^`\n]+)`/g, '$1')
-    .replace(/\*\*([^*\n]+)\*\*/g, '$1')
-    .replace(/(^|\s)\*([^*\n]+)\*/g, '$1$2')
-    .replace(/^#{1,6}\s+/gm, '')
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/\n{3,}/g, '\n\n')
-    .replace(/:\n\n(?=\s*(?:\d+\.|[-*•]) )/g, ':\n')
-    .replace(/\n\n(?=\s*(?:\d+\.|[-*•]) )/g, '\n')
-    .trim();
-/** Calls in other tabs of this browser: starting one ends the rest, so only one speaks the Orchestrator's replies. */
-let tabs: BroadcastChannel | null | undefined;
-function tabChannel(): BroadcastChannel | null {
-  if (tabs !== undefined) return tabs;
-  try {
-    tabs = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('droid-office:voice-call');
-  } catch {
-    tabs = null;
-  }
-  return tabs;
-}
-const tabId = Math.random().toString(36).slice(2);
-/** The voice call with the Orchestrator: Gemini Live hears the owner and relays to it. One per companion. */
+
+export type CallHost = {
+  mission(): MissionControlState | undefined;
+  live(): boolean;
+  openOrchestrator(): void;
+  answerOrchestrator(): void;
+  panel?: { layout(height: number): void; ready(): void; ended(duration: string, error?: string): void };
+};
+
 export function createVoiceCall(host: CallHost) {
-  let call: LiveCall | undefined;
-  let mic: Mic | undefined;
+  let socket: WebSocket | undefined;
   let speaker: Speaker | undefined;
-  let relay: VoiceRelay | undefined;
-  let phase: Phase = 'connecting';
-  let shown: { phase: Phase; at: number } = { phase: 'connecting', at: 0 };
-  let startedAt = 0;
-  let callId = '';
-  let meter = new LiveUsageMeter();
-  /** The model and rates of the session the call started on: the dock prices by them and reports name the model. */
-  let minted: { model: string; prices?: LiveModelPrices } | undefined;
-  let workingSince = 0;
-  let micLevel = 0;
-  let loudFrom = 0;
-  let voiceAt = 0;
-  let heardAt = 0;
-  let noMic = false;
-  /** Gemini is reading out a reply or question the dock already shows: its words don't repeat it in the transcript. */
-  let relaying: 'reply' | 'question' | undefined;
-  /** A reply or question is on its way to Gemini (since when): its reading starts once the transport hands it over. */
-  let relayDue: { what: 'reply' | 'question'; at: number } | undefined;
-  /** The transcript follows new lines unless the owner scrolled up to read. */
-  let pinned = true;
-  let raf = 0;
-  let tick: ReturnType<typeof setInterval> | undefined;
-  let keepAlive: ReturnType<typeof setInterval> | undefined;
-  let lines: Line[] = [];
-  /** The transcript line of the reply the card shows, hidden until a newer reply takes the card. */
-  let current: HTMLElement | undefined;
-  /** The streaming line of each speaker until their turn ends. */
-  const open: Partial<Record<'you' | 'gemini', Line>> = {};
-  let expanded = true;
+  let generationId: string | undefined;
+  let turnId: string | undefined;
+  let phase: Exclude<keyof typeof PHASE, 'speaking'> = 'connecting';
+  let work: VoiceCallWork | undefined;
+  let startedAt: number | undefined;
+  let clock: ReturnType<typeof setInterval> | undefined;
+  let timeout: ReturnType<typeof setTimeout> | undefined;
   let returnFocus: HTMLElement | null = null;
+  let restoreComposerFocus = false;
   const listeners = new Set<() => void>();
-  const orbIcon = h('span.voice-orb-core', {}, icon('phone', 14));
-  const orb = h('span.voice-orb', { 'aria-hidden': 'true' }, h('span.voice-orb-ring'), orbIcon);
-  const phaseEl = h('span.voice-phase');
-  const timeEl = h('span.voice-time', host.panel ? {} : { 'aria-hidden': 'true' });
-  const costEl = h('span.voice-cost', { title: 'Estimated Gemini Live cost at paid-tier rates', 'aria-label': 'Estimated call cost' });
-  const say = h('div.wt-sr-only', { role: 'status', 'aria-live': 'polite' });
-  const announce = (text: string) => void ((say.textContent = ''), requestAnimationFrame(() => (say.textContent = text)));
-  const roundBtn = (cls: string, run: () => void) => h(`button.btn.icon.voice-round.${cls}`, { type: 'button', onclick: run }) as HTMLButtonElement;
-  const muteBtn = roundBtn('voice-mute', () => setMuted(!mic?.muted));
-  const endBtn = h('button.btn.icon.voice-round.voice-end', { type: 'button', title: 'End call', 'aria-label': 'End call', onclick: () => end() }, icon('phoneOff', 18));
-  const miniMute = roundBtn('sm.voice-mini-mute', () => setMuted(!mic?.muted));
-  const miniEnd = h('button.btn.icon.voice-round.sm.voice-mini-end', { type: 'button', title: 'End call', 'aria-label': 'End call', onclick: () => end() }, icon('phoneOff', 14));
-  const foldBtn = h('button.btn.icon.sm.ghost.voice-fold', { type: 'button', onclick: () => fold(!expanded) }) as HTMLButtonElement;
-  /** Moves the dock aside so the Orchestrator's pane is in view. */
-  const toPane = () => void (fold(false), host.openOrchestrator());
-  // The latest reply sits just above the type box; the transcript scrolls above it.
-  const heroLabel = h('span.voice-hero-label');
-  const heroText = h('div.voice-hero-text');
-  const moreBtn = h('button.btn.ghost.sm.voice-more', { type: 'button', hidden: true, onclick: () => showMore(hero.getAttribute('data-open') !== 'true') }) as HTMLButtonElement;
-  const threadBtn = h('button.btn.ghost.sm.voice-thread', { type: 'button', title: 'Open the Orchestrator’s Thread', onclick: toPane }, 'Open Thread');
-  const hero = h('div.voice-hero', { hidden: true }, h('div.voice-hero-head', {}, heroLabel, threadBtn), heroText, moreBtn);
-  // A narrower dock clips more of the reply: offer Show more again.
-  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => void (hero.hidden || hero.getAttribute('data-open') === 'true' || showMore(false))).observe(heroText);
-  const hint = h('p.voice-empty', {}, 'Say what you want done. Gemini passes it to the Orchestrator and reads you the reply.');
-  // What the Orchestrator and its team are doing right now.
+
+  const button = (classes: string, label: string, run: () => void) => h(`button.btn.sm.${classes}`, { type: 'button', onclick: run }, label) as HTMLButtonElement;
+  const phaseEl = h('span.voice-phase', { role: 'status' });
+  const timeEl = h('span.voice-time', { 'aria-label': 'Call duration' });
   const workLabel = h('span.voice-work-label');
-  const workTime = h('span.voice-work-time');
   const teamList = h('ul.voice-team', { 'aria-label': 'Team at work' });
-  const work = h('div.voice-work', { hidden: true }, h('div.voice-work-head', {}, h('span.voice-spinner', { 'aria-hidden': 'true' }), workLabel, workTime), teamList);
-  // What the Orchestrator asks: the loudest thing in the dock, answered in its pane.
-  const needsQuestion = h('p.voice-needs-question');
-  const needsOptions = h('p.voice-needs-options');
-  const needs = h(
-    'div.voice-needs',
-    { hidden: true, role: 'group', 'aria-label': 'The Orchestrator needs your answer' },
-    h('span.voice-needs-eyebrow', {}, 'Needs your answer'),
-    needsQuestion,
-    needsOptions,
-    h('button.btn.sm.accent.voice-needs-open', { type: 'button', onclick: () => void (fold(false), host.answerOrchestrator()) }, 'Answer it'),
-  );
-  // The log is read on demand: replies and notes are announced once, through the status region.
-  const transcript = h('div.voice-transcript', { role: 'log', 'aria-live': 'off', 'aria-label': 'Call transcript' });
-  transcript.addEventListener('scroll', () => void (pinned = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 24), { passive: true });
+  const workStrip = h('div.voice-work', {}, workLabel, teamList);
+  const caption = h('p.voice-caption', { hidden: true, 'aria-label': 'Live caption' });
+  const error = h('p.voice-error', { hidden: true, role: 'status' });
+  const history = h('ul.voice-history-list', { 'aria-label': 'Narration history' });
+  const historyPanel = h('div.voice-history-panel', { hidden: true });
+  const historyEmpty = h('p.voice-history-empty', {}, 'No messages narrated yet.');
+  const historyButton = button('ghost.voice-history-button', 'History', () => expandHistory(historyPanel.hasAttribute('hidden')));
+  const stopButton = button('ghost.voice-stop', 'Stop speaking', () => cut(false));
+  const replayButton = button('ghost.voice-replay', 'Replay last', () => {
+    send({ t: 'replay' });
+  });
+  const interruptButton = button('accent.voice-interrupt', 'Interrupt', () => cut(true));
+  const endButton = h('button.btn.sm.icon.voice-end', { type: 'button', title: 'Hang up', 'aria-label': 'Hang up', onclick: () => end() }, icon('phoneOff', 15));
+  const answerButton = button('accent.voice-answer', 'Answer in Thread', () => host.answerOrchestrator());
   const input = h('input.input.voice-input', { type: 'text', placeholder: 'Type to the Orchestrator…', 'aria-label': 'Type a message to the Orchestrator', maxlength: '4000', enterkeyhint: 'send' }) as HTMLInputElement;
-  const typeForm = h(
+  const sendButton = h('button.btn.icon.sm.ghost.voice-send', { type: 'submit', 'aria-label': 'Send to the Orchestrator', title: 'Send (Enter)' }, icon('send', 15)) as HTMLButtonElement;
+  const composer = h(
     'form.voice-type',
     {
       onsubmit: (e: Event) => {
         e.preventDefault();
         const text = input.value.trim();
-        if (!text || !relay) return;
-        // The Orchestrator takes nothing else until its question is answered: keep the text and point at the question.
-        if (waitingOnOwner()) {
-          if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches)
-            needs.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-4px)' }, { transform: 'translateX(4px)' }, { transform: 'translateX(0)' }], { duration: 240 });
-          return announce('Answer the question above first.');
-        }
-        // The owner's words show at once, sent or not; Gemini's sentence in progress carries on.
-        void ((input.value = ''), delete open.you, (pinned = true));
-        addLine('you', text, 'You · typed').el.dataset.tone = 'sent';
-        void relay.typed(text);
+        if (text && !speaker?.speaking && startedAt !== undefined && send({ t: 'type', text })) input.value = '';
       },
     },
     input,
-    h('button.btn.icon.sm.ghost.voice-send', { type: 'submit', 'aria-label': 'Send to the Orchestrator', title: 'Send to the Orchestrator (Enter)' }, icon('send', 14)),
+    sendButton,
   );
-  const dock = h(
-    'section.voice-dock',
-    { hidden: true, tabindex: '-1', 'aria-label': 'Call with the Orchestrator' },
-    h('span.voice-grabber', { 'aria-hidden': 'true' }),
-    h(
-      'header.voice-head',
-      {},
-      orb,
-      h('div.voice-titles', {}, h('b', {}, 'Orchestrator'), h('div.voice-sub', {}, phaseEl, h('span.voice-dot', { 'aria-hidden': 'true' }, '·'), timeEl, h('span.voice-dot.voice-cost-dot', { 'aria-hidden': 'true' }, '·'), costEl)),
-      h('div.voice-mini', {}, miniMute, miniEnd),
-      foldBtn,
-    ),
-    h('div.voice-body', {}, needs, work, hint, transcript, hero, typeForm),
-    h('footer.voice-controls', {}, muteBtn, endBtn),
-    say,
+  const head = h('header.voice-head', {}, h('div.voice-titles', {}, h('span.voice-orb', { 'aria-hidden': 'true' }, icon('phone', 14)), h('b', {}, 'Orchestrator'), phaseEl, timeEl), endButton);
+  historyPanel.append(
+    historyEmpty,
+    history,
+    button('ghost.voice-thread', 'Open Thread', () => host.openOrchestrator()),
   );
+  const body = h('div.voice-body', {}, h('div.voice-entry', {}, composer, interruptButton), h('div.voice-actions', {}, stopButton, replayButton, historyButton, answerButton), workStrip, caption, error, historyPanel);
+  const dock = h('section.voice-dock', { hidden: true, tabindex: '-1', 'aria-label': 'Call with the Orchestrator' }, head, h('div.voice-content', {}, body));
   document.body.append(dock);
-  // The dock moves by its header and keeps its place for the next call. Phones get a bottom sheet instead.
-  const head = dock.querySelector<HTMLElement>('.voice-head')!;
-  if (host.panel)
-    head.addEventListener('click', (e) => {
-      if (!expanded && !(e.target as HTMLElement).closest('button')) fold(true);
-    });
-  const place = (x: number, y: number) => {
-    const r = dock.getBoundingClientRect();
-    const left = Math.min(Math.max(8, x), window.innerWidth - r.width - 8);
-    const top = Math.min(Math.max(8, y), window.innerHeight - r.height - 8);
-    void (dock.style.setProperty('left', `${left}px`), dock.style.setProperty('top', `${top}px`), dock.classList.add('placed'));
-  };
-  const unplace = () => void (dock.classList.remove('placed'), ['left', 'top', 'bottom'].forEach((k) => dock.style.removeProperty(k)));
-  const restorePlace = () => {
-    const saved = read(DOCK_KEY).split(',').map(Number);
-    if (!phone() && saved.length === 2 && saved.every(Number.isFinite)) place(saved[0], saved[1]);
-    else unplace();
-  };
-  /** Keeps a placed dock inside the window after it changes size. */
-  const clamp = () => {
-    if (host.panel || phone()) return unplace();
-    if (dock.classList.contains('placed')) place(dock.getBoundingClientRect().left, dock.getBoundingClientRect().top);
-  };
-  head.addEventListener('pointerdown', (e) => {
-    if (host.panel || e.button !== 0 || phone() || (e.target as HTMLElement).closest('button')) return;
-    const r = dock.getBoundingClientRect();
-    const [dx, dy] = [e.clientX - r.left, e.clientY - r.top];
-    head.setPointerCapture(e.pointerId);
-    dock.classList.add('dragging');
-    const move = (m: PointerEvent) => place(m.clientX - dx, m.clientY - dy);
-    const up = () => {
-      void (head.removeEventListener('pointermove', move), head.removeEventListener('pointerup', up), head.removeEventListener('pointercancel', up), dock.classList.remove('dragging'));
-      const r2 = dock.getBoundingClientRect();
-      if (dock.classList.contains('placed')) remember(DOCK_KEY, `${Math.round(r2.left)},${Math.round(r2.top)}`);
-    };
-    void (head.addEventListener('pointermove', move), head.addEventListener('pointerup', up), head.addEventListener('pointercancel', up));
-  });
-  // Phones: swipe the sheet down by its grabber or header to fold it.
-  dock.addEventListener('pointerdown', (e) => {
-    const t = e.target as HTMLElement;
-    if (host.panel || !phone() || !expanded || !t.closest('.voice-head, .voice-grabber') || t.closest('button')) return;
-    const y = e.clientY;
-    t.setPointerCapture(e.pointerId);
-    t.addEventListener('pointerup', (u) => void (u.clientY - y > 48 && fold(false)), { once: true });
-  });
-  head.addEventListener('dblclick', (e) => {
-    if (host.panel || (e.target as HTMLElement).closest('button')) return;
-    void (remember(DOCK_KEY, ''), unplace());
-  });
-  window.addEventListener('resize', () => void (dock.hidden || clamp()));
-  dock.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || e.defaultPrevented) return;
-    if (expanded) void (e.preventDefault(), e.stopPropagation(), fold(false));
-  });
-  function fold(show: boolean) {
-    void ((expanded = show), paint(), clamp());
-    (expanded ? dock : foldBtn).focus({ preventScroll: true });
-    host.panel?.fold(show);
+  const panel = host.panel;
+  if (panel)
+    new ResizeObserver(() => {
+      if (!dock.hidden) panel.layout(head.getBoundingClientRect().height + body.getBoundingClientRect().height);
+    }).observe(body);
+
+  function notify(text: string) {
+    error.textContent = text;
+    error.hidden = !text;
   }
-  const follow = () => void (pinned && (transcript.scrollTop = transcript.scrollHeight));
-  // A card appearing below shrinks the transcript: keep its newest line in view.
-  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(follow).observe(transcript);
-  function addLine(who: Who, text: string, label?: string) {
-    const labels: Record<Who, string> = { you: 'You', gemini: 'Gemini', note: 'Call', reply: 'Orchestrator' };
-    const el = h(`div.voice-line.${who}`, {}, h('span.voice-who', {}, label ?? labels[who]), h('span.voice-text', {}, text));
-    const line: Line = { who, text, el };
-    lines.push(line);
-    if (lines.length > 80) lines.shift()?.el.remove();
-    void (transcript.append(el), follow(), paintEmpty());
-    return line;
+
+  function send(frame: VoiceClientMessage) {
+    if (socket?.readyState !== WebSocket.OPEN) return false;
+    socket.send(JSON.stringify(frame));
+    return true;
   }
-  /** Streams transcription into that speaker's open line, even when a note landed after it. */
-  function stream(who: 'you' | 'gemini', chunk: string) {
-    const line = open[who];
-    if (line?.el.isConnected) {
-      line.text += chunk;
-      line.el.querySelector('.voice-text')!.textContent = line.text.trim();
-      return void follow();
-    }
-    if (chunk.trim()) open[who] = addLine(who, chunk.trimStart());
+
+  function cut(interrupt: boolean) {
+    if (!generationId || !speaker?.speaking) return;
+    const progress = speaker.progress();
+    if (!interrupt && progress) send({ t: 'playback-progress', ...progress });
+    const sent = interrupt ? send({ t: 'interrupt', generationId, ...(turnId ? { turnId } : {}), ...(progress ? { progress } : {}) }) : send({ t: 'stop-speaking', generationId });
+    if (!sent) return;
+    speaker.cut();
+    input.focus({ preventScroll: true });
   }
-  const closeTurn = () => void (delete open.you, delete open.gemini);
-  let replyCount = 0;
-  function setHero(text: string, update: boolean) {
-    const label = update ? 'Update' : 'Reply';
-    // The reply takes its place in the transcript now, hidden while the card shows it.
-    current?.classList.remove('current');
-    const el = addLine('reply', plain(text), `Orchestrator · ${label}`).el;
-    const id = `voice-reply-${++replyCount}`;
-    el.querySelector('.voice-text')!.id = id;
-    void (el.classList.add('folded', 'current'), el.setAttribute('role', 'button'), el.setAttribute('tabindex', '0'), el.setAttribute('aria-expanded', 'false'));
-    void (el.setAttribute('aria-label', `Earlier ${label.toLowerCase()} from the Orchestrator`), el.setAttribute('aria-describedby', id));
-    const toggle = () => el.setAttribute('aria-expanded', String(!el.classList.toggle('folded')));
-    void (el.addEventListener('click', toggle), el.addEventListener('keydown', (e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), toggle())));
-    current = el;
-    void ((heroLabel.textContent = label), (heroText.textContent = plain(text)), (hero.hidden = false), showMore(false));
-    announce(`${update ? 'Update' : 'Reply'} from the Orchestrator: ${plain(text).slice(0, 280)}`);
-    paintEmpty();
+
+  function expandHistory(open: boolean) {
+    historyPanel.hidden = !open;
+    historyButton.setAttribute('aria-expanded', String(open));
+    if (open) send({ t: 'history' });
+    clamp();
   }
-  function showMore(on: boolean) {
-    hero.setAttribute('data-open', String(on));
-    requestAnimationFrame(() => {
-      const clipped = heroText.scrollHeight > heroText.clientHeight + 1;
-      void ((moreBtn.hidden = !on && !clipped), (moreBtn.textContent = on ? 'Show less' : 'Show more'), moreBtn.setAttribute('aria-expanded', String(on)));
-    });
+
+  function showHistory(messages: VoiceHistoryMessage[]) {
+    const focused = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.message : undefined;
+    history.replaceChildren(
+      ...messages.map(({ messageId, sentences }, i) => {
+        const label = sentences.map(({ text }) => text).join(' ');
+        const replay = button('ghost.voice-history-replay', `Replay ${i + 1}`, () => {
+          send({ t: 'replay', messageId });
+        });
+        replay.dataset.message = messageId;
+        if (label) void (replay.setAttribute('aria-description', label), (replay.title = label));
+        return h('li', {}, replay, h('span', {}, label));
+      }),
+    );
+    if (focused)
+      Array.from(history.querySelectorAll('button'))
+        .find((btn) => btn.dataset.message === focused)
+        ?.focus({ preventScroll: true });
+    historyEmpty.hidden = messages.length > 0;
+    replayButton.disabled = !messages.length;
   }
-  const paintEmpty = () => void (hint.hidden = lines.length > 0 || !hero.hidden);
-  function note(text: string, tone: 'sent' | 'warn' | 'info' = 'info') {
-    const line = addLine('note', text, tone === 'sent' ? 'Sent' : 'Call');
-    line.el.dataset.tone = tone;
-    if (tone === 'warn') announce(text);
-  }
-  /**
-   * Gemini's next words are its reading of what the dock shows only when it answers at once. Thinking in the
-   * background, it may speak a filler or an earlier answer first, and those words belong in the transcript.
-   */
-  const readingDue = (what: 'reply' | 'question') => (call?.delivery === 'scheduled' ? { what, at: Date.now() } : undefined);
-  function relayEvent(e: VoiceRelayEvent) {
-    if (e.kind === 'sent') {
-      if (!e.typed) note(e.text, 'sent');
-    } else if (e.kind === 'refused') note(e.text, 'warn');
-    else if (e.kind === 'replied') void (setHero(e.text, e.update), closeTurn(), (relayDue = readingDue('reply')));
-    else if (e.kind === 'asking') relayDue = readingDue('question');
-    else if (e.kind === 'working') workingSince = Date.now();
-    paint();
-  }
-  function readPage(before?: number): Promise<Extract<ServerMsg, { t: 'thread.snapshot' }>> {
-    const request = `voice-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => void (off(), reject(new Error('The office didn’t send the thread.'))), 10_000);
-      const off = host.net.onMessage((m: ServerMsg) => {
-        if (m.t !== 'thread.snapshot' || m.workerId !== ORCHESTRATOR_ID || m.request !== request) return;
-        void (clearTimeout(timer), off());
-        if (m.error) reject(new Error(m.error));
-        else resolve(m);
-      });
-      if (!host.net.send({ t: 'thread.read', workerId: ORCHESTRATOR_ID, request, before })) void (clearTimeout(timer), off(), reject(new Error('Disconnected from the office.')));
-    });
-  }
-  async function readThread(after?: number): Promise<readonly ThreadEntry[]> {
-    const live = call;
-    let page = await readPage();
-    if (after === undefined) return page.entries;
-    const pages = [page.entries];
-    const session = page.sessionId;
-    while (live === call && page.hasMore && page.entries.length && page.entries[0].seq > after + 1) {
-      const before = page.entries[0].seq;
-      page = await readPage(before);
-      if (page.sessionId !== session || (page.entries.at(-1)?.seq ?? Infinity) >= before) throw new Error('The Orchestrator’s conversation changed.');
-      pages.push(page.entries);
-    }
-    return pages.reverse().flat();
-  }
-  const action = async (msg: ClientMsg) => {
-    const r = await host.net.request(msg);
-    return r.ok ? undefined : (r.error ?? 'The office refused it.');
-  };
-  /** While a call is live, the office marks replies read and the Orchestrator asks questions in its replies. */
-  const tellOffice = (on: boolean) => host.net.send({ t: 'orchestrator.voice', on });
-  const estimatedCost = () => formatCost(voiceCostAt(minted?.prices, meter.tokens));
-  type Usage = { call: string; model?: string; startedAt: number; endedAt?: number; turns: number; tokens: VoiceTokens };
-  /** Hung-up calls whose final report couldn't reach the office: sent once it is back. */
-  let unsent: Usage[] = [];
-  // Lengths, not clock times, so the office places the call on its own clock.
-  const usageMsg = (u: Usage): ClientMsg => ({
-    t: 'voice.usage',
-    call: u.call,
-    elapsed: Date.now() - u.startedAt,
-    turns: u.turns,
-    tokens: u.tokens,
-    ...(u.endedAt === undefined ? {} : { duration: u.endedAt - u.startedAt }),
-    ...(u.model ? { model: u.model } : {}),
-  });
-  const usageNow = (): Usage => ({ call: callId, ...(minted ? { model: minted.model } : {}), startedAt, turns: meter.turns, tokens: { ...meter.tokens } });
-  /** Reports totals, not deltas: a report lost with the office connection is made up by the next one. */
-  const reportUsage = () => void (callId && startedAt && host.net.send(usageMsg(usageNow())));
-  const reportFinal = () => {
-    const u = { ...usageNow(), endedAt: Date.now() };
-    if (!host.net.send(usageMsg(u))) unsent = [...unsent, u].slice(-MAX_UNSENT);
-  };
-  host.net.onStatus((up) => {
-    if (!up) return;
-    if (startedAt) void (tellOffice(true), reportUsage());
-    unsent = unsent.filter((u) => !host.net.send(usageMsg(u)));
-  });
-  const waitingOnOwner = () => host.mission()?.orchestrator.agent?.worker?.status === 'needs_input';
-  function livePhase(): Phase {
-    if (phase === 'connecting' || phase === 'reconnecting') return phase;
-    if (speaker?.speaking) return 'speaking';
-    const now = Date.now();
-    if (!mic?.muted && (now - voiceAt < VOICE_TAIL_MS || now - heardAt < VOICE_TAIL_MS)) return 'hearing';
-    if (waitingOnOwner()) return 'waiting';
-    if (relay?.working || (relay?.waiting ?? 0) > 0) return 'working';
-    return 'listening';
-  }
-  /** The phase the header shows: it holds each one a moment so short gaps between turns don't flash. */
-  function computePhase(): Phase {
-    const next = livePhase();
-    const now = Date.now();
-    const urgent = next === 'connecting' || next === 'reconnecting' || shown.phase === 'connecting' || shown.phase === 'reconnecting';
-    if (next !== shown.phase && (urgent || now - shown.at >= PHASE_HOLD_MS)) shown = { phase: next, at: now };
-    return shown.phase;
-  }
-  function frame() {
-    raf = requestAnimationFrame(frame);
-    const p = computePhase();
-    const lvl = p === 'speaking' ? (speaker?.level() ?? 0) : mic?.muted ? 0 : micLevel;
-    dock.style.setProperty('--voice-level', lvl.toFixed(3));
-    if (dock.dataset.phase !== p) paint();
-  }
-  function paintNeeds() {
-    const ask = host.mission()?.orchestrator.agent?.worker;
-    const asks = ask?.status === 'needs_input' ? ask.ask : undefined;
-    needs.hidden = !asks;
-    if (!asks) return;
-    if (asks.kind === 'permission') void ((needsQuestion.textContent = `It wants permission to use ${asks.tool}${asks.command ? `: ${asks.command}` : ''}`), (needsOptions.textContent = ''));
-    else {
-      const [first, ...more] = asks.questions;
-      needsQuestion.textContent = `${first?.question ?? 'It has a question for you.'}${more.length ? ` (+${more.length} more)` : ''}`;
-      needsOptions.textContent = first?.options.length ? first.options.join(' · ') : '';
-    }
-    needsOptions.hidden = !needsOptions.textContent;
-  }
+
   function paintWork() {
-    const o = host.mission()?.orchestrator;
-    paintNeeds();
-    const team = (o?.team ?? []).filter((m) => m.status === 'working' || m.status === 'starting');
     const limit = host.panel ? 2 : 4;
-    const asked = (relay?.waiting ?? 0) > 0;
-    const busy = !!relay?.working || asked;
-    work.hidden = !busy && !team.length;
-    if (work.hidden) return;
-    const paused = waitingOnOwner();
-    work.classList.toggle('paused', paused);
-    workLabel.textContent = paused ? 'Paused until you answer' : busy ? (asked ? 'Working on your request' : 'Working on an update') : stillWorkingLabel(team.map((m) => m.name));
-    workTime.textContent = busy && workingSince ? lasted(Date.now() - workingSince) : '';
-    const key = team.map((m) => `${m.id}${m.activity}${m.title}`).join('|');
+    workStrip.hidden = !work;
+    workLabel.textContent = work?.label ?? '';
+    workStrip.classList.toggle('paused', !!work?.paused);
+    const team = work?.team ?? [];
+    const more = Math.max(0, team.length - limit) + (work?.more ?? 0);
+    const key = JSON.stringify([team, more]);
     if (teamList.dataset.key === key) return;
     teamList.dataset.key = key;
+    teamList.hidden = !team.length && !more;
     teamList.replaceChildren(
-      ...team.slice(0, limit).map((m) => {
-        const doing = activityWords(m.activity) ?? (m.status === 'starting' ? 'Starting' : undefined);
-        return h('li', {}, h('b', {}, m.name), h('span.voice-team-floor', {}, ` · ${m.floorName}`), doing ? h('span.voice-team-doing', {}, ` — ${doing}`) : null);
+      ...team.slice(0, limit).map(({ name, floor, doing }) => {
+        const detail = [name, floor, doing].filter(Boolean).join(' · ');
+        return h('li', { title: detail }, h('b', {}, name), floor ? h('span', {}, ` · ${floor}`) : null, doing ? h('span', {}, ` · ${doing}`) : null);
       }),
-      ...(team.length > limit ? [h('li.voice-team-more', {}, `and ${team.length - limit} more`)] : []),
+      ...(more ? [h('li', {}, `+${more} more`)] : []),
     );
   }
+
   function paint() {
-    const p = computePhase();
-    dock.dataset.phase = p;
-    dock.classList.toggle('folded', !expanded);
-    const muted = !!mic?.muted;
-    const reading = p === 'speaking' ? relaying : undefined;
-    void (dock.classList.toggle('muted', muted), dock.classList.toggle('no-mic', noMic), dock.classList.toggle('relaying', !!reading));
-    const quiet = p === 'listening' || p === 'hearing';
-    phaseEl.textContent = noMic && quiet ? 'Mic off · type to talk' : muted && quiet ? 'Muted' : reading ? `Reading the ${reading}` : PHASE_WORDS[p];
-    const ask = waitingOnOwner();
-    input.placeholder = ask ? 'Answer the question above first' : 'Type to the Orchestrator…';
-    dock.classList.toggle('asking', ask);
-    timeEl.textContent = startedAt ? clock(Date.now() - startedAt) : '';
-    costEl.textContent = startedAt ? estimatedCost() : '';
-    costEl.hidden = !startedAt;
-    if (host.panel && !expanded) {
-      if (quiet && noMic) phaseEl.textContent = 'Mic off';
-      else if (p === 'working') phaseEl.textContent = 'Working';
-      else if (p === 'speaking') phaseEl.textContent = reading ? 'Reading' : 'Speaking';
+    const audible = speaker?.speaking ?? false;
+    const next = audible ? 'speaking' : phase;
+    if (dock.dataset.phase !== next) {
+      dock.dataset.phase = next;
+      phaseEl.textContent = PHASE[next];
     }
-    // Muted shows on the mute button; the orb says mic-off only when there is no mic at all.
-    const orbGlyph = noMic && quiet ? 'micOff' : 'phone';
-    if (orbIcon.dataset.glyph !== orbGlyph) void (orbIcon.replaceChildren(icon(orbGlyph, 14)), (orbIcon.dataset.glyph = orbGlyph));
-    for (const b of [muteBtn, miniMute]) {
-      void (b.replaceChildren(icon(muted ? 'micOff' : 'mic', b === muteBtn ? 18 : 14)), b.setAttribute('aria-pressed', String(muted)), b.setAttribute('aria-label', muted ? 'Unmute' : 'Mute'), (b.title = muted ? 'Unmute (M)' : 'Mute (M)'));
+    if (audible && !composer.hidden && composer.contains(document.activeElement)) restoreComposerFocus = true;
+    composer.hidden = audible;
+    interruptButton.hidden = !audible;
+    stopButton.hidden = !audible;
+    const ready = startedAt !== undefined;
+    input.disabled = sendButton.disabled = historyButton.disabled = !ready;
+    answerButton.hidden = !ready || (phase !== 'waiting' && host.mission()?.orchestrator.agent?.worker?.status !== 'needs_input');
+    if (audible && restoreComposerFocus && document.activeElement === document.body) interruptButton.focus({ preventScroll: true });
+    if (!audible && restoreComposerFocus) {
+      if (document.activeElement === document.body || document.activeElement === interruptButton) input.focus({ preventScroll: true });
+      restoreComposerFocus = false;
     }
-    void (foldBtn.replaceChildren(icon('chevron', 13)),
-    foldBtn.setAttribute('aria-expanded', String(expanded)),
-    foldBtn.setAttribute('aria-label', expanded ? 'Minimize the call' : 'Expand the call'),
-    (foldBtn.title = `${foldBtn.getAttribute('aria-label')} (Esc)`));
-    paintWork();
   }
-  function setMuted(on: boolean) {
-    if (!mic) return;
-    void ((mic.muted = on), announce(on ? 'Muted' : 'Unmuted'), paint());
+
+  function receive(frame: VoiceServerMessage) {
+    switch (frame.t) {
+      case 'started':
+        startedAt = frame.startedAt;
+        generationId = frame.generationId;
+        speaker?.reset(generationId);
+        phase = 'idle';
+        clearTimeout(timeout);
+        paintClock();
+        paint();
+        host.panel?.ready();
+        if (host.panel || document.activeElement === dock) input.focus({ preventScroll: true });
+        return;
+      case 'state':
+        phase = frame.phase;
+        turnId = frame.turnId;
+        work = frame.work;
+        paintWork();
+        paint();
+        return;
+      case 'playback-reset':
+        generationId = frame.generationId;
+        speaker?.reset(generationId);
+        return;
+      case 'sentence':
+        speaker?.sentence(frame);
+        return;
+      case 'audio':
+        void speaker?.audio(frame);
+        return;
+      case 'history':
+        showHistory(frame.messages);
+        return;
+      case 'error':
+        speaker?.continueAfterError();
+        notify(frame.text);
+        return;
+      case 'ended':
+        end(frame.text, frame.failed);
+        return;
+      case 'message':
+        return;
+    }
   }
-  async function start() {
-    if (call) return void (fold(true), dock.focus({ preventScroll: true }));
-    const refuse = (text: string) => (host.panel ? host.panel.ended('0:00', text) : toast(text, 'warn'));
-    if (!host.live()) return void refuse('Connect to the office first.');
+
+  const paintClock = () => {
+    timeEl.textContent = startedAt === undefined ? '0:00' : CLOCK(Date.now() - startedAt);
+  };
+
+  function start() {
+    if (socket) return input.focus({ preventScroll: true });
+    const refuse = (message: string) => (host.panel ? host.panel.ended('0:00', message) : toast(message, 'warn'));
+    if (!host.live()) return refuse('Connect to the office first.');
     const mission = host.mission()?.orchestrator;
-    if (mission && !mission.settings.on) return void refuse('The Orchestrator is off. Turn it on in Settings → Orchestrator to call it.');
-    tabChannel()?.postMessage({ t: 'call', from: tabId });
-    returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    void ((lines = []), (current = undefined), closeTurn(), transcript.replaceChildren(), (hero.hidden = true), (heroText.textContent = ''), (phase = 'connecting'), (shown = { phase: 'connecting', at: 0 }));
-    startedAt = 0;
-    callId = `call-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-    meter = new LiveUsageMeter();
-    minted = undefined;
-    workingSince = 0;
-    voiceAt = 0;
-    noMic = false;
-    relaying = relayDue = undefined;
-    pinned = true;
-    expanded = true;
-    void ((dock.hidden = false), restorePlace(), paintEmpty(), paint(), dock.focus({ preventScroll: true }));
-    raf = requestAnimationFrame(frame);
-    tick = setInterval(paint, 1000);
-    // Both audio contexts need the click, but the microphone permission prompt waits for a connected call.
-    speaker = new Speaker();
-    const capture = (mic = new Mic());
-    const live = new LiveCall({
-      ready: (resumed) => {
-        void ((phase = 'listening'), relay?.reconnected(), paint());
-        if (resumed) return void note('Reconnected. The conversation carries on.');
-        void ((minted = live.session && { model: live.session.model, prices: live.session.prices }),
-        (startedAt = Date.now()),
-        tellOffice(true),
-        speaker?.chime(),
-        announce('Call connected. Say what you want done.'),
-        relay?.started(),
-        listeners.forEach((fn) => fn()));
-      },
-      audio: (pcm) => speaker?.play(pcm),
-      heard: (text) => void ((heardAt = Date.now()), (pinned = true), relay?.heard(text), stream('you', text)),
-      // While Gemini reads out a reply or question the dock shows, its words would only repeat it: the whole turn
-      // that starts once the transport hands it over.
-      said: (text) => {
-        if (relayDue && live.handedAt >= relayDue.at) void ((relaying = relayDue.what), (relayDue = undefined), paint());
-        if (!relaying) void (relay?.said(text), stream('gemini', text));
-      },
-      turnEnded: () => void (relay?.turnEnded(), meter.turnEnded(), reportUsage(), closeTurn(), relaying && ((relaying = undefined), paint())),
-      interrupted: () => {
-        speaker?.interrupt();
-        relay?.turnEnded();
-        // A barge-in before Gemini read a word sends the reply again: only that re-send is its reading.
-        if (relayDue && !relaying) relayDue.at = Date.now() + 1;
-      },
-      toolCall: (calls) => relay?.toolCall(calls),
-      // The mic's own voice detection: Gemini's transcript of the owner arrives only once they finish.
-      talking: () => !mic?.muted && Date.now() - voiceAt < 1_200,
-      toolCancelled: (ids) => relay?.cancelled(ids),
-      usage: (usage: LiveUsageMetadata) => void (meter.usage(usage), paint()),
-      reconnecting: () => void ((phase = 'reconnecting'), announce('Reconnecting the call…'), paint()),
-      ended: (error) => stop(error ?? 'The call ended.', true),
-    });
-    call = live;
-    relay = new VoiceRelay({
-      // Typed text is the owner's exact words: only speech carries the hint about transcription slips.
-      prompt: (text, typed, voiceContext) => action({ t: 'orchestrator.prompt', prompt: text, voice: true, ...(typed ? { typed } : {}), ...(voiceContext ? { voiceContext } : {}) }),
-      readThread,
-      checkOffice: (floor) => fetchVoiceOffice(floor),
-      readTerminal: (name, floor, lines) => fetchVoiceTerminal(name, floor, lines),
-      stopWork: (name, floor) => postVoiceStop(name, floor),
-      mission: host.mission,
-      respond: (responses) => live.respond(responses),
-      update: (text) => live.sendText(text),
-      tools: () => live.session?.tools ?? declaredVoiceTools(live.session?.setup),
-      event: relayEvent,
-    });
+    if (mission && !mission.settings.on) return refuse('Turn on the Orchestrator in Settings to start a call.');
     try {
-      await live.start();
-    } catch (err) {
-      if (call !== live) return;
-      const noKey = err instanceof LiveCallError && err.noKey;
-      if (noKey) host.geminiSettings();
-      stop(noKey ? 'Calls need a Gemini API key. Add one under Settings → Voice calls.' : err instanceof Error ? err.message : 'The call couldn’t start.', true);
-      return;
+      speaker = new Speaker({
+        caption: (text) => {
+          caption.hidden = !text;
+          caption.textContent = text;
+          paint();
+          clamp();
+        },
+        progress: (progress) => {
+          send({ t: 'playback-progress', ...progress });
+        },
+        error: notify,
+      });
+      socket = new WebSocket(ownerSocketUrl(VOICE_CALL_PATH, host.panel ? 'quick-call' : 'dashboard'));
+    } catch {
+      speaker?.close();
+      speaker = undefined;
+      return refuse('Couldn’t open the call.');
     }
-    if (call !== live) return;
-    const error = await capture.open((pcm) => {
-      if (call !== live) return;
-      const lvl = level(pcm);
-      micLevel = micLevel * 0.6 + lvl * 0.4;
-      const now = Date.now();
-      if (lvl > VOICE_LEVEL) {
-        loudFrom ||= now;
-        if (now - loudFrom >= VOICE_ONSET_MS) voiceAt = now;
-      } else loudFrom = 0;
-      live.sendAudio(pcm);
-    });
-    if (call !== live) return capture.close();
-    if (error) {
-      // Listen and type instead. Gemini closes a call that hears nothing for a while, so keep it alive.
-      void (capture.close(), (mic = undefined));
-      const reason = host.panel && error === 'denied' ? 'Allow Droid Quick Send in System Settings → Privacy & Security → Microphone, then call again.' : MIC_WORDS[error];
-      note(`${reason} You can still listen and type below.`, 'warn');
-      keepAlive = setInterval(() => call?.sendAudio(new Int16Array(1600)), 30_000);
-      noMic = true;
-    }
+    const current = socket;
+    returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    phase = 'connecting';
+    work = undefined;
+    input.value = '';
+    historyPanel.hidden = true;
+    historyButton.setAttribute('aria-expanded', 'false');
+    showHistory([]);
+    notify('');
+    dock.hidden = false;
+    paintClock();
+    paintWork();
     paint();
+    restorePlace();
+    if (!host.panel) dock.focus({ preventScroll: true });
+    clock = setInterval(paintClock, 1000);
+    timeout = setTimeout(() => end('The office didn’t open the call. Try again.', true), 15_000);
+    current.onopen = () => {
+      if (socket === current) send({ t: 'start' });
+    };
+    current.onmessage = ({ data }) => {
+      if (socket !== current || typeof data !== 'string') return;
+      let frame: VoiceServerMessage;
+      try {
+        frame = JSON.parse(data);
+      } catch {
+        return;
+      }
+      if (frame && typeof frame.t === 'string') receive(frame);
+    };
+    current.onclose = () => {
+      if (socket === current) end('The call disconnected.', true);
+    };
+    listeners.forEach((fn) => fn());
   }
-  function stop(why?: string, failed = false) {
-    if (!call) return;
-    const wasLive = !!startedAt;
-    const duration = clock(wasLive ? Date.now() - startedAt : 0);
-    if (wasLive) {
-      // The latest report also stands for a turn cut short by hanging up.
-      meter.turnEnded();
-      reportFinal();
-      tellOffice(false);
-    }
-    const usd = wasLive ? voiceCostAt(minted?.prices, meter.tokens) : undefined;
-    const cost = usd === undefined ? undefined : formatCost(usd);
-    const told = wasLive ? ` · ${duration}${cost ? ` · ${cost}` : ''}` : '';
-    void (relay?.close(), call?.close(), mic?.close(), speaker?.close(), cancelAnimationFrame(raf), clearInterval(tick), clearInterval(keepAlive));
-    void ((call = undefined), (mic = undefined), (speaker = undefined), (relay = undefined), (startedAt = 0), (noMic = false), (dock.hidden = true), listeners.forEach((fn) => fn()));
-    if (dock.contains(document.activeElement) || document.activeElement === document.body) returnFocus?.focus({ preventScroll: true });
+
+  function end(text?: string, failed = false) {
+    if (!socket) return;
+    const duration = startedAt === undefined ? '0:00' : CLOCK(Date.now() - startedAt);
+    send({ t: 'end' });
+    const closing = socket;
+    socket = undefined;
+    closing.close();
+    speaker?.close();
+    speaker = undefined;
+    startedAt = generationId = turnId = undefined;
+    clearInterval(clock);
+    clearTimeout(timeout);
+    const active = document.activeElement;
+    dock.hidden = true;
+    if (dock.contains(active) || active === document.body) returnFocus?.focus({ preventScroll: true });
     returnFocus = null;
-    if (host.panel) host.panel.ended(duration, why, cost);
-    else if (why) toast(`${why}${told}`, failed ? 'warn' : 'info');
-    else if (wasLive) toast(`Call ended${told}. The Orchestrator keeps working on anything you asked.`, 'info');
+    restoreComposerFocus = false;
+    listeners.forEach((fn) => fn());
+    if (host.panel) host.panel.ended(duration, failed ? text : undefined);
+    else toast(text || `Call ended · ${duration}`, failed ? 'warn' : 'info');
   }
-  function end() {
-    stop();
+
+  function place(x: number, y: number) {
+    const r = dock.getBoundingClientRect();
+    dock.style.left = `${Math.max(8, Math.min(x, window.innerWidth - r.width - 8))}px`;
+    dock.style.top = `${Math.max(8, Math.min(y, window.innerHeight - r.height - 8))}px`;
+    dock.classList.add('placed');
   }
-  tabChannel()?.addEventListener('message', (e: MessageEvent<{ t?: string; from?: string }>) => {
-    if (call && e.data?.t === 'call' && e.data.from !== tabId) stop('This call ended: you started one in another tab.');
+
+  function unplace() {
+    dock.classList.remove('placed');
+    dock.style.removeProperty('left');
+    dock.style.removeProperty('top');
+  }
+
+  function restorePlace() {
+    if (host.panel || phone()) return unplace();
+    const saved = read(DOCK_KEY).split(',').map(Number);
+    if (saved.length === 2 && saved.every(Number.isFinite)) place(saved[0], saved[1]);
+  }
+
+  function clamp() {
+    if (phone()) return unplace();
+    if (dock.classList.contains('placed')) place(dock.getBoundingClientRect().left, dock.getBoundingClientRect().top);
+  }
+
+  head.addEventListener('pointerdown', (e) => {
+    if (host.panel || phone() || e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
+    const { left, top } = dock.getBoundingClientRect();
+    head.setPointerCapture(e.pointerId);
+    const move = (m: PointerEvent) => place(left + m.clientX - e.clientX, top + m.clientY - e.clientY);
+    const done = () => {
+      head.removeEventListener('pointermove', move);
+      if (dock.classList.contains('placed')) remember(DOCK_KEY, `${dock.offsetLeft},${dock.offsetTop}`);
+    };
+    head.addEventListener('pointermove', move);
+    head.addEventListener('lostpointercapture', done, { once: true });
   });
-  window.addEventListener('keydown', (e) => {
-    if (!call || e.metaKey || e.ctrlKey || e.altKey) return;
-    const t = e.target as HTMLElement | null;
-    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
-    if (e.key === 'm' || e.key === 'M') void (e.preventDefault(), setMuted(!mic?.muted));
+  window.addEventListener('resize', () => socket && clamp());
+  window.addEventListener('pagehide', () => end());
+  for (const event of ['pointerdown', 'keydown']) dock.addEventListener(event, () => speaker?.resume());
+  dock.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || historyPanel.hidden) return;
+    e.preventDefault();
+    e.stopPropagation();
+    expandHistory(false);
+    historyButton.focus({ preventScroll: true });
   });
-  window.addEventListener('pagehide', () => stop());
+
   return {
     start,
-    end,
-    fold,
-    toggle: () => (call ? end() : void start()),
-    get active() {
-      return !!call;
+    fold() {
+      if (historyPanel.hidden) return;
+      expandHistory(false);
+      historyButton.focus({ preventScroll: true });
     },
-    /** Feed every Mission Control change. */
+    toggle: () => (socket ? end() : start()),
+    get active() {
+      return !!socket;
+    },
     missionChanged() {
-      relay?.missionChanged();
-      if (call) paint();
+      if (socket) paint();
     },
     onChange(fn: () => void) {
-      return listeners.add(fn), () => listeners.delete(fn);
+      listeners.add(fn);
+      return () => listeners.delete(fn);
     },
   };
 }
-export type VoiceCall = ReturnType<typeof createVoiceCall>;

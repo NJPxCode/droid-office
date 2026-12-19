@@ -2,16 +2,15 @@ import SwiftUI
 import WebKit
 
 private final class PanelWebView: WKWebView {
-    // Mute and hang up should work on the first click while another app is active.
+    // Hang-up and playback controls should work on the first click from another app.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
-@MainActor @Observable final class QuickCall: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNavigationDelegate {
+@MainActor @Observable final class QuickCall: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     static let composer = CGSize(width: 340, height: 44)
-    static let sheet = CGSize(width: 380, height: 344)
-    static let notch = CGSize(width: 214, height: 36)
+    static let bar = CGSize(width: 420, height: 136)
+    static let headerHeight: CGFloat = 46
     private(set) var size: CGSize
-    private(set) var folded = false
     private(set) var ready = false
     private(set) var ended: String?
     private(set) var office: Office?
@@ -30,7 +29,7 @@ private final class PanelWebView: WKWebView {
     }
 
     func connect() async {
-        resize(to: Self.sheet)
+        resize(to: Self.bar)
         do {
             let endpoint = try await Office.current()
             guard ended == nil else { return }
@@ -51,7 +50,6 @@ private final class PanelWebView: WKWebView {
         config.userContentController.add(self, name: "quickCall")
         let view = PanelWebView(frame: .zero, configuration: config)
         view.navigationDelegate = self
-        view.uiDelegate = self
         view.underPageBackgroundColor = .clear
         web = view
         view.load(URLRequest(url: office.callPage, cachePolicy: .reloadIgnoringLocalCacheData))
@@ -62,14 +60,6 @@ private final class PanelWebView: WKWebView {
         guard let office, webView === web, ended == nil,
               action.targetFrame?.isMainFrame == true, action.request.url == office.callPage else { return .cancel }
         return .allow
-    }
-
-    func webView(_ webView: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin,
-                 initiatedBy frame: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision {
-        guard let office, webView === web, ended == nil, type == .microphone, frame.isMainFrame,
-              webView.url == office.callPage, origin.protocol == "http", origin.host == "127.0.0.1",
-              origin.port == Int(office.port) else { return .deny }
-        return .grant
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
@@ -87,36 +77,27 @@ private final class PanelWebView: WKWebView {
         switch body["kind"] {
         case "ready":
             ready = true
-            if folded { fold(true) }
-            else { window?.makeFirstResponder(web) }
-        case "fold": setFolded(true)
-        case "expand": setFolded(false)
+            window?.makeFirstResponder(web)
+        case "layout":
+            guard ready, let height = body["height"].flatMap(Int.init), height >= 0 else { return }
+            resize(to: CGSize(width: Self.bar.width, height: CGFloat(min(420, max(100, height)))))
         case "thread": Task { NSWorkspace.shared.open(await office.url(for: .thread)) }
         case "answer": Task { NSWorkspace.shared.open(await office.url(for: .answer)) }
-        case "settings": Task { NSWorkspace.shared.open(await office.url(for: .settings)) }
         case "ended":
             guard let duration = body["duration"], duration.wholeMatch(of: #/[0-9]{1,6}:[0-5][0-9]/#) != nil else { return }
-            let cost = body["cost"].flatMap { $0.wholeMatch(of: #/≈ \$[0-9]+\.[0-9]{2,3}/#) != nil ? $0 : nil }
-            end(duration: duration, error: body["error"].map { String($0.prefix(300)) }, cost: cost)
+            end(duration: duration, error: body["error"].map { String($0.prefix(300)) })
         default: break
         }
     }
 
-    func fold(_ value: Bool) {
-        guard ended == nil else { return }
-        guard ready else { return setFolded(value) }
-        web?.evaluateJavaScript(value ? "dispatchEvent(new Event('quick-fold'))" : "dispatchEvent(new Event('quick-expand'))")
+    func closeHistory() {
+        guard ended == nil, ready else { return }
+        web?.evaluateJavaScript("dispatchEvent(new Event('quick-fold'))")
     }
 
-    private func setFolded(_ value: Bool) {
-        folded = value
-        resize(to: value ? Self.notch : Self.sheet)
-    }
-
-    func end(duration: String = "0:00", error: String? = nil, cost: String? = nil) {
+    func end(duration: String = "0:00", error: String? = nil) {
         guard ended == nil else { return }
-        let charge = cost.map { " · \($0)" } ?? ""
-        ended = error == nil ? "Call ended · \(duration)\(charge)" : "Call ended\(charge)"
+        ended = error == nil ? "Call ended · \(duration)" : "Call ended"
         resize(to: Self.composer)
         Task {
             try? await Task.sleep(for: .milliseconds(error == nil ? 1050 : 260))
@@ -125,6 +106,8 @@ private final class PanelWebView: WKWebView {
     }
 
     private func resize(to target: CGSize) {
+        if display != nil, to == target { return }
+        if display == nil, size == target { return }
         display?.invalidate()
         display = nil
         guard let window, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
@@ -139,7 +122,7 @@ private final class PanelWebView: WKWebView {
     }
 
     @objc private func tick(_ link: CADisplayLink) {
-        let t = min(1, max(0, link.targetTimestamp - started) / (to == Self.sheet ? 0.32 : 0.22))
+        let t = min(1, max(0, link.targetTimestamp - started) / 0.22)
         let p = t * t * (3 - 2 * t)
         size = CGSize(width: round(from.width + (to.width - from.width) * p),
                       height: round(from.height + (to.height - from.height) * p))

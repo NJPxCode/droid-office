@@ -4,11 +4,10 @@ import { Net } from '../net';
 import { store } from '../state';
 import { createVoiceCall } from './call';
 
-type PanelEvent = { kind: 'ready' | 'expand' | 'fold' | 'thread' | 'answer' | 'settings' } | { kind: 'ended'; duration: string; error?: string; cost?: string };
+type PanelEvent = { kind: 'ready' | 'thread' | 'answer' } | { kind: 'layout'; height: string } | { kind: 'ended'; duration: string; error?: string };
 type Bridge = { postMessage(message: PanelEvent): void };
 const bridge = (window as Window & { webkit?: { messageHandlers?: { quickCall?: Bridge } } }).webkit?.messageHandlers?.quickCall;
 
-// A normal browser opening the static entry must never mint a session or request the mic.
 if (bridge && window === window.top && location.hostname === '127.0.0.1') startPanel(bridge);
 
 function startPanel(panel: Bridge) {
@@ -20,17 +19,16 @@ function startPanel(panel: Bridge) {
     { floor: () => ROOF, client: 'quick-call' },
   );
   const call = createVoiceCall({
-    net,
     mission: () => mission,
     live: () => net.up,
     openOrchestrator: () => panel.postMessage({ kind: 'thread' }),
     answerOrchestrator: () => panel.postMessage({ kind: 'answer' }),
-    geminiSettings: () => panel.postMessage({ kind: 'settings' }),
     panel: {
-      fold: (expanded) => panel.postMessage({ kind: expanded ? 'expand' : 'fold' }),
-      ended(duration, error, cost) {
+      layout: (height) => panel.postMessage({ kind: 'layout', height: String(Math.ceil(height)) }),
+      ready: () => panel.postMessage({ kind: 'ready' }),
+      ended(duration, error) {
         net.close();
-        panel.postMessage({ kind: 'ended', duration, ...(error ? { error } : {}), ...(cost ? { cost } : {}) });
+        panel.postMessage({ kind: 'ended', duration, ...(error ? { error } : {}) });
       },
     },
   });
@@ -44,14 +42,9 @@ function startPanel(panel: Bridge) {
     mission = message.missionControl;
     if (started) return call.missionChanged();
     started = true;
-    void call.start().catch(() => {
-      net.close();
-      panel.postMessage({ kind: 'ended', duration: '0:00', error: 'Couldn’t start call audio.' });
-    });
-    if (call.active) panel.postMessage({ kind: 'ready' });
+    call.start();
   });
-  window.addEventListener('quick-fold', () => call.fold(false));
-  window.addEventListener('quick-expand', () => call.fold(true));
+  window.addEventListener('quick-fold', () => call.fold());
   window.addEventListener('pagehide', () => net.close());
   void net.connect();
 }

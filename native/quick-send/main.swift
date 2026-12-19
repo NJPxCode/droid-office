@@ -45,17 +45,30 @@ private struct Attachment: Identifiable {
 
 private final class QuickWindow: NSWindow {
     let flight = Flight()
+    var callMoved: (() -> Void)?
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
     override func accessibilityPerformCancel() -> Bool {
         guard let call = flight.call else { return super.accessibilityPerformCancel() }
-        call.fold(true)
+        call.closeHistory()
         return true
     }
     override func sendEvent(_ event: NSEvent) {
-        if let call = flight.call, event.type == .keyDown, event.keyCode == 53 {
-            call.fold(true)
-            return
+        if let call = flight.call, call.ended == nil {
+            if event.type == .keyDown, event.keyCode == 53 {
+                call.closeHistory()
+                return
+            }
+            let point = event.locationInWindow
+            let headerBottom = frame.height - margin - QuickCall.headerHeight
+            // Leave the trailing hang-up button with WebKit.
+            if event.type == .leftMouseDown, call.ready,
+               point.x >= margin, point.x < frame.width - margin - 56,
+               point.y >= headerBottom, point.y < frame.height - margin {
+                performDrag(with: event)
+                callMoved?()
+                return
+            }
         }
         super.sendEvent(event)
     }
@@ -98,14 +111,10 @@ private struct CallSheet: View {
                         HStack(spacing: 4) {
                             Image(nsImage: rotor).resizable().scaledToFit().frame(width: 24, height: 24)
                                 .frame(width: cap).accessibilityHidden(true)
-                            Button { call.fold(!call.folded) } label: {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    if !call.folded { Text("Orchestrator").fontWeight(.semibold) }
-                                    Text("Connecting…").foregroundStyle(.yellow).font(.callout)
-                                }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Orchestrator").fontWeight(.semibold)
+                                Text("Connecting…").foregroundStyle(.yellow).font(.callout)
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityHint(call.folded ? "Expand the call" : "Minimize the call")
                             Spacer()
                             Button { call.end() } label: {
                                 Image(systemName: "phone.down.fill").frame(width: 26, height: 26)
@@ -114,11 +123,9 @@ private struct CallSheet: View {
                             .buttonStyle(.plain).accessibilityLabel("End call").help("End call")
                         }
                         .padding(.trailing, 10)
-                        .frame(height: call.folded ? 36 : 54)
-                        if !call.folded {
-                            Divider()
-                            ProgressView().controlSize(.small).frame(maxHeight: .infinity).accessibilityLabel("Connecting")
-                        }
+                        .frame(height: QuickCall.headerHeight)
+                        Divider()
+                        ProgressView().controlSize(.small).frame(maxHeight: .infinity).accessibilityLabel("Connecting")
                     }
                 }
             }
@@ -341,6 +348,11 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSWindowDelegate 
         // max size from the SwiftUI content, so the window follows the composer, call sheet and pill.
         window.setContentSize(NSSize(width: cap + 296 + margin * 2, height: cap + margin * 2))
         window.delegate = self
+        window.callMoved = { [weak self] in
+            guard let self else { return }
+            self.center = NSPoint(x: self.window.frame.minX + margin + cap / 2, y: self.window.frame.maxY - margin - cap / 2)
+            self.landing = self.center
+        }
         show()
     }
 
@@ -463,9 +475,8 @@ private final class Launcher: NSObject, NSApplicationDelegate, NSWindowDelegate 
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if let call = flight.call {
+        if flight.call != nil {
             window.makeKeyAndOrderFront(nil)
-            call.fold(false)
             return false
         }
         if returningFrom != nil || !flag { show() }

@@ -35,7 +35,7 @@ export function openSettings(net: Net, opts: SettingsOptions) {
   const subagentsPane = subagentsRows(net);
   const orchestratorPane = orchestratorRows(net);
   const connectionsPane = connectionsRows(net);
-  const voicePane = voiceRows(net);
+  const voicePane = voiceRows();
   const officePane = officeFloorsRows(net);
   const panes: Record<SettingsPane, Node[]> = {
     you: display?.you ?? viewPreferences('you'),
@@ -122,6 +122,7 @@ export function openSettings(net: Net, opts: SettingsOptions) {
     void (row.classList.add('flash'), row.scrollIntoView({ block: 'center' }), (flashTimer = setTimeout(() => row.classList.remove('flash'), 2000)));
   };
   const show = (id: SettingsPane) => {
+    if (id === 'voice') void voicePane.load();
     void ((lastPane = id), (searchInput.value = ''), results.classList.add('hidden'));
     for (const [t, tab] of tabs) void (tab.classList.toggle('on', t === id), tab.setAttribute('aria-selected', String(t === id)), (tab.tabIndex = t === id ? 0 : -1));
     for (const [t, body] of bodies) body.classList.toggle('hidden', t !== id);

@@ -189,14 +189,11 @@ function answerOrchestrator() {
   const tryOpen = () => void (panes[paneOf(workspace.ws, ORCHESTRATOR_ID)]?.answerQuestion() || (++tries < 10 && setTimeout(tryOpen, 100)));
   requestAnimationFrame(tryOpen);
 }
-const geminiSettings = () => void showSettings('voice', 'Gemini API key');
 const voiceCall = createVoiceCall({
-  net,
   mission: () => store.missionControl,
   live: () => live(),
   openOrchestrator: () => openHere(ORCHESTRATOR_ID, true),
   answerOrchestrator,
-  geminiSettings,
 });
 void (store.on('missionControl', () => voiceCall.missionChanged()), voiceCall.onChange(() => paint()));
 const paneHost: PaneHost = {
@@ -267,7 +264,7 @@ async function followLink() {
   if (result.step === 'gone') return toast('card' in result.link ? 'That Whiteboard card or floor is no longer available.' : 'That worker or floor is no longer available.', 'warn');
   if ('quick' in result.link && !connection.abilities.owner) return toast('Only the office owner can open this Quick Send link.', 'warn');
   void (closeAllModals(), showQuiet(false), showLayouts(false), workerMenu.close());
-  if ('quick' in result.link) return result.link.quick === 'gemini' ? geminiSettings() : answerOrchestrator();
+  if ('quick' in result.link) return answerOrchestrator();
   if ('card' in result.link) return openBoard(result.link.card);
   if (result.link.view === 'thread') workspace.ws.views[result.link.worker] = 'thread';
   openHere(result.link.worker, true);

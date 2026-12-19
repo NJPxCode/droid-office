@@ -3,15 +3,13 @@ import type { Net } from '../net';
 import { store } from '../state';
 import { h, timeAgo } from './dom';
 import { toggle } from './kit';
-import { OPEN_SETTINGS_EVENT } from './model-picker';
 type Card = { card: { desc: Node; control?: Node; below: Node[] }; dispose: () => void };
 const keyFacts = () => {
   const g = store.gemini;
   return [g.fingerprint ? `Key ${g.fingerprint}` : '', g.at ? `connected ${timeAgo(g.at)}` : '', g.checking ? 'checking now…' : g.checkedAt ? `checked ${timeAgo(g.checkedAt)}` : ''].filter(Boolean).join(' · ');
 };
 const rejectedText = () => (store.gemini.rejected ? `Key rejected: Google AI Studio turned it down (${store.gemini.rejected}). Check again or replace the key.` : '');
-/** The office's Gemini API key: connect, check, replace and disconnect. It lives with voice calls, its main use. */
-export function geminiKeySettings(net: Net): Card {
+function geminiKeySettings(net: Net): Card {
   const keyInput = h('input.input', { type: 'password', placeholder: 'AIza…', 'aria-label': 'Gemini API key', spellcheck: 'false', autocomplete: 'new-password' }) as HTMLInputElement;
   const connect = h('button.btn.primary', { type: 'button' }, 'Connect') as HTMLButtonElement;
   const cancel = h('button.btn.ghost', { type: 'button' }, 'Cancel');
@@ -19,16 +17,15 @@ export function geminiKeySettings(net: Net): Card {
   const intro = h(
     'small.factory-intro',
     {},
-    'Answers voice calls with the Orchestrator. The same key runs the inter-agent noise gate and matches unfamiliar model names to benchmarks with ',
+    'Runs the inter-agent noise gate and matches unfamiliar model names to Artificial Analysis benchmarks with ',
     h('code', {}, GEMINI_DECISIONS_MODEL),
-    ' (zero output tokens; see Connections). Get a key at ',
+    ' (zero output tokens). Get a key at ',
     h('a', { href: GEMINI_AI_STUDIO_KEYS_URL, target: '_blank', rel: 'noopener noreferrer' }, 'aistudio.google.com/apikey'),
     '; it stays on this machine.',
   );
   const who = h('span.factory-who');
   const facts = h('span.setting-meta');
   const summary = h('small.stack.tight', {}, who, facts);
-  const envNote = h('p.setting-note.info');
   const rejected = h('p.note.bad');
   const error = h('p.note.bad', { role: 'alert' });
   const check = h('button.btn.sm', { type: 'button' }, 'Check again') as HTMLButtonElement;
@@ -45,9 +42,6 @@ export function geminiKeySettings(net: Net): Card {
     void (form.classList.toggle('hidden', !editing), intro.classList.toggle('hidden', !editing), cancel.classList.toggle('hidden', !g.connected), (connect.disabled = busy));
     connect.textContent = busy ? 'Checking…' : g.connected ? 'Use this key' : 'Connect';
     void ((keyInput.disabled = busy), error.classList.toggle('hidden', !failure), (error.textContent = failure));
-    const env = store.voice.envKey;
-    void (envNote.classList.toggle('hidden', !env),
-    (envNote.textContent = env ? `Calls use DROID_OFFICE_GEMINI_LIVE_KEY (${env}) from the office’s environment instead.${g.connected ? ' The key here still runs the noise gate and benchmark matching.' : ''}` : ''));
     if (!g.connected) return;
     void ((who.textContent = 'Connected'), (facts.textContent = keyFacts()));
     void (rejected.classList.toggle('hidden', !g.rejected), (rejected.textContent = rejectedText()));
@@ -66,7 +60,7 @@ export function geminiKeySettings(net: Net): Card {
   cancel.addEventListener('click', () => void ((replacing = false), (failure = ''), (keyInput.value = ''), paint()));
   void (replace.addEventListener('click', () => void ((replacing = true), (failure = ''), paint(), keyInput.focus())), check.addEventListener('click', () => void ((failure = ''), net.send({ t: 'gemini.check' }))));
   remove.addEventListener('click', () => {
-    if (confirm('Disconnect Gemini? The office forgets the key: voice calls stop working, and the smart wakeup filter and fallback benchmark matching turn off.')) net.send({ t: 'gemini.disconnect' });
+    if (confirm('Disconnect Gemini? The office forgets the key, and the smart wakeup filter and fallback benchmark matching turn off.')) net.send({ t: 'gemini.disconnect' });
   });
   const offSetup = net.onMessage((msg) => {
     if (msg.t !== 'gemini.setup') return;
@@ -75,21 +69,11 @@ export function geminiKeySettings(net: Net): Card {
     paint();
   });
   const offGemini = store.on('gemini', paint);
-  const offVoice = store.on('voice', paint);
   const timer = setInterval(paint, 30_000);
-  return paint(), { card: { desc: h('span.stack.tight', {}, intro, summary), below: [form, error, envNote, rejected, actions] }, dispose: () => void (offSetup(), offGemini(), offVoice(), clearInterval(timer)) };
+  return paint(), { card: { desc: h('span.stack.tight', {}, intro, summary), below: [form, error, rejected, actions] }, dispose: () => void (offSetup(), offGemini(), clearInterval(timer)) };
 }
-/** Connections → Gemini API: what the key does besides calls (the noise gate), with a pointer to where the key lives. */
 export function geminiDecisionsSettings(net: Net): Card {
-  const status = h('small.setting-meta');
-  const open = h('button.btn.sm', { type: 'button', onclick: () => window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { pane: 'voice' } })) }, 'Voice calls →');
-  const about = h(
-    'small',
-    {},
-    'Runs the inter-agent noise gate and matches unfamiliar model names to Artificial Analysis benchmarks with ',
-    h('code', {}, GEMINI_DECISIONS_MODEL),
-    ' (zero output tokens). The key lives in Settings → Voice calls, with the call model, tools and costs.',
-  );
+  const key = geminiKeySettings(net);
   const wakeToggle = toggle({
     label: 'Inter-agent noise gate & smart wakeup filter',
     description:
@@ -98,12 +82,9 @@ export function geminiDecisionsSettings(net: Net): Card {
     onChange: (on) => net.send({ t: 'gemini.wakeFilter', on }),
   });
   const wakeStats = h('p.setting-note.info');
-  const rejected = h('p.note.bad');
   const paint = () => {
     const g = store.gemini;
     for (const el of [wakeToggle, wakeStats]) el.classList.toggle('hidden', !g.connected);
-    status.textContent = g.connected ? `Connected · ${keyFacts()}` : 'No key connected. Connect one in Voice calls.';
-    void (rejected.classList.toggle('hidden', !g.connected || !g.rejected), (rejected.textContent = rejectedText()));
     if (!g.connected) return;
     wakeToggle.input.checked = g.wakeFilterOn;
     const w = g.wakeFilter ?? emptyWakeFilterTelemetry();
@@ -120,5 +101,5 @@ export function geminiDecisionsSettings(net: Net): Card {
   };
   const offGemini = store.on('gemini', paint);
   const timer = setInterval(paint, 30_000);
-  return paint(), { card: { desc: h('span.stack.tight', {}, about, status), control: open, below: [rejected, wakeToggle, wakeStats] }, dispose: () => void (offGemini(), clearInterval(timer)) };
+  return paint(), { card: { ...key.card, below: [...key.card.below, wakeToggle, wakeStats] }, dispose: () => void (key.dispose(), offGemini(), clearInterval(timer)) };
 }
