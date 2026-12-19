@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import { VoiceCalls, type VoiceOffice } from '../src/server/voice-session.js';
 import type { VoiceServerMessage } from '../src/shared/voice-wire.js';
@@ -224,4 +227,32 @@ test('stop speaking skips the playing message but keeps later buffered audio in 
   assert.deepEqual([second.messageId, third.messageId], ['second', 'third']);
   assert.equal(r.since('history', from).length, 0);
   assert.equal(r.stops(), 0);
+});
+
+test('a temporary audio cache failure does not block the next sentence', async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'office-voice-cache-test-'));
+  const cacheParent = path.join(dir, 'not-yet-available');
+  const previous = process.env.TMPDIR;
+  process.env.TMPDIR = cacheParent;
+  t.after(async () => {
+    if (previous === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = previous;
+    await rm(dir, { recursive: true, force: true });
+  });
+  const r = rig(t, (opts) => {
+    opts.config = async () => ({
+      rewrite: async () => ['Cache temporarily unavailable.', 'Cache recovered.'],
+      synth: async (text) => {
+        if (text === 'Cache recovered.') await mkdir(cacheParent);
+        return { audio: Buffer.from(text), format: 'mp3', sampleRate: 44100 };
+      },
+    });
+  });
+  await r.wait('started');
+  r.push({ id: 'recovered', text: 'Read two sentences.' });
+  await r.wait('error');
+  const played = await r.wait('audio');
+  assert.equal(played.sentenceIndex, 1);
+  assert.equal(Buffer.from(played.data, 'base64').toString(), 'Cache recovered.');
+  r.send({ t: 'end' });
 });

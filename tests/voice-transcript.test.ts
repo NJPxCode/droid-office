@@ -4,7 +4,7 @@ import { appendFile, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { VoiceTranscript, type NarrationMessage } from '../src/server/voice-transcript.js';
-import { WorkerThreadReader } from '../src/server/worker-thread.js';
+import { WorkerThreadReader, type ThreadSession } from '../src/server/worker-thread.js';
 
 const record = (id: string, role: 'user' | 'assistant', content: unknown, visibility?: string) => `${JSON.stringify({ type: 'message', id, timestamp: '2026-12-18T12:00:00.000Z', message: { role, content, visibility } })}\n`;
 
@@ -85,4 +85,46 @@ test('id-less records survive relocated offsets and do not shadow new records at
   assert.equal(rebuild.rebuilt, true);
   assert.deepEqual(rebuild.records.slice(0, 2), initial);
   assert.ok(!initial.some(({ id }) => id === rebuild.records[2].id));
+});
+
+test('a call with no session at start arms at the first available transcript', { timeout: 2000 }, async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'office-voice-arm-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'root.jsonl');
+  let source: ThreadSession | undefined;
+  const reader = new WorkerThreadReader(dir);
+  const firstRead = Promise.withResolvers<void>();
+  const heard = Promise.withResolvers<void>();
+  const messages: string[] = [];
+  const transcript = new VoiceTranscript(
+    {
+      source: () => source,
+      reader: {
+        narrationCursor(session) {
+          const read = reader.narrationCursor(session);
+          return async () => {
+            const result = await read();
+            if (result.file) firstRead.resolve();
+            return result;
+          };
+        },
+      },
+      message(message) {
+        messages.push(message.id);
+        if (message.id === 'root:live') heard.resolve();
+      },
+      rewound() {},
+    },
+    Date.parse('2026-12-18T11:59:50.000Z'),
+  );
+  t.after(() => transcript.close());
+  await transcript.start();
+  await writeFile(file, record('existing', 'assistant', 'Already committed when the source appeared.'));
+  source = { sessionId: 'root', cwd: dir, transcript: file };
+  transcript.wake();
+  await firstRead.promise;
+  await appendFile(file, record('live', 'assistant', 'This message is new.'));
+  transcript.wake();
+  await heard.promise;
+  assert.deepEqual(messages, ['root:live']);
 });

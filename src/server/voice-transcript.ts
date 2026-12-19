@@ -23,7 +23,7 @@ export class VoiceTranscript {
   private key?: string;
   private cursor?: () => Promise<ThreadNarrationRead>;
   private captured = false;
-  private armingSession?: string;
+  private armingSession?: string | null;
   private readonly seen = new Set<string>();
   private request?: string;
 
@@ -33,7 +33,7 @@ export class VoiceTranscript {
   ) {}
 
   async start() {
-    this.armingSession = this.options.source()?.sessionId;
+    this.armingSession = this.options.source()?.sessionId ?? null;
     await this.scan();
     if (!this.stopped) this.poll = setInterval(() => this.wake(), WATCH_FALLBACK_MS).unref();
   }
@@ -106,7 +106,7 @@ export class VoiceTranscript {
         this.request = undefined;
         if (this.captured) this.options.rewound(new Set(this.seen));
       }
-      const arming = this.armingSession === source.sessionId && !this.captured;
+      const arming = !this.captured && (this.armingSession === null || this.armingSession === source.sessionId);
       for (const record of records) {
         if (record.role === 'user') {
           this.request = record.text;

@@ -330,7 +330,10 @@ export class VoiceSession {
         else {
           const { audio: bytes, ...info } = await config.synth(sentence.spoken, signal);
           signal.throwIfAborted();
-          const dir = await (this.cacheDir ??= mkdtemp(path.join(tmpdir(), 'office-voice-history-')));
+          const dir = await (this.cacheDir ??= mkdtemp(path.join(tmpdir(), 'office-voice-history-')).catch((error: unknown) => {
+            this.cacheDir = undefined;
+            throw error;
+          }));
           const file = path.join(dir, randomUUID());
           await writeFile(file, bytes, { mode: 0o600, signal });
           signal.throwIfAborted();
