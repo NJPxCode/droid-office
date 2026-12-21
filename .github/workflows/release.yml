@@ -680,7 +680,7 @@ jobs:
       (needs.website.result == 'success' || needs.website.result == 'skipped') &&
       (needs.mac.result == 'success' || needs.mac.result == 'skipped') &&
       (needs.android.result == 'success' || needs.android.result == 'skipped') &&
-      (needs.android-core-ios.result == 'success' || needs.android-core-ios.result == 'skipped') &&
+      (needs['android-core-ios'].result == 'success' || needs['android-core-ios'].result == 'skipped') &&
       (needs.mac.result == 'success' || needs.android.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 10

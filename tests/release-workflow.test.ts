@@ -90,6 +90,7 @@ test('the classifier emits GitHub job outputs without installing dependencies', 
   assert.match(lines, /^version=\d+\.\d+\.\d+$/m);
 });
 type Result = 'success' | 'skipped' | 'failure' | 'cancelled';
+const releaseJobs = ['changes', 'release', 'website', 'mac', 'android', 'android-core-ios'];
 function publishes(results: Partial<Record<string, Result>>, event = 'push', ref = 'refs/heads/main', cancelled = false) {
   const expression = workflow.match(/ {2}publish:\n[\s\S]*?\n {4}if: >-\n([\s\S]*?)\n {4}runs-on:/)?.[1];
   assert.ok(expression);
@@ -97,7 +98,7 @@ function publishes(results: Partial<Record<string, Result>>, event = 'push', ref
     always: () => true,
     cancelled: () => cancelled,
     github: { event_name: event, ref },
-    needs: Object.fromEntries(['changes', 'release', 'website', 'mac', 'android'].map((job) => [job, { result: results[job] ?? 'skipped' }])),
+    needs: Object.fromEntries(releaseJobs.map((job) => [job, { result: results[job] ?? 'skipped' }])),
   });
 }
 test('publishing accepts unaffected skipped jobs but requires a successful app build on main', () => {
@@ -106,8 +107,7 @@ test('publishing accepts unaffected skipped jobs but requires a successful app b
   void (assert.equal(publishes({ changes: 'success', website: 'success' }), false), assert.equal(publishes({ changes: 'success', mac: 'success' }, 'pull_request'), false));
   assert.equal(publishes({ changes: 'success', mac: 'success' }, 'workflow_dispatch', 'refs/heads/feature'), false);
   assert.equal(publishes({ changes: 'success', mac: 'success' }, 'push', 'refs/heads/main', true), false);
-  for (const job of ['changes', 'release', 'website', 'mac', 'android'])
-    for (const result of ['failure', 'cancelled'] as const) assert.equal(publishes({ changes: 'success', mac: 'success', android: 'success', [job]: result }), false, `${job}: ${result}`);
+  for (const job of releaseJobs) for (const result of ['failure', 'cancelled'] as const) assert.equal(publishes({ changes: 'success', mac: 'success', android: 'success', [job]: result }), false, `${job}: ${result}`);
 });
 test('the app-card template ships in the Mac app and is checked with the office build; the smoke script reruns everything', () => {
   void (assert.deepEqual(checksFor(['templates/whiteboard-app/src/App.tsx']), { ...none, node: true, mac: true }), assert.deepEqual(checksFor(['.github/scripts/app-card-smoke.mjs']), all));
