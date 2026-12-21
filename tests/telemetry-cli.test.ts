@@ -142,6 +142,38 @@ test('mcp, clicks and errors return complete matching events rather than summari
   assert.deepEqual(query(home, 'errors', '--since', '7d', '--type', 'mcp.tool_call'), [old, failed]);
 });
 
+test('errors includes failed nudges and completed setups with failures, not routine coordination', (t) => {
+  const home = office(t);
+  const lifecycle = { src: 'server', surface: 'agent', type: 'worker.lifecycle', worker: 'w1', at: Date.now() } as const;
+  const rows = segment(home, [
+    { ...lifecycle, d: { event: 'nudge', outcome: 'failed' } },
+    { ...lifecycle, d: { event: 'setup', phase: 'done', failures: 1 } },
+    { ...lifecycle, d: { event: 'nudge', outcome: 'delivered' } },
+    { ...lifecycle, d: { event: 'nudge', outcome: 'held' } },
+    { ...lifecycle, d: { event: 'stop', outcome: 'blocked' } },
+    { ...lifecycle, d: { event: 'setup', phase: 'done', failures: 0 } },
+    { ...lifecycle, d: { event: 'setup', phase: 'start', failures: 1 } },
+  ]);
+  assert.deepEqual(query(home, 'tail', '--type', 'worker.lifecycle'), rows);
+  assert.deepEqual(query(home, 'errors', '--type', 'worker.lifecycle'), rows.slice(0, 2));
+});
+
+test('errors excludes only the stateless MCP GET probe among failed requests', (t) => {
+  const home = office(t);
+  const request = { ...call, type: 'mcp.request', at: Date.now() } as const;
+  const probe = { method: 'GET', status: 405, code: -32000 };
+  const rows = segment(home, [
+    { ...request, d: probe },
+    { ...request, d: { ...probe, method: 'POST' } },
+    { ...request, d: { ...probe, code: -32600 } },
+    { ...request, d: { ...probe, status: 400 } },
+    { ...request, d: { method: 'GET', status: 401, code: 'bad_token' } },
+    { ...request, d: { ...probe, status: 500 } },
+  ]);
+  assert.deepEqual(query(home, 'mcp'), rows);
+  assert.deepEqual(query(home, 'errors', '--type', 'mcp.request'), rows.slice(1));
+});
+
 test('a large final MCP result reaches piped stdout intact', (t) => {
   const home = office(t);
   const content = [{ type: 'text', text: 'one line\n'.repeat(150_000) }];

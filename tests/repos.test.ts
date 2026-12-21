@@ -153,9 +153,11 @@ test('a worker across repositories gets a workspace with a worktree of each on o
   }
   rmSync(path.join(ws, 'api'), { recursive: true });
   assert.equal((await workers.rebuild(w.id)).rebuilt, true);
+  // Rebuilding includes a real worktree setup and a second process launch under coverage.
   await waitFor(
     () => f.starts(),
     (s) => s.length === 2,
+    20_000,
   );
   assert.equal(readFileSync(path.join(ws, 'api', 'rebuilt.txt'), 'utf8').trim(), 'ready');
   for (const name of ['web', 'admin']) assert.equal(existsSync(path.join(ws, name, 'rebuilt.txt')), false);

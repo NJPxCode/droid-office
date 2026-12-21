@@ -489,8 +489,6 @@ class GpuContext {
         this.shelfX = 0;
         this.shelfY = 0;
         this.shelfH = 0;
-        this.probe = null;
-        this.probeObserver = null;
         this.flushScheduled = false;
         this.lost = false;
         this.canvas = canvas;
@@ -558,27 +556,13 @@ class GpuContext {
         this.shelfY = 0;
         this.shelfH = 0;
     }
-    // Resize observers run after this frame's animation callbacks and before
-    // paint, so every terminal that rendered this frame lands in one flush.
+    // WTerm renders scheduled terminals in one callback. Copy their tiles
+    // before paint, even when a resize observer triggers a direct render.
     scheduleFlush() {
         if (this.flushScheduled)
             return;
         this.flushScheduled = true;
-        if (!this.probe) {
-            this.probe = document.createElement("div");
-            this.probe.style.cssText =
-                "position:fixed;left:0;top:0;height:0;width:0;visibility:hidden;pointer-events:none";
-            this.probe.setAttribute("aria-hidden", "true");
-            this.probeObserver = new ResizeObserver(() => {
-                if (this.flushScheduled)
-                    this.flush();
-            });
-        }
-        if (!this.probe.isConnected) {
-            document.body.appendChild(this.probe);
-            this.probeObserver.observe(this.probe);
-        }
-        this.probe.style.width = this.probe.style.width === "1px" ? "2px" : "1px";
+        queueMicrotask(() => this.flush());
     }
     atlas(metrics, dpr) {
         const key = `${metrics.fontFamily}|${metrics.fontSize}|${metrics.fontWeight ?? ""}|${metrics.charWidth}|${metrics.rowHeight}|${dpr}`;

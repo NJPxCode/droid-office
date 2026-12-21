@@ -100,6 +100,50 @@ export function patchRendererDts(source) {
     marginAfter?: number;`,
   );
 }
+export function patchGpuRendererJs(source) {
+  const out = replaceExact(
+    source,
+    'GPU probe fields',
+    `        this.probe = null;
+        this.probeObserver = null;
+`,
+    '',
+  );
+  return replaceExact(
+    out,
+    'GPU flush probe',
+    `    // Resize observers run after this frame's animation callbacks and before
+    // paint, so every terminal that rendered this frame lands in one flush.
+    scheduleFlush() {
+        if (this.flushScheduled)
+            return;
+        this.flushScheduled = true;
+        if (!this.probe) {
+            this.probe = document.createElement("div");
+            this.probe.style.cssText =
+                "position:fixed;left:0;top:0;height:0;width:0;visibility:hidden;pointer-events:none";
+            this.probe.setAttribute("aria-hidden", "true");
+            this.probeObserver = new ResizeObserver(() => {
+                if (this.flushScheduled)
+                    this.flush();
+            });
+        }
+        if (!this.probe.isConnected) {
+            document.body.appendChild(this.probe);
+            this.probeObserver.observe(this.probe);
+        }
+        this.probe.style.width = this.probe.style.width === "1px" ? "2px" : "1px";
+    }`,
+    `    // WTerm renders scheduled terminals in one callback. Copy their tiles
+    // before paint, even when a resize observer triggers a direct render.
+    scheduleFlush() {
+        if (this.flushScheduled)
+            return;
+        this.flushScheduled = true;
+        queueMicrotask(() => this.flush());
+    }`,
+  );
+}
 export function patchWtermJs(source) {
   let out = source;
   out = replaceExact(
@@ -408,6 +452,8 @@ node tools/vendor-wterm-dom.mjs --upstream=/tmp/wterm/packages/@wterm/dom
    - \`_setScrollTop\` records where a render's programmatic scroll actually landed. After a resize the browser can clamp the tail follow to an older, shorter extent; matching its scroll event against the unclamped target read the pane's own scroll as the user leaving the tail and stranded it in history.
    - A direct \`_doRender\` (the GPU text sync, which shares the runway's 150 ms idle delay, a resize or a prompt jump) drops the runway-only tag of the scheduled render it replaces, so the render that mounts the streamed rows still follows the tail.
 
+3. **GPU flush during terminal fit (\`dist/gpu-renderer.js\`)**: a microtask copies the shared tile batch before paint. A fit can render inside ResizeObserver delivery, where resizing a body-level flush probe would leave an undelivered notification (#699).
+
 ## Fixed upstream
 
 - **Issue #305 (\`_setScrollTop\` forced layout on ALT frames)**: upstream #329 skips a frame's \`scrollTop\` write when it would move less than one pixel, except for explicit restores.
@@ -468,7 +514,8 @@ export function generateExpectedFiles(upstreamDir = UPSTREAM_DIR) {
   const distFiles = collectFiles(path.join(upstreamDir, 'dist'));
   for (const [rel, buf] of distFiles) {
     let outBuf = buf;
-    if (rel === 'renderer.js') outBuf = Buffer.from(patchRendererJs(buf.toString('utf8')), 'utf8');
+    if (rel === 'gpu-renderer.js') outBuf = Buffer.from(patchGpuRendererJs(buf.toString('utf8')), 'utf8');
+    else if (rel === 'renderer.js') outBuf = Buffer.from(patchRendererJs(buf.toString('utf8')), 'utf8');
     else if (rel === 'renderer.d.ts') outBuf = Buffer.from(patchRendererDts(buf.toString('utf8')), 'utf8');
     else if (rel === 'wterm.js') outBuf = Buffer.from(patchWtermJs(buf.toString('utf8')), 'utf8');
     files.set(path.join('dist', rel), outBuf);
