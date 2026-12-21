@@ -329,11 +329,6 @@ export class WTermAdapter {
       const colors = { ...TERM_THEME, ...this.options.theme };
       const rgb = (k: keyof typeof TERM_THEME) => Number.parseInt((/^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/i.test(colors[k]) ? colors[k].slice(0, 7) : TERM_THEME[k]).slice(1), 16);
       t.setThemeColors({ foreground: rgb('foreground'), background: rgb('background'), cursor: rgb('cursor'), palette: palette.map(rgb) });
-      const gpu = (t as unknown as { renderer?: { gpuWanted?: boolean; yieldToDom?: () => void } }).renderer;
-      if (this.options.renderer === 'webgl' && gpu && typeof gpu.gpuWanted === 'boolean') {
-        gpu.gpuWanted = !/^#[0-9a-f]{6}(?!ff)[0-9a-f]{2}$/i.test(colors.background);
-        if (!gpu.gpuWanted) gpu.yieldToDom?.();
-      }
       void (this.root.style.setProperty('--office-pane-bg', colors.background), this.root.style.setProperty('--term-selection-bg', colors.selectionBackground));
     }
     if (key === 'cursorBlink') void (this.root.classList.toggle('cursor-blink', this.options.cursorBlink === true), this.root.classList.toggle('cursor-steady', this.options.cursorBlink === false));

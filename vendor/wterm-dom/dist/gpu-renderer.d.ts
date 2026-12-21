@@ -4,6 +4,7 @@ export interface GpuMetrics {
     rowHeight: number;
     fontFamily: string;
     fontSize: number;
+    fontWeight?: string;
 }
 export interface GpuPalette {
     fg: number;
@@ -11,6 +12,28 @@ export interface GpuPalette {
     cursor: number;
     ansi: number[];
 }
+/**
+ * Returns the procedural mask for a box-drawing character DOM rows draw as
+ * strokes, or 0. Bold light lines take the heavy stroke, as in the DOM.
+ */
+export declare function boxMask(cp: number, bold: boolean): number;
+/**
+ * Where DOM rows paint text decorations, in device pixels from the row top:
+ * Chromium's auto thickness is a tenth of the font size, at least one CSS
+ * pixel and floored to whole pixels; underlines start half of it (at least one
+ * pixel) below the baseline, and line-through is centered a third of the
+ * ascent above it.
+ */
+export declare function lineMetrics(fontSize: number, ascent: number, baseline: number, dpr: number): {
+    underlineTop: number;
+    thickness: number;
+    strikeCenter: number;
+    dotUnit: number;
+    styledThickness: number;
+    doubleOffset: number;
+    waveStep: number;
+    waveDepth: number;
+};
 export type GpuCursor = {
     row: number;
     col: number;
