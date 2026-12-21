@@ -153,7 +153,7 @@ export function terminalRows(net: Net) {
         card('Terminal text size', { desc: desc('How big terminal text draws. The A− and A+ buttons over a terminal change it too.'), control: h('div.volume', {}, size, sizeValue) }),
         card('Line spacing', { desc: desc('The room between rows of text. Compact fits the most rows on screen.'), control: lineHeight.row }),
         card('GPU text', {
-          desc: desc('Draws streaming output with WebGL, using a third to almost half less CPU. Selection, Find, history and images still draw as text, and so do glass themes. Applies to terminals opened afterwards.'),
+          desc: desc('Draws streaming output with WebGL, using a third to three quarters less CPU. Selection, Find, history and images still draw as text. Applies to terminals opened afterwards.'),
           control: gpu.el,
         }),
       ),

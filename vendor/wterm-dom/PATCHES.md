@@ -1,16 +1,23 @@
 # Vendored `@wterm/dom`
 
-- **Upstream source**: `https://github.com/vercel-labs/wterm` commit `22ec25e74e2a3985864801df238f4033de572113` (`main` on 2026-12-05, after `v0.6.1`), directory `packages/@wterm/dom`. Its `package.json` still reports `0.6.1` and it runs on the published `@wterm/core@0.6.1`, whose only later change is its source maps.
+- **Source**: `https://github.com/nikships/wterm` commit `779ae852016035dea45276b6247f6760964fc6e1` (branch `office/gpu-text`), directory `packages/@wterm/dom`. It is `https://github.com/vercel-labs/wterm` `main` at `22ec25e74e2a3985864801df238f4033de572113` (2026-12-05, after `v0.6.1`) plus the commits listed below. Its `package.json` still reports `0.6.1` and it runs on the published `@wterm/core@0.6.1`, whose only later change is its source maps.
 - **Unreleased upstream fixes included**: #325 (macOS Ctrl+V reaches the program, the input textarea follows a shrinking buffer, touch keyboards stop doubling words), #326 (`--term-block-bg`, quadrant and box-drawing seams), #327 (copying across unmounted history), #328 (Find keeps its matches across writes, Firefox scroll jitter) and #329 (no redundant `scrollTop` writes, focus reports keep the scroll position, SGR wheel reports follow scrolled distance).
+- **Open upstream pull request included**: #346 (WebGL wide-cell UVs, glyph centering and weight, scrollback height kept in sync during GPU frames).
+- **WebGL renderer fixes on the fork, each proposed upstream separately**:
+  - The default background stays unpainted in GPU frames, so translucent themes and Kitty images below the text show through, and the stale DOM grid under the canvas is hidden.
+  - Box-drawing lines (light, heavy and rounded, as DOM rows stroke them) are drawn by the shader instead of font glyphs.
+  - Text, underlines and strikethrough sit on the baseline DOM rows use (font metrics rounded to whole CSS pixels, half-leading floored).
+  - Double, curly, dotted and dashed underlines and SGR 58 underline colors from the Ghostty core.
+  - Dim cells fade the whole pixel like DOM `opacity: 0.5`, color glyph edges keep straight alpha, and a lost WebGL context shows the DOM rows again.
 - **License**: Apache-2.0 (see `LICENSE` in this directory, preserved unmodified from upstream)
 - **Generator**: `node tools/vendor-wterm-dom.mjs --upstream=<built @wterm/dom>` (verify with `node tools/vendor-wterm-dom.mjs --check`)
 
-## Rebuilding from upstream source
+## Rebuilding from source
 
-The upstream build is reproducible: `v0.6.1` built this way matches the published npm `dist/` byte for byte.
+The build is reproducible: upstream `v0.6.1` built this way matches the published npm `dist/` byte for byte.
 
 ```sh
-git clone https://github.com/vercel-labs/wterm /tmp/wterm && git -C /tmp/wterm checkout 22ec25e74e2a3985864801df238f4033de572113
+git clone https://github.com/nikships/wterm /tmp/wterm && git -C /tmp/wterm checkout 779ae852016035dea45276b6247f6760964fc6e1
 (cd /tmp/wterm && pnpm install --frozen-lockfile --filter "@wterm/dom..." && pnpm --filter "@wterm/dom..." run build)
 node tools/vendor-wterm-dom.mjs --upstream=/tmp/wterm/packages/@wterm/dom
 ```
@@ -24,14 +31,14 @@ node tools/vendor-wterm-dom.mjs --upstream=/tmp/wterm/packages/@wterm/dom
    - Keeps that quiet-tail runway repaint from moving a fractional reader position. The repaint is tagged only when a new render was actually scheduled, so a paused fit cannot suppress the settled tail follow.
    - Leaves native scroll mechanics untouched (`scroll` remains passive; no `wheel` or `pointerdown` interception).
    - Preserves all Droid Office internal hooks (`_pendingResizeScrollTop`, `_shouldScrollToBottom`, `clearDirty`).
-2. **GPU text keeps following the tail (`dist/wterm.js`, `dist/renderer.js`)**: with `renderer: 'webgl'`, GPU frames leave DOM scrollback behind until output idles, so the scroll extent lags the buffer.
-   - `_setScrollTop` records where a render's programmatic scroll actually landed. After a resize the browser clamps the tail follow to the older, shorter extent; matching its scroll event against the unclamped target read the pane's own scroll as the user leaving the tail and stranded it in history.
+2. **GPU text keeps following the tail (`dist/wterm.js`)**: with `renderer: 'webgl'`, GPU frames leave DOM scrollback rows to an idle text sync.
+   - `_setScrollTop` records where a render's programmatic scroll actually landed. After a resize the browser can clamp the tail follow to an older, shorter extent; matching its scroll event against the unclamped target read the pane's own scroll as the user leaving the tail and stranded it in history.
    - A direct `_doRender` (the GPU text sync, which shares the runway's 150 ms idle delay, a resize or a prompt jump) drops the runway-only tag of the scheduled render it replaces, so the render that mounts the streamed rows still follows the tail.
-   - Each GPU frame stretches the bottom scrollback spacer to the parsed history, so the scroll extent and the tail follow land where DOM text would put them. A frame whose history shrank below the mounted rows paints as DOM text instead.
 
 ## Fixed upstream
 
 - **Issue #305 (`_setScrollTop` forced layout on ALT frames)**: upstream #329 skips a frame's `scrollTop` write when it would move less than one pixel, except for explicit restores.
+- **GPU scroll extent**: #346 keeps the scrollback height matched to the buffer on every GPU frame, replacing the Office patch that stretched the bottom spacer.
 
 ## Packaging for fresh `npm ci`
 

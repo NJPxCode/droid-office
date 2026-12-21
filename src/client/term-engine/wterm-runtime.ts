@@ -296,6 +296,10 @@ function attachWtermLinks(adapter: WTermAdapter, paths?: TerminalPaths) {
       const marker = core.trackPosition({ row, col: 0 });
       if (!marker) return missingLine;
       void (adapter.cancelReaderRestore(), root.dispatchEvent(new Event(searchStarting)));
+      // The highlight lives on DOM rows, which a GPU frame would cover with stale text, so hold DOM text until it clears.
+      const host = native as unknown as { renderer?: { gpuWanted?: boolean }; _onTextNeeded?: () => void };
+      const gpu = host.renderer?.gpuWanted ? host.renderer : undefined;
+      if (gpu) void ((gpu.gpuWanted = false), host._onTextNeeded?.());
       const text = rows.logical(row)!.text;
       let [prevSize, scrolled] = ['', false];
       const paint = () => {
@@ -324,6 +328,7 @@ function attachWtermLinks(adapter: WTermAdapter, paths?: TerminalPaths) {
         observer.disconnect(),
         sub.dispose(),
         marker.dispose(),
+        gpu && (gpu.gpuWanted = true),
         grid.querySelectorAll('.wterm-find-line').forEach((el) => el.classList.remove('wterm-find-line')));
       return paint(), undefined;
     };

@@ -1216,7 +1216,9 @@ export class WTerm {
         }, TEXT_SYNC_IDLE_MS);
     }
     _syncText() {
-        if (!this.renderer?.textStale || this._destroyed)
+        if (!this.renderer?.textStale ||
+            !this._canRender() ||
+            this._synchronizedOutputState === "held")
             return;
         this.renderer.requestText();
         this._doRender();
