@@ -47,7 +47,9 @@ export function registerReporting(server: OfficeMcpServer, deps: OfficeMcpDeps):
     .array(z.string().trim().min(1).max(1024))
     .max(PROMPT_IMAGES_MAX)
     .optional()
-    .describe('Optional produced image file paths, uploaded image ids, or Whiteboard card ids to return as downloadable Tailnet URLs and ids.');
+    .describe(
+      "Image file paths, uploaded image ids, or Whiteboard card ids to return as downloadable Tailnet URLs and ids. Paths must resolve inside your working folder, the floor repository, or the Office daemon's temp directory (which may differ from /tmp on macOS). Prefer a relative path like artifacts/proof.png.",
+    );
   const fallbackStores = new WeakMap<object, OfficeImageStore>();
   const resolveSubagentImages = (caller: OfficeMcpCaller, explicit: readonly string[] | undefined, reportText: string | undefined): { ok: true; images: StoredImageMeta[]; store: OfficeImageStore } | { ok: false; error: string } => {
     const floor = ownFloor(caller);
