@@ -4,7 +4,7 @@ import { pipeline } from 'node:stream/promises';
 import { parseArgs } from 'node:util';
 import { telemetryDataDir } from './config.js';
 import { DROID_SESSIONS_DIR, SESSION_ID } from './droid-session.js';
-import { readTelemetry, telemetryStatus } from './telemetry/store.js';
+import { readTelemetry, type TelemetryEvent, telemetryStatus } from './telemetry/store.js';
 
 const HELP = `Usage: droid-office telemetry <command> [options]
 
@@ -95,6 +95,18 @@ async function transcriptPath(session: string) {
   return null;
 }
 
+function isFailure({ type, d }: TelemetryEvent): boolean {
+  if (type.endsWith('.error') || d.error || d.level === 'error' || d.ok === false) return true;
+  if (type === 'worker.lifecycle') {
+    if (d.event === 'nudge') return d.outcome === 'failed';
+    return d.event === 'setup' && d.phase === 'done' && typeof d.failures === 'number' && d.failures > 0;
+  }
+  if (type === 'mcp.tool_call') return typeof d.outcome === 'string' && d.outcome !== 'ok';
+  // The stateless Office MCP endpoint declines the client's event stream probe.
+  if (type === 'mcp.request' && d.method === 'GET' && d.status === 405 && d.code === -32000) return false;
+  return typeof d.status === 'number' && d.status >= 400;
+}
+
 async function* lines({ command, project, home, worker, aid, session, type, since, until }: ReturnType<typeof parse>) {
   const dataDir = telemetryDataDir(project, home);
   if (command === 'status') {
@@ -107,11 +119,7 @@ async function* lines({ command, project, home, worker, aid, session, type, sinc
     if ((worker && worker !== event.worker) || (aid && aid !== event.aid) || (session && session !== event.sessionId) || (type && type !== event.type)) continue;
     if (command === 'mcp' && !event.type.startsWith('mcp.')) continue;
     if (command === 'clicks' && event.type !== 'ui.click') continue;
-    if (command === 'errors') {
-      const { error, level, outcome, status, ok } = event.d;
-      const failed = event.type.endsWith('.error') || error || level === 'error' || ok === false || (typeof status === 'number' && status >= 400) || (typeof outcome === 'string' && outcome !== 'ok');
-      if (!failed) continue;
-    }
+    if (command === 'errors' && !isFailure(event)) continue;
     yield `${JSON.stringify(session ? { ...event, transcript } : event)}\n`;
   }
 }
