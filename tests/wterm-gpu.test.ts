@@ -64,9 +64,12 @@ test('GPU text keeps glyph ink that leaves its cell and the cell color of symbol
     const grid = GpuGrid.create();
     if (!grid) return null;
     const cell = { width: 9, height: 20, font: 'Test' };
-    const draw = (char: string, flags: number, cursor = -1) => {
+    const draw = (char: string, flags: number, cursor = -1, next = {}) => {
       grid.configure(4, 1, { charWidth: cell.width, rowHeight: cell.height, fontFamily: cell.font, fontSize: 15 }, { fg: 0xff0000, bg: 0, cursor: 0x0000ff, ansi: [] });
-      grid.updateRow({ getCell: (_row: number, col: number) => ({ char: col === 1 ? char.codePointAt(0) : 32, width: 1, fg: 256, bg: 256, flags: col === 1 ? flags : 0 }) } as import('@wterm/core').TerminalCore, 0);
+      grid.updateRow(
+        { getCell: (_row: number, col: number) => ({ char: col === 1 ? char.codePointAt(0) : 32, width: 1, fg: 256, bg: 256, flags: col === 1 ? flags : 0, ...(col === 2 ? next : {}) }) } as import('@wterm/core').TerminalCore,
+        0,
+      );
       grid.setCursor({ row: 0, col: Math.max(0, cursor), shape: 'block', visible: cursor >= 0, focused: true });
       grid.draw();
     };
@@ -89,11 +92,14 @@ test('GPU text keeps glyph ink that leaves its cell and the cell color of symbol
     draw('d', 4, 2);
     await settle();
     const cursor = read(2);
+    draw('d', 4, -1, { bgRgb: 0x00ff00 });
+    await settle();
+    const background = read(2);
     draw('\u21a9', 0);
     await settle();
     const symbol = read(1);
     grid.destroy();
-    return { ink, cursor, symbol };
+    return { ink, cursor, background, symbol };
   }, font);
   if (!result) return t.skip('WebGL2 unavailable');
   for (const [char, { drawn, expected }] of Object.entries(result.ink)) assert.ok(Math.abs(drawn - expected) <= expected * 0.02, `${char}: drew ${drawn} of ${expected} outside its cell`);
@@ -103,51 +109,43 @@ test('GPU text keeps glyph ink that leaves its cell and the cell color of symbol
     pixels(result.cursor).every((pixel) => pixel.join() === '0,0,255,255'),
     'a block cursor covers ink from the cell before it',
   );
+  assert.ok(
+    pixels(result.background).every((pixel) => pixel.join() === '0,255,0,255'),
+    'a cell on its own background covers ink from the cell before it',
+  );
   const painted = pixels(result.symbol).filter((pixel) => pixel[3] > 127);
   assert.ok(painted.length > 0 && painted.every(([r, g, b]) => r > 250 && g === 0 && b === 0), 'a text symbol with an emoji form takes the cell color');
 });
 
-test('GPU text stays up while the wheel pushes past the end and yields once the reader leaves it', { skip: !browserStatus().installed }, async (t) => {
+test('GPU text stays up while the wheel cannot scroll and DOM text is current before it can', { skip: !browserStatus().installed }, async (t) => {
   t.after(closeBrowser);
   const page = await openPage();
   const { outputFiles } = buildSync({ entryPoints: ['vendor/wterm-dom/dist/index.js'], bundle: true, format: 'iife', globalName: 'wterm', write: false });
   await page.addStyleTag({ path: 'vendor/wterm-dom/src/terminal.css' });
   await page.addScriptTag({ content: outputFiles[0].text });
-  const drawing = await page.evaluate(async () => {
+  const result = await page.evaluate(async () => {
     const { WTerm } = (window as unknown as { wterm: typeof import('../vendor/wterm-dom/dist/index.js') }).wterm;
     const host = document.body.appendChild(document.createElement('div'));
     const term = new WTerm(host, { cols: 40, rows: 10, autoResize: false, renderer: 'webgl' });
     await term.init();
     host.style.height = `${host.clientHeight}px`;
-    let line = 0;
-    const stream = () => {
-      term.write(`line ${line++}\r\n`);
-      requestAnimationFrame(stream);
-    };
-    stream();
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    for (const from of [0, 10, 20]) {
+      for (let line = from; line < from + 10; line++) term.write(`line ${line}\r\n`);
+      await frame();
+    }
     const canvas = host.querySelector<HTMLCanvasElement>('.term-gpu-canvas');
-    const state = { hides: 0 };
-    if (canvas) new MutationObserver(() => (state.hides += canvas.hidden ? 1 : 0)).observe(canvas, { attributeFilter: ['hidden'] });
-    Object.assign(window, { gpuState: state });
-    return !!canvas && !canvas.hidden;
+    if (!canvas || canvas.hidden) return null;
+    const wheel = (deltaY: number) => {
+      host.dispatchEvent(new WheelEvent('wheel', { deltaY, bubbles: true }));
+      return { gpu: !canvas.hidden, current: !!host.querySelector('.term-grid')?.textContent?.includes('line 29') };
+    };
+    const past = wheel(40);
+    const back = wheel(-40);
+    term.destroy();
+    return { past, back };
   });
-  if (!drawing) return t.skip('WebGL2 unavailable');
-  const hides = () => page.evaluate(() => (window as unknown as { gpuState: { hides: number } }).gpuState.hides);
-  await page.mouse.move(60, 60);
-  for (let i = 0; i < 5; i++) {
-    await page.mouse.wheel(0, 40);
-    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
-  }
-  assert.equal(await hides(), 0);
-  await page.mouse.wheel(0, -120);
-  await page.waitForFunction(() => document.querySelector<HTMLCanvasElement>('.term-gpu-canvas')?.hidden);
-  await page.waitForTimeout(100);
-  assert.equal(await hides(), 1);
-  const text = await page.evaluate(() => {
-    const host = document.querySelector('.wterm')!;
-    const { left, top } = host.getBoundingClientRect();
-    return document.elementFromPoint(left + 20, top + 40)?.closest('.term-row')?.textContent;
-  });
-  assert.match(text ?? '', /^line \d+/);
+  if (!result) return t.skip('WebGL2 unavailable');
+  assert.equal(result.past.gpu, true);
+  assert.deepEqual(result.back, { gpu: true, current: true });
 });

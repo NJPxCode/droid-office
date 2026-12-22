@@ -820,6 +820,26 @@ export class GpuGrid {
             data[o + 4] = (mask | (deco << 16)) >>> 0;
             data[o + 5] = wide ? 2 : 1;
             data[o + 6] = ul;
+            if (this.inkRows[row] & 2) {
+                if (mask && cell.char >= 0x2580)
+                    this.coverInk(o);
+                else if (!clear)
+                    this.coverInk(o, data[o + 1]);
+            }
+        }
+    }
+    /**
+     * Ends ink from the cells before instance `o` at its left edge, as a DOM span's
+     * background does. Cells already on `background` keep their ink over it.
+     */
+    coverInk(o, background) {
+        const data = this.data;
+        const shift = 16 + DECO_INK_RIGHT_SHIFT;
+        const row = o - (o % (this.cols * STRIDE));
+        for (let p = Math.max(row, o - (MAX_INK_CELLS + 1) * STRIDE); p < o; p += STRIDE) {
+            const free = (o - p) / STRIDE - data[p + 5];
+            if (((data[p + 4] >>> shift) & 3) > free && data[p + 1] !== background)
+                data[p + 4] = ((data[p + 4] & ~(3 << shift)) | (free << shift)) >>> 0;
         }
     }
     /** The atlas was cleared for space since these rows were written. */
@@ -903,13 +923,7 @@ export class GpuGrid {
                 // where the cell leaves the default background unpainted.
                 this.data[o + 2] = (this.data[o + 1] | 0xff) >>> 0;
                 this.data[o + 1] = ((cur << 8) | 0xff) >>> 0;
-                // The block covers ink reaching it from the cells before it.
-                const shift = 16 + DECO_INK_RIGHT_SHIFT;
-                for (let p = from; p < o; p += STRIDE) {
-                    const free = (o - p) / STRIDE - this.data[p + 5];
-                    if (((this.data[p + 4] >>> shift) & 3) > free)
-                        this.data[p + 4] = ((this.data[p + 4] & ~(3 << shift)) | (free << shift)) >>> 0;
-                }
+                this.coverInk(o);
             }
             else {
                 const bit = c.shape === "bar" ? DECO_CURSOR_BAR : DECO_CURSOR_UNDERLINE;

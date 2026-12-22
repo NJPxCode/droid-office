@@ -341,6 +341,37 @@ uniform vec2 cellSize;`,
                 this.inkRows[row] |= (left ? 1 : 0) | (right ? 2 : 0);`,
   );
   patch(
+    'GPU cell background over ink',
+    `            data[o + 6] = ul;
+        }
+    }
+`,
+    `            data[o + 6] = ul;
+            if (this.inkRows[row] & 2) {
+                if (mask && cell.char >= 0x2580)
+                    this.coverInk(o);
+                else if (!clear)
+                    this.coverInk(o, data[o + 1]);
+            }
+        }
+    }
+    /**
+     * Ends ink from the cells before instance \`o\` at its left edge, as a DOM span's
+     * background does. Cells already on \`background\` keep their ink over it.
+     */
+    coverInk(o, background) {
+        const data = this.data;
+        const shift = 16 + DECO_INK_RIGHT_SHIFT;
+        const row = o - (o % (this.cols * STRIDE));
+        for (let p = Math.max(row, o - (MAX_INK_CELLS + 1) * STRIDE); p < o; p += STRIDE) {
+            const free = (o - p) / STRIDE - data[p + 5];
+            if (((data[p + 4] >>> shift) & 3) > free && data[p + 1] !== background)
+                data[p + 4] = ((data[p + 4] & ~(3 << shift)) | (free << shift)) >>> 0;
+        }
+    }
+`,
+  );
+  patch(
     'GPU cursor save',
     `            const saved = this.data.slice(o, o + STRIDE);`,
     `            const from = Math.max(c.row * this.cols * STRIDE, o - (MAX_INK_CELLS + 1) * STRIDE);
@@ -351,13 +382,7 @@ uniform vec2 cellSize;`,
     `                this.data[o + 1] = ((cur << 8) | 0xff) >>> 0;
             }`,
     `                this.data[o + 1] = ((cur << 8) | 0xff) >>> 0;
-                // The block covers ink reaching it from the cells before it.
-                const shift = 16 + DECO_INK_RIGHT_SHIFT;
-                for (let p = from; p < o; p += STRIDE) {
-                    const free = (o - p) / STRIDE - this.data[p + 5];
-                    if (((this.data[p + 4] >>> shift) & 3) > free)
-                        this.data[p + 4] = ((this.data[p + 4] & ~(3 << shift)) | (free << shift)) >>> 0;
-                }
+                this.coverInk(o);
             }`,
   );
   patch('GPU cursor restore', `            this.data.set(saved, o);`, `            this.data.set(saved, from);`);
@@ -717,7 +742,7 @@ node tools/vendor-wterm-dom.mjs --upstream=/tmp/wterm/packages/@wterm/dom
 
 3. **GPU flush during terminal fit (\`dist/gpu-renderer.js\`)**: a microtask copies the shared tile batch before paint. A fit can render inside ResizeObserver delivery, where resizing a body-level flush probe would leave an undelivered notification (#699).
 4. **GPU glyph ink outside the cell (\`dist/gpu-renderer.js\`)**: slanted letters and symbols wider than their cell keep the ink that hangs over the neighboring cells, as in DOM rows.
-   - An atlas glyph takes up to three extra slots on each side its ink needs. After the cells, two blended draws add the ink left and right of them, skipped when no row has any. A focused block cursor covers ink reaching it from the cells before it.
+   - An atlas glyph takes up to three extra slots on each side its ink needs. After the cells, two blended draws add the ink left and right of them, skipped when no row has any. A block element, a focused block cursor or a cell on a different background covers ink reaching it from the cells before it.
    - A glyph counts as color only if the font painted it in color. Text symbols with an emoji form (✔ ⚠ ☐) take the cell's color.
 5. **GPU text during wheel input (\`dist/wterm.js\`)**: a wheel event brings the DOM text current only when it can scroll back into history, and never hides the GPU canvas itself. The canvas scrolls with the rows, and the render after a scroll that leaves the tail hides it. Wheel events past the end or sent to the application no longer alternate between GPU and DOM text.
 
