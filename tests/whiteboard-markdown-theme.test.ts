@@ -86,7 +86,7 @@ ${'longpath'.repeat(20)}
   const markdown = { entry: 'index.html', files: { 'index.html': pageFile, 'document.md': mdFile } };
   void (await page.clock.install({ time: 0 }), await page.clock.pauseAt(1000), await open(markdown), await page.clock.resume());
   const frame = page.locator('iframe');
-  void (assert.equal(await frame.evaluate((el) => el.clientWidth), 800), await page.locator('.wb-surface').evaluate((el) => (el.style.width = '360px')));
+  void (await page.waitForFunction(() => document.querySelector('iframe')?.clientWidth === 800), await page.locator('.wb-surface').evaluate((el) => (el.style.width = '360px')));
   void (await page.waitForFunction(() => document.querySelector('iframe')?.clientWidth === 360), assert.equal((await frame.boundingBox())?.width, 360));
   const reader = page.frameLocator('iframe');
   const root = reader.locator('html');

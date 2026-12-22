@@ -112,10 +112,17 @@ export class WTerm {
         this.resizeObserver = null;
         this._destroyed = false;
         this._textSyncTimer = null;
-        /** Selection and wheel scrolling start from current DOM text. */
+        /** Selection starts from current DOM text. */
         this._onTextNeeded = () => {
             this._syncText();
             this.renderer?.yieldToDom();
+        };
+        // The canvas scrolls with the rows, and the render after a scroll that leaves
+        // the tail hides it. Hiding it here would flash DOM text on every wheel event
+        // that cannot scroll: past the end, or sent to the application.
+        this._onHistoryWheel = (event) => {
+            if (Math.min(event.deltaX, event.deltaY) < 0 && this.element.scrollTop > 0)
+                this._syncText();
         };
         this._shouldScrollToBottom = false;
         this._pinnedToBottom = true;
@@ -196,7 +203,7 @@ export class WTerm {
         this._rendererOption = options.renderer ?? "dom";
         if (this._rendererOption === "webgl") {
             element.addEventListener("mousedown", this._onTextNeeded, true);
-            element.addEventListener("wheel", this._onTextNeeded, {
+            element.addEventListener("wheel", this._onHistoryWheel, {
                 capture: true,
                 passive: true,
             });
@@ -1782,7 +1789,7 @@ export class WTerm {
             clearTimeout(this._tailRunwayTimer);
         this._tailRunwayTimer = null;
         this.element.removeEventListener("mousedown", this._onTextNeeded, true);
-        this.element.removeEventListener("wheel", this._onTextNeeded, true);
+        this.element.removeEventListener("wheel", this._onHistoryWheel, true);
         if (this.resizeObserver)
             this.resizeObserver.disconnect();
         if (this._visualViewportFrame)
