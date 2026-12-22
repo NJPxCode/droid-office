@@ -15,6 +15,10 @@ const DECO_CURSOR_BAR = 32;
 const DECO_CURSOR_UNDERLINE = 64;
 const DECO_CURSOR_HOLLOW = 128;
 const DECO_DIM = 256;
+// Cells of glyph ink left and right of the cell, two bits each.
+const DECO_INK_LEFT_SHIFT = 9;
+const DECO_INK_RIGHT_SHIFT = 11;
+const MAX_INK_CELLS = 3;
 const UNDERLINE_STYLES = {
     single: 1,
     double: 2,
@@ -42,6 +46,8 @@ uniform vec2 cellSize;
 uniform vec2 viewSize;
 uniform vec2 slotSize;
 uniform float atlasSize;
+// 0 draws the cell; 1 and 2 draw glyph ink left and right of it.
+uniform int part;
 out vec2 vLocal;
 out vec2 vUv;
 flat out vec2 vOrigin;
@@ -56,11 +62,16 @@ vec4 unpack(uint c) {
 void main() {
   float w = float(span);
   vec2 origin = vec2(float(cell & 65535u), float(cell >> 16)) * cellSize;
-  vec2 pos = origin + corner * vec2(cellSize.x * w, cellSize.y);
+  float ink = float((misc >> (part == 1 ? ${16 + DECO_INK_LEFT_SHIFT}u : ${16 + DECO_INK_RIGHT_SHIFT}u)) & 3u);
+  // Neighboring parts compute their shared edge identically, so no pixel is
+  // drawn twice or skipped.
+  float x = part == 0 ? corner.x * w : part == 1 ? (corner.x - 1.0) * ink : w + corner.x * ink;
+  vec2 local = vec2(x, corner.y);
+  vec2 pos = origin + local * cellSize;
   gl_Position = vec4(pos / viewSize * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
   vec2 slotOrigin = vec2(float(slot & 65535u), float(slot >> 16)) * slotSize;
-  vUv = (slotOrigin + corner * vec2(cellSize.x * w, cellSize.y)) / atlasSize;
-  vLocal = corner * vec2(w, 1.0);
+  vUv = (slotOrigin + local * cellSize) / atlasSize;
+  vLocal = local;
   vOrigin = origin;
   vBg = unpack(bg);
   vFg = unpack(fg);
@@ -79,6 +90,7 @@ flat in vec4 vUl;
 flat in uint vMisc;
 flat in float vSpan;
 uniform sampler2D atlas;
+uniform highp int part;
 uniform vec2 cellSize;
 uniform vec2 boxStroke;
 uniform vec4 boxStart;
@@ -192,6 +204,12 @@ float block(uint mask, vec2 p) {
 void main() {
   uint mask = vMisc & 65535u;
   uint deco = vMisc >> 16;
+  if (part != 0) {
+    vec4 t = texture(atlas, vUv);
+    vec4 ink = vec4(((deco & ${DECO_COLOR_GLYPH}u) != 0u ? t.rgb : vFg.rgb) * t.a, t.a);
+    color = (deco & ${DECO_DIM}u) != 0u ? ink * 0.5 : ink;
+    return;
+  }
   // Premultiplied output, so a cell on the default background stays clear.
   vec4 bg = vec4(vBg.rgb * vBg.a, vBg.a);
   vec4 fg = vec4(vFg.rgb, 1.0);
@@ -405,36 +423,72 @@ class GlyphAtlas {
         this.dirty = true;
         this.generation++;
     }
-    /** Packed slot coordinate, with bit 31 set for color (emoji) glyphs. */
+    /**
+     * Whether the font paints this text in its own colors. Many symbols with an
+     * emoji form (✔ ⚠ ☐) come from a text font and take the cell's color, so
+     * only the painted pixels tell.
+     */
+    paintsColor(text, font) {
+        if (!/[\p{Emoji}\p{Extended_Pictographic}]/u.test(text) || /^[\u0000-\u024f]$/.test(text))
+            return false;
+        const width = this.slotW * (2 + MAX_INK_CELLS);
+        this.probe ??= new OffscreenCanvas(width, this.slotH).getContext("2d", { willReadFrequently: true });
+        const probe = this.probe;
+        probe.clearRect(0, 0, width, this.slotH);
+        probe.font = font;
+        probe.fillStyle = "#fff";
+        probe.fillText(text, 0, this.baseline);
+        const { data } = probe.getImageData(0, 0, width, this.slotH);
+        for (let i = 0; i < data.length; i += 4) {
+            if (data[i + 3] > 127 && Math.min(data[i], data[i + 1], data[i + 2]) < 250)
+                return true;
+        }
+        return false;
+    }
+    /**
+     * Packed slot coordinate of the glyph's cell. Bits 27-28 and 29-30 count the
+     * slots its ink takes right and left of that cell; bit 31 marks color glyphs.
+     */
     slot(text, bold, italic, wide) {
         const key = `${bold ? "b" : ""}${italic ? "i" : ""}${wide ? "w" : ""}${text}`;
         const known = this.slots.get(key);
         if (known !== undefined)
             return known;
         const span = wide ? 2 : 1;
-        if (span === 2 && this.nextSlot % this.slotsPerRow === this.slotsPerRow - 1)
-            this.nextSlot++;
+        const ctx = this.ctx;
+        const font = `${italic ? "italic " : ""}${this.weight(bold)}${this.font.size * this.dpr}px ${this.font.family}`;
+        ctx.save();
+        ctx.font = font;
+        ctx.textBaseline = "alphabetic";
+        // DOM rows let slanted and oversized glyphs hang over the next cells.
+        const ink = ctx.measureText(text);
+        const advance = this.cellW * span;
+        const inkRight = Math.ceil(ink.actualBoundingBoxRight);
+        const left = Math.min(MAX_INK_CELLS, Math.ceil(Math.max(0, Math.ceil(ink.actualBoundingBoxLeft)) / this.cellW));
+        // A cell at a fractional offset can cover one device pixel less.
+        const right = inkRight > Math.floor(advance)
+            ? Math.min(MAX_INK_CELLS, Math.max(1, Math.ceil((inkRight - advance) / this.cellW)))
+            : 0;
+        const slots = left + span + right;
+        const room = this.slotsPerRow - (this.nextSlot % this.slotsPerRow);
+        if (slots > room)
+            this.nextSlot += room;
         const capacity = this.slotsPerRow * Math.floor(ATLAS_SIZE / this.slotH);
-        if (this.nextSlot + span > capacity)
+        if (this.nextSlot + slots > capacity)
             this.clear();
-        const index = this.nextSlot;
-        this.nextSlot += span;
+        const index = this.nextSlot + left;
+        this.nextSlot += slots;
         const x = (index % this.slotsPerRow) * this.slotW;
         const y = Math.floor(index / this.slotsPerRow) * this.slotH;
-        const ctx = this.ctx;
-        ctx.save();
         ctx.beginPath();
-        ctx.rect(x, y, Math.ceil(this.cellW * span), this.slotH);
+        ctx.rect(x - left * this.slotW, y, slots * this.slotW, this.slotH);
         ctx.clip();
-        ctx.font = `${italic ? "italic " : ""}${this.weight(bold)}${this.font.size * this.dpr}px ${this.font.family}`;
-        ctx.textBaseline = "alphabetic";
         ctx.fillStyle = "#fff";
         ctx.fillText(text, x, y + this.baseline);
         ctx.restore();
-        const color = /\p{Extended_Pictographic}/u.test(text) &&
-            !/^[\u0000-\u024f]+$/.test(text);
+        const color = this.paintsColor(text, font) ? 1 : 0;
         const coord = (index % this.slotsPerRow) | (Math.floor(index / this.slotsPerRow) << 16);
-        const packed = color ? (coord | 0x80000000) >>> 0 : coord;
+        const packed = (coord | (right << 27) | (left << 29) | (color << 31)) >>> 0;
         this.slots.set(key, packed);
         this.dirty = true;
         return packed;
@@ -510,6 +564,7 @@ class GpuContext {
             "styled",
             "wave",
             "cursorColor",
+            "part",
         ])
             this.uniforms[name] = gl.getUniformLocation(this.program, name);
         this.quad = gl.createBuffer();
@@ -673,6 +728,8 @@ export class GpuGrid {
             this.rows = rows;
             this.dpr = dpr;
             this.data = new Uint32Array(cols * rows * STRIDE);
+            // Rows with ink outside its cell: bit 0 left, bit 1 right.
+            this.inkRows = new Uint8Array(rows);
             const width = Math.ceil(cols * metrics.charWidth * dpr);
             const height = Math.ceil(rows * metrics.rowHeight * dpr);
             this.canvas.style.width = `${width / dpr}px`;
@@ -698,6 +755,7 @@ export class GpuGrid {
         const atlas = this.atlas;
         const data = this.data;
         let o = row * this.cols * STRIDE;
+        this.inkRows[row] = 0;
         for (let col = 0; col < this.cols; col++, o += STRIDE) {
             const cell = core.getCell(row, col);
             data[o] = col | (row << 16);
@@ -705,6 +763,7 @@ export class GpuGrid {
                 col > 0 &&
                 (core.getCell(row, col - 1).width ?? 1) === 2;
             if (continuesWide) {
+                data[o + 4] = 0;
                 data[o + 5] = 0;
                 continue;
             }
@@ -747,9 +806,13 @@ export class GpuGrid {
             let slot = 0;
             if (!mask && text) {
                 const packed = atlas.slot(text, (flags & FLAG_BOLD) !== 0, (flags & FLAG_ITALIC) !== 0, wide);
-                slot = packed & 0x7fffffff;
+                slot = packed & 0x07ffffff;
                 if (packed & 0x80000000)
                     deco |= DECO_COLOR_GLYPH;
+                const right = (packed >>> 27) & 3;
+                const left = (packed >>> 29) & 3;
+                deco |= (left << DECO_INK_LEFT_SHIFT) | (right << DECO_INK_RIGHT_SHIFT);
+                this.inkRows[row] |= (left ? 1 : 0) | (right ? 2 : 0);
             }
             data[o + 1] = ((bg << 8) | (clear ? 0 : 0xff)) >>> 0;
             data[o + 2] = ((fg << 8) | 0xff) >>> 0;
@@ -829,7 +892,8 @@ export class GpuGrid {
             o -= STRIDE;
         }
         if (o >= 0) {
-            const saved = this.data.slice(o, o + STRIDE);
+            const from = Math.max(c.row * this.cols * STRIDE, o - (MAX_INK_CELLS + 1) * STRIDE);
+            const saved = this.data.slice(from, o + STRIDE);
             if (!c.focused) {
                 this.data[o + 4] =
                     (this.data[o + 4] | (DECO_CURSOR_HOLLOW << 16)) >>> 0;
@@ -839,18 +903,39 @@ export class GpuGrid {
                 // where the cell leaves the default background unpainted.
                 this.data[o + 2] = (this.data[o + 1] | 0xff) >>> 0;
                 this.data[o + 1] = ((cur << 8) | 0xff) >>> 0;
+                // The block covers ink reaching it from the cells before it.
+                const shift = 16 + DECO_INK_RIGHT_SHIFT;
+                for (let p = from; p < o; p += STRIDE) {
+                    const free = (o - p) / STRIDE - this.data[p + 5];
+                    if (((this.data[p + 4] >>> shift) & 3) > free)
+                        this.data[p + 4] = ((this.data[p + 4] & ~(3 << shift)) | (free << shift)) >>> 0;
+                }
             }
             else {
                 const bit = c.shape === "bar" ? DECO_CURSOR_BAR : DECO_CURSOR_UNDERLINE;
                 this.data[o + 4] = (this.data[o + 4] | (bit << 16)) >>> 0;
             }
             gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.data);
-            this.data.set(saved, o);
+            this.data.set(saved, from);
         }
         else {
             gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.data);
         }
-        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.cols * this.rows);
+        const cells = this.cols * this.rows;
+        gl.uniform1i(ctx.uniforms.part, 0);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, cells);
+        const ink = this.inkRows.reduce((sides, row) => sides | row, 0);
+        if (ink) {
+            gl.enable(gl.BLEND);
+            gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+            for (const part of [1, 2]) {
+                if (!(ink & part))
+                    continue;
+                gl.uniform1i(ctx.uniforms.part, part);
+                gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, cells);
+            }
+            gl.disable(gl.BLEND);
+        }
         gl.bindVertexArray(null);
         if (this.canvas.width !== width || this.canvas.height !== height) {
             this.canvas.width = width;

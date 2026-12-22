@@ -101,16 +101,18 @@ export function patchRendererDts(source) {
   );
 }
 export function patchGpuRendererJs(source) {
-  const out = replaceExact(
-    source,
+  let out = source;
+  const patch = (label, find, replacement) => {
+    out = replaceExact(out, label, find, replacement);
+  };
+  patch(
     'GPU probe fields',
     `        this.probe = null;
         this.probeObserver = null;
 `,
     '',
   );
-  return replaceExact(
-    out,
+  patch(
     'GPU flush probe',
     `    // Resize observers run after this frame's animation callbacks and before
     // paint, so every terminal that rendered this frame lands in one flush.
@@ -143,6 +145,244 @@ export function patchGpuRendererJs(source) {
         queueMicrotask(() => this.flush());
     }`,
   );
+  patch(
+    'GPU ink bits',
+    `const DECO_DIM = 256;
+`,
+    `const DECO_DIM = 256;
+// Cells of glyph ink left and right of the cell, two bits each.
+const DECO_INK_LEFT_SHIFT = 9;
+const DECO_INK_RIGHT_SHIFT = 11;
+const MAX_INK_CELLS = 3;
+`,
+  );
+  patch(
+    'GPU vertex part uniform',
+    `uniform float atlasSize;
+out vec2 vLocal;`,
+    `uniform float atlasSize;
+// 0 draws the cell; 1 and 2 draw glyph ink left and right of it.
+uniform int part;
+out vec2 vLocal;`,
+  );
+  patch(
+    'GPU vertex position',
+    `  vec2 pos = origin + corner * vec2(cellSize.x * w, cellSize.y);`,
+    `  float ink = float((misc >> (part == 1 ? \${16 + DECO_INK_LEFT_SHIFT}u : \${16 + DECO_INK_RIGHT_SHIFT}u)) & 3u);
+  // Neighboring parts compute their shared edge identically, so no pixel is
+  // drawn twice or skipped.
+  float x = part == 0 ? corner.x * w : part == 1 ? (corner.x - 1.0) * ink : w + corner.x * ink;
+  vec2 local = vec2(x, corner.y);
+  vec2 pos = origin + local * cellSize;`,
+  );
+  patch(
+    'GPU vertex atlas position',
+    `  vUv = (slotOrigin + corner * vec2(cellSize.x * w, cellSize.y)) / atlasSize;
+  vLocal = corner * vec2(w, 1.0);`,
+    `  vUv = (slotOrigin + local * cellSize) / atlasSize;
+  vLocal = local;`,
+  );
+  patch(
+    'GPU fragment part uniform',
+    `uniform sampler2D atlas;
+uniform vec2 cellSize;`,
+    `uniform sampler2D atlas;
+uniform highp int part;
+uniform vec2 cellSize;`,
+  );
+  patch(
+    'GPU fragment ink',
+    `  uint deco = vMisc >> 16;
+  // Premultiplied output`,
+    `  uint deco = vMisc >> 16;
+  if (part != 0) {
+    vec4 t = texture(atlas, vUv);
+    vec4 ink = vec4(((deco & \${DECO_COLOR_GLYPH}u) != 0u ? t.rgb : vFg.rgb) * t.a, t.a);
+    color = (deco & \${DECO_DIM}u) != 0u ? ink * 0.5 : ink;
+    return;
+  }
+  // Premultiplied output`,
+  );
+  patch(
+    'GPU atlas slot',
+    `    /** Packed slot coordinate, with bit 31 set for color (emoji) glyphs. */
+    slot(text, bold, italic, wide) {`,
+    `    /**
+     * Whether the font paints this text in its own colors. Many symbols with an
+     * emoji form (✔ ⚠ ☐) come from a text font and take the cell's color, so
+     * only the painted pixels tell.
+     */
+    paintsColor(text, font) {
+        if (!/[\\p{Emoji}\\p{Extended_Pictographic}]/u.test(text) || /^[\\u0000-\\u024f]$/.test(text))
+            return false;
+        const width = this.slotW * (2 + MAX_INK_CELLS);
+        this.probe ??= new OffscreenCanvas(width, this.slotH).getContext("2d", { willReadFrequently: true });
+        const probe = this.probe;
+        probe.clearRect(0, 0, width, this.slotH);
+        probe.font = font;
+        probe.fillStyle = "#fff";
+        probe.fillText(text, 0, this.baseline);
+        const { data } = probe.getImageData(0, 0, width, this.slotH);
+        for (let i = 0; i < data.length; i += 4) {
+            if (data[i + 3] > 127 && Math.min(data[i], data[i + 1], data[i + 2]) < 250)
+                return true;
+        }
+        return false;
+    }
+    /**
+     * Packed slot coordinate of the glyph's cell. Bits 27-28 and 29-30 count the
+     * slots its ink takes right and left of that cell; bit 31 marks color glyphs.
+     */
+    slot(text, bold, italic, wide) {`,
+  );
+  patch(
+    'GPU atlas allocation',
+    `        const span = wide ? 2 : 1;
+        if (span === 2 && this.nextSlot % this.slotsPerRow === this.slotsPerRow - 1)
+            this.nextSlot++;
+        const capacity = this.slotsPerRow * Math.floor(ATLAS_SIZE / this.slotH);
+        if (this.nextSlot + span > capacity)
+            this.clear();
+        const index = this.nextSlot;
+        this.nextSlot += span;
+        const x = (index % this.slotsPerRow) * this.slotW;
+        const y = Math.floor(index / this.slotsPerRow) * this.slotH;
+        const ctx = this.ctx;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x, y, Math.ceil(this.cellW * span), this.slotH);
+        ctx.clip();
+        ctx.font = \`\${italic ? "italic " : ""}\${this.weight(bold)}\${this.font.size * this.dpr}px \${this.font.family}\`;
+        ctx.textBaseline = "alphabetic";`,
+    `        const span = wide ? 2 : 1;
+        const ctx = this.ctx;
+        const font = \`\${italic ? "italic " : ""}\${this.weight(bold)}\${this.font.size * this.dpr}px \${this.font.family}\`;
+        ctx.save();
+        ctx.font = font;
+        ctx.textBaseline = "alphabetic";
+        // DOM rows let slanted and oversized glyphs hang over the next cells.
+        const ink = ctx.measureText(text);
+        const advance = this.cellW * span;
+        const inkRight = Math.ceil(ink.actualBoundingBoxRight);
+        const left = Math.min(MAX_INK_CELLS, Math.ceil(Math.max(0, Math.ceil(ink.actualBoundingBoxLeft)) / this.cellW));
+        // A cell at a fractional offset can cover one device pixel less.
+        const right = inkRight > Math.floor(advance)
+            ? Math.min(MAX_INK_CELLS, Math.max(1, Math.ceil((inkRight - advance) / this.cellW)))
+            : 0;
+        const slots = left + span + right;
+        const room = this.slotsPerRow - (this.nextSlot % this.slotsPerRow);
+        if (slots > room)
+            this.nextSlot += room;
+        const capacity = this.slotsPerRow * Math.floor(ATLAS_SIZE / this.slotH);
+        if (this.nextSlot + slots > capacity)
+            this.clear();
+        const index = this.nextSlot + left;
+        this.nextSlot += slots;
+        const x = (index % this.slotsPerRow) * this.slotW;
+        const y = Math.floor(index / this.slotsPerRow) * this.slotH;
+        ctx.beginPath();
+        ctx.rect(x - left * this.slotW, y, slots * this.slotW, this.slotH);
+        ctx.clip();`,
+  );
+  patch(
+    'GPU atlas packing',
+    `        const color = /\\p{Extended_Pictographic}/u.test(text) &&
+            !/^[\\u0000-\\u024f]+$/.test(text);
+        const coord = (index % this.slotsPerRow) | (Math.floor(index / this.slotsPerRow) << 16);
+        const packed = color ? (coord | 0x80000000) >>> 0 : coord;`,
+    `        const color = this.paintsColor(text, font) ? 1 : 0;
+        const coord = (index % this.slotsPerRow) | (Math.floor(index / this.slotsPerRow) << 16);
+        const packed = (coord | (right << 27) | (left << 29) | (color << 31)) >>> 0;`,
+  );
+  patch(
+    'GPU part uniform location',
+    `            "cursorColor",
+        ])`,
+    `            "cursorColor",
+            "part",
+        ])`,
+  );
+  patch(
+    'GPU ink rows',
+    `            this.data = new Uint32Array(cols * rows * STRIDE);
+`,
+    `            this.data = new Uint32Array(cols * rows * STRIDE);
+            // Rows with ink outside its cell: bit 0 left, bit 1 right.
+            this.inkRows = new Uint8Array(rows);
+`,
+  );
+  patch(
+    'GPU row ink reset',
+    `        let o = row * this.cols * STRIDE;
+        for (let col = 0; col < this.cols; col++, o += STRIDE) {`,
+    `        let o = row * this.cols * STRIDE;
+        this.inkRows[row] = 0;
+        for (let col = 0; col < this.cols; col++, o += STRIDE) {`,
+  );
+  patch(
+    'GPU wide continuation',
+    `            if (continuesWide) {
+                data[o + 5] = 0;`,
+    `            if (continuesWide) {
+                data[o + 4] = 0;
+                data[o + 5] = 0;`,
+  );
+  patch(
+    'GPU cell ink',
+    `                slot = packed & 0x7fffffff;
+                if (packed & 0x80000000)
+                    deco |= DECO_COLOR_GLYPH;`,
+    `                slot = packed & 0x07ffffff;
+                if (packed & 0x80000000)
+                    deco |= DECO_COLOR_GLYPH;
+                const right = (packed >>> 27) & 3;
+                const left = (packed >>> 29) & 3;
+                deco |= (left << DECO_INK_LEFT_SHIFT) | (right << DECO_INK_RIGHT_SHIFT);
+                this.inkRows[row] |= (left ? 1 : 0) | (right ? 2 : 0);`,
+  );
+  patch(
+    'GPU cursor save',
+    `            const saved = this.data.slice(o, o + STRIDE);`,
+    `            const from = Math.max(c.row * this.cols * STRIDE, o - (MAX_INK_CELLS + 1) * STRIDE);
+            const saved = this.data.slice(from, o + STRIDE);`,
+  );
+  patch(
+    'GPU block cursor over ink',
+    `                this.data[o + 1] = ((cur << 8) | 0xff) >>> 0;
+            }`,
+    `                this.data[o + 1] = ((cur << 8) | 0xff) >>> 0;
+                // The block covers ink reaching it from the cells before it.
+                const shift = 16 + DECO_INK_RIGHT_SHIFT;
+                for (let p = from; p < o; p += STRIDE) {
+                    const free = (o - p) / STRIDE - this.data[p + 5];
+                    if (((this.data[p + 4] >>> shift) & 3) > free)
+                        this.data[p + 4] = ((this.data[p + 4] & ~(3 << shift)) | (free << shift)) >>> 0;
+                }
+            }`,
+  );
+  patch('GPU cursor restore', `            this.data.set(saved, o);`, `            this.data.set(saved, from);`);
+  patch(
+    'GPU ink draw',
+    `        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.cols * this.rows);
+`,
+    `        const cells = this.cols * this.rows;
+        gl.uniform1i(ctx.uniforms.part, 0);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, cells);
+        const ink = this.inkRows.reduce((sides, row) => sides | row, 0);
+        if (ink) {
+            gl.enable(gl.BLEND);
+            gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+            for (const part of [1, 2]) {
+                if (!(ink & part))
+                    continue;
+                gl.uniform1i(ctx.uniforms.part, part);
+                gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, cells);
+            }
+            gl.disable(gl.BLEND);
+        }
+`,
+  );
+  return out;
 }
 export function patchWtermJs(source) {
   let out = source;
@@ -162,6 +402,29 @@ export function patchWtermJs(source) {
         this._tailRunwayRenderOnly = false;
         this._lastOutputAt = 0;`,
   );
+  out = replaceExact(
+    out,
+    'wterm.js wheel text sync',
+    `        /** Selection and wheel scrolling start from current DOM text. */
+        this._onTextNeeded = () => {
+            this._syncText();
+            this.renderer?.yieldToDom();
+        };`,
+    `        /** Selection starts from current DOM text. */
+        this._onTextNeeded = () => {
+            this._syncText();
+            this.renderer?.yieldToDom();
+        };
+        // The canvas scrolls with the rows, and the render after a scroll that leaves
+        // the tail hides it. Hiding it here would flash DOM text on every wheel event
+        // that cannot scroll: past the end, or sent to the application.
+        this._onHistoryWheel = (event) => {
+            if (Math.min(event.deltaX, event.deltaY) < 0 && this.element.scrollTop > 0)
+                this._syncText();
+        };`,
+  );
+  out = replaceExact(out, 'wterm.js wheel listener', `            element.addEventListener("wheel", this._onTextNeeded, {`, `            element.addEventListener("wheel", this._onHistoryWheel, {`);
+  out = replaceExact(out, 'wterm.js wheel cleanup', `        this.element.removeEventListener("wheel", this._onTextNeeded, true);`, `        this.element.removeEventListener("wheel", this._onHistoryWheel, true);`);
   out = replaceExact(
     out,
     'wterm.js _onCoreUpdate runway reset',
@@ -453,6 +716,10 @@ node tools/vendor-wterm-dom.mjs --upstream=/tmp/wterm/packages/@wterm/dom
    - A direct \`_doRender\` (the GPU text sync, which shares the runway's 150 ms idle delay, a resize or a prompt jump) drops the runway-only tag of the scheduled render it replaces, so the render that mounts the streamed rows still follows the tail.
 
 3. **GPU flush during terminal fit (\`dist/gpu-renderer.js\`)**: a microtask copies the shared tile batch before paint. A fit can render inside ResizeObserver delivery, where resizing a body-level flush probe would leave an undelivered notification (#699).
+4. **GPU glyph ink outside the cell (\`dist/gpu-renderer.js\`)**: slanted letters and symbols wider than their cell keep the ink that hangs over the neighboring cells, as in DOM rows.
+   - An atlas glyph takes up to three extra slots on each side its ink needs. After the cells, two blended draws add the ink left and right of them, skipped when no row has any. A focused block cursor covers ink reaching it from the cells before it.
+   - A glyph counts as color only if the font painted it in color. Text symbols with an emoji form (✔ ⚠ ☐) take the cell's color.
+5. **GPU text during wheel input (\`dist/wterm.js\`)**: a wheel event brings the DOM text current only when it can scroll back into history, and never hides the GPU canvas itself. The canvas scrolls with the rows, and the render after a scroll that leaves the tail hides it. Wheel events past the end or sent to the application no longer alternate between GPU and DOM text.
 
 ## Fixed upstream
 
