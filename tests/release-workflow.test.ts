@@ -109,7 +109,9 @@ test('publishing accepts unaffected skipped jobs but requires a successful app b
   assert.equal(publishes({ changes: 'success', mac: 'success' }, 'push', 'refs/heads/main', true), false);
   for (const job of releaseJobs) for (const result of ['failure', 'cancelled'] as const) assert.equal(publishes({ changes: 'success', mac: 'success', android: 'success', [job]: result }), false, `${job}: ${result}`);
 });
-test('the app-card template ships in the Mac app and is checked with the office build; the smoke script reruns everything', () => {
-  void (assert.deepEqual(checksFor(['templates/whiteboard-app/src/App.tsx']), { ...none, node: true, mac: true }), assert.deepEqual(checksFor(['.github/scripts/app-card-smoke.mjs']), all));
-  for (const path of ["'templates/**'", "'.github/scripts/app-card-smoke.mjs'"]) assert.equal(workflow.split(`- ${path}`).length - 1, 2, `${path} in push and pull_request paths`);
+test('the app-card template and vendored packages ship in the Mac app and are checked with the office build; the smoke script reruns everything', () => {
+  void (assert.deepEqual(checksFor(['templates/whiteboard-app/src/App.tsx']), { ...none, node: true, mac: true }),
+  assert.deepEqual(checksFor(['vendor/wterm-dom/dist/gpu-renderer.js']), { ...none, node: true, mac: true }),
+  assert.deepEqual(checksFor(['.github/scripts/app-card-smoke.mjs']), all));
+  for (const path of ["'templates/**'", "'vendor/**'", "'.github/scripts/app-card-smoke.mjs'"]) assert.equal(workflow.split(`- ${path}`).length - 1, 2, `${path} in push and pull_request paths`);
 });

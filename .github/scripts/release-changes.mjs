@@ -15,10 +15,10 @@ export function checksFor(files, { manual = false, androidVersionChanged = false
       touches(config) ||
       touches(/^tools\/orchestration-eval\//) ||
       touches(
-        /^(?:src\/|bin\/|skills\/|templates\/|tests\/|native\/|\.husky\/|android\/app\/src\/main\/assets\/|android\/core\/src\/androidHostTest\/resources\/|android\/core\/src\/commonMain\/kotlin\/ai\/factory\/droidoffice\/core\/(?:EffortDial|FactoryLimits|MissionControl|ModelBrand|Protocol|SlashCommands)\.kt$|tools\/(?:props|frame-bench)\/|tools\/(?:android-terminal|android-model-icons|thread-fixture)\.mjs$|README\.md$|docs\/guide\/|biome\.jsonc$|\.oxlintrc\.json$|\.env\.example$|\.gitignore$|\.agents\/skills\/(?:office-clone|office-3d-testing|office-thermals|performance-proof|verify-droid-office)\/|\.agents\/skills\/office-video-capture\/references\/example-launch\/example-composition\.html$)/,
+        /^(?:src\/|bin\/|skills\/|templates\/|vendor\/|tests\/|native\/|\.husky\/|android\/app\/src\/main\/assets\/|android\/core\/src\/androidHostTest\/resources\/|android\/core\/src\/commonMain\/kotlin\/ai\/factory\/droidoffice\/core\/(?:EffortDial|FactoryLimits|MissionControl|ModelBrand|Protocol|SlashCommands)\.kt$|tools\/(?:props|frame-bench)\/|tools\/(?:android-terminal|android-model-icons|thread-fixture)\.mjs$|README\.md$|docs\/guide\/|biome\.jsonc$|\.oxlintrc\.json$|\.env\.example$|\.gitignore$|\.agents\/skills\/(?:office-clone|office-3d-testing|office-thermals|performance-proof|verify-droid-office)\/|\.agents\/skills\/office-video-capture\/references\/example-launch\/example-composition\.html$)/,
       ),
     website: all || touches(packages) || touches(/^(?:website\/|firebase\.json$|\.firebaserc$|biome\.jsonc$|\.oxlintrc\.json$)/),
-    mac: all || touches(packages) || touches(config) || touches(/^(?:src\/|bin\/|skills\/|templates\/|build\/|native\/|electron-builder\.yml$)/),
+    mac: all || touches(packages) || touches(config) || touches(/^(?:src\/|bin\/|skills\/|templates\/|vendor\/|build\/|native\/|electron-builder\.yml$)/),
     android: all || androidVersionChanged || touches(/^(?:android\/(?!docs\/|mobile\/|.*\.md$)|tools\/android-model-icons\.mjs$)/),
     ios:
       all ||
