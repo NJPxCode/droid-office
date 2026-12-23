@@ -2167,14 +2167,13 @@ export async function startServer(cfg: Config) {
       }
       case 'changes.diff': {
         const [workerId, file, repo] = [str(msg.workerId, 32), str(msg.path, 4096), repoOf(msg.repo)];
+        const reply = { t: 'changes.diff', workerId, repo, path: file, request: str(msg.request, 64) } as const;
         const floor = workerFloor(workerId);
         if (!floor) {
-          sendTo(c, { t: 'changes.diff', workerId, repo, path: file, diff: '', truncated: false, error: 'No such worker' });
+          sendTo(c, { ...reply, diff: '', truncated: false, error: 'No such worker' });
           break;
         }
-        void floor.changes
-          .diff(workerId, file, repo)
-          .then((r) => sendTo(c, typeof r === 'string' ? { t: 'changes.diff', workerId, repo, path: file, diff: '', truncated: false, error: r } : { t: 'changes.diff', workerId, repo, path: file, ...r }));
+        void floor.changes.diff(workerId, file, repo).then((r) => sendTo(c, typeof r === 'string' ? { ...reply, diff: '', truncated: false, error: r } : { ...reply, ...r }));
         break;
       }
       case 'changes.commit':

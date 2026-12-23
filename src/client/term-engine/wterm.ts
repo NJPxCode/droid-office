@@ -136,20 +136,11 @@ export class WTermAdapter {
     const [c, el] = [this.core, this.root];
     if (!c || !el || (redraw && this.isAtTail())) return;
     const savedRevision = this.readerRevision;
-    // A shared live grid can be taller than this window even with no history.
-    // viewportY stops at baseY, so retain the actual row inside the grid.
-    if (!redraw && !this.paintPending && viewportY >= baseY) {
-      if (!el.clientHeight || this.isAtTail()) return;
-      const row = el.scrollTop / this.rowHeight - baseY;
-      return Object.assign(
-        () => {
-          if (this.root === el && (explicit || this.readerRevision === savedRevision)) el.scrollTop = (c.getScrollbackCount() + row) * this.rowHeight;
-        },
-        { revision: savedRevision },
-      );
-    }
+    // A tall live grid can scroll even though viewportY stops at baseY. Its
+    // visible rows may have moved into history by the next checkpoint.
+    if (viewportY >= baseY && (!el.clientHeight || this.isAtTail())) return;
     const inset = redraw ? parseFloat(getComputedStyle(el).paddingTop) / this.rowHeight : 0;
-    const position = (this.paintPending || redraw ? el.scrollTop / this.rowHeight : viewportY + ((this.readerRow ?? 0) % 1)) - inset;
+    const position = (this.paintPending || redraw || viewportY >= baseY ? el.scrollTop / this.rowHeight : viewportY + ((this.readerRow ?? 0) % 1)) - inset;
     const [startRow, fraction] = [Math.max(0, Math.floor(position)), position - Math.max(0, Math.floor(position))];
     const rowText = (row: number, base: number, expected?: string) => {
       const offset = base - 1 - row;
@@ -169,14 +160,14 @@ export class WTermAdapter {
     if (this.paintPending) {
       const origin = el.querySelector<HTMLElement>('.term-scrollback-spacer')?.offsetTop;
       if (origin === undefined || !el.clientHeight || this.isAtTail()) return;
-      const mounted = Array.from(el.querySelectorAll<HTMLElement>(redraw ? '.term-row' : '.term-scrollback-row'));
+      const mounted = Array.from(el.querySelectorAll<HTMLElement>('.term-row'));
       const index = mounted.findIndex((row) => Math.round((row.offsetTop - origin) / this.rowHeight) === startRow);
       const painted = mounted[index];
       if (!painted) return;
       label = painted.textContent.trimEnd();
       if (painted.nextElementSibling?.classList.contains('term-scrollback-row')) next = painted.nextElementSibling.textContent.trimEnd();
-      if (redraw) context = mounted.slice(index, index + 6).map((p) => p.textContent);
-    } else if (redraw) {
+      if (redraw || !painted.classList.contains('term-scrollback-row')) context = mounted.slice(index, index + 6).map((p) => p.textContent);
+    } else if (redraw || startRow >= baseY) {
       const rows = retainedRows(c);
       context = Array.from({ length: Math.min(6, rows.length - startRow) }, (_, i) => rows.getLine(startRow + i)?.translateToString(true) ?? '');
     } else {
@@ -188,9 +179,10 @@ export class WTermAdapter {
       if (!root || this.core !== c || revision !== this.readerRevision) return;
       const [base, start] = [c.getScrollbackCount(), Math.min(startRow, c.getScrollbackCount() - 1)];
       let row: number | undefined;
-      if (redraw) {
+      if (redraw || context.length) {
         row = this.findRedrawnRow(c, context, startRow);
-        if (row === undefined) return;
+        if (row === undefined && redraw) return;
+        row ??= Math.min(startRow, base + c.getRows() - 1);
       } else
         search: for (let d = 0; d < base; d++)
           for (const cand of d ? [start - d, start + d] : [start]) {

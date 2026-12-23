@@ -386,7 +386,7 @@ type ClientMessage =
   | { t: 'subscriptions.refresh' }
   | { t: 'changes.watch'; workerId: string; repo?: string }
   | { t: 'changes.unwatch'; workerId: string; repo?: string }
-  | { t: 'changes.diff'; workerId: string; path: string; repo?: string }
+  | { t: 'changes.diff'; workerId: string; path: string; repo?: string; request: string }
   | { t: 'changes.commit'; workerId: string; message: string; repo?: string }
   | { t: 'changes.discard'; workerId: string; path?: string; repo?: string }
   | { t: 'changes.pr'; workerId: string; title: string; body: string; repo?: string }
@@ -556,6 +556,6 @@ export type ServerMsg =
   | { t: 'prompts'; state: PromptsState }
   | { t: 'worktreeSetup'; state: WorktreeSetupState }
   | { t: 'changes'; state: ChangesState }
-  | { t: 'changes.diff'; workerId: string; repo?: string; path: string; diff: string; truncated: boolean; error?: string }
+  | { t: 'changes.diff'; workerId: string; repo?: string; path: string; request: string; diff: string; truncated: boolean; error?: string }
   | { t: 'automation.run'; id: string; cmd: string; args: unknown[] }
   | { t: 'pong'; at: number; now: number };
