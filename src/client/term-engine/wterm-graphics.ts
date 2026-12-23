@@ -49,7 +49,7 @@ export function attachWtermGraphics(adapter: WTermAdapter, images: KittyTerminal
         refresh: () => {},
         shellState: () => ({ mouseTrackingMode: adapter.modes.mouseTrackingMode, bufferType: core.usingAltScreen() ? 'alternate' : 'normal' }),
         focus: () => term.focus(),
-        hasSelection: () => !!term.getSelectionText(),
+        hasSelection: () => term.hasSelection(),
         hasPlaceholder: () => false,
       },
       images,

@@ -35,7 +35,11 @@ export function getSelectionText(terminal, rows, core) {
     markSelectionChanged(terminal.ownerDocument);
     return readSelection(terminal, rows, core)?.text ?? null;
 }
-export function readSelection(terminal, rows, core) {
+/**
+ * The browser range this terminal owns: one non-collapsed range wholly inside
+ * it, and not an input control's own selection.
+ */
+function ownedRange(terminal) {
     if (!selectionMayExist(terminal.ownerDocument))
         return null;
     const selection = terminal.ownerDocument.getSelection();
@@ -52,6 +56,22 @@ export function readSelection(terminal, rows, core) {
         if (input.selectionStart !== input.selectionEnd)
             return null;
     }
+    return range;
+}
+/** Whether the browser holds a non-collapsed selection this terminal owns. */
+export function ownsNativeSelection(terminal) {
+    // A programmatic selection need not have fired `selectionchange` yet, so a
+    // cached empty answer would hide text `getSelectionText()` already reads.
+    // Invalidate here rather than in `ownedRange`, whose per-frame callers rely
+    // on that cache.
+    markSelectionChanged(terminal.ownerDocument);
+    return ownedRange(terminal) !== null;
+}
+export function readSelection(terminal, rows, core) {
+    const range = ownedRange(terminal);
+    const selection = terminal.ownerDocument.getSelection();
+    if (!range || !selection)
+        return null;
     const parts = [];
     let first;
     let last;

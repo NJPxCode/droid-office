@@ -1,6 +1,6 @@
 import { GraphicsLayer } from "./graphics-layer.js";
 import { GpuGrid } from "./gpu-renderer.js";
-import { getSelectionText, offsetAtCell, textPoint, } from "./selection.js";
+import { getSelectionText, offsetAtCell, ownsNativeSelection, textPoint, } from "./selection.js";
 import { selectionRange } from "./selection-range.js";
 import { rectangleSelection } from "./rectangle-selection.js";
 import { markSelectionChanged, selectionMayExist } from "./selection-state.js";
@@ -1301,6 +1301,11 @@ export class Renderer {
                 element: this.rowEls[i],
             };
         }
+    }
+    /** Whether the browser selection is non-collapsed and wholly inside this terminal. */
+    hasNativeSelection() {
+        const terminal = this.container.parentElement;
+        return terminal !== null && ownsNativeSelection(terminal);
     }
     /** Plain text for the native selection, or null when this terminal does not own it. */
     getSelectionText(core) {

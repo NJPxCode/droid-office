@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: read
+  issues: write
   pull-requests: read
 
 concurrency:
@@ -31,7 +32,7 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Check npm for a new @wterm/dom release
+      - name: Check npm and upstream main for wterm updates
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}

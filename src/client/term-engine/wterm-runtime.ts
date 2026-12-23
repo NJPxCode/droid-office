@@ -32,22 +32,16 @@ const optionBase = (e: KeyboardEvent) =>
 function deskKeyExceptions(adapter: WTermAdapter) {
   let tabArmed = false;
   let heldEsc: string | undefined;
-  let selecting: Promise<boolean> | undefined;
   let composing = false;
-  const [delivered, forwarded, pressed] = [new Set<string>(), new WeakSet<KeyboardEvent>(), new Map<string, string>()];
+  const [forwarded, pressed] = [new WeakSet<KeyboardEvent>(), new Map<string, string>()];
   const disarm = () => void (tabArmed = false);
-  const clearSel = () => void ((selecting = undefined), adapter.native?.clearSelection());
+  const clearSel = () => void adapter.native?.clearSelection();
   adapter.onOpen((native, signal) => {
     const ta = adapter.textarea!;
-    let press: KeyboardEvent | undefined;
-    ta.addEventListener('keydown', (e) => void (press = e), { capture: true, signal });
-    const input = adapter.onData(() => {
-      if (press?.currentTarget === ta && press.cancelBubble && adapter.core?.kittyKeyboardFlags()) delivered.add(press.code || press.key);
-    });
-    void (signal.addEventListener('abort', () => input.dispose(), { once: true }), ta.addEventListener('compositionstart', () => void (composing = true), { signal }));
+    ta.addEventListener('compositionstart', () => void (composing = true), { signal });
     ta.addEventListener('compositionend', () => void (composing = false), { signal });
     for (const ph of ['compositionstart', 'input', 'paste', 'pointerdown']) native.element.addEventListener(ph, disarm, { capture: true, signal });
-    ta.addEventListener('blur', () => void (disarm(), (heldEsc = undefined), (composing = false), delivered.clear(), pressed.clear()), { signal });
+    ta.addEventListener('blur', () => void (disarm(), (heldEsc = undefined), (composing = false), pressed.clear()), { signal });
     ta.addEventListener(
       'paste',
       (e) => {
@@ -61,7 +55,6 @@ function deskKeyExceptions(adapter: WTermAdapter) {
   return (e: KeyboardEvent, agent: boolean): boolean => {
     if (forwarded.has(e) || (e.type !== 'keydown' && e.type !== 'keyup') || e.target !== adapter.textarea) return false;
     const [down, keyId] = [e.type === 'keydown', e.code || e.key];
-    if (!down) delivered.delete(keyId);
     const heldKey = !down || e.repeat ? pressed.get(e.code) : undefined;
     if (!down || !e.repeat) pressed.delete(e.code);
     if (heldEsc === keyId) {
@@ -75,20 +68,11 @@ function deskKeyExceptions(adapter: WTermAdapter) {
       disarm();
       if (e.key === 'Tab' && !e.altKey && !e.ctrlKey && !e.metaKey && !e.repeat) return e.stopPropagation(), false;
     }
+    // Wterm restarts the history scan on every Select All repeat.
+    if (down && e.repeat && e.key.toLowerCase() === 'a' && !e.altKey && !e.getModifierState('AltGraph') && ((e.metaKey && !e.ctrlKey && !e.shiftKey) || (e.ctrlKey && e.shiftKey && !e.metaKey)) && adapter.native?.hasSelection()) return true;
     let key: string | undefined;
-    if (down && e.key.toLowerCase() === 'a' && !e.altKey && ((e.metaKey && !e.ctrlKey && !e.shiftKey) || (e.ctrlKey && e.shiftKey && !e.metaKey && !e.getModifierState('AltGraph'))) && !delivered.has(keyId) && adapter.native) {
-      if (!selecting) {
-        const scan = (selecting = adapter.native.selectAll());
-        const done = () => void (selecting === scan && (selecting = undefined));
-        void scan.then(done, done);
-      }
-      return true;
-    }
     if (e.key === 'Escape' && unmodified) {
-      if (down && !e.repeat && adapter.native) {
-        const [root, sel] = [adapter.native.element, adapter.native.element.ownerDocument.getSelection()];
-        if (selecting || adapter.native.getSelectionText() !== null || (sel && !sel.isCollapsed && root.contains(sel.anchorNode) && root.contains(sel.focusNode))) return clearSel(), (heldEsc = keyId), (tabArmed = true), true;
-      }
+      if (down && !e.repeat && adapter.native?.hasSelection()) return clearSel(), (heldEsc = keyId), (tabArmed = true), true;
       if (!adapter.core?.kittyKeyboardFlags()) return down && adapter.input('\x1b'), true;
       key = 'Unidentified';
     }

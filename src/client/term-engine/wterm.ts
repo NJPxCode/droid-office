@@ -245,25 +245,6 @@ export class WTermAdapter {
     if (this.lastClientHeight > 0 && el.clientHeight < this.lastClientHeight && this.readerRow === undefined && this.isAtTail(el.scrollHeight - this.lastClientHeight) && !this.isAtTail()) this.followTail();
     this.lastClientHeight = el.clientHeight;
   }
-  private scaleOf(el: HTMLElement) {
-    if (!el.offsetWidth || !el.offsetHeight) return;
-    const rect = el.getBoundingClientRect();
-    if (Math.abs(rect.width - el.offsetWidth) <= 1 && Math.abs(rect.height - el.offsetHeight) <= 1) return;
-    const [sx, sy] = [rect.width / el.offsetWidth, rect.height / el.offsetHeight];
-    return sx > 0.01 && sy > 0.01 ? ([sx, sy] as const) : undefined;
-  }
-  private withoutScale<T>(el: HTMLElement, fn: () => T): T {
-    const scale = this.scaleOf(el);
-    if (!scale) return fn();
-    const prev = el.style.transform;
-    const counter = `scale(${1 / scale[0]}, ${1 / scale[1]})`;
-    el.style.transform = prev ? `${counter} ${prev}` : counter;
-    try {
-      return fn();
-    } finally {
-      el.style.transform = prev;
-    }
-  }
   setFontForFit(px: number) {
     this.fittingFont = true;
     try {
@@ -297,18 +278,17 @@ export class WTermAdapter {
     if (fontHeight > 0) this.rowHeight = Math.floor(Math.ceil(fontHeight * dpr) * (this.options.lineHeight ?? 1.1)) / dpr;
     void (el.style.setProperty('--term-row-height', `${this.rowHeight}px`), (this.metricsPending = true));
     if (!this.native || !el.clientWidth) return;
-    this.withoutScale(el, () => {
-      const { width, paddingLeft, paddingRight } = el.style;
-      const waiting = el.classList.contains('awaiting-grid');
-      if (waiting) el.classList.remove('awaiting-grid');
-      el.style.width = el.style.paddingLeft = el.style.paddingRight = '0px';
-      try {
-        void (this.native!.fit(), (this.metricsPending = false));
-      } finally {
-        Object.assign(el.style, { width, paddingLeft, paddingRight });
-        if (waiting) el.classList.add('awaiting-grid');
-      }
-    });
+    // A zero-width fit measures the cells without resizing the shared PTY grid.
+    const { width, paddingLeft, paddingRight } = el.style;
+    const waiting = el.classList.contains('awaiting-grid');
+    if (waiting) el.classList.remove('awaiting-grid');
+    el.style.width = el.style.paddingLeft = el.style.paddingRight = '0px';
+    try {
+      void (this.native.fit(), (this.metricsPending = false));
+    } finally {
+      Object.assign(el.style, { width, paddingLeft, paddingRight });
+      if (waiting) el.classList.add('awaiting-grid');
+    }
     if (previousHeight === this.rowHeight) return;
     const restore = (this.pendingRestore = { appliedTop: el.scrollTop });
     if (this.readerRow === undefined) return;
@@ -404,7 +384,7 @@ export class WTermAdapter {
           if (entry.target === root) box = entry.contentRect;
           else cell = entry.contentRect;
         if (!box?.width || !box.height || !cell?.width || !cell.height) return void (this.proposal = undefined);
-        if (this.metricsPending || (entries.some((e) => e.target === probe) && this.scaleOf(root))) this.refreshMetrics();
+        if (this.metricsPending) this.refreshMetrics();
         const geometry = `${box.width},${box.height},${cell.width},${cell.height}`;
         if (this.proposal && geometry === lastGeometry) return;
         this.proposal = this.proposeDimensions(box.width, cell.width);
