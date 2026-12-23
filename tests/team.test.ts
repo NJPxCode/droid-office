@@ -59,7 +59,7 @@ class Fake implements TeamWorkers {
   deskOccupied(deskId: string) {
     return this.list().some((w) => w.deskId === deskId);
   }
-  hire(deskId: string, by: string, prompt: string, worktree: boolean, choice: Partial<AgentChoice>, lead: string, from?: string) {
+  hire(deskId: string, by: string, prompt: string, worktree: boolean, choice: Partial<AgentChoice>, lead: string, { from, task }: { from?: string; task?: WorkerTask }) {
     if (this.refuse) return this.refuse;
     this.hired.push({ deskId, by, prompt, worktree, choice, lead, ...(from ? { from } : {}) });
     const id = `sub${++this.n}`;
@@ -70,6 +70,7 @@ class Fake implements TeamWorkers {
         name: ['Pixel', 'Byte', 'Dot', 'Echo', 'Fizz'][this.n - 1] ?? id,
         status: 'starting',
         lead,
+        task,
         ...(choice.model ? { model: choice.model } : {}),
         ...(worktree ? { worktree: { path: `.droid-office/worktrees/${id}`, branch: `office/${id}`, base: 'abc' } } : {}),
       }),
@@ -91,10 +92,6 @@ class Fake implements TeamWorkers {
   }
   tail(id: string) {
     return this.tails.get(id);
-  }
-  setTask(id: string, task: WorkerTask) {
-    const w = this.ws.get(id);
-    if (w) w.task = task;
   }
   fetchStart(lead: string, from?: string) {
     return this.fetched++, this.starts.push([lead, from]), Promise.resolve();
@@ -522,6 +519,25 @@ test('a spawn through office_worker_spawn is held to the same list for leads, th
   void (assert.equal(await spawn(bot, undefined, true), undefined, 'cloud spawn omitting model succeeds when non-custom officeDefault is on the allowlist'), (r.fake.officeDefault = { model: OPUS }));
   assert.match((await spawn(bot, undefined, true))!, /No default model is on this office's allowed list/, 'cloud spawn ignores custom: officeDefault');
   assert.match((await spawn(bot))!, /no Claude account is connected/, 'local spawn checks availability of the resolved default');
+});
+test('concurrent hires in the shared checkout occupy only one slot each', async (t) => {
+  const r = rig(t, {}, { maxPerLead: 2 });
+  const hires = await Promise.all(['one', 'two', 'three'].map((task) => r.call('lead', { action: 'hire', task, worktree: false })));
+  assert.deepEqual(
+    hires.map((h) => h.status),
+    [200, 200, 409],
+  );
+  assert.equal(r.fake.hired.length, 2);
+});
+test('restricted hires pass the checked catalogue default to launch even if it changes during checkout', async (t) => {
+  const catalogue = { ...CATALOGUE };
+  const r = rig(t, { models: async () => catalogue }, { models: [{ id: 'claude-opus-5-5' }] });
+  r.fake.fetchStart = async () => {
+    catalogue.defaultModel = 'glm-5.3-flash';
+  };
+  const hired = await r.call('lead', { action: 'hire', task: 'check', worktree: true, effort: 'low' });
+  assert.equal(hired.status, 200);
+  assert.deepEqual(r.fake.hired[0].choice, { model: 'claude-opus-5-5', effort: 'low' });
 });
 test("hire checks droid's own default against a fresh model list when model is omitted", async (t) => {
   const r = rig(t, { models: async () => CATALOGUE }, { models: [{ id: 'glm-5.3-flash' }] });

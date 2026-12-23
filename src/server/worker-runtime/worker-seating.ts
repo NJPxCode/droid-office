@@ -12,6 +12,7 @@ import type { Forge } from '../../shared/floors.js';
 import { validateWorkerEffort, validateWorkerModel } from '../agents.js';
 import type { DropStore } from '../drops.js';
 import type { Capacity } from '../machine.js';
+import type { TeamWorkers } from '../team.js';
 import { pickUniqueWorkerName } from '../floor-watch.js';
 import { newWorker, type Worker } from './state.js';
 import { truncate } from './activity.js';
@@ -61,14 +62,27 @@ export function createSeating(ctx: SeatingDependencies) {
     kind: Exclude<WorkerKind, 'cloud'> = 'agent',
     model?: string,
     effort?: AgentEffort,
-    repos: RepoSource[] = [],
-    lead?: string,
-    images?: readonly string[],
-    from?: string,
-    branch?: string,
-    ssh?: SshWorker,
-    resumeSessionId?: string,
-    forkSessionId?: string,
+    {
+      repos = [],
+      lead,
+      images,
+      from,
+      branch,
+      ssh,
+      resumeSessionId,
+      forkSessionId,
+      task,
+    }: {
+      repos?: RepoSource[];
+      lead?: string;
+      images?: readonly string[];
+      from?: string;
+      branch?: string;
+      ssh?: SshWorker;
+      resumeSessionId?: string;
+      forkSessionId?: string;
+      task?: WorkerInfo['task'];
+    } = {},
   ) {
     if (ctx.closing()) return 'The office is closing';
     if (resumeSessionId !== undefined && forkSessionId !== undefined) return 'Choose either resume or fork, not both';
@@ -159,6 +173,7 @@ export function createSeating(ctx: SeatingDependencies) {
       if (savedSessionId) w.hiredSession = true;
       if (forkSessionId) w.pendingFork = { sessionId: forkSessionId, prompt: text || undefined };
       ctx.notePrompt(w, shown ?? '');
+      if (task) info.task = task;
       if (info.worktree) w.worktreeOwnership = ownership ?? Object.fromEntries(ctx.treesOf(info).map((t) => [t.dir, t.trees.ownership(t.ref.branch)]));
       if (wt) w.setupPlan = setup ? setup(id) : ctx.planSetup(id, wt, others);
       ctx.workers.set(id, w);
@@ -167,11 +182,16 @@ export function createSeating(ctx: SeatingDependencies) {
       if (!w.pty && !w.provisioning) ctx.persist();
       return info;
     };
-    return { name, slug, start, seat, model };
+    return { name, slug, start, seat, model, deskId, kind, repos, branch };
   }
   function spawn(...args: Parameters<typeof plan>) {
     const hire = plan(...args);
     return typeof hire === 'string' ? hire : hire.seat();
+  }
+  async function spawnTeam(...[deskId, by, prompt, worktree, choice, lead, { from, branch, images, task, check }]: Parameters<TeamWorkers['hire']>) {
+    const hire = plan(deskId, by, prompt, worktree, 'agent', choice.model, choice.effort, { lead, images, from, branch, task });
+    if (typeof hire === 'string') return hire;
+    return worktree ? seatIsolated(hire, check) : hire.seat();
   }
   async function spawnIsolated(
     deskId: string,
@@ -185,14 +205,16 @@ export function createSeating(ctx: SeatingDependencies) {
     resume?: string,
     fork?: string,
     repos: RepoSource[] = [],
-    team?: { lead: string; from?: string; branch?: string },
   ) {
-    const hire = plan(deskId, by, prompt, true, kind, model, effort, repos, team?.lead, images, team?.from, team?.branch, undefined, resume, fork);
-    if (typeof hire === 'string') return hire;
+    const hire = plan(deskId, by, prompt, true, kind, model, effort, { repos, images, resumeSessionId: resume, forkSessionId: fork });
+    return typeof hire === 'string' ? hire : seatIsolated(hire, check);
+  }
+  async function seatIsolated(hire: Exclude<ReturnType<typeof plan>, string>, check: () => string | undefined) {
+    const { deskId, kind, repos, branch } = hire;
     reservations.set(deskId, hire.name);
     let made: Awaited<ReturnType<SeatingDependencies['addWorkspace']>>;
     try {
-      made = await ctx.addWorkspace(hire.slug, repos, hire.start, team?.branch);
+      made = await ctx.addWorkspace(hire.slug, repos, hire.start, branch);
     } finally {
       reservations.delete(deskId);
     }
@@ -280,5 +302,5 @@ export function createSeating(ctx: SeatingDependencies) {
     if (!w.pty && !w.provisioning) ctx.persist();
     return info;
   }
-  return { spawn, spawnIsolated, reservations, briefed, spawnDeskless };
+  return { spawn, spawnTeam, spawnIsolated, reservations, briefed, spawnDeskless };
 }

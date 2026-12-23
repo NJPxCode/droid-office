@@ -1,6 +1,5 @@
 import path from 'node:path';
 import { DESK_BY_ID } from '../shared/layout.js';
-import { FINISH_HIRES } from '../shared/prompts.js';
 import type { WorkerInfo } from '../shared/protocol.js';
 import { isBuildingAgent } from './building-agent.js';
 import { analyzeCheckoutSafety, type FloorTreeContext } from './floor-watch.js';
@@ -127,7 +126,7 @@ export class Team {
       board: (lead) => this.board(lead),
       canControlWatched: (lead) => this.canControlWatched(lead),
       cannotHire: (w) => this.cannotHire(w),
-      hireLimit: (w) => this.hireLimit(w),
+      hiring: new Map(),
       floorTreeContext: () => this.floorTreeContext(),
       onPullState: (w, pr, opts) => this.onPullState(w, pr, opts),
       inspectWorker: (w, precomputed) => this.inspectWorker(w, precomputed),
@@ -403,11 +402,6 @@ export class Team {
       default:
         return no(400, 'Unknown action: use whoami, status, watch, hire, models, send, switch_model, dismiss or report');
     }
-  }
-  hireLimit(w: WorkerInfo): string | undefined {
-    if (isBuildingAgent(w)) return undefined;
-    const n = this.teamOf(w.id).length;
-    return n >= this.opts.settings().maxPerLead ? `You have ${n} subagents, the most one lead has at once in this office. ${FINISH_HIRES}` : undefined;
   }
   cannotHire(w: WorkerInfo): string | undefined {
     if (w.lead) {

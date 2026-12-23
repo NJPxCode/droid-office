@@ -37,12 +37,17 @@ test('runtime screens track resizes and new output without sharing mutable rows 
   const { workers, worker } = await liveWorker(t, 'screen');
   const read = () => workers.runtime(worker.id)!.screenRows!;
   const initial = read();
+  const lines = () => workers.screenLines(worker.id)!;
+  assert.notEqual(lines().length, 12);
   assert.equal(workers.search('fresh output', 5).hits.length, 0);
   workers.resize(worker.id, 87, 12);
   await waitFor(read, (rows) => rows.length === 12);
+  assert.equal(lines().length, 12);
   assert.notEqual(initial.length, 12);
   assert.equal(workers.search('fresh output', 5).hits.length, 0);
   await show(workers, worker.id, 'fresh output');
+  lines().fill('changed by reader');
+  assert.match(lines().join('\n'), /fresh output/);
   assert.equal(workers.search('fresh output', 5).hits[0].workerId, worker.id);
   const snapshot = read();
   assert.match(snapshot.join('\n'), /fresh output/);
@@ -849,7 +854,6 @@ test('sibling notes use real worker hooks without contaminating launch, permissi
       resume: (id, text) => workers.resume(id, text),
       kill: (id) => workers.kill(id),
       tail: (id, lines) => workers.tail(id, lines),
-      setTask: (id, task) => workers.setTask(id, task),
     },
     { dataDir: f.data, dir: f.root, git: false, settings: () => ({ ...SUBAGENT_DEFAULTS, wakeLead: false }), toast() {} },
   );

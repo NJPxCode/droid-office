@@ -7,7 +7,7 @@ import type { WorkerRuntimeSnapshot } from '../worker-status.js';
 import { SCROLLBACK, type Adopted, type Pty } from '../ptys.js';
 import { type ScrollbackStore, periodicTail, searchTerminal, terminalTail } from '../history.js';
 import { ServerTerminal, setTerminalResponder } from '../screen.js';
-import { snapshotScreen, type ScreenFrame } from '../screen-frame.js';
+import { snapshotScreen, visibleRuns, type ScreenFrame } from '../screen-frame.js';
 import { readScreenMenu } from '../../shared/asks.js';
 import { midTurn, screenRows, type Worker } from './state.js';
 import { truncate } from './activity.js';
@@ -263,21 +263,28 @@ export function createTerminal(ctx: TerminalDependencies) {
       ...(rows ? { screenRows: rows.slice(-20) } : {}),
     };
   }
-  function screenLines(id: string): string[] | undefined {
-    const term = ctx.workers.get(id)?.term;
-    const frame = term && snapshotScreen(term, []);
-    return frame ? Array.from({ length: frame.rows }, (_, row) => (frame.lines[row] ?? []).map((r) => r[0]).join('')) : undefined;
-  }
-  const menus = new WeakMap<ServerTerminal, { seq: number; menu: ReturnType<typeof readScreenMenu> }>();
-  function screenMenu(id: string) {
+  type AnswerScreen = { seq: number; rows: ReturnType<typeof visibleRuns>; lines?: string[]; menu?: ReturnType<typeof readScreenMenu> };
+  const answerScreens = new WeakMap<ServerTerminal, AnswerScreen>();
+  function answerScreen(id: string): AnswerScreen | undefined {
     const w = ctx.workers.get(id);
     if (!w?.term) return undefined;
-    const cached = menus.get(w.term);
-    if (cached?.seq === w.termSeq) return cached.menu;
-    const frame = snapshotScreen(w.term, []);
-    const menu = frame ? readScreenMenu(Array.from({ length: frame.rows }, (_, row) => frame.lines[row] ?? [])) : undefined;
-    menus.set(w.term, { seq: w.termSeq, menu });
-    return menu;
+    const cached = answerScreens.get(w.term);
+    if (cached?.seq === w.termSeq) return cached;
+    const screen = { seq: w.termSeq, rows: visibleRuns(w.term) };
+    answerScreens.set(w.term, screen);
+    return screen;
+  }
+  function screenLines(id: string): string[] | undefined {
+    const screen = answerScreen(id);
+    if (!screen) return undefined;
+    screen.lines ??= screen.rows.map((runs) => runs.map((r) => r[0]).join(''));
+    return screen.lines.slice();
+  }
+  function screenMenu(id: string) {
+    const screen = answerScreen(id);
+    if (!screen) return undefined;
+    if (!('menu' in screen)) screen.menu = readScreenMenu(screen.rows);
+    return screen.menu;
   }
   function fullScreen(id: string): ScreenFrame | undefined {
     const term = ctx.workers.get(id)?.term;

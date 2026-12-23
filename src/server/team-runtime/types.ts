@@ -21,7 +21,15 @@ export type TeamWorkers = {
   deskOccupied(deskId: string): boolean;
   pickSeat?(choose: (taken: (id: string) => boolean) => DeskDef | undefined): DeskDef | undefined;
   readonly officeDefault: AgentChoice | undefined;
-  hire(deskId: string, by: string, prompt: string, worktree: boolean, choice: Partial<AgentChoice>, lead: string, from?: string, branch?: string, images?: string[]): WorkerInfo | string | Promise<WorkerInfo | string>;
+  hire(
+    deskId: string,
+    by: string,
+    prompt: string,
+    worktree: boolean,
+    choice: Partial<AgentChoice>,
+    lead: string,
+    options: { from?: string; branch?: string; images?: string[]; task?: WorkerTask; check(): string | undefined },
+  ): WorkerInfo | string | Promise<WorkerInfo | string>;
   prompt(id: string, text: string, queue?: boolean, images?: readonly string[]): string | undefined;
   urgentPrompt?(id: string, text: string, images?: readonly string[]): Promise<{ error?: string; interrupted?: boolean }>;
   cancelTurn?(id: string): boolean;
@@ -36,7 +44,6 @@ export type TeamWorkers = {
   tail(id: string, lines: number): string | undefined;
   runtime?(id: string): WorkerRuntimeSnapshot | undefined;
   awaitingBackground?(id: string): boolean;
-  setTask(id: string, task: WorkerTask): void;
   fetchStart?(lead: string, from?: string): Promise<void> | undefined;
 };
 export type TeamOptions = {
@@ -261,7 +268,7 @@ export type TeamRuntimeContext = {
   board(lead: string): TeamBoardMember[];
   canControlWatched(lead: WorkerInfo): boolean;
   cannotHire(w: WorkerInfo): string | undefined;
-  hireLimit(w: WorkerInfo): string | undefined;
+  hiring: Map<string, number>;
   floorTreeContext(): FloorTreeContext & { workers: WorkerInfo[] };
   onPullState(w: WorkerInfo, pr: { number: number; url: string; title?: string; state: 'open' | 'merged' | 'closed'; createdAt?: number }, opts?: { excludeLead?: string; initialScan?: boolean }): void;
   inspectWorker(w: WorkerInfo, precomputed?: { last?: TeamEvent; open?: TeamEvent }): WorkerInspection;

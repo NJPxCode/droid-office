@@ -47,6 +47,7 @@ test('a fresh Send Home check covers every path group and counts cross-group ren
   writeFileSync(path.join(dir, 'a.txt'), 'b');
   await inspect(1);
   writeFileSync(path.join(dir, 'a.txt'), 'a');
+  f.git('config', 'status.showUntrackedFiles', 'no');
   for (const name of ['inner', 'src', 'z', '.dot', 'UPPER', '日本語', 'line\nbreak']) {
     const folder = path.join(dir, name);
     mkdirSync(folder);
@@ -56,6 +57,19 @@ test('a fresh Send Home check covers every path group and counts cross-group ren
   }
   execFileSync('git', ['mv', 'a.txt', 'z.txt'], { cwd: dir });
   await inspect(1);
+});
+test('charged dismissal removes the named branch created before seating but keeps pre-existing branches', async (t) => {
+  const f = fixture(t);
+  const trees = new Worktrees(f.dir);
+  f.git('branch', 'preserve');
+  const wt = await trees.addForHire('named', 'main', undefined, f.dir, 'review-one');
+  if (typeof wt === 'string') throw new Error(wt);
+  const ownership = trees.ownership(wt.branch);
+  ownership.createdAt += 2;
+  execFileSync('git', ['switch', '-q', 'preserve'], { cwd: path.join(f.dir, wt.path) });
+  assert.equal(await trees.dismiss(wt, f.dir, ownership), undefined);
+  assert.equal(f.git('branch', '--list', 'review-one'), '');
+  assert.equal(f.git('rev-parse', 'preserve'), f.git('rev-parse', 'main'));
 });
 test('cancelled checkouts remove an untouched fetched tip but preserve commits made in the worktree', async (t) => {
   const f = fixture(t);
@@ -173,7 +187,6 @@ test('diff inspection refuses a plain floor nested inside a Git checkout without
     resume: () => undefined,
     kill: async () => ({}),
     tail: () => undefined,
-    setTask: () => {},
   };
   const team = new Team(workers, { dataDir: floor, dir: floor, git: false, settings: () => SUBAGENT_DEFAULTS, toast: () => {} });
   t.after(() => team.stop());

@@ -293,13 +293,8 @@ export class Floor {
         get officeDefault() {
           return workers.officeDefault;
         },
-        hire: (deskId, by, prompt, worktree, c, lead, from, branch, images) => {
-          if (!worktree) return workers.spawn(deskId, by, prompt, false, 'agent', c.model, c.effort, [], lead, images);
-          const check = () => {
-            const boss = workers.get(lead) ?? workers.buildingIdentity(lead);
-            return boss ? (this.team.cannotHire(boss) ?? this.team.hireLimit(boss)) : 'Its lead has left';
-          };
-          const pending = workers.spawnIsolated(deskId, by, prompt, 'agent', c.model, c.effort, images ?? [], check, undefined, undefined, [], { lead, from, branch }).finally(() => ctx.pendingHires.delete(pending));
+        hire: (...args) => {
+          const pending = workers.spawnTeam(...args).finally(() => ctx.pendingHires.delete(pending));
           ctx.pendingHires.add(pending);
           return pending;
         },
@@ -316,7 +311,6 @@ export class Floor {
         tail: (id, lines) => workers.tail(id, lines),
         runtime: (id) => workers.runtime(id),
         awaitingBackground: (id) => workers.awaitingBackground(id) || Boolean(ctx.building?.awaitingBackground?.(id)),
-        setTask: (id, task) => workers.setTask(id, task),
         fetchStart: (lead, from) => workers.fetchStart(lead, from),
       },
       {

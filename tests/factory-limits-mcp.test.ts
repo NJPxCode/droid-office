@@ -120,7 +120,6 @@ test('MCP Factory quotas, model discovery, hire gates and retry rechecks share t
     kill: async () => ({}),
     tail: () => 'Retrying the model request (attempt 2/5)...',
     runtime: () => ({ screenRows: ['Retrying the model request (attempt 2/5)...'] }),
-    setTask: () => {},
   };
   const settings = { ...SUBAGENT_DEFAULTS, wakeLead: false };
   const team = new Team(workers, {

@@ -490,6 +490,9 @@ export class WorkerManager {
   get reservedDesks(): ReadonlyMap<string, string> {
     return this.seating.reservations;
   }
+  spawnTeam(...args: Parameters<typeof this.seating.spawnTeam>) {
+    return this.seating.spawnTeam(...args);
+  }
   spawnIsolated(...args: Parameters<typeof this.seating.spawnIsolated>) {
     return this.seating.spawnIsolated(...args);
   }
@@ -510,7 +513,7 @@ export class WorkerManager {
     resumeSessionId?: string,
     forkSessionId?: string,
   ): WorkerInfo | string {
-    return this.seating.spawn(deskId, by, prompt, worktree, kind, model, effort, repos, lead, images, from, branch, ssh, resumeSessionId, forkSessionId);
+    return this.seating.spawn(deskId, by, prompt, worktree, kind, model, effort, { repos, lead, images, from, branch, ssh, resumeSessionId, forkSessionId });
   }
   fork(...args: Parameters<typeof this.forking.fork>): Promise<WorkerInfo | string> {
     return this.forking.fork(...args);

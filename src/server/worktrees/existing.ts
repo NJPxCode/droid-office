@@ -31,7 +31,7 @@ export async function wouldLose(ctx: ExistingWorktrees, branch: string, besides:
   return describeWork(state);
 }
 async function statusForInspection(ctx: ExistingWorktrees, abs: string, fresh: boolean) {
-  const status = ['--no-optional-locks', 'status', '--porcelain'];
+  const status = ['--no-optional-locks', 'status', '--porcelain', '--untracked-files=normal'];
   if (!fresh || availableParallelism() < 3) return ctx.git(status, abs);
   // Git rehashes files whose timestamps match a new index. Divide that work across
   // three readers, including every other name in the complement (dotfiles, Unicode…).
@@ -121,7 +121,7 @@ export async function removeClean(ctx: ExistingWorktrees, wt: WorktreeRef, keepB
     const abs = path.resolve(ctx.dir, cur.path);
     if (real(path.resolve(abs, await ctx.git(['rev-parse', '--git-common-dir'], abs))) !== ctx.commonDir()) throw new Error('the worktree belongs to a different repository');
     if (!(await ctx.branchOf(cur))) throw new Error('keep a detached worktree until its commits are on a local branch');
-    if (await ctx.git(['status', '--porcelain'], abs)) throw new Error('worktree has uncommitted changes; commit them or keep the worktree');
+    if (await ctx.git(['status', '--porcelain', '--untracked-files=normal'], abs)) throw new Error('worktree has uncommitted changes; commit them or keep the worktree');
     await ctx.git(['worktree', 'remove', abs]);
     if (!keepBranch) {
       if (cur.branch === ctx.currentBranch() || (ownership?.existing.includes(cur.branch) && cur.branch !== ownership.branch)) return { note: `Removed worktree; kept pre-existing branch ${cur.branch}` };
@@ -144,7 +144,7 @@ export async function dismiss(ctx: ExistingWorktrees, wt: WorktreeRef, home = ct
     if (existsSync(abs) && real(path.resolve(abs, await ctx.git(['rev-parse', '--git-common-dir'], abs))) !== ctx.commonDir()) throw new Error('the worktree belongs to a different repository');
     const original = ownership?.branch ?? wt.made ?? wt.branch;
     const branches = new Set<string>();
-    if (original.startsWith(BRANCH_PREFIX)) branches.add(original);
+    if (ownership ? !ownership.existing.includes(original) : original.startsWith(BRANCH_PREFIX)) branches.add(original);
     const candidates = new Set([wt.branch]);
     if (existsSync(abs)) {
       const live = await ctx.branchOf(wt);

@@ -4,6 +4,8 @@ Status: implemented. One MCP server, `droid-office`, replaces the three commands
 
 ## Decisions
 
+- **Team hires.** `team_hire` reserves a slot against the lead’s limit during checkout. A pending hire does not appear on the roster. Before launch, the office checks that the lead can still hire and the selected model is still allowed. The first roster update includes the task title and summary.
+
 - **Model rows.** `team_models` and `models_list` print one line per model. The owner’s note, pace, benchmarks, reason it cannot run and cooldown stay on the same line as the model id and name, even when a lead filters the text. Provider quotas and benchmark attribution are shared headers.
 
 - **Factory quotas.** `team_models` and `models_list` include Factory Standard and Droid Core 5-hour/weekly/monthly windows, overage mode, Extra Usage balance and cooldowns in `Subscription quotas:` (`only: "quotas"` included), independently of DroidProxy and model allowlists. Hosted models expose `factoryUsage`, `cannotRun` and reset details. `team_hire` refuses known exhausted/inactive hosted tiers with runnable alternatives; unknown or unconnected limits fail open. `office_look`, `worker_log` and `team_status` combine the limits with live retry/rate-limit/402 signals into `modelStatus` with window, ISO reset, countdown and overage hint. Discovery and retry checks use a throttled limits refresh. See [Factory limits](factory.md#limits-and-overage).

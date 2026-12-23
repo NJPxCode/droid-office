@@ -22,7 +22,7 @@
     "test": "node --import tsx --test --test-timeout=60000 tests/*.test.ts",
     "test:coverage": "node --import tsx --test --test-timeout=60000 --experimental-test-coverage --test-coverage-lines=78 --test-coverage-functions=61 --test-coverage-exclude='tests/**' tests/*.test.ts",
     "dev": "concurrently -k \"vite\" \"tsx watch src/server/cli.ts --port 4600\"",
-    "build": "npm run build:client && npm run build:server && npm run build:desktop && npm run build:native",
+    "build": "concurrently --raw npm:build:client npm:build:server npm:build:desktop npm:build:native",
     "build:client": "vite build",
     "build:server": "tsc -p tsconfig.server.json && node dist/server/server/whiteboard-app-template.js && cp -R src/server/voice-providers dist/server/server/",
     "build:desktop": "tsc -p tsconfig.desktop.json && tsc -p tsconfig.desktop-page.json",

@@ -387,6 +387,9 @@ test('team hires honor the requested base and branch and cancel if the lead leav
   assert.equal(git('rev-parse', 'review-one'), git('rev-parse', 'review-base'));
   const workers = o.server.floors()[0].workers;
   assert.equal(workers.get((first.data.worker as { id: string }).id)?.lead, id);
+  const update = await owner.wait('worker.update', (m) => m.worker.lead === id);
+  assert.equal(update.worker.task?.name, 'Review');
+  assert.match(update.worker.task!.summary, /^Check the base Repository:/);
   const original = Worktrees.prototype.addForHire;
   const checkout = Promise.withResolvers<void>();
   const finish = Promise.withResolvers<void>();
@@ -407,6 +410,53 @@ test('team hires honor the requested base and branch and cancel if the lead leav
   assert.equal((await pending).error, true);
   assert.equal(workers.reservedDesks.size, 0);
   assert.equal(git('branch', '--list', 'review-two'), '');
+});
+test('pending team checkouts reserve the last slot and recheck explicit and default models before launch', async (t) => {
+  const o = await missionOffice(t);
+  execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '--allow-empty', '-qm', 'base'], { cwd: o.dir });
+  const owner = await ownerWindow(t, o.base);
+  const { subagents } = await owner.wait('welcome');
+  const settings = async (model: string) => {
+    owner.send({ t: 'subagents.set', settings: { ...subagents, maxPerLead: 1, agent: { model: 'glm-5.3-flash' }, models: [{ id: model }] } });
+    await owner.wait('subagents', (m) => m.state.models?.[0].id === model && m.state.maxPerLead === 1);
+    owner.messages.splice(0);
+  };
+  owner.send({ t: 'worker.spawn', deskId: 'auto', requestId: 'lead' });
+  const id = (await owner.wait('action.result', (m) => m.requestId === 'lead')).workerId!;
+  const lead = await o.mcp(await o.launched(id));
+  const workers = o.server.floors()[0].workers;
+  const hire = (model?: string) => lead('team_hire', { title: 'Review', brief: 'Check this', worktree: true, model });
+  const original = Worktrees.prototype.addForHire;
+  for (const model of ['glm-5.3-flash', undefined]) {
+    await settings('glm-5.3-flash');
+    const checkout = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const gate = t.mock.method(Worktrees.prototype, 'addForHire', async function (this: Worktrees, ...args: Parameters<typeof original>) {
+      const result = await original.apply(this, args);
+      if (gate.mock.callCount() === 1) {
+        checkout.resolve();
+        await finish.promise;
+      }
+      return result;
+    });
+    const pending = hire(model);
+    try {
+      await Promise.race([checkout.promise, pending.then((r) => assert.fail(r.text))]);
+      assert.match((await hire(model)).text, /most one lead/);
+      assert.equal(gate.mock.callCount(), 1);
+      await settings('other-model');
+    } finally {
+      finish.resolve();
+      gate.mock.restore();
+    }
+    const refused = await pending;
+    assert.equal(refused.error, true, refused.text);
+    assert.match(refused.text, /other-model/);
+    assert.equal(workers.reservedDesks.size, 0);
+    assert.equal(workers.list().length, 1);
+  }
+  await settings('glm-5.3-flash');
+  assert.equal((await hire()).error, false);
 });
 test('the building roster can fork an idle worker without visiting the source floor', async (t) => {
   const o = await missionOffice(t);

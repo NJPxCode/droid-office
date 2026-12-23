@@ -178,6 +178,10 @@ function extractRow(cols: number, getCell: (col: number) => ServerCellData): { r
   }
   return { runs: row.finish(), spans: EMPTY_SPANS };
 }
+export function visibleRuns({ core }: ServerTerminal): Run[][] {
+  const cols = core.getCols();
+  return Array.from({ length: core.getRows() }, (_, y) => extractRow(cols, (x) => core.getCell(y, x)).runs);
+}
 type MergedSpan = RowSpan & { y: number; rows: number };
 type PreviewRow = { id: number | null | undefined; key: string; spans: readonly RowSpan[] };
 const previewRows = new WeakMap<ServerTerminal, PreviewRow[]>();

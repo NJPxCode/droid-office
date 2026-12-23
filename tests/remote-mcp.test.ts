@@ -78,7 +78,6 @@ function rig(t: Cleanup) {
       resume: (wid, text) => (text && store.identity(wid) ? store.enqueue(wid, text, id) : undefined),
       kill: async (wid) => (people.delete(wid), {}),
       tail: () => 'working',
-      setTask() {},
     };
     const team = new Team({ ...workers, get }, { dataDir: data, dir: data, git: false, settings: () => settings, toast() {}, now: () => now });
     teams.push(team);
@@ -865,7 +864,6 @@ test('a building lead’s subagents on a real floor report to it from no desk, a
         resume: (wid, text) => m.resume(wid, text),
         kill: (wid) => m.kill(wid),
         tail: (wid, lines) => m.tail(wid, lines),
-        setTask: (wid, task) => m.setTask(wid, task),
       },
       { dataDir: data, dir: data, git: false, settings: () => settings, toast() {}, now: () => now },
     );

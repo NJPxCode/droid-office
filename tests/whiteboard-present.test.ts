@@ -152,7 +152,6 @@ test('Office MCP whiteboard_card supports present on create, action: "present", 
     resume: () => undefined,
     kill: async () => ({}),
     tail: () => '',
-    setTask() {},
   };
   const team = new Team(workers, { dataDir: dir, dir, git: true, settings: () => settings, toast() {} });
   const visits = new Visits({ ...workers, cancelTurn: () => false, turnScreen: () => undefined }, { on: () => settings.visits, emit() {} });

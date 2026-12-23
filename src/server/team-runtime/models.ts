@@ -69,9 +69,9 @@ export function resolveModelChoice(ctx: TeamRuntimeContext, b: Record<string, un
   if (effort !== undefined && !isAgentEffort(effort)) return `Effort is one of ${AGENT_EFFORTS.join(', ')}`;
   const resolved = model ?? defaultModel(ctx, droidDefault);
   if (outsideModelList(list, resolved)) return outsideModelListMessage(resolved ? clip(resolved, 60) : undefined, list!, model !== undefined);
-  if (model === undefined && effort === undefined) return s.agent ? { ...s.agent } : {};
+  if (!list && model === undefined && effort === undefined) return s.agent ? { ...s.agent } : {};
   const base = s.agent ?? ctx.workers.officeDefault;
-  const pickedModel = model ?? base?.model;
+  const pickedModel = list ? resolved : (model ?? base?.model);
   const pickedEffort = effort ?? base?.effort;
   return { ...(pickedModel ? { model: pickedModel } : {}), ...(pickedEffort ? { effort: pickedEffort } : {}) };
 }

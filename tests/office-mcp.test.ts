@@ -68,7 +68,6 @@ async function rig(t: { after(fn: () => void | Promise<void>): void }, probes = 
     resume: () => undefined,
     kill: async () => ({}),
     tail: () => '',
-    setTask() {},
   };
   const team = new Team(workers, { dataDir: dir, dir, git: true, settings: () => settings, toast() {} });
   const visits = new Visits({ ...workers, cancelTurn: () => false, turnScreen: () => undefined }, { on: () => settings.visits, emit() {} });
@@ -121,7 +120,7 @@ test('real MCP integrates and hands off committed worker work, then returns stru
   assert.doesNotMatch(JSON.stringify(landed.content), /team_dismiss/);
   assert.ok(r.people.has('sub'), 'a local integration is not permission to terminate the worker');
   let hiredFrom: string | undefined;
-  r.workers.hire = (deskId, _by, _brief, _worktree, _choice, lead, from) => ((hiredFrom = from), worker('fixer', { deskId, lead, worktree: { path: '.droid-office/worktrees/fixer', branch: 'office/fixer', base: from } }));
+  r.workers.hire = (deskId, _by, _brief, _worktree, _choice, lead, { from }) => ((hiredFrom = from), worker('fixer', { deskId, lead, worktree: { path: '.droid-office/worktrees/fixer', branch: 'office/fixer', base: from } }));
   const handoff = await client.callTool({ name: 'team_hire', arguments: { task: { title: 'Follow up', brief: 'Continue the feature', repo: r.dir, baseBranch: 'worker:sub' } } });
   void (assert.notEqual(handoff.isError, true), assert.ok(handoff.structuredContent), assert.equal(hiredFrom, sha), assert.equal((handoff.structuredContent.handoff as { commit: string }).commit, sha));
   commit(cwd, 'shared.txt', 'worker edit\n');
@@ -463,7 +462,7 @@ test('structured hire controls base and branch and immediately returns its workt
   const r = await rig(t);
   const client = await r.connect('lead');
   let brief = '';
-  r.workers.hire = (_desk, _by, prompt, worktree, _choice, lead, from, branch) => {
+  r.workers.hire = (_desk, _by, prompt, worktree, _choice, lead, { from, branch }) => {
     void ((brief = prompt), assert.equal(worktree, true), assert.equal(lead, 'lead'), assert.equal(from, 'main'), assert.equal(branch, 'feat/ticket'));
     return worker('new', { lead, worktree: { path: '.droid-office/worktrees/new', branch: branch!, base: 'abc' } });
   };
@@ -478,7 +477,7 @@ test('a structured task with no baseBranch of its own starts from the base named
   const r = await rig(t);
   const client = await r.connect('lead');
   const bases: (string | undefined)[] = [];
-  r.workers.hire = (_desk, _by, _prompt, _worktree, _choice, lead, from) => (bases.push(from), worker('new', { lead, worktree: { path: '.droid-office/worktrees/new', branch: 'office/new', base: 'abc' } }));
+  r.workers.hire = (_desk, _by, _prompt, _worktree, _choice, lead, { from }) => (bases.push(from), worker('new', { lead, worktree: { path: '.droid-office/worktrees/new', branch: 'office/new', base: 'abc' } }));
   const task = { title: 'Ticket', brief: 'Fix the bug', repo: r.dir };
   for (const args of [{ task, from: 'release' }, { task }, { task: { ...task, baseBranch: 'release' }, from: 'release' }]) {
     const hired = await client.callTool({ name: 'team_hire', arguments: args });
@@ -490,7 +489,7 @@ test('from and task.baseBranch are one setting: origin/main agrees with main, an
   const r = await rig(t);
   const client = await r.connect('lead');
   const bases: (string | undefined)[] = [];
-  r.workers.hire = (_desk, _by, _prompt, _worktree, _choice, lead, from) => (bases.push(from), worker('new', { lead, worktree: { path: '.droid-office/worktrees/new', branch: 'office/new', base: 'abc' } }));
+  r.workers.hire = (_desk, _by, _prompt, _worktree, _choice, lead, { from }) => (bases.push(from), worker('new', { lead, worktree: { path: '.droid-office/worktrees/new', branch: 'office/new', base: 'abc' } }));
   const task = { title: 'Ticket', brief: 'Fix the bug', repo: r.dir, baseBranch: 'main', branch: 'feat/ticket' };
   for (const args of [
     { task, from: 'origin/main' },

@@ -47,7 +47,7 @@ async function rig(t: { after(fn: () => void | Promise<void>): void }) {
     authenticate: (id, token) => (token === `token-${id}` ? people.get(id) : undefined),
     officeDefault: undefined,
     deskOccupied: (desk) => [...people.values()].some((w) => w.deskId === desk),
-    hire: (deskId, _by, _prompt, worktree, _choice, lead) => {
+    hire: (deskId, _by, _prompt, worktree, _choice, lead, { task }) => {
       const id = `sub${++hired}`;
       const sub = worker(id, {
         name: ['Pixel', 'Byte'][hired - 1] ?? id,
@@ -55,6 +55,7 @@ async function rig(t: { after(fn: () => void | Promise<void>): void }) {
         lead,
         status: 'working',
         createdAt: hired + 1,
+        task,
         ...(worktree ? { worktree: { path: `.droid-office/worktrees/${id}`, branch: `office/${id}`, base: 'abc' } } : {}),
       });
       return people.set(id, sub), sub;
@@ -63,10 +64,6 @@ async function rig(t: { after(fn: () => void | Promise<void>): void }) {
     resume: () => undefined,
     kill: async (id) => (people.delete(id), team.onWorkerGone(id), {}),
     tail: () => '',
-    setTask: (id, task) => {
-      const w = people.get(id);
-      if (w) w.task = task;
-    },
     screenLines: (id) => screens.get(id),
     screenMenu: (id) => (screens.has(id) ? readMenu(screens.get(id)!) : undefined),
     write: (id, data) => void writes.push([id, data]),
@@ -259,7 +256,6 @@ test('a question makes the subagent blocked_on_question until its lead answers t
       resume: () => undefined,
       kill: async () => ({}),
       tail: () => '',
-      setTask() {},
     },
     { dataDir: r.dir, dir: r.dir, git: true, settings: () => r.settings, toast() {} },
   );
@@ -356,7 +352,6 @@ test('the team event seq never goes back, so cursors stay valid after a lead lea
     resume: () => undefined,
     kill: async () => ({}),
     tail: () => '',
-    setTask() {},
   };
   const options = { dataDir: dir, dir, git: true, settings: () => ({ ...SUBAGENT_DEFAULTS, wakeLead: false }), toast() {} };
   const team = new Team(workers, options);
