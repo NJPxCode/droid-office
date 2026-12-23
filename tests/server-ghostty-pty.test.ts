@@ -184,6 +184,41 @@ test('real PtyHost delivers binary ghostty-v1 checkpoints on adopt and streams o
   await echoP);
   void (assert.equal(suffix.includes('READY'), false, 'suffix contains only post-checkpoint bytes with zero duplicate gap'), adopted.pty.write('EXIT\n'));
 });
+test('Boss Shell skips unwatched previews without interrupting output or reusing a stale delta', async (t) => {
+  const dir = tmpDir(t);
+  const pty = new FakeHostedPty();
+  let watching = true;
+  const frames: boolean[] = [];
+  const stream: string[] = [];
+  const shell = new OfficeShell(dir, path.join(dir, '.droid-office'), fakeHost(pty), {
+    previewNeeded: () => watching,
+    screen: (frame) => frames.push(frame.full),
+    data: (chunk) => stream.push(chunk),
+  });
+  t.after(() => shell.shutdown(false));
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await shell.start();
+  shell.attach('reader');
+  const write = (text: string) => {
+    pty.pushData(text);
+    t.mock.timers.tick(250);
+  };
+  write('first');
+  watching = false;
+  write('\rsecond');
+  write(' line');
+  assert.deepEqual(frames, [true]);
+  assert.equal(stream.join(''), 'first\rsecond line');
+  watching = true;
+  assert.match(JSON.stringify(shell.fullScreen()?.lines), /second line/);
+  write('\rfirst\x1b[K');
+  write(' again');
+  assert.deepEqual(frames, [true, true, false]);
+  pty.pushData('\rintermediate');
+  assert.match(JSON.stringify(shell.fullScreen()?.lines), /intermediate/);
+  write('\rfirst again\x1b[K');
+  assert.deepEqual(frames, [true, true, false, true]);
+});
 test('Boss Shell shutdown flushes new output even while an older checkpoint is saving', async (t) => {
   const dir = tmpDir(t);
   const data = path.join(dir, '.droid-office');

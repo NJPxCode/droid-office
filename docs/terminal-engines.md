@@ -26,6 +26,8 @@ Wterm 0.6.0's pending pixel offset mounts the reader's virtual rows before paint
 
 Compact previews use the server mirror. After each snapshot, even an empty delta, the mirror clears Ghostty’s dirty flags. A delta can skip a clean row only if its identity still matches at that position and the reader already has its text and styles. The server still merges that row’s Kitty spans with neighboring rows and checks the image payloads. Full snapshots always include every row. When building a row, the server skips trailing empty cells before grouping text, keeping colored and decorated spaces.
 
+When nobody is on a floor, Boss Shell and local workers skip compact previews unless a worker needs input. Terminal streams and scrollback saves continue. An arriving viewer receives a full screen. If output changed between broadcasts, the next broadcast also includes every row so a temporary change cannot stick on the new viewer’s display.
+
 ## Adapter contract
 
 - The DOM renderer keeps a cell snapshot only for mounted history rows. On live output it compares the full decoded cells, including graphemes, colors and widths, before reusing spans. It reads row metadata even when the spans match. The decoder shares immutable plain ASCII cells between rows.

@@ -16,7 +16,7 @@ const KEYFRAME_MS = 8000;
 const SAVE_SCROLLBACK_MS = 15_000;
 const FAST_EXIT_MS = 1000;
 export type ShellFrame = ScreenFrame;
-export type ShellEvents = { screen(frame: ShellFrame): unknown; data(data: string, connectionIds: string[]): void; resize?(cols: number, rows: number, targets: string[]): void };
+export type ShellEvents = { previewNeeded?(): boolean; screen(frame: ShellFrame): unknown; data(data: string, connectionIds: string[]): void; resize?(cols: number, rows: number, targets: string[]): void };
 export class OfficeShell {
   terminalContext(): { cwd: string; pid?: number } {
     return { cwd: this.dir, pid: this.pty?.pid };
@@ -83,6 +83,7 @@ export class OfficeShell {
   }
   fullScreen(): ShellFrame | null {
     if (!this.term) return null;
+    if (this.screenDirty) this.lastLines = [];
     const frame = snapshotScreen(this.term, []);
     return frame ? { ...frame, full: true } : null;
   }
@@ -197,6 +198,10 @@ export class OfficeShell {
     if (this.needsKeyframe && now - this.keyframeAt > KEYFRAME_MS) void ((this.keyframeAt = now), (this.needsKeyframe = false), (this.lastLines = []), (this.screenDirty = true));
     if (!this.screenDirty) return;
     this.screenDirty = false;
+    if (this.events.previewNeeded?.() === false) {
+      if (this.lastLines.length) this.lastLines = [];
+      return;
+    }
     const frame = snapshotScreen(this.term, this.lastLines);
     if (frame) {
       if (frame.full) this.keyframeAt = now;

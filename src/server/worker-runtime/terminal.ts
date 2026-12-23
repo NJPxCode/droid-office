@@ -294,6 +294,8 @@ export function createTerminal(ctx: TerminalDependencies) {
     const out: { workerId: string; frame: ScreenFrame }[] = [];
     for (const w of ctx.workers.values()) {
       if (!w.term) continue;
+      // A new viewer may see an intermediate row that reverts before the next broadcast.
+      if (w.screenDirty) w.lastLines = [];
       const frame = snapshotScreen(w.term, []);
       if (frame) out.push({ workerId: w.info.id, frame });
     }

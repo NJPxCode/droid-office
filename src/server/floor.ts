@@ -436,6 +436,7 @@ export class Floor {
       dataDir,
       this.workers.terminals,
       {
+        previewNeeded: () => ctx.hasScreenViewer(this),
         screen: (frame) => ctx.emit(this, { t: 'screen', workerId: OFFICE_SHELL_ID, ...frame }, true),
         data: (data, ids) => ctx.termData(OFFICE_SHELL_ID, data, ids),
         resize: (cols, rows, ids) => ctx.termGeometry?.(OFFICE_SHELL_ID, cols, rows, ids),
