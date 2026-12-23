@@ -299,7 +299,7 @@ function foldTools(segments: ThreadSegment[], models: ReadonlyMap<string, Thread
   }
   return out;
 }
-export function activityState(actions: readonly ThreadModelAction[], live = false): ActivityState {
-  const count = (state: ActivityState) => actions.filter((action) => action.state === state && !action.causedBy).length;
-  return count('failed') ? 'failed' : live ? 'working' : count('incomplete') ? 'incomplete' : count('cancelled') ? 'cancelled' : 'complete';
+export function activityState(actions: readonly Pick<ThreadModelAction, 'state' | 'causedBy'>[], live = false): ActivityState {
+  const has = (state: ActivityState) => actions.some((action) => action.state === state && !action.causedBy);
+  return has('failed') ? 'failed' : live ? 'working' : has('incomplete') ? 'incomplete' : has('cancelled') ? 'cancelled' : 'complete';
 }

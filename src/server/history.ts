@@ -123,8 +123,9 @@ function rowCells(view: GhosttyScreenView, row: number, history: number): { len:
   const liveRow = row - history;
   return { len: view.getCols(), get: (col) => view.getCell(liveRow, col) };
 }
-function rowText(view: GhosttyScreenView, row: number, history: number, trimRight: boolean): string {
-  if (row < history && view instanceof OfficeGhosttyCore) {
+type TextView = GhosttyScreenView & { getScrollbackText?(offset: number): string };
+function rowText(view: TextView, row: number, history: number, trimRight: boolean): string {
+  if (row < history && view.getScrollbackText) {
     const text = view.getScrollbackText(history - 1 - row);
     return trimRight ? text.trimEnd() : text;
   }
@@ -137,7 +138,7 @@ function rowText(view: GhosttyScreenView, row: number, history: number, trimRigh
   }
   return trimRight ? text.trimEnd() : text;
 }
-export function screenBuffer(view: GhosttyScreenView): BufferLike {
+export function screenBuffer(view: TextView): BufferLike {
   const history = view.getScrollbackCount();
   const length = history + view.getRows();
   return {
@@ -214,7 +215,9 @@ function* searchLines(term: ServerTerminal, seq?: number) {
   let remaining = 512 * 1024;
   for (const kind of ['alternate', 'normal'] as const) {
     if (kind === 'alternate' && !term.usingAltScreen) continue;
-    const buf = screenBuffer(term.screenView(kind));
+    const view = term.screenView(kind);
+    const core = term.core;
+    const buf = screenBuffer(view !== core && core instanceof OfficeGhosttyCore ? { ...view, getScrollbackText: (offset) => core.getScrollbackText(offset, kind) } : view);
     for (const { row, text } of newestLines(buf)) {
       const line = { row, rows: buf.length, text, key: searchKey(text) };
       if (!line.key) continue;

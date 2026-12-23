@@ -157,10 +157,7 @@ export function presentThread(entries: readonly ThreadEntry[], busy: boolean, op
       to: Math.max(...source.map((e) => e.seq)),
       sourceIds: source.map((e) => e.id),
       label: activityLabel(all),
-      state: activityState(
-        all.map((a) => modelAction(a)),
-        live,
-      ),
+      state: activityState(all, live),
       live,
       open: false,
       ...(status ? { status } : {}),

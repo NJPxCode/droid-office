@@ -36,6 +36,7 @@ type WorkerWatch = {
   dirWatcher?: FSWatcher;
   timer?: NodeJS.Timeout;
   screenOnly?: boolean;
+  workspaceTimer?: NodeJS.Timeout;
   missingTimer?: NodeJS.Timeout;
   missingDelay?: number;
   reading: boolean;
@@ -316,13 +317,19 @@ export class ThreadWatchHub {
         const paths = await this.opts.workerThreads.sessionPaths(target.local);
         if (this.stopped || entry.closed || !entry.clients.size) return;
         if (paths) this.applyPaths(entry, paths);
-        const page = await this.opts.workerThreads.read(target.local, undefined, busy, screenOnly);
+        let recheckMs: number | undefined;
+        const page = await this.opts.workerThreads.read(target.local, undefined, busy, screenOnly ? (ms) => (recheckMs = ms) : undefined);
         if (this.stopped || entry.closed || !entry.clients.size) return;
         const after = await this.targetFor(entry);
         if (!after || sessionKeyOf(after) !== key || after.busy !== busy) {
           entry.again = true;
           return;
         }
+        if (this.stopped || entry.closed) return;
+        // The last repaint may be followed by silence. Finish its deferred
+        // anchor check even then, without delaying intermediate live updates.
+        clearTimeout(entry.workspaceTimer);
+        if (recheckMs !== undefined) entry.workspaceTimer = setTimeout(() => this.schedule(entry, 0), recheckMs).unref();
         if (page.error && !entry.hasSnapshot) return;
         await this.publish(entry, page, target);
         return;
@@ -450,6 +457,7 @@ export class ThreadWatchHub {
     entry.dirPath = undefined;
   }
   private closeWatchers(entry: WorkerWatch): void {
+    clearTimeout(entry.workspaceTimer);
     void (this.closeFileWatcher(entry), this.closeDirWatcher(entry), this.clearMissing(entry));
   }
   private teardown(entry: WorkerWatch): void {

@@ -121,16 +121,20 @@ export class OfficeGhosttyCore implements W.TerminalCore {
     return row && col >= 0 && col < row.length ? row[col] : A.BLANK_CELL;
   };
   // Text search needs graphemes and spacing, not style, palette or link data.
-  getScrollbackText(offset: number): string {
+  getScrollbackText(offset: number, screen: OfficeGhosttyScreen = 'active'): string {
     if (!this._live() || !Number.isInteger(offset) || offset < 0) return '';
-    const [phys, visible] = this._sbWin();
-    if (offset >= visible) return '';
+    const resolved = screen === 'active' ? 'active' : this._resolveScreen(screen);
+    if (resolved === 'none') return '';
+    const phys = resolved === 'active' ? this._physSb() : this._clone.sb;
+    if (offset >= Math.min(phys, this._sbLines)) return '';
+    const cols = resolved === 'active' ? this._cols : this._clone.cols;
+    const term = resolved === 'active' ? this._term : resolved;
     const ref = this._scratch + 32;
     const cell = this._scratch + 48;
     this._writePoint(this._scratch, A.PT.HISTORY, 0, phys - 1 - offset);
-    if (this._ex.ghostty_terminal_grid_ref(this._term, this._scratch, ref) !== A.OK) return ' '.repeat(this._cols);
+    if (this._ex.ghostty_terminal_grid_ref(term, this._scratch, ref) !== A.OK) return ' '.repeat(cols);
     let text = '';
-    for (let col = 0; col < this._cols; col++) {
+    for (let col = 0; col < cols; col++) {
       this._view().setUint16(ref + 4, col, true);
       if (this._ex.ghostty_grid_ref_cell(ref, cell) !== A.OK) {
         text += ' ';

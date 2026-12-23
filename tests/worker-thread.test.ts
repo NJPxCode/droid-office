@@ -437,7 +437,7 @@ test('a screen repaint still sees a same-size transcript edit before a long unch
   await writeFile(file, lines(text('a', 'old'), suffix));
   assert.equal((await reader.read(source)).entries[0].text, 'old');
   await writeFile(file, lines(text('a', 'new'), suffix));
-  assert.equal((await reader.read(source, undefined, false, true)).entries[0].text, 'new');
+  assert.equal((await reader.read(source, undefined, false, () => assert.fail('changed transcripts must refresh immediately'))).entries[0].text, 'new');
 });
 test('detects a growing rewrite rather than appending new data onto stale entries', async (t) => {
   const { reader, source, file } = await rig(t, [text('a', 'Old')]);

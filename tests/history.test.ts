@@ -24,12 +24,20 @@ test('plain scrollback matches rendered cells for styled links, graphemes and wi
   const core = term.core;
   assert.ok(core instanceof OfficeGhosttyCore);
   assert.ok(core.getScrollbackCount() >= 4);
-  for (let i = 0; i < core.getScrollbackCount(); i++) {
-    const rendered = Array.from({ length: core.getScrollbackLineLen(i) }, (_, col) => core.getScrollbackCell(i, col))
-      .filter((c) => c.width && !c.spacerHead)
-      .map((c) => c.chars || String.fromCodePoint(c.char || 32))
-      .join('');
-    assert.equal(core.getScrollbackText(i), rendered);
+  for (const alt of [false, true]) {
+    if (alt) write('\x1b[?1049h\x1b[Halt');
+    const normal = term.screenView('normal');
+    for (let i = 0; i < normal.getScrollbackCount(); i++) {
+      const rendered = Array.from({ length: normal.getScrollbackLineLen(i) }, (_, col) => normal.getScrollbackCell(i, col))
+        .filter((c) => c.width && !c.spacerHead)
+        .map((c) => c.chars || String.fromCodePoint(c.char || 32))
+        .join('');
+      assert.equal(core.getScrollbackText(i, 'normal'), rendered);
+    }
+    assert.deepEqual(
+      searchTerminal(term, '7漢', 5).hits.map((hit) => hit.text),
+      ['1234567漢'],
+    );
   }
 });
 test('server and browser searches distinguish a wide wrap spacer from a typed space', (t) => {

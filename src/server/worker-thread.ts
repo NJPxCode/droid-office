@@ -9,10 +9,9 @@ import { LABEL_TEXT_CHARS } from '../shared/worker-labels.js';
 import { hideOfficeText, OFFICE_SAYS } from '../shared/prompts.js';
 import { DROID_SESSIONS_DIR } from './droid-session.js';
 import { imageAddress, imageAt, imageRef, IMAGES_PER_ENTRY, promptPictures } from './thread-images.js';
+import { entryBytes, pageEntries } from './thread-page.js';
 import { WorkspaceTexts } from './thread-workspace.js';
-const PAGE_SIZE = 500;
 const FIELD_CHARS = 12_000;
-const RESPONSE_BYTES = 900_000;
 const LINE_BYTES = 4 * 1024 * 1024;
 const CHUNK_BYTES = 64 * 1024;
 const TRUNCATED = '\n[… truncated]';
@@ -83,7 +82,6 @@ function stamp(row: Record<string, unknown>): { at?: number } {
 }
 const leaf = (name = '') => name.split(/[.:/]/).at(-1)?.toLowerCase() ?? '';
 const projection = (before = Infinity, since = 0, drops?: string): Projection => ({ text: '', since, entries: [], tools: new Map(), bytes: 0, seq: 0, dropped: false, before, drops });
-const entryBytes = (entry: ThreadEntry) => Buffer.byteLength(JSON.stringify(entry));
 function visibleMessage(row: Record<string, unknown>): { message: Record<string, unknown>; role: 'user' | 'assistant' } | undefined {
   if (row.type !== 'message') return;
   const message = object(row.message);
@@ -202,7 +200,7 @@ export class WorkerThreadReader {
       };
     };
   }
-  async read(source: ThreadSession, before?: number, busy = false, screenOnly = false): Promise<ThreadPage> {
+  async read(source: ThreadSession, before?: number, busy = false, deferWorkspace?: (delayMs: number) => void): Promise<ThreadPage> {
     const { sessionId, cwd } = source;
     if (!SESSION_ID.test(sessionId) || !path.isAbsolute(cwd)) return this.unavailable();
     if (before !== undefined && (!Number.isSafeInteger(before) || before < 0)) return this.unavailable('Invalid conversation page.');
@@ -233,7 +231,13 @@ export class WorkerThreadReader {
         // Recheck the transcript on every frame, and workspace files at least
         // once a second during a burst. Explicit reads always validate both.
         const latest = state.latestPage;
-        if (screenOnly && before === undefined && latest?.key.startsWith(revision) && performance.now() - latest.checkedAt < 1000) return latest.page;
+        if (deferWorkspace && before === undefined && latest?.key.startsWith(revision)) {
+          const remaining = latest.checkedAt + 1000 - performance.now();
+          if (remaining > 0) {
+            if (state.editedPaths?.paths.length) deferWorkspace(remaining);
+            return latest.page;
+          }
+        }
         let files: Awaited<ReturnType<WorkspaceTexts['read']>> | undefined;
         if (!this.textOnly) {
           const stampKey = state.stamp ?? '';
@@ -701,13 +705,8 @@ export class WorkerThreadReader {
     }
   }
   private page(state: Projection, before = Infinity, rows?: readonly ThreadRow[], fileText?: ThreadFileText): Omit<ThreadPage, 'sessionId'> {
-    const candidates = state.entries.filter((entry) => entry.seq < before);
-    const entries = candidates.slice(-PAGE_SIZE).map((entry) => ({ ...entry }));
-    let bytes = Buffer.byteLength(JSON.stringify(entries));
-    while (bytes > RESPONSE_BYTES && entries.length > 1) {
-      const removed = entries.shift();
-      if (removed) bytes -= entryBytes(removed) + 1;
-    }
+    const candidates = before === Infinity ? state.entries : state.entries.filter((entry) => entry.seq < before);
+    const entries = pageEntries(candidates, state.bytes);
     const presentation: ThreadPresentation = { version: THREAD_MODEL_VERSION, rows: pageRows(rows ?? presentThread(state.entries, false, { fileText }), entries, before) };
     return { entries, hasMore: candidates.length > entries.length || (state.dropped && before > 0), presentation };
   }

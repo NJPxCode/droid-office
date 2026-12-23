@@ -269,6 +269,23 @@ test('relay: invalid discovery cannot downgrade a published pin or send credenti
     void (r.computer(computer), await r.stream.sync(), assert.equal(r.clients.length, 0), assert.equal(r.stream.healthy('session'), false), assert.equal(r.warnings.length, 1));
   }
 });
+test('cloud pagination includes an exact byte boundary and moves one entry back for one extra byte', async () => {
+  const source = { sessionId: 'session', busy: false, createdAt: 0 };
+  const text = '漢\t"a'.repeat(3500);
+  const raw = Array.from({ length: 31 }, (_, seq) => ({ ...ASSISTANT, seq, id: `m${seq}`, content: [{ type: 'text', text }] }));
+  const size = () => Buffer.byteLength(JSON.stringify(cloudEntries(parsed(raw))));
+  raw[0].content[0].text += 'x'.repeat(900_000 - size());
+  assert.equal(size(), 900_000);
+  for (const extra of ['', 'y']) {
+    const reader = new CloudThreadReader(() => new FactoryApi(KEY), { now: () => 1000 });
+    raw[0].content[0].text += extra;
+    reader.streamSnapshot(source.sessionId, raw);
+    const page = await reader.read(source);
+    assert.equal(page.hasMore, !!extra);
+    assert.deepEqual(page.entries, cloudEntries(parsed(raw)).slice(extra.length));
+    if (extra) assert.deepEqual((await reader.read(source, page.entries[0].seq)).entries, cloudEntries(parsed(raw)).slice(0, 1));
+  }
+});
 test('cloud pages retain UTF-8 limits and refresh after busy transitions and retractions', async () => {
   const reader = new CloudThreadReader(() => new FactoryApi(KEY), { now: () => 1000 });
   const source = { sessionId: 'session', busy: true, createdAt: 0 };

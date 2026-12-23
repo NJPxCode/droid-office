@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { ThreadWatchHub, type ThreadWatchMsg, type WatchedThreadTarget } from '../src/server/thread-watch.js';
 import { WorkerThreadReader } from '../src/server/worker-thread.js';
+import { threadPageRev } from '../src/shared/thread-delta.js';
 import type { ThreadLive } from '../src/shared/thread-live.js';
 const waitUntil = async (predicate: () => boolean) => {
   const end = Date.now() + 2500;
@@ -45,6 +46,40 @@ test('watch starts with idle live settings and a repaint pushes a changed live s
   const count = sent.filter((msg) => msg.t === 'thread.live').length;
   void (hub.notifyWorker('worker'), await new Promise((resolve) => setTimeout(resolve, 60)), assert.equal(sent.filter((msg) => msg.t === 'thread.live').length, count, 'the same rev is not pushed again'));
   void ((current = liveState(2, 'Streaming...')), hub.screenChanged('worker'), await waitUntil(() => sent.some((msg) => msg.t === 'thread.live' && msg.live.rev === 2)));
+});
+test('one repaint followed by silence still updates the watched Edit line number', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'office-anchor-watch-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const cwd = path.join(root, 'project');
+  const local = { sessionId: 'edit', cwd };
+  const dir = path.join(root, cwd.replace(/[^a-zA-Z0-9-]/g, '-'));
+  const file = path.join(cwd, 'code.ts');
+  const input = { file_path: file, old_str: 'value = 1;', new_str: 'value = 2;' };
+  const records = [
+    { type: 'session_start', id: local.sessionId, cwd },
+    { type: 'message', id: 'call', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'e', name: 'Edit', input }] } },
+    { type: 'message', id: 'result', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'e', content: 'ok' }] } },
+  ];
+  await mkdir(cwd);
+  await mkdir(dir);
+  await writeFile(path.join(dir, 'edit.jsonl'), records.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  await writeFile(file, 'value = 2;\n');
+  const revs: string[] = [];
+  const hub = new ThreadWatchHub({
+    workerThreads: new WorkerThreadReader(root),
+    resolveWorker: () => ({ kind: 'local', floorId: null, busy: false, local }),
+    send: (_, msg) => {
+      if (msg.t !== 'thread.live' && msg.rev) revs.push(msg.rev);
+    },
+  });
+  t.after(() => hub.close());
+  hub.watch('client', 'worker', true);
+  await waitUntil(() => revs.length === 1);
+  await writeFile(file, '// header\nvalue = 2;\n');
+  hub.screenChanged('worker');
+  const expected = threadPageRev(await new WorkerThreadReader(root).read(local));
+  assert.notEqual(expected, revs[0]);
+  await waitUntil(() => revs[1] === expected);
 });
 test('watch sends an identical page once after a transient read error', async (t) => {
   const sent: ThreadWatchMsg[] = [];

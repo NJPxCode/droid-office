@@ -2,11 +2,10 @@ import { cloudEntries } from '../../shared/cloud-thread.js';
 import { NEW_SESSION_GRACE_MS, mergeMessages, messageOf, type FactoryMessage } from '../../shared/factory-sessions.js';
 import { pageRows, presentThread, THREAD_MODEL_VERSION, type ThreadRow } from '../../shared/thread-presentation.js';
 import type { ThreadEntry } from '../../shared/worker-thread.js';
+import { PAGE_SIZE, pageEntries } from '../thread-page.js';
 import type { ThreadPage } from '../worker-thread.js';
 import { FactoryError, type FactoryApi } from './api.js';
 import { CloudStreamMessages } from './cloud-stream-messages.js';
-const PAGE_SIZE = 500;
-const RESPONSE_BYTES = 900_000;
 const FIRST_PAGE = 100;
 const TAIL_PAGE = 30;
 const SESSIONS = 8;
@@ -29,7 +28,6 @@ type Held = {
 type Answer = { messages?: unknown[]; pagination?: { hasMore?: boolean; nextCursor?: string | null } };
 const unavailable = (error: string): ThreadPage => ({ entries: [], hasMore: false, error });
 const empty = (sessionId: string): ThreadPage => ({ sessionId, entries: [], hasMore: false, presentation: { version: THREAD_MODEL_VERSION, rows: [] } });
-const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 export class CloudThreadReader {
   private sessions = new Map<string, Held>();
   private api: () => FactoryApi | undefined;
@@ -169,12 +167,7 @@ export class CloudThreadReader {
     const more = !!held.older || !!held.trimmed || !!held.history;
     if (latest && view.latest) return { ...view.latest, hasMore: view.latest.hasMore || more };
     const candidates = latest ? view.entries : view.entries.filter((e) => e.seq < before);
-    const entries = candidates.slice(-PAGE_SIZE).map((e) => ({ ...e }));
-    let size = bytes(entries);
-    while (size > RESPONSE_BYTES && entries.length > 1) {
-      const r = entries.shift();
-      if (r) size -= bytes(r) + 1;
-    }
+    const entries = pageEntries(candidates);
     const page: Omit<ThreadPage, 'sessionId'> = { entries, hasMore: candidates.length > entries.length, presentation: { version: THREAD_MODEL_VERSION, rows: pageRows(view.rows, entries, before) } };
     if (latest) view.latest = page;
     return { ...page, hasMore: page.hasMore || more };
