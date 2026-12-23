@@ -157,13 +157,13 @@ export class Worktrees extends FloorCheckout {
     return b && b !== 'HEAD' ? b : undefined;
   }
   async madeSince(branch: string, than: string): Promise<boolean> {
-    const [a, b] = await Promise.all([this.createdAt(branch), this.createdAt(than)]);
-    return a !== undefined && b !== undefined && a >= b;
+    const [a, b] = await Promise.all([this.creation(branch), this.creation(than)]);
+    return !!a && !!b && a.at >= b.at;
   }
-  private async createdAt(branch: string): Promise<number | undefined> {
-    const log = await this.git(['log', '-g', '--date=unix', '--format=%gd %gs', `refs/heads/${branch}`, '--']).catch(() => '');
-    const first = /@\{(\d+)\} branch: Created from /.exec(log.split('\n').filter(Boolean).pop() ?? '');
-    return first ? Number(first[1]) : undefined;
+  private async creation(branch: string) {
+    const log = await this.git(['log', '-g', '--date=unix', '--format=%H %gd %gs', `refs/heads/${branch}`, '--']).catch(() => '');
+    const first = /^([a-f0-9]+) \S+@\{(\d+)\} branch: Created from /.exec(log.slice(log.lastIndexOf('\n') + 1));
+    return first ? { tip: first[1], at: Number(first[2]) } : undefined;
   }
   branchState(branch: string): LostBranch {
     const has = (ref: string) => {
@@ -232,6 +232,23 @@ export class Worktrees extends FloorCheckout {
   inspect(wt: WorktreeRef, landed?: string, fresh = false): Promise<WorktreeState> {
     return inspect(this.existing, wt, landed, fresh);
   }
+  async canPrune(wt: WorktreeRef): Promise<boolean> {
+    if (!wt.path) return false;
+    const abs = path.resolve(this.dir, wt.path);
+    try {
+      // Team dismissal delegates branch safety to git branch -d. Walking every
+      // local and remote commit here only delays stopping the worker.
+      const [head, known, dirty] = await Promise.all([
+        this.git(['rev-parse', '--git-common-dir', '--abbrev-ref', 'HEAD'], abs),
+        this.hasBranch(wt.branch),
+        this.git(['--no-optional-locks', 'status', '--porcelain', '--untracked-files=normal'], abs),
+      ]);
+      const [dir, branch] = head.split('\n');
+      return known && !dirty && !!branch && branch !== 'HEAD' && real(path.resolve(abs, dir)) === this.commonDir();
+    } catch {
+      return false;
+    }
+  }
   sendHome(wt: WorktreeRef, cleanup: 'worktree' | 'all', ownership?: WorktreeOwnership): Promise<SentHome> {
     return sendHome(this.existing, wt, cleanup, ownership);
   }
@@ -258,7 +275,7 @@ export class Worktrees extends FloorCheckout {
     followed: (wt) => this.followed(wt),
     wouldLose: (branch, besides) => this.wouldLose(branch, besides),
     madeSince: (branch, than) => this.madeSince(branch, than),
-    createdAt: (branch) => this.createdAt(branch),
+    creation: (branch) => this.creation(branch),
     inspect: (wt) => this.inspect(wt),
     owns: (abs) => this.owns(abs),
   };

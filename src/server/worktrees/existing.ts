@@ -16,7 +16,7 @@ export type ExistingWorktrees = {
   followed(wt: WorktreeRef): Promise<WorktreeRef>;
   wouldLose(branch: string, besides?: string[]): Promise<string>;
   madeSince(branch: string, than: string): Promise<boolean>;
-  createdAt(branch: string): Promise<number | undefined>;
+  creation(branch: string): Promise<{ tip: string; at: number } | undefined>;
   inspect(wt: WorktreeRef): Promise<WorktreeState>;
   owns(abs: string): boolean;
 };
@@ -72,24 +72,27 @@ export async function inspect(ctx: ExistingWorktrees, wt: WorktreeRef, landed?: 
   }
   return state;
 }
-// After a checkout away, a name can be reused for a different branch. Only the
-// original hired reflog is safe to follow across that gap.
-async function previousBranches(ctx: ExistingWorktrees, abs: string): Promise<Set<string> | undefined> {
-  const log = await ctx.git(['reflog', 'show', '--format=%gs', '--grep-reflog=^checkout: moving from ', '--grep-reflog=^Branch: renamed ', 'HEAD'], abs).catch(() => '');
-  if (!log) return;
-  const names = new Set<string>();
-  for (const line of log.split('\n')) {
-    const move = /^checkout: moving from (\S+) to (\S+)$/.exec(line) ?? /^Branch: renamed refs\/heads\/(\S+) to refs\/heads\/(\S+)$/.exec(line);
-    if (move && move[1] !== move[2]) names.add(move[1]);
-  }
-  return names;
-}
-async function ownsSecondary(ctx: ExistingWorktrees, wt: WorktreeRef, ownership: WorktreeOwnership) {
-  if (!wt.path || ownership.existing.includes(wt.branch) || wt.branch === ownership.branch) return false;
+// A branch created after hire can still belong to a different worker. Match its
+// creation to this worktree's checkout, and stop trusting the name once left.
+async function ownsSecondary(ctx: ExistingWorktrees, wt: WorktreeRef, ownership: WorktreeOwnership, previous?: Set<string>) {
+  if (!wt.path || wt.branch === ownership.branch || (!previous && ownership.existing.includes(wt.branch))) return false;
   const abs = path.resolve(ctx.dir, wt.path);
   if (!existsSync(abs)) return false;
-  const [previous, created] = await Promise.all([previousBranches(ctx, abs), ctx.createdAt(wt.branch)]);
-  return !!previous && !previous.has(wt.branch) && created !== undefined && created >= ownership.createdAt;
+  const [log, created] = await Promise.all([
+    ctx.git(['reflog', 'show', '--date=unix', '--format=%H %gd %gs', '--grep-reflog=^checkout: moving from ', '--grep-reflog=^Branch: renamed ', 'HEAD'], abs).catch(() => ''),
+    ctx.creation(wt.branch),
+  ]);
+  let matched = false;
+  for (const line of log.split('\n')) {
+    const move = /^([a-f0-9]+) HEAD@\{(\d+)\} checkout: moving from (\S+) to (\S+)$/.exec(line);
+    const from = move?.[3] ?? / Branch: renamed refs\/heads\/(\S+) to refs\/heads\//.exec(line)?.[1];
+    if (from && from !== move?.[4]) {
+      previous?.add(from);
+      if (from === wt.branch) return false;
+      if (move?.[4] === wt.branch && created && created.at >= ownership.createdAt && created.at === Number(move[2]) && created.tip === move[1]) matched = true;
+    }
+  }
+  return matched && !ownership.existing.includes(wt.branch);
 }
 export async function sendHome(ctx: ExistingWorktrees, wt: WorktreeRef, cleanup: 'worktree' | 'all', ownership?: WorktreeOwnership): Promise<SentHome> {
   const cur = await ctx.followed(wt);
@@ -179,17 +182,12 @@ export async function dismiss(ctx: ExistingWorktrees, wt: WorktreeRef, home = ct
       if (live) candidates.add(live);
       // A switch can leave the hired branch behind under a new name. Only inspect HEAD
       // history in that case, never scan every branch's reflog on the usual path.
-      const previous = existsSync(abs) && live !== ownership.branch ? await previousBranches(ctx, abs) : undefined;
-      if (previous) for (const name of previous) candidates.add(name);
+      const secondary = live && (await ownsSecondary(ctx, { ...wt, branch: live }, ownership, candidates));
       for (const branch of candidates) {
         if (ownership.existing.includes(branch)) continue;
         const identity = branchLogIdentity(common, branch);
         if (!identity) continue;
-        if (identity === ownership.reflog) branches.set(branch, identity);
-        else if (branch === live && branch !== ownership.branch && previous && !previous.has(branch)) {
-          const createdAt = await ctx.createdAt(branch);
-          if (createdAt !== undefined && createdAt >= ownership.createdAt) branches.set(branch, identity);
-        }
+        if (identity === ownership.reflog || (secondary && branch === live)) branches.set(branch, identity);
       }
     }
     if (existsSync(abs))

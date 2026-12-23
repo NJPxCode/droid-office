@@ -127,6 +127,24 @@ for (const mode of ['all', 'automatic'])
       assert.equal(result.error, undefined);
       assert.equal(f.git('branch', '--list', '--format=%(objectname)', 'fix-x'), reused ? tip : '');
     });
+for (const mode of ['all', 'shot'])
+  test(`${mode} cleanup leaves another worker's retained branch intact after inspection`, async (t) => {
+    const f = fixture(t);
+    const trees = new Worktrees(f.dir);
+    const first = await trees.addForHire('first', 'main');
+    if (typeof first === 'string') throw new Error(first);
+    const ownership = trees.ownership(first.branch);
+    const other = await trees.addForHire('other', 'main', undefined, f.dir, 'review-b');
+    if (typeof other === 'string') throw new Error(other);
+    f.git('-C', other.path, 'commit', '--allow-empty', '-qm', 'unpublished');
+    const tip = f.git('rev-parse', other.branch);
+    assert.equal((await trees.sendHome(other, 'worktree', trees.ownership(other.branch))).error, undefined);
+    f.git('-C', first.path, 'switch', '-q', other.branch);
+    if (mode === 'shot') assert.equal(await trees.dismiss(first, f.dir, ownership), undefined);
+    else assert.equal((await trees.sendHome(first, 'all', ownership)).error, undefined);
+    assert.equal(f.git('branch', '--list', '--format=%(objectname)', other.branch), tip);
+    assert.equal(f.git('branch', '--list', first.branch), '');
+  });
 for (const name of ['review-one', 'review-two'])
   for (const switchBack of [false, true])
     test(`a rename outside the worktree releases ${name} when the worker switches away${switchBack ? ' and back' : ''}`, async (t) => {

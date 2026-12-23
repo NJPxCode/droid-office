@@ -169,8 +169,7 @@ export function createLifecycle(ctx: LifecycleDependencies) {
     for (const t of trees) {
       const abs = t.ref.path && path.resolve(t.dir, t.ref.path);
       if (!abs || !ctx.trees.owns(abs)) return { error: 'Refusing to prune a worktree outside the owning office' };
-      const state = await t.trees.inspect(t.ref);
-      if (!state.exists || state.error || state.dirty) return { error: 'Refusing to prune an unavailable or dirty worktree; commit changes or keep it' };
+      if (!(await t.trees.canPrune(t.ref))) return { error: 'Refusing to prune an unavailable, detached or dirty worktree; commit changes on a branch or keep it' };
     }
     if (ctx.workers.get(id) !== w) return { error: 'Worker changed during cleanup checks; read status before retrying' };
     // A busy worker is stopped first; removeClean re-checks after it stops, and git refuses to remove a worktree it changed meanwhile.

@@ -137,6 +137,10 @@ test('a worktree worker that makes its own branch is followed there: O finds the
   const namedCwd = path.join(f.root, named.worktree!.path);
   void (writeFileSync(path.join(namedCwd, 'a.txt'), 'uncommitted'), assert.match((await workers.dismissTeam(named.id, true, true)).error!, /dirty/), assert.ok(workers.get(named.id), 'dirty preflight does not dismiss'));
   writeFileSync(path.join(namedCwd, 'a.txt'), 'a');
+  git(namedCwd, 'switch', '-q', '--detach');
+  assert.ok((await workers.dismissTeam(named.id, true, true)).error);
+  assert.ok(workers.get(named.id), 'a detached checkout stays seated when pruning is refused');
+  git(namedCwd, 'switch', '-q', named.worktree!.branch);
   const removed = await workers.dismissTeam(named.id, true, true);
   void (assert.equal(removed.error, undefined),
   assert.equal(workers.get(named.id), undefined, 'a busy worker is sent home'),
