@@ -94,8 +94,10 @@ async function checkoutHistory(ctx: ExistingWorktrees, wt: WorktreeRef, ownershi
     matched = created.from === 'HEAD' ? prior === created.tip : !!prior && prior !== created.tip && created.tip === wt.base && created.from === ctx.currentBranch();
   }
   // A branch advanced outside this checkout need not appear in its HEAD log.
-  const secondary = matched && !!live && !previous.has(live) && !!created && log.startsWith(`${created.current} `) && ownership.reflog === branchLogIdentity(ctx.commonDir(), ownership.branch);
-  return { previous, secondary };
+  if (!matched || !live || previous.has(live) || !created || !log.startsWith(`${created.current} `) || ownership.reflog !== branchLogIdentity(ctx.commonDir(), ownership.branch)) return { previous, secondary: false };
+  // Git records the starting commit but not which checkout created the ref.
+  // Never delete the last branch protecting an unpublished starting point.
+  return { previous, secondary: !(await ctx.wouldLose(created.tip)) };
 }
 export async function sendHome(ctx: ExistingWorktrees, wt: WorktreeRef, cleanup: 'worktree' | 'all', ownership?: WorktreeOwnership): Promise<SentHome> {
   const cur = await ctx.followed(wt);

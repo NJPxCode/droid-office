@@ -115,11 +115,11 @@ export function openChanges(net: Net, workerId: string, onTerminal?: () => void,
   );
   let term: WTermAdapter | null = null;
   let logMirror: TerminalMirror | undefined;
+  let restoreLog: ReturnType<WTermAdapter['saveReader']>;
   let unfollow = () => {};
-  let attached = false;
   let view: 'diff' | 'log' = 'diff';
   const openLog = () => {
-    if (term) return;
+    if (term) return void logMirror?.setVisible(true);
     const fixed = { cursorBlink: false };
     const { term: t } = createWebTerminal({ ...terminalOptions(), ...fixed, fontFamily: TERM_FONT, fontSize: termFontSize(), theme: termTheme(), disableStdin: true, scrollback: 5000 });
     const offPrefs = followTerminalPrefs(t, { fixed });
@@ -133,16 +133,25 @@ export function openChanges(net: Net, workerId: string, onTerminal?: () => void,
         if (current?.modal !== modal || term !== t) return;
         const w = store.workers.get(workerId);
         if (w) t.resize(w.cols, w.rows);
-        attached = true;
         const attach = () => net.workerView(workerId, t, true);
-        void ((logMirror = new TerminalMirror(
+        logMirror = new TerminalMirror(
           t,
-          () => void (t.scrollToBottom(), t.endSnapshot()),
+          () => {
+            const restore = restoreLog;
+            if (!restore) t.scrollToBottom();
+            t.endSnapshot(
+              restore &&
+                (() => {
+                  if (restore === restoreLog) void ((restoreLog = undefined), restore());
+                }),
+            );
+          },
           attach,
           undefined,
           () => toast('Could not restore the terminal log. Reopen it to try again.', 'error'),
-        )),
-        attach());
+        );
+        if (view === 'log') attach();
+        else logMirror.setVisible(false);
       })
       .catch((error: unknown) => {
         if (term === t) void (toast(`Could not open terminal log: ${error}`, 'error'), modal.close());
@@ -150,6 +159,10 @@ export function openChanges(net: Net, workerId: string, onTerminal?: () => void,
   };
   const setView = (next: 'diff' | 'log') => {
     if (next === view || (next === 'log' && !withLog)) return;
+    if (next === 'diff' && term && logMirror) {
+      if (logMirror.ready) restoreLog = term.saveReader({ pending: restoreLog });
+      void (logMirror.setVisible(false), net.workerView(workerId, term, null));
+    }
     view = next;
     for (const [btn, on] of [
       [diffViewBtn, next === 'diff'],
@@ -261,8 +274,11 @@ export function openChanges(net: Net, workerId: string, onTerminal?: () => void,
   };
   const onMsg = (msg: ServerMsg) => {
     if (msg.t === 'term.data' && msg.workerId === workerId) logMirror?.data(msg.data);
-    else if (msg.t === 'term.snapshot' && msg.workerId === workerId && !(msg.additional && logMirror?.ready)) logMirror?.snapshot(msg);
-    else if (msg.t === 'term.geometry' && msg.workerId === workerId) logMirror?.geometry(msg.cols, msg.rows);
+    else if (msg.t === 'term.snapshot' && msg.workerId === workerId && logMirror) {
+      if (msg.additional && logMirror.ready) return;
+      if (logMirror.ready) restoreLog = term?.saveReader({ pending: restoreLog });
+      logMirror.snapshot(msg);
+    } else if (msg.t === 'term.geometry' && msg.workerId === workerId) logMirror?.geometry(msg.cols, msg.rows);
     else if (msg.t === 'changes' && msg.state.workerId === workerId && msg.state.repo === repo) onState(msg.state);
     else if (msg.t === 'changes.diff' && msg.workerId === workerId && msg.repo === repo && msg.path === selected) {
       void ((loading = false), (shownSig = requestedSig));
@@ -323,7 +339,7 @@ export function openChanges(net: Net, workerId: string, onTerminal?: () => void,
     const w = store.workers.get(workerId);
     if (!w) return modal.close();
     void (renderHeader(), renderTabs(), renderFooter());
-    if (term && attached && (w.cols !== term.cols || w.rows !== term.rows)) term.resize(w.cols, w.rows);
+    if (term && logMirror?.ready && (w.cols !== term.cols || w.rows !== term.rows)) term.resize(w.cols, w.rows);
   });
   const modal = openModal(el, {
     doing: `🌿 looking over ${info.name}'s changes`,
