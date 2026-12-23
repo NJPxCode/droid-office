@@ -197,17 +197,37 @@ export function plainTail(term: ServerTerminal, lines: number): string {
   }
   return out.reverse().join('\n');
 }
-export function searchTerminal(term: ServerTerminal, needle: string, limit: number): { hits: { text: string; row: number; rows: number }[]; more: boolean } {
-  const buffers = term.usingAltScreen ? [screenBuffer(term.screenView('alternate')), screenBuffer(term.screenView('normal'))] : [screenBuffer(term.screenView('normal'))];
+type SearchLine = { row: number; rows: number; text: string; key: string };
+const searchPages = new WeakMap<ServerTerminal, { seq: number; lines: SearchLine[] }>();
+function* searchLines(term: ServerTerminal, seq?: number) {
+  const cached = searchPages.get(term);
+  if (cached && cached.seq === seq) return yield* cached.lines;
+  if (cached) searchPages.delete(term);
+  // A miss while typing often leads to another full scan. Retain only complete,
+  // bounded pages; a limited search can still stop before opening normal history.
+  let lines: SearchLine[] | undefined = seq === undefined ? undefined : [];
+  let remaining = 512 * 1024;
+  for (const kind of ['alternate', 'normal'] as const) {
+    if (kind === 'alternate' && !term.usingAltScreen) continue;
+    const buf = screenBuffer(term.screenView(kind));
+    for (const { row, text } of newestLines(buf)) {
+      const line = { row, rows: buf.length, text, key: searchKey(text) };
+      if (!line.key) continue;
+      remaining -= text.length + line.key.length + 32;
+      if (remaining < 0) lines = undefined;
+      lines?.push(line);
+      yield line;
+    }
+  }
+  if (lines && seq !== undefined) searchPages.set(term, { seq, lines });
+}
+export function searchTerminal(term: ServerTerminal, needle: string, limit: number, seq?: number): { hits: { text: string; row: number; rows: number }[]; more: boolean } {
   const seen = new Set<string>();
   const hits: { text: string; row: number; rows: number }[] = [];
-  for (const buf of buffers) {
-    for (const { row, text } of newestLines(buf)) {
-      const key = searchKey(text);
-      if (!key.includes(needle) || seen.has(key)) continue;
-      if (hits.length === limit) return { hits, more: true };
-      void (seen.add(key), hits.push({ text: snippet(text, needle), row, rows: buf.length }));
-    }
+  for (const { row, rows, text, key } of searchLines(term, seq)) {
+    if (!key.includes(needle) || seen.has(key)) continue;
+    if (hits.length === limit) return { hits, more: true };
+    void (seen.add(key), hits.push({ text: snippet(text, needle), row, rows }));
   }
   return { hits, more: false };
 }

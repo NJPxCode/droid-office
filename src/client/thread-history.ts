@@ -81,14 +81,25 @@ export class ThreadHistory {
     const first = page.entries[0]?.seq;
     const last = page.entries.at(-1)?.seq;
     const previous = this.entries.at(-1)?.seq;
-    const rewritten = latest && last !== undefined && previous !== undefined && (last < previous || page.entries.some((entry) => this.entries.some((old) => old.seq === entry.seq && old.id !== entry.id)));
-    const gap = latest && page.hasMore && first !== undefined && previous !== undefined && first > previous && !page.entries.some((e) => this.entries.some((old) => old.id === e.id));
-    if (rewritten || gap || (latest && !page.hasMore)) this.clear(page.sessionId);
+    if (latest && (!page.hasMore || (last !== undefined && previous !== undefined && last < previous))) this.clear(page.sessionId);
+    else if (latest && first !== undefined && previous !== undefined) {
+      if (first > previous) {
+        const ids = new Set(page.entries.map((e) => e.id));
+        if (!this.entries.some((e) => ids.has(e.id))) this.clear(page.sessionId);
+      } else {
+        // Two different ids at one sequence conflict with any replacement there.
+        const incomingIds = new Map<number, string | null>();
+        for (const { seq, id } of page.entries) {
+          const other = incomingIds.get(seq);
+          incomingIds.set(seq, other === undefined || other === id ? id : null);
+        }
+        if (this.entries.some(({ seq, id }) => incomingIds.has(seq) && incomingIds.get(seq) !== id)) this.clear(page.sessionId);
+      }
+    }
     const old = latest && first !== undefined ? this.entries.filter((e) => e.seq < first) : this.entries;
-    const merged = new Map(old.map((e) => [e.id, e]));
-    for (const entry of page.entries) merged.set(entry.id, entry);
-    this.entries = [...merged.values()].sort((a, b) => a.seq - b.seq || a.id.localeCompare(b.id));
-    const loaded = new Map(this.entries.map((entry) => [entry.id, entry]));
+    const loaded = new Map(old.map((e) => [e.id, e]));
+    for (const entry of page.entries) loaded.set(entry.id, entry);
+    this.entries = [...loaded.values()].sort((a, b) => a.seq - b.seq || a.id.localeCompare(b.id));
     if (latest) {
       const cut = Math.min(incoming[0]?.from ?? Infinity, first ?? Infinity);
       const held: ThreadRow[] = [];

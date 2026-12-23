@@ -130,9 +130,27 @@ export function seatable(obj: THREE.Object3D, seatId: string, radius: number, in
   const it: Interactable = { kind: 'seat', seatId, x: seat.x, y: seat.y, z: seat.z, radius };
   void (interactables.push(it), (obj.userData.interact = it));
 }
+// Merged solids share immutable geometry, but each seat needs its own transform.
+// Object3D.clone alone drops the per-mesh chunk raycast installed by mergeByMaterial.
+export function copyFurniture(template: THREE.Group): THREE.Group {
+  const group = template.clone(false);
+  for (const part of template.children) {
+    const copy = part.clone(false);
+    copy.raycast = part.raycast;
+    group.add(copy);
+  }
+  return group;
+}
+let seat: THREE.Group | undefined;
 export function chair(color: string): THREE.Group {
+  const group = copyFurniture((seat ??= buildChair()));
+  const fabric = toon(PALETTE.chairs[0]);
+  for (const part of group.children) if (part instanceof THREE.Mesh && part.material === fabric) part.material = toon(color);
+  return group;
+}
+function buildChair(): THREE.Group {
   const g = new THREE.Group();
-  const mat = toon(color);
+  const mat = toon(PALETTE.chairs[0]);
   g.add(mesh(beveledBox(0.6, 0.1, 0.56, 0.025), mat, 0, 0.5, 0));
   const back = mesh(beveledBox(0.58, 0.09, 0.6, 0.025), mat, 0, 0.86, 0.27);
   void ((back.rotation.x = Math.PI / 2 - 0.12), back.add(mesh(box(0.44, 0.012, 0.018), toon(PALETTE.accent), 0, 0.048, -0.24)), g.add(back));

@@ -20,7 +20,7 @@ type TriangleBvh = {
   positionVersion: number;
   indexVersion: number;
 };
-type CachedWorldTransform = { geometry: THREE.BufferGeometry; radius: number; elements: Float32Array; worldSphere: THREE.Sphere; inverse: THREE.Matrix4; inverseReady: boolean };
+type CachedWorldTransform = { geometry: THREE.BufferGeometry; localSphere: THREE.Sphere; elements: Float64Array; worldSphere: THREE.Sphere; inverse: THREE.Matrix4; inverseReady: boolean };
 const triangleBounds = new WeakMap<THREE.BufferGeometry, TriangleBvh>();
 const worldTransforms = new WeakMap<THREE.Object3D, CachedWorldTransform>();
 const LEAF_TRIS = 16;
@@ -151,7 +151,7 @@ function boundsFor(object: THREE.Object3D): TriangleBvh | null {
   if (!mesh.isMesh || object.raycast !== THREE.Mesh.prototype.raycast || mesh.getVertexPosition !== THREE.Mesh.prototype.getVertexPosition || Array.isArray(mesh.material)) return null;
   return buildGeometryBvh(mesh.geometry);
 }
-function sameMatrix(a: Float32Array, b: readonly number[]): boolean {
+function sameMatrix(a: Float64Array, b: readonly number[]): boolean {
   if (a[12] !== b[12] || a[13] !== b[13] || a[14] !== b[14] || a[0] !== b[0] || a[5] !== b[5] || a[10] !== b[10]) return false;
   for (let i = 0; i < 16; i++) if (a[i] !== b[i]) return false;
   return true;
@@ -159,13 +159,13 @@ function sameMatrix(a: Float32Array, b: readonly number[]): boolean {
 function cachedWorldTransform(mesh: THREE.Mesh, localSphere: THREE.Sphere): CachedWorldTransform {
   const e = mesh.matrixWorld.elements;
   let cached = worldTransforms.get(mesh);
-  if (cached && cached.geometry === mesh.geometry && cached.radius === localSphere.radius && sameMatrix(cached.elements, e)) return cached;
+  if (cached && cached.geometry === mesh.geometry && cached.localSphere.equals(localSphere) && sameMatrix(cached.elements, e)) return cached;
   if (!cached) {
-    cached = { geometry: mesh.geometry, radius: localSphere.radius, elements: new Float32Array(16), worldSphere: new THREE.Sphere(), inverse: new THREE.Matrix4(), inverseReady: false };
+    cached = { geometry: mesh.geometry, localSphere: new THREE.Sphere(), elements: new Float64Array(16), worldSphere: new THREE.Sphere(), inverse: new THREE.Matrix4(), inverseReady: false };
     worldTransforms.set(mesh, cached);
   }
   cached.geometry = mesh.geometry;
-  cached.radius = localSphere.radius;
+  cached.localSphere.copy(localSphere);
   cached.elements.set(e);
   cached.worldSphere.copy(localSphere).applyMatrix4(mesh.matrixWorld);
   cached.inverseReady = false;
@@ -201,7 +201,8 @@ export const preparePicking = (root: THREE.Object3D): void =>
     const mesh = object as THREE.Mesh;
     if (!mesh.isMesh || !mesh.geometry) return;
     if (mesh.geometry.boundingSphere === null) mesh.geometry.computeBoundingSphere();
-    buildGeometryBvh(mesh.geometry);
+    if ((mesh as THREE.InstancedMesh).isInstancedMesh && mesh.raycast === THREE.InstancedMesh.prototype.raycast && !Array.isArray(mesh.material)) buildGeometryBvh(mesh.geometry);
+    else boundsFor(mesh);
   });
 const _vA = new THREE.Vector3();
 const _vB = new THREE.Vector3();

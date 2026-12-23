@@ -62,7 +62,7 @@ export function createTerminal(ctx: TerminalDependencies) {
     let more = false;
     for (const w of ctx.workers.values()) {
       if (!w.term) continue;
-      const found = searchTerminal(w.term, needle, perWorker);
+      const found = searchTerminal(w.term, needle, perWorker, w.termSeq);
       more ||= found.more;
       for (const hit of found.hits) hits.push({ workerId: w.info.id, ...hit });
     }

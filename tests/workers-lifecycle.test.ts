@@ -37,10 +37,13 @@ test('runtime screens track resizes and new output without sharing mutable rows 
   const { workers, worker } = await liveWorker(t, 'screen');
   const read = () => workers.runtime(worker.id)!.screenRows!;
   const initial = read();
+  assert.equal(workers.search('fresh output', 5).hits.length, 0);
   workers.resize(worker.id, 87, 12);
   await waitFor(read, (rows) => rows.length === 12);
   assert.notEqual(initial.length, 12);
+  assert.equal(workers.search('fresh output', 5).hits.length, 0);
   await show(workers, worker.id, 'fresh output');
+  assert.equal(workers.search('fresh output', 5).hits[0].workerId, worker.id);
   const snapshot = read();
   assert.match(snapshot.join('\n'), /fresh output/);
   snapshot.fill('changed by reader');

@@ -25,7 +25,21 @@ export class CloudStreamMessages {
     const d = this.droppedOldest;
     return (this.droppedOldest = false), d;
   };
-  merge = (page: readonly FactoryMessage[], older = false): FactoryMessage[] => (page.forEach((m) => !this.retracted.has(m.id) && this.upsert(m, false, older)), this.messages);
+  merge = (page: readonly FactoryMessage[], older = false): FactoryMessage[] => {
+    // A fresh snapshot or disjoint history page needs just one stable sort.
+    // Keep sequential reconciliation for placeholders, edits and retention.
+    if (page.length > 1 && this.messages.length + page.length <= this.limit(older) && !this.messages.some((m) => m.id.startsWith('stream-tool:'))) {
+      const ids = new Set(this.messages.map((m) => m.id));
+      const fresh = page.every((m) => {
+        if (ids.has(m.id) || this.retracted.has(m.id) || m.id.startsWith('stream-tool:') || !Number.isSafeInteger(m.seq) || m.seq! < 0) return false;
+        ids.add(m.id);
+        return true;
+      });
+      if (fresh) return (this.messages = mergeMessages(this.messages, page));
+    }
+    for (const m of page) if (!this.retracted.has(m.id)) this.upsert(m, false, older);
+    return this.messages;
+  };
   snapshot = (raw: readonly unknown[]): FactoryMessage[] => this.merge(raw.map(messageOf).filter((m): m is FactoryMessage => !!m));
   event(value: unknown): FactoryMessage[] {
     const n = record(value);

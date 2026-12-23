@@ -189,12 +189,15 @@ class ThreadFeed(val workerId: String, private val prefix: String = Uuid.random(
         val base = if (newSession) emptyList() else state.entries
         val first = page.firstOrNull()
         val anchored = first != null && base.any { it.id == first.id && it.seq == first.seq }
-        val rewritten = page.any { e -> base.any { it.seq == e.seq && it.id != e.id } }
-        if (state.newerTrimmed && !newSession && page.isNotEmpty() && !rewritten) {
-            val byId = page.associateBy { it.id }; val rowsById = incoming.associateBy { it.id }
-            lastPage = if (msg.rev != null) msg else null
-            state = state.copy(phase = ThreadPhase.Ready, entries = base.map { byId[it.id] ?: it }, rows = state.rows.map { rowsById[it.id] ?: it }, support = support, error = null)
-            return true
+        if (state.newerTrimmed && !newSession && page.isNotEmpty()) {
+            val ids = mutableMapOf<Long, String?>()
+            for (entry in page) ids[entry.seq] = if (entry.seq in ids) null else entry.id
+            if (base.none { it.seq in ids && ids[it.seq] != it.id }) {
+                val byId = page.associateBy { it.id }; val rowsById = incoming.associateBy { it.id }
+                lastPage = if (msg.rev != null) msg else null
+                state = state.copy(phase = ThreadPhase.Ready, entries = base.map { byId[it.id] ?: it }, rows = state.rows.map { rowsById[it.id] ?: it }, support = support, error = null)
+                return true
+            }
         }
         val (entries, hasMore, reset) = when {
             page.isEmpty() -> Triple(emptyList(), msg.hasMore, true)

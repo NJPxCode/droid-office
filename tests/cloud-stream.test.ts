@@ -168,6 +168,14 @@ test('live messages: text/thinking deltas, final upsert, seq adoption and late R
   const pending = new CloudStreamMessages();
   void (pending.event({ ...DELTA, textDelta: 'o' }), pending.snapshot([ASSISTANT]), pending.event({ ...DELTA, textDelta: '!' }), assert.equal(cloudEntries(pending.values()).at(-1)!.text, 'ok!'));
 });
+test('cloud history joins ordered pages without reviving retractions or replacing longer text', () => {
+  const stream = new CloudStreamMessages(parsed([ASSISTANT, CALL]));
+  const earlier = { ...USER, id: 'earlier', seq: 2 };
+  assert.deepEqual(stream.merge(parsed([USER, earlier]), true), parsed([earlier, USER, CALL, ASSISTANT]));
+  stream.event({ type: 'assistant_message_retracted', messageId: ASSISTANT.id });
+  stream.snapshot([ASSISTANT, { ...USER, content: [{ type: 'text', text: 'R' }] }]);
+  assert.deepEqual(stream.values(), parsed([earlier, USER, CALL]));
+});
 test('thread cache: sessions the stream fills are never evicted by others', () => {
   const reader = new CloudThreadReader(() => undefined);
   for (let i = 0; i < 9; i++) reader.streamSnapshot(`live-${i}`, [{ ...USER, id: `user-${i}` }]);

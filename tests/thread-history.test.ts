@@ -45,6 +45,21 @@ test('session changes and conversation rewrites discard stale entries', () => {
   void (h.apply({ sessionId: 'two', entries: [entry(2, { id: 'replacement' })], hasMore: false }), assert.equal(h.entries[0].id, 'replacement'), h.apply({ sessionId: 'two', entries: [], hasMore: false }));
   assert.deepEqual(h.entries, []);
 });
+test('a conflicting ID at a shared sequence resets the old prefix in either order', () => {
+  for (const ids of [
+    ['e-2', 'replacement'],
+    ['replacement', 'e-2'],
+  ]) {
+    const h = new ThreadHistory();
+    h.apply({ sessionId: 'one', entries: [entry(1), entry(2)], hasMore: false });
+    h.apply({ sessionId: 'one', entries: ids.map((id) => entry(2, { id })), hasMore: true });
+    assert.deepEqual(
+      h.entries.map((e) => e.id),
+      ['e-2', 'replacement'],
+    );
+    assert.equal(h.hasMore, true);
+  }
+});
 test('a missed page never silently leaves a hole in the conversation', () => {
   const h = new ThreadHistory();
   void (h.apply({ sessionId: 'one', entries: [entry(1), entry(2)], hasMore: false }), h.apply({ sessionId: 'one', entries: [entry(150), entry(151)], hasMore: true }));

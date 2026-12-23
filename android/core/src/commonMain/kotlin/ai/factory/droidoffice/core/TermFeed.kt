@@ -1,5 +1,16 @@
 package ai.factory.droidoffice.core
 import kotlinx.serialization.json.JsonObject
+/** All mounted views share one worker attachment. Only a visible TTY needs its stream. */
+class TermViews(private val views: Map<Any, Boolean> = emptyMap()) {
+    val streaming = true in views.values
+    fun update(view: Any, tty: Boolean?): TermViews? = when {
+        views[view] == tty -> this
+        tty != null -> TermViews(views + (view to tty))
+        views.size == 1 -> null
+        else -> TermViews(views - view)
+    }
+    fun attach(workerId: String) = if (streaming) ClientMsg.attach(workerId) else ClientMsg.watch(workerId)
+}
 sealed interface TermEvent {
     data class Snapshot(val data: String, val cols: Int, val rows: Int, val format: String? = null, val graphics: String? = null, val continuation: JsonObject? = null) : TermEvent
     data class Data(val data: String, val replayed: Boolean = false) : TermEvent

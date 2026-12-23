@@ -1,6 +1,7 @@
 package ai.factory.droidoffice.ui.worker
 import ai.factory.droidoffice.core.*
 import ai.factory.droidoffice.net.nameOf
+import ai.factory.droidoffice.session.OfficeConnection
 import ai.factory.droidoffice.session.Phase
 import ai.factory.droidoffice.ui.*
 import ai.factory.droidoffice.ui.asks.QuestionWorkspaceDialog
@@ -34,6 +35,10 @@ import androidx.compose.ui.unit.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.time.Clock
 import kotlinx.coroutines.*
+@Composable internal fun OfficeConnection.workerScreenState(workerId: String): ScreenState? {
+    val all = screens.collectAsStateWithLifecycle()
+    return remember(all, workerId) { derivedStateOf { all.value[workerId] } }.value
+}
 internal fun workerNowMillis(): Long = Clock.System.now().toEpochMilliseconds()
 internal fun initialWorkerTtyChoice(isShell: Boolean, isSsh: Boolean, draft: String?, initialView: WorkerLinkView?): Boolean? = when {
     isShell || isSsh -> true
@@ -56,7 +61,6 @@ internal val themedPhoneWorker: Boolean
     val graph = LocalGraph.current
     val connection = graph.connection
     val data by connection.data.collectAsStateWithLifecycle()
-    val screens by connection.screens.collectAsStateWithLifecycle()
     val link by connection.link.collectAsStateWithLifecycle()
     val factory by connection.factory.collectAsStateWithLifecycle()
     val mission = workerId == ORCHESTRATOR_ID
@@ -104,13 +108,13 @@ internal val themedPhoneWorker: Boolean
     val sizing = rememberSaveable(workerId, saver = PhoneSizingSaver) { PhoneSizing() }
     val changingConfiguration = workerConfigurationChange()
     val ptySize by rememberUpdatedState(worker?.let { TermSize(it.cols, it.rows) })
+    val view = remember(workerId) { Any() }
     DisposableEffect(workerId) {
-        connection.attach(workerId)
         graph.visibility.viewing.value = workerId
         graph.alerts.cancel(workerId)
         onDispose {
             if (!changingConfiguration()) { ptySize?.let { now -> sizing.restore(now) }?.let { connection.send(ClientMsg.termResize(workerId, it.cols, it.rows)) }; sizing.release() }
-            connection.detach(workerId)
+            connection.workerView(workerId, view, null)
             if (graph.visibility.viewing.value == workerId) graph.visibility.viewing.value = null
         }
     }
@@ -123,7 +127,7 @@ internal val themedPhoneWorker: Boolean
         val live = !worker.state.asleep
         val composing = live || mission
         val followTeamMember = rememberFollow(onOpenWorker)
-        val screen = screens[workerId]
+        val screen = connection.workerScreenState(workerId)
         val scope = rememberCoroutineScope()
         val snackbarHost = LocalSnackbar.current
         val threadable = !worker.isShell && !worker.isSsh
@@ -179,6 +183,7 @@ internal val themedPhoneWorker: Boolean
             if (!worker.isCloud) ttyChoice = true
         }
         val tty = resolveWorkerTty(worker.isShell, worker.isSsh, cloud, ttyChoice)
+        SideEffect { connection.workerView(workerId, view, tty) }
         val terminalNav = remember(workerId, tty) { TerminalNavigation() }
         val pickView: (Boolean) -> Unit = { ttyChoice = it; directInput = false }
         val viewSwitch: (@Composable () -> Unit)? = when {

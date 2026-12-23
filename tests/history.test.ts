@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { retainedRows } from '../src/client/term-engine/wterm-links-lines.js';
 import { screenBuffer, ScrollbackStore, searchTerminal, terminalTail } from '../src/server/history.js';
 import { ServerTerminal } from '../src/server/screen.js';
+import { OfficeGhosttyCore } from '../src/shared/office-ghostty/index.js';
 import { findLine, searchKey } from '../src/shared/search.js';
 function dataDir(t: { after(fn: () => void): void }) {
   const dir = mkdtempSync(path.join(tmpdir(), 'droid-office-history-'));
@@ -15,6 +17,24 @@ function terminal(cols = 80, rows = 10) {
   const write = (data: string) => term.write(data);
   return { term, write };
 }
+test('server and browser searches distinguish a wide wrap spacer from a typed space', (t) => {
+  const { term, write } = terminal(8, 5);
+  t.after(() => term.dispose());
+  write('1234567漢\r\n1234567 漢');
+  assert.ok(term.core instanceof OfficeGhosttyCore);
+  const browser = retainedRows(term.core);
+  for (const [needle, row] of [
+    ['7漢', 0],
+    ['7 漢', 2],
+  ] as const) {
+    const { hits } = searchTerminal(term, needle, 5);
+    assert.deepEqual(
+      hits.map((hit) => hit.row),
+      [row],
+    );
+    assert.equal(findLine(browser, needle, hits[0].rows - row), row);
+  }
+});
 test('search counts distinct logical lines and jumps to the nearest start after output shifts', (t) => {
   const { term, write } = terminal(8, 4);
   t.after(() => term.dispose());

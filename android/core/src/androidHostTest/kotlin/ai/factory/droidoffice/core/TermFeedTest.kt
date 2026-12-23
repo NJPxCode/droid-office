@@ -6,6 +6,19 @@ import org.junit.Test
 class TermFeedTest {
     private val snap = TermEvent.Snapshot("history", 120, 40)
     @Test
+    fun onlyRawViewsRequireAStreamIncludingOnReconnect() {
+        val thread = TermViews().update("detail", false)!!
+        assertEquals("""{"t":"worker.attach","workerId":"w","stream":false}""", thread.attach("w"))
+        val raw = thread.update("detail", true)!!.update("other", true)!!
+        assertEquals(ClientMsg.attach("w"), raw.attach("w"))
+        val mixed = raw.update("detail", false)!!
+        assertEquals(ClientMsg.attach("w"), mixed.attach("w"))
+        val back = mixed.update("other", null)!!
+        assertEquals(thread.attach("w"), back.attach("w"))
+        assertTrue(back.update("detail", false) === back)
+        assertEquals(null, back.update("detail", null))
+    }
+    @Test
     fun whatArrivesBeforeThePageIsReadyIsReplayedInOrder() {
         val feed = TermFeed()
         feed.push(TermEvent.Data("before any snapshot"))

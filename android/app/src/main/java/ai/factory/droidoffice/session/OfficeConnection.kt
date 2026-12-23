@@ -110,7 +110,7 @@ private data class SessionEnd(val welcomed: Boolean, val reason: String, val unp
     private var whiteboard = newWhiteboard()
     private val holders = MutableStateFlow<Set<String>>(emptySet())
     private val nonce = MutableStateFlow(0)
-    private val holds = MutableStateFlow<Map<String, Int>>(emptyMap())
+    private val holds = MutableStateFlow<Map<String, TermViews>>(emptyMap())
     private val attached get() = holds.value.keys
     private val feeds = HashMap<String, TermFeed>()
     @Volatile private var socket: OfficeSocket? = null
@@ -144,15 +144,20 @@ private data class SessionEnd(val welcomed: Boolean, val reason: String, val unp
     suspend fun answerConfirmed(requestId: String, json: String): ServerMsg.ActionResult? = actionConfirmed(requestId, json)
     suspend fun actionConfirmed(requestId: String, json: String): ServerMsg.ActionResult? { val receipt = CompletableDeferred<ServerMsg.ActionResult?>(); actionRequests.update { it + (requestId to receipt) }; return try { if (!send(json)) return null; withTimeoutOrNull(60_000) { receipt.await() } } finally { actionRequests.update { it - requestId } } }
     suspend fun sendWhenConnected(json: String, timeoutMs: Long = 12_000): Boolean { val tag = "send-${Uuid.random()}"; hold(tag); try { withTimeoutOrNull(timeoutMs) { link.first { it.phase == Phase.Connected } } ?: return false; return send(json) } finally { release(tag) } }
-    fun attach(workerId: String) { holds.update { it + (workerId to (it.getOrElse(workerId) { 0 } + 1)) }; feeds.getOrPut(workerId) { TermFeed() }; send(ClientMsg.attach(workerId)) }
-    fun detach(workerId: String) {
-        val previous = holds.getAndUpdate { val n = (it[workerId] ?: 1) - 1; if (n <= 0) it - workerId else it + (workerId to n) }
-        if ((previous[workerId] ?: 1) > 1) return
-        feeds.remove(workerId)
-        send(ClientMsg.detach(workerId))
+    fun workerView(workerId: String, view: Any, tty: Boolean?) {
+        val previous = holds.getAndUpdate { all ->
+            val old = all[workerId]
+            if (old == null && tty == null) return@getAndUpdate all
+            val next = (old ?: TermViews()).update(view, tty)
+            when { next === old -> all; next == null -> all - workerId; else -> all + (workerId to next) }
+        }[workerId]
+        val next = holds.value[workerId]
+        if (previous?.streaming == next?.streaming) return
+        if (next?.streaming == true) feeds[workerId] = TermFeed() else feeds.remove(workerId)
+        send(next?.attach(workerId) ?: ClientMsg.detach(workerId))
     }
     fun feed(workerId: String): TermFeed? = feeds[workerId]
-    fun resnapshot(workerId: String) { if (workerId in attached) send(ClientMsg.attach(workerId)) }
+    fun resnapshot(workerId: String) { holds.value[workerId]?.let { send(it.attach(workerId)) } }
     fun goFloor(floorId: String): Boolean { val sent = send(ClientMsg.floorGo(floorId)); if (sent) scope.launch { _data.value.officeId?.let { id -> store.update(id) { it.copy(lastFloor = floorId) } } }; return sent }
     fun reorderFloor(floorId: String, before: String?): Boolean = send(ClientMsg.floorReorder(floorId, before))
     suspend fun hireSetupWorker(plan: WorktreeSetupState, prompt: String, model: String?, effort: String?): String? {
@@ -306,7 +311,7 @@ private data class SessionEnd(val welcomed: Boolean, val reason: String, val unp
         try {
             for (e in events) {
                 when (e) {
-                    is SocketEvent.Text -> { val msg = Protocol.decode(e.text) ?: continue; if (msg is ServerMsg.Welcome) { welcomed = true; _link.value = Link(Phase.Connected, office.id, base = base, kind = kind); for (id in attached) ws.send(ClientMsg.attach(id)) }; handle(office.id, msg) }
+                    is SocketEvent.Text -> { val msg = Protocol.decode(e.text) ?: continue; if (msg is ServerMsg.Welcome) { welcomed = true; _link.value = Link(Phase.Connected, office.id, base = base, kind = kind); for ((id, views) in holds.value) ws.send(views.attach(id)) }; handle(office.id, msg) }
                     is SocketEvent.Closed -> return SessionEnd(welcomed, e.reason, unpaired = e.code == CLOSE_UNPAIRED)
                     is SocketEvent.Failed -> return SessionEnd(welcomed, if (e.code == 401) "The office refused the connection" else e.reason, unpaired = e.code == 401 && auth is OfficeAuth.Device)
                     SocketEvent.Upgrade -> return SessionEnd(welcomed, "Moving to a better route", upgrade = true)

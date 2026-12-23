@@ -310,7 +310,7 @@ object ClientMsg {
     fun closeSide(workerId: String) = obj("worker.side") { put("workerId", workerId); put("close", true) }
     fun attach(workerId: String) = obj("worker.attach") { put("workerId", workerId) }
     /** Watches a worker without its terminal stream, so its finished turns count as read. */
-    fun watch(workerId: String, requestId: String) = obj("worker.attach") { put("workerId", workerId); put("stream", false); put("requestId", requestId) }
+    fun watch(workerId: String, requestId: String? = null) = obj("worker.attach") { put("workerId", workerId); put("stream", false); if (requestId != null) put("requestId", requestId) }
     fun detach(workerId: String) = obj("worker.detach") { put("workerId", workerId) }
     fun resume(workerId: String) = obj("worker.resume") { put("workerId", workerId) }
     fun pr(workerId: String) = obj("worker.pr") { put("workerId", workerId) }
