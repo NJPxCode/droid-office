@@ -35,6 +35,7 @@ type WorkerWatch = {
   dirPath?: string;
   dirWatcher?: FSWatcher;
   timer?: NodeJS.Timeout;
+  screenOnly?: boolean;
   missingTimer?: NodeJS.Timeout;
   missingDelay?: number;
   reading: boolean;
@@ -129,8 +130,12 @@ export class ThreadWatchHub {
     const before = opts?.before;
     const child = opts?.child;
     const reply = { t: 'thread.snapshot' as const, workerId, request, ...(before !== undefined ? { before } : {}), ...(child ? { child } : {}) };
-    if (before !== undefined || page.error) return { ...reply, ...page };
+    if (before !== undefined) return { ...reply, ...page };
     const key = watchKey(workerId, child);
+    if (page.error) {
+      this.forgetBaseline(clientId, key);
+      return { ...reply, ...page };
+    }
     const state = toSnapshotState(page);
     const have = opts?.have;
     const prev = have ? this.findKnownPage(clientId, key, have) : undefined;
@@ -163,7 +168,7 @@ export class ThreadWatchHub {
   }
   screenChanged(workerId: string): void {
     if (this.stopped) return;
-    for (const entry of this.byWorker.values()) if (entry.workerId === workerId && !entry.child && entry.clients.size) this.schedule(entry, Math.max(100, this.localCoalesceMs));
+    for (const entry of this.byWorker.values()) if (entry.workerId === workerId && !entry.child && entry.clients.size) this.schedule(entry, Math.max(100, this.localCoalesceMs), true);
   }
   unwatchClient(clientId: string, keepOrchestrator = false): void {
     if (!keepOrchestrator) this.clientSeeds.delete(clientId);
@@ -276,8 +281,10 @@ export class ThreadWatchHub {
     if (entry.missingTimer) clearTimeout(entry.missingTimer);
     void ((entry.missingTimer = undefined), (entry.missingDelay = undefined));
   }
-  private schedule(entry: WorkerWatch, delayMs: number): void {
+  private schedule(entry: WorkerWatch, delayMs: number, screenOnly = false): void {
     if (this.stopped || entry.closed || !entry.clients.size) return;
+    // A file or session notification always wins over a coalesced repaint.
+    if (!entry.timer || !screenOnly) entry.screenOnly = screenOnly;
     if (entry.timer) return;
     void ((entry.timer = setTimeout(() => void ((entry.timer = undefined), void this.flush(entry)), delayMs)), entry.timer.unref?.());
   }
@@ -288,6 +295,7 @@ export class ThreadWatchHub {
       return;
     }
     entry.reading = true;
+    const screenOnly = entry.screenOnly;
     let nextDelay = this.localCoalesceMs;
     try {
       const target = await this.targetFor(entry);
@@ -308,7 +316,7 @@ export class ThreadWatchHub {
         const paths = await this.opts.workerThreads.sessionPaths(target.local);
         if (this.stopped || entry.closed || !entry.clients.size) return;
         if (paths) this.applyPaths(entry, paths);
-        const page = await this.opts.workerThreads.read(target.local, undefined, busy);
+        const page = await this.opts.workerThreads.read(target.local, undefined, busy, screenOnly);
         if (this.stopped || entry.closed || !entry.clients.size) return;
         const after = await this.targetFor(entry);
         if (!after || sessionKeyOf(after) !== key || after.busy !== busy) {
@@ -344,6 +352,11 @@ export class ThreadWatchHub {
     let map = this.recentPages.get(key);
     if (!map) void ((map = new Map()), setBounded(this.recentPages, key, map, RECENT_KEYS_MAX));
     setBounded(map, rev, state, RECENT_REVS_PER_KEY);
+  }
+  private forgetBaseline(clientId: string, key: string): void {
+    this.clientSeeds.get(clientId)?.delete(key);
+    const sub = this.byWorker.get(key)?.subs.get(clientId);
+    if (sub) sub.page = undefined;
   }
   private findKnownPage(clientId: string, key: string, rev: string): ThreadSnapshotState | undefined {
     const active = this.byWorker.get(key)?.subs.get(clientId)?.page;
@@ -408,9 +421,9 @@ export class ThreadWatchHub {
         }
         outgoing = cached ?? getFull();
       } else outgoing = getFull();
-      if (rev)
-        if (sub) sub.page = { ...state, rev };
-        else entry.subs.set(clientId, { page: { ...state, rev } });
+      if (!rev) this.forgetBaseline(clientId, watchKey(entry.workerId, entry.child));
+      else if (sub) sub.page = { ...state, rev };
+      else entry.subs.set(clientId, { page: { ...state, rev } });
       this.opts.send(clientId, outgoing);
     }
   }

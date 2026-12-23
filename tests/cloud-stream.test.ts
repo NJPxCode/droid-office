@@ -269,6 +269,28 @@ test('relay: invalid discovery cannot downgrade a published pin or send credenti
     void (r.computer(computer), await r.stream.sync(), assert.equal(r.clients.length, 0), assert.equal(r.stream.healthy('session'), false), assert.equal(r.warnings.length, 1));
   }
 });
+test('cloud pages retain UTF-8 limits and refresh after busy transitions and retractions', async () => {
+  const reader = new CloudThreadReader(() => new FactoryApi(KEY), { now: () => 1000 });
+  const source = { sessionId: 'session', busy: true, createdAt: 0 };
+  const text = '漢'.repeat(4000);
+  reader.streamSnapshot(
+    'session',
+    Array.from({ length: 100 }, (_, seq) => ({ ...ASSISTANT, seq, id: `m${seq}`, content: [{ type: 'text', text }] })),
+  );
+  const first = await reader.read(source);
+  assert.ok(first.hasMore && first.entries.length < 100);
+  assert.ok(Buffer.byteLength(JSON.stringify(first.entries)) <= 900_000);
+  assert.ok(Buffer.byteLength(JSON.stringify(first.entries)) + Buffer.byteLength(text) > 900_000);
+  reader.streamEvent('session', IDLE);
+  assert.deepEqual(await reader.read(source), first);
+  reader.streamEvent('session', { type: 'assistant_message_retracted', messageId: 'm99' });
+  assert.equal((await reader.read(source)).entries.at(-1)?.seq, first.entries.at(-2)?.seq);
+  reader.streamSnapshot('session', [{ ...CALL, seq: 101 }]);
+  for (const busy of [true, false, true]) {
+    const row = (await reader.read({ ...source, busy })).presentation?.rows.at(-1);
+    assert.ok(row?.kind === 'activity' && row.live === busy);
+  }
+});
 test('reader: healthy streams slow REST reads and stale pages never clobber deltas or canonical results', async () => {
   let now = 1000;
   let reads = 0;

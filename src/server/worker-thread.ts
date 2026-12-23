@@ -40,7 +40,7 @@ type CachedSession = {
   pages: Map<number, Promise<ThreadPage>>;
   rows?: { key: string; rows: ThreadRow[] };
   editedPaths?: { stamp: string; paths: string[] };
-  latestPage?: { key: string; page: ThreadPage };
+  latestPage?: { key: string; page: ThreadPage; checkedAt: number };
   linked?: { at: number; count: number };
 };
 const object = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
@@ -202,7 +202,7 @@ export class WorkerThreadReader {
       };
     };
   }
-  async read(source: ThreadSession, before?: number, busy = false): Promise<ThreadPage> {
+  async read(source: ThreadSession, before?: number, busy = false, screenOnly = false): Promise<ThreadPage> {
     const { sessionId, cwd } = source;
     if (!SESSION_ID.test(sessionId) || !path.isAbsolute(cwd)) return this.unavailable();
     if (before !== undefined && (!Number.isSafeInteger(before) || before < 0)) return this.unavailable('Invalid conversation page.');
@@ -228,16 +228,23 @@ export class WorkerThreadReader {
       const oldest = state.projection.entries[0]?.seq ?? Infinity;
       if (before === undefined || !state.projection.dropped || before > oldest) {
         if (!this.textOnly) await this.linkChildren(state, sessionId);
+        const revision = `${state.stamp}:${busy}:${state.linked?.count ?? 0}:`;
+        // PTY frames update the live phase much more often than diff anchors.
+        // Recheck the transcript on every frame, and workspace files at least
+        // once a second during a burst. Explicit reads always validate both.
+        const latest = state.latestPage;
+        if (screenOnly && before === undefined && latest?.key.startsWith(revision) && performance.now() - latest.checkedAt < 1000) return latest.page;
         let files: Awaited<ReturnType<WorkspaceTexts['read']>> | undefined;
         if (!this.textOnly) {
           const stampKey = state.stamp ?? '';
           if (state.editedPaths?.stamp !== stampKey) state.editedPaths = { stamp: stampKey, paths: editedFilePaths(state.projection.entries) };
           files = await this.files.read(cwd, state.editedPaths.paths);
         }
-        const key = `${state.stamp}:${busy}:${files?.key ?? ''}:${state.linked?.count ?? 0}`;
+        const key = revision + (files?.key ?? '');
         if (state.rows?.key !== key) state.rows = { key, rows: presentThread(state.projection.entries, busy, { fileText: files?.text }) };
         if (before === undefined) {
-          if (state.latestPage?.key !== key) state.latestPage = { key, page: { sessionId, ...this.page(state.projection, undefined, state.rows.rows) } };
+          if (state.latestPage?.key !== key) state.latestPage = { key, checkedAt: performance.now(), page: { sessionId, ...this.page(state.projection, undefined, state.rows.rows) } };
+          else state.latestPage.checkedAt = performance.now();
           return state.latestPage.page;
         }
         return { sessionId, ...this.page(state.projection, before, state.rows.rows) };
@@ -249,7 +256,8 @@ export class WorkerThreadReader {
       }
       return await page;
     } catch {
-      return Object.assign(state, this.empty(source.since, source.drops)), this.unavailable('The local conversation could not be read. Try again shortly.');
+      if (this.sessions.get(key) === state) this.sessions.delete(key);
+      return this.unavailable('The local conversation could not be read. Try again shortly.');
     }
   }
   private async linkChildren(state: CachedSession, sessionId: string, now = Date.now()): Promise<void> {
@@ -410,17 +418,16 @@ export class WorkerThreadReader {
     if (!state.file) return false;
     const handle = await open(state.file, 'r');
     try {
-      const info = await handle.stat();
+      const info = await handle.stat({ bigint: true });
+      const size = Number(info.size);
       const inode = `${info.dev}:${info.ino}`;
-      const stamp = `${inode}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
-      // Two rewrites can share a filesystem clock tick. Check the saved suffix
-      // before reusing the projection, even if the file length is unchanged.
-      if (stamp === state.fileStamp && (await this.bytes(handle, state.position - state.tail.length, state.tail.length)).equals(state.tail)) return false;
-      let reset = state.inode !== inode || info.size <= state.size;
-      if (!reset && state.position) {
-        const head = await this.bytes(handle, 0, state.head.length);
-        const tail = await this.bytes(handle, state.position - state.tail.length, state.tail.length);
+      const stamp = `${inode}:${size}:${info.mtimeNs}:${info.ctimeNs}`;
+      // Even nanosecond timestamps can coincide on a coarse filesystem.
+      let reset = state.inode !== inode || size < state.size || (size === state.size && stamp !== state.fileStamp);
+      if (!reset) {
+        const [head, tail] = await Promise.all([this.bytes(handle, 0, state.head.length), this.bytes(handle, state.position - state.tail.length, state.tail.length)]);
         reset = !head.equals(state.head) || !tail.equals(state.tail);
+        if (!reset && stamp === state.fileStamp) return false;
       }
       if (reset) {
         state.position = state.pendingBytes = 0;
@@ -429,10 +436,10 @@ export class WorkerThreadReader {
         state.linked = undefined;
         state.projection = projection(Infinity, state.projection.since, state.projection.drops);
       }
-      void (await this.consume(handle, state, info.size, record), (state.head = await this.bytes(handle, 0, Math.min(256, state.position))));
+      void (await this.consume(handle, state, size, record), (state.head = await this.bytes(handle, 0, Math.min(256, state.position))));
       state.tail = await this.bytes(handle, Math.max(0, state.position - 256), Math.min(256, state.position));
       state.inode = inode;
-      state.size = info.size;
+      state.size = size;
       state.fileStamp = stamp;
       state.stamp = `${stamp}:${++this.revision}`;
       return reset;

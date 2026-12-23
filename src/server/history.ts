@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import path from 'node:path';
 import type { UnderlineStyle } from '@wterm/core';
 import { isKittyPlaceholderCell } from '../shared/kitty.js';
+import { OfficeGhosttyCore } from '../shared/office-ghostty/index.js';
 import { newestLines, searchKey, snippet, type BufferLike } from '../shared/search.js';
 import type { GhosttyScreenView, ServerCellData, ServerTerminal } from './screen.js';
 export class ScrollbackStore {
@@ -123,6 +124,10 @@ function rowCells(view: GhosttyScreenView, row: number, history: number): { len:
   return { len: view.getCols(), get: (col) => view.getCell(liveRow, col) };
 }
 function rowText(view: GhosttyScreenView, row: number, history: number, trimRight: boolean): string {
+  if (row < history && view instanceof OfficeGhosttyCore) {
+    const text = view.getScrollbackText(history - 1 - row);
+    return trimRight ? text.trimEnd() : text;
+  }
   const { len, get } = rowCells(view, row, history);
   let text = '';
   for (let col = 0; col < len; col++) {

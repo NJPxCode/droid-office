@@ -17,6 +17,21 @@ function terminal(cols = 80, rows = 10) {
   const write = (data: string) => term.write(data);
   return { term, write };
 }
+test('plain scrollback matches rendered cells for styled links, graphemes and wide wraps', (t) => {
+  const { term, write } = terminal(8, 4);
+  t.after(() => term.dispose());
+  write('1234567漢\r\n\x1b[44m A\x1b[0m e\u0301👩‍💻\r\n\x1b]8;;https://example.org\x07link\x1b]8;;\x07\r\n1\r\n2\r\n3\r\n4');
+  const core = term.core;
+  assert.ok(core instanceof OfficeGhosttyCore);
+  assert.ok(core.getScrollbackCount() >= 4);
+  for (let i = 0; i < core.getScrollbackCount(); i++) {
+    const rendered = Array.from({ length: core.getScrollbackLineLen(i) }, (_, col) => core.getScrollbackCell(i, col))
+      .filter((c) => c.width && !c.spacerHead)
+      .map((c) => c.chars || String.fromCodePoint(c.char || 32))
+      .join('');
+    assert.equal(core.getScrollbackText(i), rendered);
+  }
+});
 test('server and browser searches distinguish a wide wrap spacer from a typed space', (t) => {
   const { term, write } = terminal(8, 5);
   t.after(() => term.dispose());

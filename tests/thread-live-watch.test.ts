@@ -46,6 +46,27 @@ test('watch starts with idle live settings and a repaint pushes a changed live s
   void (hub.notifyWorker('worker'), await new Promise((resolve) => setTimeout(resolve, 60)), assert.equal(sent.filter((msg) => msg.t === 'thread.live').length, count, 'the same rev is not pushed again'));
   void ((current = liveState(2, 'Streaming...')), hub.screenChanged('worker'), await waitUntil(() => sent.some((msg) => msg.t === 'thread.live' && msg.live.rev === 2)));
 });
+test('watch sends an identical page once after a transient read error', async (t) => {
+  const sent: ThreadWatchMsg[] = [];
+  let reads = 0;
+  const hub = new ThreadWatchHub({
+    workerThreads: new WorkerThreadReader(),
+    resolveWorker: () => ({ kind: 'cloud', floorId: null, busy: true, cloudSessionId: 's' }),
+    readCloud: async () => ({ sessionId: 's', entries: [], hasMore: false, ...(++reads === 2 ? { error: 'Unavailable' } : {}) }),
+    send: (_, msg) => sent.push(msg),
+    cloudCoalesceMs: 1,
+  });
+  t.after(() => hub.close());
+  hub.watch('web', 'worker', true);
+  for (let i = 1; i <= 4; i++) {
+    if (i > 1) hub.notifyWorker('worker');
+    await waitUntil(() => reads === i);
+  }
+  assert.deepEqual(
+    sent.map((m) => (m.t === 'thread.snapshot' ? m.error : m.t)),
+    [undefined, 'Unavailable', undefined],
+  );
+});
 test('a rewind during live computation cannot publish the previous session', async (t) => {
   let sessionId = 'original';
   const sent: ThreadWatchMsg[] = [];

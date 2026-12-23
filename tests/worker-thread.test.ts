@@ -421,6 +421,24 @@ test('handles append, same-size rewrite, truncation, inode replacement and missi
   const missing = await reader.read(source);
   void (assert.ok(missing.error), assert.deepEqual(missing.entries, []), await writeFile(file, lines(text('g', 'Back'))), assert.equal((await reader.read(source)).entries[0].text, 'Back'));
 });
+test('a temporary missing directory cannot erase a cached conversation on recovery', async (t) => {
+  const { reader, source, file } = await rig(t, [text('a', 'Original')]);
+  const page = await reader.read(source);
+  assert.equal(page.entries[0].text, 'Original');
+  const dir = path.dirname(file);
+  await rename(dir, `${dir}.away`);
+  assert.ok((await reader.read(source)).error);
+  await rename(`${dir}.away`, dir);
+  assert.deepEqual(await reader.read(source), page);
+});
+test('a screen repaint still sees a same-size transcript edit before a long unchanged suffix', async (t) => {
+  const { reader, source, file } = await rig(t);
+  const suffix = text('b', 'unchanged '.repeat(100));
+  await writeFile(file, lines(text('a', 'old'), suffix));
+  assert.equal((await reader.read(source)).entries[0].text, 'old');
+  await writeFile(file, lines(text('a', 'new'), suffix));
+  assert.equal((await reader.read(source, undefined, false, true)).entries[0].text, 'new');
+});
 test('detects a growing rewrite rather than appending new data onto stale entries', async (t) => {
   const { reader, source, file } = await rig(t, [text('a', 'Old')]);
   void (await reader.read(source), await writeFile(file, lines(text('b', 'New session contents'), text('c', 'More content'))));
