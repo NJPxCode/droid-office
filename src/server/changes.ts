@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { open, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { ImageResult } from './decor.js';
@@ -79,7 +80,7 @@ function fields(out: string): string[] {
 async function diffFiles(cwd: string, ref: string | undefined, counts: boolean): Promise<Map<string, ChangedFile>> {
   const refs = ref ? [ref] : [];
   // Git writes the raw records first, then the line counts for that same diff.
-  const records = fields(await git(['diff', '--raw', ...(counts ? ['--numstat'] : []), '-M', '-z', ...refs], cwd));
+  const records = fields(await git(['diff', '--raw', ...(counts ? ['--numstat', '--no-abbrev'] : []), '-M', '-z', ...refs], cwd));
   const files = new Map<string, ChangedFile>();
   let i = 0;
   while (records[i]?.startsWith(':')) {
@@ -90,7 +91,9 @@ async function diffFiles(cwd: string, ref: string | undefined, counts: boolean):
     const p = records[i++];
     if (p === undefined) break;
     const status: ChangeStatus = renamed ? 'R' : kind === 'A' || kind === 'D' || kind === 'T' ? kind : 'M';
-    files.set(p, { path: p, from, status, additions: 0, deletions: 0, binary: false, uncommitted: false, sig: '' });
+    // A deletion has no filesystem timestamp. Use the compared blob and modes
+    // from this exact diff, including when it falls back to HEAD or the index.
+    files.set(p, { path: p, from, status, additions: 0, deletions: 0, binary: false, uncommitted: false, sig: header });
   }
   while (i < records.length) {
     const [a, d, ...name] = records[i++].split('\t');
@@ -418,8 +421,15 @@ export class Changes {
           let buffer: Buffer | undefined;
           for (const f of pending) {
             const abs = path.join(t.cwd, f.path);
-            f.sig = f.status === 'D' ? '' : await signature(abs);
-            if (f.status !== '?' || !f.sig) continue;
+            const stamp = f.status === 'D' ? '' : await signature(abs);
+            if (f.status !== '?') {
+              f.sig = createHash('sha256')
+                .update(`${stamp}\0${f.sig}\0${f.from ?? ''}`)
+                .digest('base64url');
+              continue;
+            }
+            f.sig = stamp;
+            if (!f.sig) continue;
             const old = previous.get(f.path);
             if (old?.sig === f.sig) {
               f.additions = old.additions;

@@ -83,9 +83,10 @@ export function openChanges(net: Net, workerId: string, onTerminal?: () => void,
   if (!info) return;
   const previous = current;
   let state: ChangesState | null = null;
+  let displayed: ChangesState | null = null;
   let selected: string | null = null;
   let shownSig: string | null = null;
-  let pending: { request: string; sig: string | null } | undefined;
+  let pending: { request: string; sig: string | null; reply?: Extract<ServerMsg, { t: 'changes.diff' }> } | undefined;
   const title = h('h2', {}, `${info.name} · changes`);
   const branch = h('p.sub.reserved-subtitle');
   const diffViewBtn = h('button.btn.on', { type: 'button', 'aria-pressed': 'true', title: 'The changed files and their diff (T)' }, 'Diff');
@@ -171,6 +172,10 @@ export function openChanges(net: Net, workerId: string, onTerminal?: () => void,
       void (btn.classList.toggle('on', on), btn.setAttribute('aria-pressed', String(on)));
     void (changesBody.classList.toggle('hidden', next === 'log'), logHost.classList.toggle('hidden', next !== 'log'), term?.setRenderingPaused(next !== 'log'));
     if (next === 'log') openLog();
+    else {
+      if (state && displayed !== state) renderFiles(state);
+      if (pending?.reply) onMsg(pending.reply);
+    }
     el.focus();
   };
   void (diffViewBtn.addEventListener('click', () => setView('diff')), logViewBtn.addEventListener('click', () => setView('log')));
@@ -267,9 +272,9 @@ export function openChanges(net: Net, workerId: string, onTerminal?: () => void,
     else branch.textContent = s.base === 'HEAD' ? `🌿 ${s.branch} · uncommitted changes` : `🌿 ${s.branch} · vs ${s.base}`;
     branch.title = branch.textContent;
   };
-  const onState = (s: ChangesState) => {
-    const old = state;
-    void ((state = s), renderHeader(), renderFooter());
+  const renderFiles = (s: ChangesState) => {
+    const old = displayed;
+    displayed = s;
     const unchanged =
       old &&
       old.more === s.more &&
@@ -296,17 +301,21 @@ export function openChanges(net: Net, workerId: string, onTerminal?: () => void,
       if (logMirror.ready) restoreLog = term?.saveReader({ pending: restoreLog });
       logMirror.snapshot(msg);
     } else if (msg.t === 'term.geometry' && msg.workerId === workerId) logMirror?.geometry(msg.cols, msg.rows);
-    else if (msg.t === 'changes' && msg.state.workerId === workerId && msg.state.repo === repo) onState(msg.state);
-    else if (msg.t === 'changes.diff' && msg.workerId === workerId && msg.repo === repo && pending && msg.request === pending.request) {
+    else if (msg.t === 'changes' && msg.state.workerId === workerId && msg.state.repo === repo) {
+      void ((state = msg.state), renderHeader(), renderFooter());
+      if (view === 'diff') renderFiles(state);
+    } else if (msg.t === 'changes.diff' && msg.workerId === workerId && msg.repo === repo && pending && msg.request === pending.request) {
+      if (view === 'log') return void (pending.reply = msg);
       const { sig } = pending;
       pending = undefined;
-      if (sig === null || msg.path !== selected) return requestDiff();
-      shownSig = sig;
       const f = state?.files.find((x) => x.path === selected);
+      if (!f) return;
+      if (sig !== f.sig) return requestDiff();
+      shownSig = sig;
+      if (msg.path !== selected) return diffBody.replaceChildren(h('div.empty-state', {}, 'Could not load the diff for this path.'));
       const text = msg.error ? h('div.empty-state', {}, h('p', {}, msg.error)) : renderDiff(msg.diff, msg.truncated);
-      if (f && changedImageType(f.path) === 'image/svg+xml') diffBody.replaceChildren(renderPreview(workerId, repo, f), text);
+      if (changedImageType(f.path) === 'image/svg+xml') diffBody.replaceChildren(renderPreview(workerId, repo, f), text);
       else diffBody.replaceChildren(text);
-      if (f && f.sig !== shownSig) requestDiff();
     }
   };
   const move = (delta: number) => {
@@ -350,7 +359,12 @@ export function openChanges(net: Net, workerId: string, onTerminal?: () => void,
   };
   const show = (next?: string) => {
     if (next === repo || (next && !store.workers.get(workerId)?.repos?.some((r) => r.floor === next))) return;
-    void (net.send({ t: 'changes.unwatch', workerId, repo }), (repo = next), (state = null), (selected = null), (shownSig = null), (pending = undefined), renderTabs(), renderHeader(), renderList(), renderFooter(), renderEmpty());
+    net.send({ t: 'changes.unwatch', workerId, repo });
+    repo = next;
+    state = displayed = null;
+    selected = shownSig = null;
+    pending = undefined;
+    void (renderTabs(), renderHeader(), renderList(), renderFooter(), renderEmpty());
     net.send({ t: 'changes.watch', workerId, repo });
   };
   listeners.add(onMsg);
