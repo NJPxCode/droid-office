@@ -10,20 +10,28 @@ const SLOW_CLIENT_BYTES = 8 * 1024 * 1024;
 const DROP_BYTES = 4 * 1024 * 1024;
 export function createClientTransport({ clients, floors, sent }: { clients: Map<string, Client>; floors: Map<string, Floor>; sent?(client: Client, message: ServerMsg): void }) {
   const world = guestWorld(floors);
-  const frameFor = (c: Client, msg: ServerMsg, ctx: Omit<GuestSendContext, 'here'>, shared: () => string): string | undefined => {
-    if (!c.guest) return shared();
-    const out = guestOutbound(c.guest, msg, { ...ctx, here: c.floor }, world);
-    return out && JSON.stringify(out);
+  const encoder = (msg: ServerMsg, ctx: Omit<GuestSendContext, 'here'>) => {
+    let json: string | undefined;
+    let preview: string | undefined;
+    return (c: Client) => {
+      if (c.guest) {
+        const out = guestOutbound(c.guest, msg, { ...ctx, here: c.floor }, world);
+        if (out !== msg) return out && JSON.stringify(out);
+      }
+      // Companions draw the styled grid. Only the office laptop needs the rows
+      // above it and Kitty bitmaps. Raw TTY gets its own complete checkpoint.
+      if (msg.t === 'screen' && (c.dashboard || c.device) && (msg.above || msg.images || msg.placements)) return (preview ??= JSON.stringify({ ...msg, above: undefined, placements: undefined, images: undefined }));
+      return (json ??= JSON.stringify(msg));
+    };
   };
   const sendFrame = (c: Client, frame: string) => c.ws.send(frame, { compress: frame.length >= 256 || Buffer.byteLength(frame) >= 256 });
   const sendTo = (c: Client, msg: ServerMsg) => {
     if (c.ws.readyState !== WebSocket.OPEN) return;
-    const json = frameFor(c, msg, { via: 'direct' }, () => JSON.stringify(msg));
+    const json = encoder(msg, { via: 'direct' })(c);
     if (json) void (sendFrame(c, json), sent?.(c, msg));
   };
   const fanout = (msg: ServerMsg, match: (c: Client) => boolean, ctx: Omit<GuestSendContext, 'here'>, droppable: boolean): boolean => {
-    let json: string | undefined;
-    const shared = () => (json ??= JSON.stringify(msg));
+    const frameFor = encoder(msg, ctx);
     let dropped = false;
     for (const c of clients.values()) {
       if (!match(c) || c.ws.readyState !== WebSocket.OPEN) continue;
@@ -31,7 +39,7 @@ export function createClientTransport({ clients, floors, sent }: { clients: Map<
         dropped = true;
         continue;
       }
-      const frame = frameFor(c, msg, ctx, shared);
+      const frame = frameFor(c);
       if (frame) void (sendFrame(c, frame), sent?.(c, msg));
     }
     return dropped;
@@ -53,17 +61,15 @@ export function createClientTransport({ clients, floors, sent }: { clients: Map<
   const clearOffFloorThrottle = (workerId: string) => void (clearTimeout(offFloorThrottle.get(workerId)?.timer), offFloorThrottle.delete(workerId));
   const flushOffFloorScreen = (floor: Floor, workerId: string) => {
     if (floors.get(floor.id) !== floor || floor.workers.get(workerId)?.status !== 'needs_input') return;
-    let msg: Extract<ServerMsg, { t: 'screen' }> | undefined;
-    let json: string | undefined;
-    const shared = () => (json ??= JSON.stringify(msg));
+    let frameFor: ReturnType<typeof encoder> | undefined;
     for (const c of clients.values()) {
       if (c.floor === floor.id || c.ws.readyState !== WebSocket.OPEN || c.ws.bufferedAmount > DROP_BYTES) continue;
-      if (!msg) {
+      if (!frameFor) {
         const frame = floor.workers.fullScreen(workerId);
         if (!frame) return;
-        msg = { t: 'screen', workerId, ...frame, full: true };
+        frameFor = encoder({ t: 'screen', workerId, ...frame, full: true }, { via: 'floor', floor: floor.id });
       }
-      const out = frameFor(c, msg, { via: 'floor', floor: floor.id }, shared);
+      const out = frameFor(c);
       if (out) c.ws.send(out);
     }
   };

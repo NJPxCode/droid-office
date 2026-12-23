@@ -28,6 +28,8 @@ Compact previews use the server mirror. After each snapshot, even an empty delta
 
 When nobody is on a floor, Boss Shell and local workers skip compact previews unless a worker needs input. Terminal streams and scrollback saves continue. An arriving viewer receives a full screen. If output changed between broadcasts, the next broadcast also includes every row so a temporary change cannot stick on the new viewer’s display.
 
+Companion previews receive the visible styled grid and cursor. Only the 3D office receives extra history rows, Kitty placements and bitmap data in preview frames. When the last placement of an image disappears, the server sends its bitmap again on reappearance so viewers who joined in between can draw it. Raw TTY still receives the full checkpoint.
+
 ## Adapter contract
 
 - The DOM renderer keeps a cell snapshot only for mounted history rows. On live output it compares the full decoded cells, including graphemes, colors and widths, before reusing spans. It reads row metadata even when the spans match. The decoder shares immutable plain ASCII cells between rows.

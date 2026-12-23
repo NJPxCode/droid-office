@@ -287,17 +287,17 @@ export function createTerminal(ctx: TerminalDependencies) {
     return screen.menu;
   }
   function fullScreen(id: string): ScreenFrame | undefined {
-    const term = ctx.workers.get(id)?.term;
-    return (term && snapshotScreen(term, [])) || undefined;
+    const w = ctx.workers.get(id);
+    if (!w?.term) return;
+    // A new viewer may see an intermediate row that reverts before the next broadcast.
+    if (w.screenDirty) w.lastLines = [];
+    return snapshotScreen(w.term, []) ?? undefined;
   }
   function fullScreens() {
     const out: { workerId: string; frame: ScreenFrame }[] = [];
-    for (const w of ctx.workers.values()) {
-      if (!w.term) continue;
-      // A new viewer may see an intermediate row that reverts before the next broadcast.
-      if (w.screenDirty) w.lastLines = [];
-      const frame = snapshotScreen(w.term, []);
-      if (frame) out.push({ workerId: w.info.id, frame });
+    for (const workerId of ctx.workers.keys()) {
+      const frame = fullScreen(workerId);
+      if (frame) out.push({ workerId, frame });
     }
     return out;
   }

@@ -151,6 +151,13 @@ test('snapshotScreen coalesces Kitty U=1 placeholders, strips U+10EEEE from text
   void (assert.ok(next), assert.equal(next.images, undefined), assert.equal(next.placements, undefined), write('\x1b_Ga=T,U=1,q=2,f=32,s=18,v=36,i=7,c=2,r=2;////////////////\x1b\\'));
   const updated = snapshotScreen(term, last);
   void (assert.equal(updated?.images?.[7]?.data, '////////////////'), assert.equal(plainTail(term, 10).includes(KITTY_PLACEHOLDER_CHAR), false));
+  write('\x1b[?1049h');
+  assert.deepEqual(snapshotScreen(term, last)?.placements, []);
+  assert.equal(snapshotScreen(term, [])?.images, undefined, 'a viewer arriving in the alternate screen has no bitmap');
+  write('\x1b[?1049l');
+  const back = snapshotScreen(term, last);
+  assert.deepEqual(back?.placements, first.placements);
+  assert.equal(back?.images?.[7]?.data, '////////////////');
   const search = searchTerminal(term, 'caption', 5);
   void (assert.equal(search.hits.length, 1), assert.equal(search.hits[0].text, 'caption'));
 });

@@ -184,6 +184,38 @@ test('real PtyHost delivers binary ghostty-v1 checkpoints on adopt and streams o
   await echoP);
   void (assert.equal(suffix.includes('READY'), false, 'suffix contains only post-checkpoint bytes with zero duplicate gap'), adopted.pty.write('EXIT\n'));
 });
+test('an off-floor preview taken between broadcasts receives a row that changes back', (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const dir = tmpDir(t);
+  const pty = new FakeHostedPty();
+  const lines: string[] = [];
+  const manager = new WorkerManager(
+    dir,
+    path.join(dir, '.droid-office'),
+    'droid',
+    [],
+    { url: 'http://127.0.0.1:0', token: 'tok' },
+    {
+      update() {},
+      remove() {},
+      data() {},
+      toast() {},
+      screen: (_id, frame) => lines.push(JSON.stringify(frame.lines)),
+    },
+  );
+  t.after(() => manager.shutdown());
+  t.mock.method(manager.terminals, 'spawn', () => pty);
+  const worker = manager.spawn('desk-1', 'owner', undefined, false, 'shell');
+  assert.ok(typeof worker !== 'string');
+  pty.pushData('menu A');
+  t.mock.timers.tick(250);
+  assert.match(lines[0], /menu A/);
+  pty.pushData('\rmenu B');
+  assert.match(JSON.stringify(manager.fullScreen(worker.id)?.lines), /menu B/);
+  pty.pushData('\rmenu A');
+  t.mock.timers.tick(250);
+  assert.match(lines[1], /menu A/);
+});
 test('Boss Shell skips unwatched previews without interrupting output or reusing a stale delta', async (t) => {
   const dir = tmpDir(t);
   const pty = new FakeHostedPty();

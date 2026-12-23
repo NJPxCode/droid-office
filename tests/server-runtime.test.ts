@@ -6,6 +6,7 @@ import { WebSocket } from 'ws';
 import type { Floor } from '../src/server/floor.js';
 import type { DevicesStore } from '../src/server/devices.js';
 import type { Client } from '../src/server/server-runtime/client.js';
+import type { ServerMsg } from '../src/shared/protocol.js';
 import { createClientTransport } from '../src/server/server-runtime/transport.js';
 import { createHttpHandler } from '../src/server/server-runtime/http.js';
 import { isFloorHttpPath } from '../src/server/server-runtime/floor-http.js';
@@ -43,6 +44,40 @@ test('transport preserves floor routing, exclusions and exact droppable buffer t
   void ((b.ws.bufferedAmount = 4 * 1024 * 1024), assert.equal(transport.broadcast(msg, 'a', true), false), assert.deepEqual(b.sent, [msg], 'the exact threshold still sends'), assert.equal(a.sent.length, 0));
   void (assert.equal(closed.sent.length, 0), b.ws.bufferedAmount++, assert.equal(transport.broadcast(msg, 'a', true), true), assert.equal(b.sent.length, 1), assert.equal(transport.toFloor(floor, msg, true), false));
   void (assert.deepEqual(a.sent, [msg]), assert.equal(transport.broadcast(msg), false, 'non-droppable messages ignore backpressure'), assert.equal(b.sent.length, 2));
+});
+test('companion previews keep the styled grid but omit laptop-only history and graphics', () => {
+  const office = connection('office');
+  const web = connection('web');
+  const phone = connection('phone');
+  const guest = connection('guest');
+  guest.client.dashboard = true;
+  guest.client.guest = {
+    linkId: 'link',
+    label: 'Guest',
+    preset: 'view-worker',
+    floorId: 'a',
+    workerId: 'other',
+    session: { preset: 'view-worker', write: false, scope: 'worker', floorId: 'a', workerId: 'other', missionControl: false },
+  };
+  web.client.dashboard = true;
+  phone.client.device = 'paired';
+  const clients = new Map([web, office, phone, guest].map((c) => [c.client.id, c.client]));
+  const transport = createClientTransport({ clients, floors: new Map() });
+  const screen: ServerMsg = { t: 'screen', workerId: 'worker', cols: 80, rows: 24, lines: { 0: [['menu', 2, -1, 1]] }, cursor: [3, 0], full: true };
+  const frame: ServerMsg = {
+    ...screen,
+    above: [[['history', -1, -1, 0]]],
+    placements: [{ id: 7, x: 1, y: 0, cols: 1, rows: 1, srcCol: 0, srcRow: 0, totalCols: 1, totalRows: 1 }],
+    images: { 7: { format: 24, width: 1, height: 1, data: 'AAAA' } },
+  };
+  transport.toFloor({ id: 'a' } as Floor, frame);
+  for (const c of clients.values()) transport.sendTo(c, frame);
+  assert.deepEqual(office.sent, [frame, frame]);
+  assert.deepEqual(web.sent, [screen, screen]);
+  assert.deepEqual(phone.sent, [screen, screen]);
+  assert.deepEqual(guest.sent, [], 'a cached preview must not bypass the guest grant');
+  transport.toFloor({ id: 'a' } as Floor, { ...frame, workerId: 'other' });
+  assert.deepEqual(guest.sent, [{ ...screen, workerId: 'other' }]);
 });
 test('terminal delivery marks stale once, resnapshots attached terminals after recovery, and stops timers', (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] });
