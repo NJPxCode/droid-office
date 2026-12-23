@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Changes, insideCheckout, type ChangesTarget } from '../src/server/changes.js';
@@ -74,6 +74,31 @@ test('Changes counts untracked text across chunks and checks only the binary pre
     long: [3, false],
     large: [0, false],
   });
+});
+test('Changes recounts an untracked replacement with the same size and modification time', async (t) => {
+  const { dir, target, root } = fixture(t);
+  const file = path.join(dir, 'notes');
+  const replacement = path.join(root, 'replacement');
+  writeFileSync(file, 'one\n');
+  writeFileSync(replacement, 'a\nb\n');
+  for (const p of [file, replacement]) utimesSync(p, 1000, 1000);
+  let next = Promise.withResolvers<ChangesState>();
+  const watch = new Changes(
+    'main',
+    () => target,
+    () => undefined,
+    { state: (s) => next.resolve(s), toast() {}, refreshGitHub() {} },
+  );
+  t.after(() => watch.stop());
+  watch.watch('w1', 'owner');
+  const before = (await next.promise).files[0];
+  assert.equal(before.additions, 1);
+  next = Promise.withResolvers<ChangesState>();
+  renameSync(replacement, file);
+  watch.touched('w1');
+  const after = (await next.promise).files[0];
+  assert.equal(after.additions, 2);
+  assert.notEqual(after.sig, before.sig);
 });
 test('a file outside the checkout, by .. or by a link, is refused', async (t) => {
   const { root, dir, changes } = fixture(t);

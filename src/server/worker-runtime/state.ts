@@ -12,6 +12,7 @@ import type { DroidScreen } from '../droid-screen.js';
 import type { TodoItem } from '../../shared/todos.js';
 export type Worker = {
   inputEpoch?: number;
+  turnEpoch: number;
   info: WorkerInfo;
   pty?: Pty;
   term?: ServerTerminal;
@@ -114,6 +115,7 @@ export const newWorker = (info: WorkerInfo, hookToken = randomBytes(16).toString
   hookToken,
   failStreak: 0,
   taskEpoch: 0,
+  turnEpoch: 0,
   subSessions: new Set(),
   lastTool: new Map(),
   activeTool: new Map(),

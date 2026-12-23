@@ -154,6 +154,11 @@ private data class SessionEnd(val welcomed: Boolean, val reason: String, val unp
         val receipt = sendAction(requestId, json) ?: return null
         return awaitAction(requestId, receipt, 60_000)
     }
+    suspend fun forkConfirmed(workerId: String, prompt: String?, floor: String?): ServerMsg.ActionResult? {
+        val id = Uuid.random().toString()
+        val receipt = sendAction(id, ClientMsg.fork(workerId, prompt, id, floor)) ?: return null
+        return awaitAction(id, receipt, WORKTREE_HIRE_MS)
+    }
     suspend fun sendWhenConnected(json: String, timeoutMs: Long = 12_000): Boolean { val tag = "send-${Uuid.random()}"; hold(tag); try { withTimeoutOrNull(timeoutMs) { link.first { it.phase == Phase.Connected } } ?: return false; return send(json) } finally { release(tag) } }
     fun workerView(workerId: String, view: Any, tty: Boolean?) {
         val previous = holds.getAndUpdate { all ->

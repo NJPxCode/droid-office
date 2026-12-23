@@ -90,6 +90,7 @@ export class WorkerHooks {
       void ((w.rewindFork = undefined), (w.info.sessionId = session), (w.pendingFork = undefined), w.subSessions.clear(), w.lastTool.clear(), (w.currentTool = undefined), (w.completedTool = undefined), w.activeTool.clear());
       void ((w.bootBlocked = false), (w.settingUp = false), (w.queued = 0), (w.sentQueue = []), (w.info.activity = undefined), this.context.setStatus(w, 'idle'), this.context.delivery.sendLaunchPrompt(w));
     } else if (event === 'UserPromptSubmit') {
+      w.turnEpoch++;
       void ((w.bootBlocked = false), (w.currentTool = undefined), (w.info.action = undefined), delete w.info.limitPause, delete w.limitPauseHitAt, delete w.limitPauseRestoreEffort);
       if (typeof report.prompt === 'string') {
         // A team hire's first submission wraps the assignment in Office instructions.

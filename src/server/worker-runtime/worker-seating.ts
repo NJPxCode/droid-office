@@ -43,7 +43,7 @@ type SeatingDependencies = {
   readonly officeDefault: () => AgentChoice | undefined;
   readonly persist: (onShutdown?: boolean) => void;
   readonly plain: boolean;
-  readonly planSetup: (id: string, wt: { path: string; branch: string; base: string; from?: string | undefined; made?: string | undefined }, others: WorkerRepo[] | undefined, source?: WorkerInfo | undefined) => string | undefined;
+  readonly planSetup: ReturnType<typeof createWorkspace>['planSetup'];
   readonly prompts: PromptSource | undefined;
   readonly selectingBranch: () => boolean;
   readonly subagentContext: (info: WorkerInfo) => string | undefined;

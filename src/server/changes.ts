@@ -117,7 +117,7 @@ function dirtyFiles(status: string): Map<string, ChangedFile> {
   }
   return files;
 }
-async function countLines(file: string, buf: Buffer): Promise<{ lines: number; binary: boolean }> {
+async function countLines(file: string, buf: Buffer): Promise<{ lines: number; binary: boolean } | undefined> {
   try {
     const s = await stat(file);
     if (!s.isFile() || !s.size || s.size > MAX_COUNT_BYTES) return { lines: 0, binary: false };
@@ -129,7 +129,7 @@ async function countLines(file: string, buf: Buffer): Promise<{ lines: number; b
       while (total < s.size) {
         const length = Math.min(s.size - total, total < 8000 ? 8000 - total : buf.length);
         const { bytesRead } = await handle.read(buf, 0, length);
-        if (!bytesRead) break;
+        if (!bytesRead) return undefined;
         if (total < 8000 && buf.subarray(0, bytesRead).includes(0)) return { lines: 0, binary: true };
         for (let i = 0; i < bytesRead; i++) if (buf[i] === 10) lines++;
         last = buf[bytesRead - 1];
@@ -140,7 +140,7 @@ async function countLines(file: string, buf: Buffer): Promise<{ lines: number; b
       await handle.close();
     }
   } catch {
-    return { lines: 0, binary: false };
+    return undefined;
   }
 }
 export async function insideCheckout(cwd: string, file: string): Promise<string | undefined> {
@@ -155,8 +155,8 @@ export async function insideCheckout(cwd: string, file: string): Promise<string 
 }
 async function signature(file: string): Promise<string> {
   try {
-    const s = await stat(file);
-    return `${s.size}:${Math.round(s.mtimeMs)}`;
+    const s = await stat(file, { bigint: true });
+    return `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`;
   } catch {
     return '';
   }
@@ -404,24 +404,31 @@ export class Changes {
     const list = all.slice(0, MAX_FILES);
     return { base, list, more: all.length - list.length };
   }
-  private async compute({ workerId, repo }: { workerId: string; repo?: string }, t: ChangesTarget): Promise<ChangesState> {
+  private async compute({ workerId, repo, last }: Watch, t: ChangesTarget): Promise<ChangesState> {
     try {
       const { base, list, more } = await this.scan(t, true);
       const trees = new Worktrees(t.cwd);
       const named = (b: string | null | undefined) => (b && b !== 'HEAD' ? b : undefined);
       const configured = t.openPull ? undefined : this.baseBranch;
       const prBase = base.branch && base.branch !== base.baseBranch ? await choosePullBase(trees, base.branch, { from: named(t.baseBranch), configured, current: named(t.prBaseFallback) }) : undefined;
+      const previous = new Map(last?.files.filter((f) => f.status === '?' && f.sig).map((f) => [f.path, f]));
       const pending = list.values();
       await Promise.all(
         Array.from({ length: Math.min(8, list.length) }, async () => {
           let buffer: Buffer | undefined;
           for (const f of pending) {
             const abs = path.join(t.cwd, f.path);
-            if (f.status === '?') {
-              const { lines, binary } = await countLines(abs, (buffer ??= Buffer.allocUnsafe(64 * 1024)));
-              void ((f.additions = lines), (f.binary = binary));
-            }
             f.sig = f.status === 'D' ? '' : await signature(abs);
+            if (f.status !== '?' || !f.sig) continue;
+            const old = previous.get(f.path);
+            if (old?.sig === f.sig) {
+              f.additions = old.additions;
+              f.binary = old.binary;
+              continue;
+            }
+            const counts = await countLines(abs, (buffer ??= Buffer.allocUnsafe(64 * 1024)));
+            if (!counts || (await signature(abs)) !== f.sig) f.sig = '';
+            if (counts) void ((f.additions = counts.lines), (f.binary = counts.binary));
           }
         }),
       );

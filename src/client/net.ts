@@ -167,7 +167,7 @@ export class Net {
     const streaming = [...views.values()].includes(true);
     if (stream || !previous || streaming !== wasStreaming) this.attach(workerId, streaming);
   }
-  request(msg: ClientMsg, timeoutMs = msg.t === 'worker.spawn' && msg.worktree ? 90_000 : 60_000): Promise<Extract<ServerMsg, { t: 'action.result' }>> {
+  request(msg: ClientMsg, timeoutMs = msg.t === 'worker.fork' || (msg.t === 'worker.spawn' && msg.worktree) ? 90_000 : 60_000): Promise<Extract<ServerMsg, { t: 'action.result' }>> {
     const requestId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
     return new Promise((resolve) => {
       const done = (result: Extract<ServerMsg, { t: 'action.result' }>) => void (clearTimeout(timer), this.requests.delete(requestId), resolve(result));

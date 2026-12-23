@@ -20,7 +20,7 @@ Opening a worker on another floor keeps the loaded Thread visible and reconnects
 
 ## What it does
 
-The companion opens your new Shell or offers to open your new Droid, even if another worker appears first. A local worktree hire allows 90 seconds for Git fetch and checkout. Reconnecting does not repeat a hire.
+The companion opens your new Shell or offers to open your new Droid, even if another worker appears first. A local worktree hire or fork allows 90 seconds for Git and file copying. Reconnecting does not repeat either action.
 
 On a Git floor, tap **Set up worktrees** under the floor chips to see which files new workers copy and which command they run. Confirm the suggested setup, customize it for this floor, or review a task for a local Droid that tests the repository setup in its own worktree. After setup, the branch icon next to the connection badge reopens the plan. If setup fails, the worker still starts and the warning returns.
 

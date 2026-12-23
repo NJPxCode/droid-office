@@ -156,7 +156,7 @@ test('diff inspection refuses a plain floor nested inside a Git checkout without
     void (assert.equal(result.status, 400), assert.match(String(result.body.error), /require a Git floor/), assert.equal('diff' in result.body, false));
   }
 });
-test('forks copy staged, unstaged, binary, deleted, executable and untracked files without touching the source', (t) => {
+test('forks copy staged, unstaged, binary, deleted, executable and untracked files without touching the source', async (t) => {
   const f = fixture(t);
   void (writeFileSync(path.join(f.dir, 'removed.txt'), 'remove me'), writeFileSync(path.join(f.dir, 'image.bin'), Buffer.from([0, 1, 2])), writeFileSync(path.join(f.dir, '.gitignore'), '.env\n.droid-office/\n'));
   void (f.git('add', '.'), f.git('commit', '-qm', 'snapshot inputs'), writeFileSync(path.join(f.dir, 'a.txt'), 'staged\n'), f.git('add', 'a.txt'), writeFileSync(path.join(f.dir, 'a.txt'), 'staged\nand unstaged\n'));
@@ -170,7 +170,7 @@ test('forks copy staged, unstaged, binary, deleted, executable and untracked fil
   const index = readFileSync(path.join(f.dir, '.git', 'index'));
   const trees = new Worktrees(f.dir);
   trees.saveBranch('missing-floor-override');
-  const made = trees.fork('twin', f.dir);
+  const made = await trees.fork('twin', f.dir);
   assert.ok(typeof made !== 'string', String(made));
   if (typeof made === 'string') return;
   const target = path.join(f.dir, made.path);
@@ -182,36 +182,64 @@ test('forks copy staged, unstaged, binary, deleted, executable and untracked fil
   void (assert.deepEqual(readFileSync(path.join(f.dir, '.git', 'index')), index), assert.equal(f.git('status', '--porcelain=v1', '-z'), status), assert.equal(f.git('rev-parse', 'HEAD'), head));
   void (assert.equal(f.git('stash', 'list'), ''), writeFileSync(path.join(target, 'a.txt'), 'alternative'), assert.equal(readFileSync(path.join(f.dir, 'a.txt'), 'utf8'), 'staged\nand unstaged\n'));
 });
-test('forks start at a detached source HEAD and preserve staged additions deleted from the working tree', (t) => {
+test('forks start at a detached source HEAD and preserve staged additions deleted from the working tree', async (t) => {
   const f = fixture(t);
   void (f.git('switch', '--detach', '-q'), writeFileSync(path.join(f.dir, 'new.txt'), 'indexed'), f.git('add', 'new.txt'), unlinkSync(path.join(f.dir, 'new.txt')));
-  const made = new Worktrees(f.dir).fork('detached-twin', f.dir);
+  const made = await new Worktrees(f.dir).fork('detached-twin', f.dir);
   assert.ok(typeof made !== 'string', String(made));
   if (typeof made === 'string') return;
   const target = path.join(f.dir, made.path);
   void (assert.equal(execFileSync('git', ['show', ':new.txt'], { cwd: target, encoding: 'utf8' }), 'indexed'), assert.equal(existsSync(path.join(target, 'new.txt')), false));
 });
-test('forks refuse unresolved conflicts and changed gitlinks without making a new branch', (t) => {
+test('forks refuse unresolved conflicts and changed gitlinks without making a new branch', async (t) => {
   const f = fixture(t);
   const trees = new Worktrees(f.dir);
   void (f.git('switch', '-q', '-c', 'conflicting'), writeFileSync(path.join(f.dir, 'a.txt'), 'other'), f.git('commit', '-qam', 'other edit'), f.git('switch', '-q', 'main'));
   void (writeFileSync(path.join(f.dir, 'a.txt'), 'main'), f.git('commit', '-qam', 'main edit'), assert.throws(() => f.git('merge', 'conflicting')));
-  void (assert.match(String(trees.fork('conflicted', f.dir)), /conflicts before forking/), assert.equal(trees.branchState('office/conflicted'), 'gone'), f.git('merge', '--abort'));
-  void (f.git('update-index', '--add', '--cacheinfo', `160000,${f.git('rev-parse', 'HEAD')},submodule`), assert.match(String(trees.fork('submodule', f.dir)), /submodule changes before forking/));
+  void (assert.match(String(await trees.fork('conflicted', f.dir)), /conflicts before forking/), assert.equal(trees.branchState('office/conflicted'), 'gone'), f.git('merge', '--abort'));
+  void (f.git('update-index', '--add', '--cacheinfo', `160000,${f.git('rev-parse', 'HEAD')},submodule`), assert.match(String(await trees.fork('submodule', f.dir)), /submodule changes before forking/));
   assert.equal(trees.branchState('office/submodule'), 'gone');
 });
-test('a failed fork cleans up only its new worktree and branch', (t) => {
+test('a fork refuses an intervening git add even when HEAD stays put', async (t) => {
+  const f = fixture(t);
+  const trees = new Worktrees(f.dir);
+  const create = trees.addForHire.bind(trees);
+  trees.addForHire = async (...args) => {
+    writeFileSync(path.join(f.dir, 'a.txt'), 'changed during checkout');
+    f.git('add', 'a.txt');
+    return create(...args);
+  };
+  assert.match(String(await trees.fork('index-race', f.dir)), /source index changed/);
+  assert.equal(trees.branchState('office/index-race'), 'gone');
+  assert.equal(f.git('show', ':a.txt'), 'changed during checkout');
+});
+test('a failed fork preserves a file created in its destination during checkout', async (t) => {
   const f = fixture(t);
   writeFileSync(path.join(f.dir, 'untracked'), 'source');
   const trees = new Worktrees(f.dir);
-  const create = trees.create.bind(trees);
-  trees.create = (...args) => {
-    const made = create(...args);
+  const create = trees.addForHire.bind(trees);
+  trees.addForHire = async (...args) => {
+    const made = await create(...args);
     if (typeof made !== 'string') writeFileSync(path.join(f.dir, made.path, 'untracked'), 'collision');
     return made;
   };
-  void (assert.match(String(trees.fork('broken-twin', f.dir)), /Could not fork/), assert.equal(existsSync(path.join(f.dir, '.droid-office', 'worktrees', 'broken-twin')), false));
-  void (assert.equal(trees.branchState('office/broken-twin'), 'gone'), assert.equal(readFileSync(path.join(f.dir, 'untracked'), 'utf8'), 'source'));
+  assert.match(String(await trees.fork('broken-twin', f.dir)), /Could not fork.*Kept the changed worktree/s);
+  assert.equal(readFileSync(path.join(f.dir, '.droid-office', 'worktrees', 'broken-twin', 'untracked'), 'utf8'), 'collision');
+  assert.equal(readFileSync(path.join(f.dir, 'untracked'), 'utf8'), 'source');
+});
+test('a failed fork removes its untouched checkout and branch when a source file disappears', async (t) => {
+  const f = fixture(t);
+  const trees = new Worktrees(f.dir);
+  writeFileSync(path.join(f.dir, 'untracked'), 'source');
+  const create = trees.addForHire.bind(trees);
+  trees.addForHire = async (...args) => {
+    const made = await create(...args);
+    unlinkSync(path.join(f.dir, 'untracked'));
+    return made;
+  };
+  assert.match(String(await trees.fork('broken-twin', f.dir)), /Could not fork/);
+  assert.equal(existsSync(path.join(f.dir, '.droid-office', 'worktrees', 'broken-twin')), false);
+  assert.equal(trees.branchState('office/broken-twin'), 'gone');
 });
 test('floor branch initialization creates a readable setting without pinning the repository default', (t) => {
   const f = fixture(t);

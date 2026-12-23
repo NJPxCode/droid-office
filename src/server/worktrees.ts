@@ -1,8 +1,10 @@
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { cp, mkdir } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import type { LostBranch, WorktreeState } from '../shared/protocol.js';
 import { FloorCheckout } from './worktrees/checkout.js';
 import { dismiss, inspect, list, removeClean, sendHome, wouldLose, type ExistingWorktrees } from './worktrees/existing.js';
@@ -11,6 +13,7 @@ import type { ListedWorktree, SentHome, WorktreeOwnership, WorktreeRef, Worktree
 export type { WorktreeCleanup, WorktreeState } from '../shared/protocol.js';
 export { WORKSPACE_FILES, WORKTREES_DIR, describeWork, gitError, workspaceOf } from './worktrees/paths.js';
 export type { Freshened, ListedWorktree, SentHome, WorktreeOwnership, WorktreeRef, WorktreeStart } from './worktrees/types.js';
+const execFileP = promisify(execFile);
 export class Worktrees extends FloorCheckout {
   constructor(dir: string, plain = false) {
     super(dir, plain);
@@ -82,42 +85,60 @@ export class Worktrees extends FloorCheckout {
       return `Could not finish cleanup of ${wt.branch}: ${gitError(err)}`;
     }
   }
-  fork(slug: string, source: string, sub?: string, root = this.dir): ReturnType<Worktrees['create']> {
+  async fork(slug: string, source: string, sub?: string, root = this.dir) {
     let made: Exclude<ReturnType<Worktrees['create']>, string> | undefined;
-    const git = (args: string[], cwd = source, input?: Buffer) => execFileSync('git', args, { cwd, input, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' }, maxBuffer: 64 * 1024 * 1024, timeout: 20_000, stdio: ['pipe', 'pipe', 'pipe'] });
+    const git = async (args: string[], cwd = source, input?: Buffer) => {
+      const run = execFileP('git', args, { cwd, encoding: 'buffer', env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' }, maxBuffer: 64 * 1024 * 1024, timeout: 20_000 });
+      // A rejected patch can close the pipe early. Report Git's stderr in that case.
+      run.child.stdin?.on('error', () => {}).end(input);
+      return (await run).stdout;
+    };
     try {
       const at = this.resolve('HEAD', source);
-      if (!at || new Worktrees(source).commonDir() !== this.commonDir()) return 'The source is not a worktree of this repository';
-      if (git(['diff', '--name-only', '--diff-filter=U']).length) return 'Resolve the source worktree conflicts before forking';
-      const gitlinks = [git(['diff', '--cached', '--raw', 'HEAD', '--ignore-submodules=none']), git(['diff', '--raw', '--ignore-submodules=none'])];
-      if (gitlinks.some((diff) => /^:.*160000/m.test(diff.toString()))) return 'Commit or clean up submodule changes before forking';
-      const options = ['--binary', '--full-index', '--no-ext-diff', '--no-textconv'];
-      const staged = git(['diff', '--cached', ...options, at.commit, '--', '.', ':(exclude).droid-office']);
-      const unstaged = git(['diff', ...options, '--', '.', ':(exclude).droid-office']);
-      const untracked = git(['ls-files', '--others', '--exclude-standard', '-z'])
+      const dirs = resolveGitDirs(source);
+      if (!at || !dirs || real(dirs.commonDir) !== this.commonDir()) return 'The source is not a worktree of this repository';
+      const index = path.join(dirs.gitDir, 'index');
+      const before = statSync(index, { bigint: true, throwIfNoEntry: false });
+      const validateSource = async () => {
+        if ((await this.git(['rev-parse', 'HEAD'], source)) !== at.commit) throw new Error('The source commit changed during the fork');
+        const now = statSync(index, { bigint: true, throwIfNoEntry: false });
+        if (now?.ino !== before?.ino || now?.ctimeNs !== before?.ctimeNs || now?.size !== before?.size) throw new Error('The source index changed during the fork');
+      };
+      if ((await git(['ls-files', '--unmerged'])).length) return 'Resolve the source worktree conflicts before forking';
+      // Inspect Git's mode records from the same scan as the patch. With -z, a double NUL
+      // separates those records from the patch, even for filenames containing newlines.
+      const patch = async (...args: string[]) => {
+        const diff = await git(['diff', ...args, '--raw', '-z', '--patch', '--binary', '--full-index', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none', '--', '.', ':(exclude).droid-office']);
+        if (!diff.length) return diff;
+        const end = diff.indexOf('\0\0');
+        if (end < 0) throw new Error('Missing patch after Git diff records');
+        const records = diff.toString('utf8', 0, end).split('\0');
+        for (let i = 0; i < records.length; i += / [RC]\d+$/.test(records[i]) ? 3 : 2) {
+          if (/^:(?:160000 |\d{6} 160000 )/.test(records[i])) throw new Error('Commit or clean up submodule changes before forking');
+        }
+        return diff.subarray(end + 2);
+      };
+      const [staged, unstaged, files] = await Promise.all([patch('--cached', at.commit), patch(), git(['ls-files', '--others', '--exclude-standard', '-z'])]);
+      const untracked = files
         .toString()
         .split('\0')
         .filter((f) => f && f !== '.droid-office' && !f.startsWith('.droid-office/'));
-      const result = this.create(slug, sub, root, at);
+      const result = await this.addForHire(slug, at, sub, root);
       if (typeof result === 'string') return result;
       made = result;
       const target = path.resolve(root, made.path);
-      if (staged.length) git(['apply', '--index', '--binary', '-'], target, staged);
-      if (unstaged.length) git(['apply', '--binary', '-'], target, unstaged);
+      if (staged.length) await git(['apply', '--index', '--binary', '-'], target, staged);
+      if (unstaged.length) await git(['apply', '--binary', '-'], target, unstaged);
       for (const file of untracked) {
         const dest = path.join(target, file);
-        void (mkdirSync(path.dirname(dest), { recursive: true }), cpSync(path.join(source, file), dest, { dereference: false, verbatimSymlinks: true, errorOnExist: true, force: false }));
+        await mkdir(path.dirname(dest), { recursive: true });
+        await cp(path.join(source, file), dest, { dereference: false, verbatimSymlinks: true, errorOnExist: true, force: false });
       }
-      return made;
+      await validateSource();
+      return { ...made, validateSource };
     } catch (err) {
-      let cleanup = '';
-      if (made)
-        try {
-          void (this.gitSync(['worktree', 'remove', '--force', path.resolve(root, made.path)]), this.gitSync(['branch', '-D', made.branch]));
-        } catch (error) {
-          cleanup = `; could not clean up the incomplete fork: ${gitError(error)}`;
-        }
-      return `Could not fork the git worktree: ${gitError(err)}${cleanup}`;
+      const kept = made && (await this.cancelHire(made, root));
+      return [`Could not fork the git worktree: ${gitError(err)}`, kept].filter(Boolean).join('. ');
     }
   }
   async branchOf(wt: WorktreeRef): Promise<string | undefined> {

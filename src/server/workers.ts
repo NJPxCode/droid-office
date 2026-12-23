@@ -267,13 +267,16 @@ export class WorkerManager {
       ...workerState,
       capacity: this.capacity,
       closing: () => this.closing,
+      dataDir,
       dir: this.dir,
       holds: () => this.holds,
       launch: (...args) => this.sessionLaunch.launch(...args),
       modelGate: (model) => this.modelGate?.(model),
       pickSeat: (...args) => this.pickSeat(...args),
       plain: this.plain,
-      planSetup: (...args) => this.workspace.planSetup(...args),
+      localDeskOccupied: (id) => this.localDeskOccupied(id),
+      reservations: this.seating.reservations,
+      saveSetup: this.workspace.saveSetup,
       selectingBranch: () => this.checkout.selectingBranch,
       trees: this.trees,
       treesOf: (...args) => this.workspace.treesOf(...args),
@@ -509,8 +512,8 @@ export class WorkerManager {
   ): WorkerInfo | string {
     return this.seating.spawn(deskId, by, prompt, worktree, kind, model, effort, repos, lead, images, from, branch, ssh, resumeSessionId, forkSessionId);
   }
-  fork(id: string, by: string, prompt?: string): Promise<WorkerInfo | string> {
-    return this.forking.fork(id, by, prompt);
+  fork(...args: Parameters<typeof this.forking.fork>): Promise<WorkerInfo | string> {
+    return this.forking.fork(...args);
   }
   settleCheckout(): Promise<void> {
     return this.checkout.settleCheckout();

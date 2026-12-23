@@ -1720,14 +1720,29 @@ export async function startServer(cfg: Config) {
         const w = worker(msg.workerId);
         if (!w) return done('No such worker');
         if ((msg.requestFloor ?? c.floor) !== w.floor.id) return refuse('Take the elevator to that worker’s floor before forking');
+        const projects = (w.info.repos ?? []).map((r) => floors.get(r.floor));
+        const releases = projects.map((p) => p?.workers.holdWorkspaceBranch());
+        const release = () => releases.forEach((unlock) => unlock?.());
+        if (releases.includes(undefined)) return release(), refuse('A workspace floor is missing or switching branches');
+        const check = () => {
+          if (c.ws.readyState !== WebSocket.OPEN || (msg.requestFloor ?? c.floor) !== w.floor.id || floors.get(w.floor.id) !== w.floor || projects.some((p) => p && floors.get(p.id) !== p))
+            return 'The office connection or workspace changed during the fork';
+        };
         defer();
-        void w.floor.workers.fork(w.wid, who, str(msg.prompt, 20000) || undefined).then(
-          (r) => {
-            if (typeof r === 'string') return refuse(r);
-            void (toastFloor(w.floor, `${who} forked ${w.info.name} into ${r.name}`, 'info', r.id, [w.info]), done(undefined, r.id));
-          },
-          (e: unknown) => refuse(e instanceof Error ? e.message : 'The office could not confirm the fork. Check the floor before trying again.'),
-        );
+        const pending = w.floor.workers
+          .fork(w.wid, who, str(msg.prompt, 20000) || undefined, check)
+          .then(
+            (r) => {
+              if (typeof r === 'string') return refuse(r);
+              void (toastFloor(w.floor, `${who} forked ${w.info.name} into ${r.name}`, 'info', r.id, [w.info]), done(undefined, r.id));
+            },
+            (e: unknown) => refuse(e instanceof Error ? e.message : 'The office could not confirm the fork. Check the floor before trying again.'),
+          )
+          .finally(() => {
+            release();
+            pendingHires.delete(pending);
+          });
+        pendingHires.add(pending);
         break;
       }
       case 'worker.resume': {

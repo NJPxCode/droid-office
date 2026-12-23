@@ -196,7 +196,9 @@ export async function hireInState(f: Fixture, workers: WorkerManager, deskId: st
     )
   ).at(-1)?.env.hookToken as string;
   const hook = (event: string, extra: Record<string, unknown> = {}) => assert.equal(workers.hookReply(worker.id, token, event, { session_id: session, hook_event_name: event, ...extra }) !== undefined, true);
-  void (hook('SessionStart', { source: 'startup' }), hook('UserPromptSubmit', { prompt: `task for ${session}` }));
+  hook('SessionStart', { source: 'startup' });
+  await waitFor(() => f.read().some((r) => r.env.hookToken === token && /[\r\n]/.test(r.stdin ?? '')), Boolean);
+  hook('UserPromptSubmit', { prompt: `task for ${session}` });
   if (state === 'needs_input') hook('Notification', { notification_type: 'permission_prompt' });
   if (state === 'done') void (hook('Stop', {}), await settleIdle(workers, worker.id));
   return assert.equal(workers.get(worker.id)?.status, state), worker;

@@ -7,12 +7,14 @@ import java.io.File
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.serialization.json.*
 import org.junit.*
 import org.junit.Assert.*
 import org.junit.rules.TemporaryFolder
 class PhoneSessionTest {
     @get:Rule val folder = TemporaryFolder()
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test fun enrollmentWelcomeCrossFloorAnswerReceiptAndRevocationUseOneSession() = runBlocking {
         val base = "https://office.example"
         val job = SupervisorJob()
@@ -96,6 +98,16 @@ class PhoneSessionTest {
                 assertFalse(answer.isCompleted)
                 peer.text("""{"t":"action.result","ok":true,"requestId":${wire.getValue("requestId")}}""")
                 assertEquals(Answered.Sent, answer.await())
+                val clock = UnconfinedTestDispatcher()
+                val fork = async(clock) { connection.forkConfirmed("w", null, "upstairs") }
+                val request = sent.receive()
+                assertEquals("worker.fork", request.getValue("t").jsonPrimitive.content)
+                assertEquals("upstairs", request.getValue("requestFloor").jsonPrimitive.content)
+                clock.scheduler.advanceTimeBy(65_000L)
+                assertFalse(fork.isCompleted)
+                peer.text("""{"t":"action.result","ok":true,"workerId":"twin","requestId":${request.getValue("requestId")}}""")
+                assertEquals("twin", fork.await()?.workerId)
+                assertTrue(sent.tryReceive().isFailure)
                 val uncertain = async { answers.choose("w", menu, 2) }
                 sent.receive()
                 val view = Any()

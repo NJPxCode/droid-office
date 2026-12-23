@@ -25,11 +25,11 @@ type WorkspaceDependencies = {
   readonly workers: Map<string, Worker>;
 };
 export function createWorkspace(ctx: WorkspaceDependencies) {
-  function planSetup(id: string, wt: Worktree, others: WorkerRepo[] | undefined, source?: WorkerInfo, rebuilt?: Set<string>): string | undefined {
+  function planSetup(id: string, wt: Worktree, others: WorkerRepo[] | undefined, rebuilt?: Set<string>): string | undefined {
     const many = !!others?.length;
     return saveSetup(id, [
-      !rebuilt || rebuilt.has(ctx.dir) ? setupStep(source?.worktree ? path.join(ctx.dir, source.worktree.path) : ctx.dir, path.join(ctx.dir, wt.path), ctx.dataDir, many ? path.basename(wt.path) : undefined) : undefined,
-      ...(others ?? []).map((r, i) => (!rebuilt || rebuilt.has(r.dir) ? setupStep(source?.repos?.[i] ? path.join(ctx.dir, source.repos[i].path) : r.dir, path.join(ctx.dir, r.path), path.join(r.dir, '.droid-office'), r.name) : undefined)),
+      !rebuilt || rebuilt.has(ctx.dir) ? setupStep(ctx.dir, path.join(ctx.dir, wt.path), ctx.dataDir, many ? path.basename(wt.path) : undefined) : undefined,
+      ...(others ?? []).map((r) => (!rebuilt || rebuilt.has(r.dir) ? setupStep(r.dir, path.join(ctx.dir, r.path), path.join(r.dir, '.droid-office'), r.name) : undefined)),
     ]);
   }
   function saveSetup(id: string, planned: (SetupStep | undefined)[]) {
@@ -68,7 +68,7 @@ export function createWorkspace(ctx: WorkspaceDependencies) {
     const fail = (why: string) => (
       void (async () => {
         for (const m of made.reverse()) await m.trees.sendHome(m.ref, 'all');
-        clearWorkspace(path.join(ctx.dir, WORKTREES_DIR, slug));
+        removeEmptyWorkspace(path.join(ctx.dir, WORKTREES_DIR, slug));
       })(),
       why
     );
@@ -108,11 +108,7 @@ export function createWorkspace(ctx: WorkspaceDependencies) {
     const results = await Promise.all(projects.map((p) => p.trees.addForHire(slug, p.start, p.name, ctx.dir)));
     const cancel = async () => {
       const kept = await Promise.all(results.map((wt, i) => (typeof wt === 'string' ? undefined : projects[i].trees.cancelHire(wt, ctx.dir))));
-      try {
-        rmdirSync(dir);
-      } catch {
-        // A hook or another process may have left files here.
-      }
+      removeEmptyWorkspace(dir);
       return kept.filter(Boolean).join('. ');
     };
     const checkouts: Checkout[] = [];
@@ -159,7 +155,7 @@ export function createWorkspace(ctx: WorkspaceDependencies) {
     );
     return { worktree: primary, repos: others, notes };
   }
-  function writeBrief(primary: { path: string; branch: string; from?: string }, others: { name: string; project: string; from?: string }[]) {
+  function writeBrief(primary: { path: string; branch: string; from?: string }, others: { name: string; project: string; from?: string }[], rebuild = false) {
     const home = originRepo(ctx.dir) ?? path.basename(ctx.dir);
     const line = (folder: string, project: string, from?: string, extra = '') => `- \`${folder}/\`: ${project}${from ? `, cut from ${from}` : ''}${extra}`;
     const brief = officePrompt(ctx.prompts, 'worker.repos', {
@@ -167,7 +163,7 @@ export function createWorkspace(ctx: WorkspaceDependencies) {
       home,
       repos: [line(path.basename(primary.path), home, primary.from, " (this floor's project)"), ...others.map((o) => line(o.name, o.project, o.from))].join('\n'),
     });
-    for (const file of WORKSPACE_FILES) writeFileSync(path.join(ctx.dir, path.dirname(primary.path), file), `${brief.trim()}\n`);
+    for (const file of WORKSPACE_FILES) writeFileSync(path.join(ctx.dir, path.dirname(primary.path), file), `${brief.trim()}\n`, { flag: rebuild ? 'w' : 'wx' });
   }
   async function dismissWorktrees(w: Worker): Promise<{ note?: string; error?: string }> {
     let trees: ReturnType<typeof treesOf>;
@@ -295,12 +291,13 @@ export function createWorkspace(ctx: WorkspaceDependencies) {
             writeBrief(
               info.worktree,
               info.repos!.map((r) => ({ name: r.name, project: r.repo ?? r.name, from: r.from })),
+              true,
             );
           } catch {
             // The worktrees are what it needs; the brief only says which folder is which.
           }
         }
-        w.setupPlan = planSetup(id, info.worktree, info.repos, undefined, rebuilt);
+        w.setupPlan = planSetup(id, info.worktree, info.repos, rebuilt);
         w.rebuiltDirs = undefined;
       } finally {
         w.rebuilding = false;
@@ -326,7 +323,7 @@ export function createWorkspace(ctx: WorkspaceDependencies) {
     }
     ctx.resume(w.info.id);
   }
-  return { planSetup, makeWorkspace, addWorkspace, writeBrief, dismissWorktrees, clearRepos, treesOf, holdsWork, inspectWorktree, syncBranches, syncBranch, current, checkLost, watchFolder, rebuild };
+  return { planSetup, saveSetup, makeWorkspace, addWorkspace, writeBrief, dismissWorktrees, clearRepos, treesOf, holdsWork, inspectWorktree, syncBranches, syncBranch, current, checkLost, watchFolder, rebuild };
 }
 export function reposHomeNote(name: string, branch: string, where: string, sent: { name: string; note?: string }[]): string {
   const notes = sent.map((t) => t.note);
@@ -347,6 +344,13 @@ export function workspaceNames(dirs: string[]): string[] {
     for (let n = 2; used.has(name.toLowerCase()); n++) name = `${base}-${n}`;
     return used.add(name.toLowerCase()), name;
   });
+}
+export function removeEmptyWorkspace(abs: string) {
+  try {
+    rmdirSync(abs);
+  } catch {
+    // A hook or another process may have left files here.
+  }
 }
 export function clearWorkspace(abs: string) {
   clearCardFolders(abs);

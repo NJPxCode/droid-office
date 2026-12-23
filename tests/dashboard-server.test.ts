@@ -371,6 +371,33 @@ async function ownerWindow(t: TestContext, base: string) {
   if (welcome.missionControl?.orchestrator.blocked) void (owner.send({ t: 'setup.check' }), await owner.wait('missionControl', (m) => !m.state.orchestrator.blocked));
   return owner;
 }
+test('the building roster can fork an idle worker without visiting the source floor', async (t) => {
+  const o = await missionOffice(t);
+  execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '--allow-empty', '-qm', 'initial'], { cwd: o.dir });
+  const owner = await ownerWindow(t, o.base);
+  owner.send({ t: 'worker.spawn', deskId: 'auto', requestId: 'source' });
+  const workerId = (await owner.wait('action.result', (m) => m.requestId === 'source')).workerId!;
+  await o.hook(await o.launched(workerId), 'SessionStart');
+  const dash = socket(t, o.base, 'client=dashboard');
+  const { floor: requestFloor } = await dash.wait('welcome');
+  const other = path.join(o.dir, 'notes');
+  mkdirSync(other);
+  dash.send({ t: 'floor.add', dir: other });
+  const { floor } = await dash.wait('floor.added');
+  assert.ok(floor && floor !== requestFloor);
+  dash.send({ t: 'floor.go', floor });
+  await dash.wait('floor.enter', (m) => m.arrival.floor === floor);
+  dash.send({ t: 'worker.fork', requestFloor, workerId, requestId: 'fork' });
+  const result = await dash.wait('action.result', (m) => m.requestId === 'fork');
+  assert.ok(result.ok && result.workerId, result.error);
+  assert.equal(
+    o.server
+      .floors()
+      .find((f) => f.id === requestFloor)
+      ?.workers.get(result.workerId)?.forkedFrom?.workerId,
+    workerId,
+  );
+});
 test('local telemetry follows the owner switch across boots and joins Droid actions and MCP without copying session content', async (t) => {
   const o = await missionOffice(t);
   const owner = await ownerWindow(t, o.base);

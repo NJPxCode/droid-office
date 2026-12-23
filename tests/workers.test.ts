@@ -854,6 +854,67 @@ test('a fork copies every repository in a workspace and leaves team relationship
   assert.equal(execFileSync('git', ['branch', '--format=%(refname)'], { cwd: f.root, encoding: 'utf8' }), beforeBranches, 'a failure in the second repository removes the first new branch');
   assert.equal(workers.list().length, 3, 'a failed fork seats nobody');
 });
+test('a pending fork holds its seat and rolls back if the source switches sessions', async (t) => {
+  const f = carryOnFixture(t);
+  forkRepository(f);
+  const workers = manager(f, []);
+  t.after(() => workers.shutdown());
+  const source = await hireInState(f, workers, 'desk-1', 'original', 'done');
+  const pending = workers.fork(source.id, 'test');
+  const [desk] = workers.reservedDesks.keys();
+  assert.ok(desk && workers.deskOccupied(desk));
+  source.sessionId = 'different';
+  assert.match(String(await pending), /source worker changed/);
+  assert.equal(workers.deskOccupied(desk), false);
+  assert.equal(workers.list().length, 1);
+  assert.equal(execFileSync('git', ['branch', '--list', 'office/fork-*'], { cwd: f.root, encoding: 'utf8' }), '');
+});
+test('a complete new turn during a fork invalidates the copy even in the same session', async (t) => {
+  const f = carryOnFixture(t);
+  forkRepository(f);
+  const workers = manager(f, []);
+  t.after(() => workers.shutdown());
+  const source = await hireInState(f, workers, 'desk-1', 'original', 'done');
+  const token = launchesOf(f)[0].env.hookToken!;
+  const add = Worktrees.prototype.addForHire;
+  t.mock.method(Worktrees.prototype, 'addForHire', async function (this: Worktrees, ...args: Parameters<typeof add>) {
+    const made = await add.apply(this, args);
+    for (const event of ['UserPromptSubmit', 'Stop']) workers.hookReply(source.id, token, event, { hook_event_name: event, session_id: 'original', prompt: 'another task' });
+    await settleIdle(workers, source.id);
+    assert.equal(source.status, 'done');
+    return made;
+  });
+  assert.match(String(await workers.fork(source.id, 'test')), /source worker changed/);
+  assert.equal(workers.list().length, 1);
+});
+test('a workspace fork rechecks earlier source commits and preserves a colliding workspace brief', async (t) => {
+  const f = carryOnFixture(t);
+  forkRepository(f);
+  const other = path.join(f.root, 'other');
+  forkRepository(f, other);
+  const workers = manager(f, []);
+  t.after(() => workers.shutdown());
+  const source = workers.spawn('desk-1', 'test', undefined, true, 'agent', undefined, undefined, [{ floor: 'other', name: 'other', dir: other }]);
+  if (typeof source === 'string') throw new Error(source);
+  const launch = (await waitFor(() => launchesOf(f).find((r) => r.env.workerId === source.id), Boolean, setupLaunchTimeout))!;
+  await startedWith(f, workers, launch, 'workspace-source');
+  const add = Worktrees.prototype.addForHire;
+  let brief = '';
+  t.mock.method(Worktrees.prototype, 'addForHire', async function (this: Worktrees, ...args: Parameters<typeof add>) {
+    const result = await add.apply(this, args);
+    if (args[2] === 'other' && typeof result !== 'string') {
+      if (!brief) execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-qm', 'intervening commit'], { cwd: path.join(f.root, source.worktree!.path) });
+      brief = path.join(f.root, path.dirname(result.path), 'AGENTS.md');
+      writeFileSync(brief, 'written by hook');
+    }
+    return result;
+  });
+  assert.match(String(await workers.fork(source.id, 'test')), /source commit changed/);
+  assert.equal(readFileSync(brief, 'utf8'), 'written by hook');
+  assert.match(String(await workers.fork(source.id, 'test')), /EEXIST/);
+  assert.equal(readFileSync(brief, 'utf8'), 'written by hook');
+  assert.equal(workers.list().length, 1);
+});
 test('forks refuse busy workers, missing sessions, missing sources, full offices and occupied floors before making worktrees', async (t) => {
   const f = carryOnFixture(t);
   forkRepository(f);
