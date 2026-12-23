@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { retainedRows } from '../src/client/term-engine/wterm-links-lines.js';
-import { screenBuffer, ScrollbackStore, searchTerminal, terminalTail } from '../src/server/history.js';
+import { periodicTail, screenBuffer, ScrollbackStore, searchTerminal, terminalTail } from '../src/server/history.js';
 import { ServerTerminal } from '../src/server/screen.js';
 import { OfficeGhosttyCore } from '../src/shared/office-ghostty/index.js';
 import { findLine, searchKey } from '../src/shared/search.js';
@@ -112,6 +112,18 @@ test('scrollback saved across a restart replays into a new terminal and stays se
     ['first boot: disk full'],
   ));
   void (new ScrollbackStore(dir).remove('w1'), assert.equal(new ScrollbackStore(dir).load('w1'), undefined));
+});
+test('periodic scrollback freezes styled wraps and both screens while output continues', async (t) => {
+  const { term, write } = terminal(13, 6);
+  t.after(() => term.dispose());
+  write('123456789012漢\x1b[44m  A\x1b[0m   e\u0301\r\n'.repeat(170));
+  write('\x1b[?1049h\x1b[Halt screen');
+  const expected = terminalTail(term, 3000);
+  const saving = periodicTail(term, 3000);
+  write('\x1b[?1049lnew output\r\n');
+  assert.match(expected, /alt screen/);
+  assert.equal(await saving, expected);
+  assert.match(await periodicTail(term, 3000), /new output/);
 });
 test('terminalTail and searchTerminal read both alternate and normal screens while on alt screen', (t) => {
   const { term, write } = terminal(80, 6);

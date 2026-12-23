@@ -358,18 +358,21 @@ export function confirmDialog(title: string, body: string, confirmLabel: string,
   const modal = openModal(el);
   void (no.addEventListener('click', () => modal.close()), yes.addEventListener('click', () => void (modal.close(), onConfirm())), setTimeout(() => (focus === 'cancel' ? no : yes).focus(), 30));
 }
-export type SendHomeOptions = { workerId: string; name: string; where: string; worktree: { path: string; branch: string }; repos?: string[]; ask(): void; onConfirm(cleanup: WorktreeCleanup): void };
+export type SendHomeOptions = { workerId: string; name: string; where: string; worktree: { path: string; branch: string }; repos?: string[]; ask(inspectionId: string): void; onConfirm(cleanup: WorktreeCleanup): void };
 const worktreeChecks = new Map<string, (state: WorktreeState) => void>();
+let nextInspection = 0;
 export function routeWorktreeMessage(msg: ServerMsg) {
-  if (msg.t !== 'worker.worktree') return;
-  void (worktreeChecks.get(msg.workerId)?.(msg.state), worktreeChecks.delete(msg.workerId));
+  if (msg.t !== 'worker.worktree' || !msg.inspectionId) return;
+  const key = `${msg.workerId}:${msg.inspectionId}`;
+  void (worktreeChecks.get(key)?.(msg.state), worktreeChecks.delete(key));
 }
-const inspectWorktree = (workerId: string, ask: () => void): Promise<WorktreeState> =>
+const inspectWorktree = (workerId: string, ask: SendHomeOptions['ask']): Promise<WorktreeState> =>
   new Promise((resolve) => {
-    void (worktreeChecks.set(workerId, resolve), ask());
+    const inspectionId = String(++nextInspection);
+    const key = `${workerId}:${inspectionId}`;
+    void (worktreeChecks.set(key, resolve), ask(inspectionId));
     setTimeout(() => {
-      if (worktreeChecks.get(workerId) !== resolve) return;
-      void (worktreeChecks.delete(workerId), resolve({ exists: true, dirty: 0, ahead: 0, unpushed: 0, error: 'the office did not answer' }));
+      if (worktreeChecks.delete(key)) resolve({ exists: true, dirty: 0, ahead: 0, unpushed: 0, error: 'the office did not answer' });
     }, 8000);
   });
 const CLEANUP_LABEL: Record<WorktreeCleanup, string> = { all: 'Send home & delete both', worktree: 'Send home & delete worktree', keep: 'Send home' };

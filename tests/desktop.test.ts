@@ -105,11 +105,45 @@ const port = Number(process.argv[process.argv.indexOf('--port') + 1]);
 console.log('args ' + process.argv.slice(2).join(' ') + ' node-mode ' + process.env.ELECTRON_RUN_AS_NODE);
 if (process.send) process.on('message', (message) => process.send(message));
 const server = http.createServer((_q, r) => r.end('<title>Droid Office</title>')).listen(port, '127.0.0.1');
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { console.log('stopped by ' + sig); server.close(); process.exit(0); });
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => {
+  if (process.argv.includes('--drain')) {
+    process.send({ t: 'office.drainingHires' });
+    process.once('message', () => process.exit(0));
+    return;
+  }
+  console.log('stopped by ' + sig); server.close(); process.exit(0);
+});
 `,
   );
   return file;
 }
+test('desktop quit gives a pending Git checkout time to roll back before killing the daemon', async (t) => {
+  const dir = tmp(t);
+  const port = await freePort();
+  let child!: ChildProcess;
+  const office = await startOffice({
+    runtime: process.execPath,
+    cli: fakeCli(dir, 'serve'),
+    args: ['--port', String(port), '--drain'],
+    port,
+    env: process.env,
+    log: path.join(dir, 'office.log'),
+    onSpawn: (c) => {
+      child = c;
+    },
+  });
+  t.after(() => {
+    if (child.exitCode === null) child.kill('SIGKILL');
+  });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const draining = once(child, 'message', { signal: AbortSignal.timeout(5000) });
+  const stop = office.stop(true);
+  await draining;
+  t.mock.timers.tick(61_000);
+  child.send('finished');
+  await stop;
+  assert.equal(await office.exited, 0);
+});
 test('an office that exits as it starts is reported with the end of its log', async (t) => {
   const dir = tmp(t);
   const port = await freePort();

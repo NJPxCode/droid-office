@@ -66,7 +66,7 @@ export type Worker = {
   limitPauseHitAt?: number;
   limitPauseRestoreEffort?: AgentEffort;
   interrupted?: boolean;
-  unsaved?: boolean;
+  unsaved?: boolean | 'saving';
   rebuilding?: boolean;
   rebuiltDirs?: Set<string>;
   worktreeOwnership?: Record<string, WorktreeOwnership>;

@@ -422,7 +422,9 @@ class ProtocolTest {
     @Test
     fun readsToastsAndWorktrees() {
         assertEquals(ServerMsg.Toast("Nik sent Atlas home", "info", null), Protocol.decode("""{"t":"toast","text":"Nik sent Atlas home","level":"info"}"""))
-        val wt = Protocol.decode("""{"t":"worker.worktree","workerId":"w1","state":{"exists":true,"dirty":2,"ahead":1,"unpushed":1}}""") as ServerMsg.Worktree
+        val wt = Protocol.decode("""{"t":"worker.worktree","workerId":"w1","inspectionId":"check2","state":{"exists":true,"dirty":2,"ahead":1,"unpushed":1}}""") as ServerMsg.Worktree
+        assertEquals("check2", wt.inspectionId)
+        assertEquals("check2", json(ClientMsg.worktree("w1", wt.inspectionId))["inspectionId"]?.jsonPrimitive?.content)
         assertEquals(2, wt.state.dirty)
     }
     private fun json(s: String) = Json.parseToJsonElement(s).jsonObject

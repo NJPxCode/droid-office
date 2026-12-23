@@ -326,7 +326,7 @@ type ClientMessage =
   | { t: 'worker.fork'; workerId: string; prompt?: string }
   | { t: 'worker.kill'; workerId: string; cleanup?: WorktreeCleanup; deleteSession?: boolean }
   | { t: 'worker.shoot'; workerId: string; superShot?: boolean }
-  | { t: 'worker.worktree'; workerId: string }
+  | { t: 'worker.worktree'; workerId: string; inspectionId?: string }
   | { t: 'worker.rebuild'; workerId: string; all?: boolean }
   | { t: 'worker.attach'; workerId: string; stream?: boolean }
   | { t: 'worker.detach'; workerId: string }
@@ -506,7 +506,7 @@ export type ServerMsg =
   | { t: 'worker.update'; worker: WorkerInfo }
   | { t: 'worker.remove'; workerId: string; shot?: boolean }
   | { t: 'worker.open'; workerId: string }
-  | { t: 'worker.worktree'; workerId: string; state: WorktreeState }
+  | { t: 'worker.worktree'; workerId: string; inspectionId?: string; state: WorktreeState }
   | { t: 'screen'; workerId: string; cols: number; rows: number; lines: Record<number, Run[]>; full: boolean; cursor: [number, number]; above?: Run[][]; placements?: ScreenPlacement[]; images?: Record<number, ScreenImage> }
   | ({ t: 'term.snapshot'; workerId: string } & TerminalSnapshot)
   | { t: 'term.data'; workerId: string; data: string }

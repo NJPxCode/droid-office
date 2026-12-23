@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { cpSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import path from 'node:path';
 import type { LostBranch, WorktreeState } from '../shared/protocol.js';
 import { FloorCheckout } from './worktrees/checkout.js';
 import { dismiss, inspect, list, removeClean, sendHome, wouldLose, type ExistingWorktrees } from './worktrees/existing.js';
-import { BRANCH_PREFIX, WORKTREES_DIR, gitError, real, within } from './worktrees/paths.js';
+import { BRANCH_PREFIX, WORKTREES_DIR, gitError, real, resolveGitDirs, within } from './worktrees/paths.js';
 import type { ListedWorktree, SentHome, WorktreeOwnership, WorktreeRef, WorktreeStart } from './worktrees/types.js';
 export type { WorktreeCleanup, WorktreeState } from '../shared/protocol.js';
 export { WORKSPACE_FILES, WORKTREES_DIR, describeWork, gitError, workspaceOf } from './worktrees/paths.js';
@@ -27,18 +28,19 @@ export class Worktrees extends FloorCheckout {
     const { ownership: _ownership, ...ref } = made;
     return ref;
   }
-  private planAdd(slug: string, sub: string | undefined, root: string, start: WorktreeStart, requestedBranch?: string) {
+  private planAdd(slug: string, sub: string | undefined, root: string, start: WorktreeStart, requestedBranch?: string, lock?: string) {
     const { base, from, note, existingHeads } = this.startOf(start);
     const rel = path.join(WORKTREES_DIR, slug, sub ?? '');
     const branch = requestedBranch ?? `${BRANCH_PREFIX}${slug}`;
     const fastSafeBranch = !requestedBranch && /^[a-z0-9][a-z0-9._-]*$/i.test(slug) && !slug.includes('..') && !slug.endsWith('.lock') && !slug.endsWith('.');
     if (!fastSafeBranch) this.gitSync(['check-ref-format', '--branch', branch]);
-    const args = this.addArgs('-b', branch, path.resolve(root, rel), base);
+    const dir = path.resolve(root, rel);
+    const args = this.addArgs(...(lock ? ['--lock', '--reason', lock] : []), '-b', branch, dir, base);
     const finish = () => {
       const ownership: WorktreeOwnership = existingHeads ? { branch, existing: existingHeads.filter((b) => b !== branch), createdAt: Math.floor(Date.now() / 1000) } : this.ownership(branch);
       return { path: rel, branch, base, from, note, ownership };
     };
-    return { args, finish };
+    return { args, finish, dir };
   }
   createOwned(slug: string, sub?: string, root = this.dir, start: WorktreeStart = 'checkout', requestedBranch?: string) {
     try {
@@ -51,8 +53,22 @@ export class Worktrees extends FloorCheckout {
   }
   async addForHire(slug: string, start: WorktreeStart) {
     try {
-      const { args, finish } = this.planAdd(slug, undefined, this.dir, start);
-      await this.git(args);
+      // A failing post-checkout hook leaves a registered worktree. Only roll back our own add.
+      const lock = `Droid Office hire ${randomUUID()}`;
+      const { args, finish, dir } = this.planAdd(slug, undefined, this.dir, start, undefined, lock);
+      const existed = existsSync(dir);
+      try {
+        await this.git(args);
+      } catch (err) {
+        const dirs = resolveGitDirs(dir);
+        if (!dirs || real(dirs.commonDir) !== this.commonDir()) throw err;
+        const file = path.join(dirs.gitDir, 'locked');
+        if (!existsSync(file) || readFileSync(file, 'utf8').trim() !== lock) throw err;
+        await this.git(['worktree', 'unlock', dir]);
+        const kept = existed ? `Kept the pre-existing folder at ${dir}` : await this.cancelHire(finish());
+        return `Could not create a git worktree: ${gitError(err)}${kept ? `. ${kept}` : ''}`;
+      }
+      await this.git(['worktree', 'unlock', dir]);
       return finish();
     } catch (err) {
       return `Could not create a git worktree: ${gitError(err)}`;
@@ -63,6 +79,7 @@ export class Worktrees extends FloorCheckout {
     try {
       if (!this.owns(dir) || (await this.branchOf(wt)) !== wt.branch || (await this.git(['rev-parse', 'HEAD'], dir)) !== wt.base) return `Kept the changed worktree at ${wt.path}`;
       // Never force-remove a checkout: post-checkout hooks may have written files or commits.
+      if (await this.git(['status', '--porcelain', '--ignored', '--untracked-files=all'], dir)) return `Kept the changed worktree at ${wt.path}`;
       await this.git(['worktree', 'remove', dir]);
       // A fetched base may be ahead of HEAD. Delete only the unused ref still at that exact commit.
       const ref = `refs/heads/${wt.branch}`;

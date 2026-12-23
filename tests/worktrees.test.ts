@@ -47,6 +47,28 @@ test('cancelled checkouts remove an untouched fetched tip but preserve commits m
   assert.match((await trees.cancelHire(next)) ?? '', /Kept/);
   assert.equal(f.git('-C', next.path, 'log', '-1', '--format=%s'), 'keep this');
 });
+test('a failed post-checkout hook only rolls back a clean worktree owned by the hire', async (t) => {
+  const f = fixture(t);
+  const trees = new Worktrees(f.dir);
+  const hook = path.join(f.dir, '.git', 'hooks', 'post-checkout');
+  const fail = (command: string) => writeFileSync(hook, `#!/bin/sh\n${command}\nexit 1\n`, { mode: 0o755 });
+  const folder = (slug: string) => path.join(f.dir, '.droid-office/worktrees', slug);
+  fail('');
+  assert.match(String(await trees.addForHire('clean', 'main')), /Could not create/);
+  assert.equal(existsSync(folder('clean')), false);
+  assert.equal(f.git('branch', '--list', 'office/clean'), '');
+  fail('echo keep > untracked');
+  assert.match(String(await trees.addForHire('dirty', 'main')), /Kept/);
+  assert.equal(readFileSync(path.join(folder('dirty'), 'untracked'), 'utf8'), 'keep\n');
+  fail('git -c user.name=t -c user.email=t@t commit -qm advanced --allow-empty');
+  assert.match(String(await trees.addForHire('tip', 'main')), /Kept/);
+  assert.equal(f.git('log', '-1', '--format=%s', 'office/tip'), 'advanced');
+  assert.doesNotMatch(f.git('worktree', 'list', '--porcelain'), /locked/);
+  unlinkSync(hook);
+  f.git('worktree', 'add', '--lock', '--reason', 'owner', '-b', 'office/other', folder('other'));
+  assert.match(String(await trees.addForHire('other', 'main')), /Could not create/);
+  assert.match(f.git('worktree', 'list', '--porcelain'), /locked owner/);
+});
 test('MCP worktree creation accepts a new named branch but refuses collisions and invalid names', (t) => {
   const f = fixture(t);
   const trees = new Worktrees(f.dir);

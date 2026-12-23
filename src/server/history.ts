@@ -1,10 +1,11 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import type { UnderlineStyle } from '@wterm/core';
 import { isKittyPlaceholderCell } from '../shared/kitty.js';
 import { OfficeGhosttyCore } from '../shared/office-ghostty/index.js';
 import { newestLines, searchKey, snippet, type BufferLike } from '../shared/search.js';
-import type { GhosttyScreenView, ServerCellData, ServerTerminal } from './screen.js';
+import { ServerTerminal, type GhosttyScreenView, type ServerCellData } from './screen.js';
 export class ScrollbackStore {
   private dir: string;
   constructor(dataDir: string) {
@@ -64,6 +65,7 @@ const RGB_BIT = 0x1000000;
 const cellChars = (cell: ServerCellData): string => (cell.chars ? cell.chars : cell.char ? String.fromCodePoint(cell.char) : ' ');
 const encodeColor = (index: number, rgb?: number): number => (index >= 0 && index < 256 ? index : rgb !== undefined ? RGB_BIT | (rgb & 0xffffff) : -1);
 function cellStyle(cell: ServerCellData): SgrStyle {
+  if (!cell.flags && !cell.overline && (!cell.underlineStyle || cell.underlineStyle === 'none') && cell.fg === -1 && cell.bg === -1 && cell.fgRgb === undefined && cell.bgRgb === undefined) return DEFAULT_STYLE;
   const underline: UnderlineStyle = cell.underlineStyle && cell.underlineStyle !== 'none' ? cell.underlineStyle : cell.flags & WTERM_FLAG_UNDERLINE ? 'single' : 'none';
   let flags = cell.flags & (WTERM_FLAG_BOLD | WTERM_FLAG_DIM | WTERM_FLAG_ITALIC | WTERM_FLAG_BLINK | WTERM_FLAG_REVERSE | WTERM_FLAG_INVISIBLE | WTERM_FLAG_STRIKETHROUGH | WTERM_FLAG_OVERLINE);
   if (cell.overline) flags |= WTERM_FLAG_OVERLINE;
@@ -149,47 +151,76 @@ export function screenBuffer(view: TextView): BufferLike {
   };
 }
 export function terminalTail(term: ServerTerminal, maxLines: number): string {
+  return Array.from(tailChunks(term, maxLines)).join('');
+}
+// Periodic saves may yield between batches, so read an immutable point-in-time screen.
+// Shutdown still drains the live terminal synchronously.
+export async function periodicTail(term: ServerTerminal, maxLines: number): Promise<string> {
+  if (term.screenView('normal').getScrollbackCount() < 128) return terminalTail(term, maxLines);
+  const copy = new ServerTerminal({ cols: term.cols, rows: term.rows, scrollback: maxLines });
+  try {
+    copy.core.restore(term.core.checkpoint());
+    const parts: string[] = [];
+    for (const chunk of tailChunks(copy, maxLines)) {
+      parts.push(chunk);
+      await setImmediate();
+    }
+    return parts.join('');
+  } finally {
+    copy.dispose();
+  }
+}
+function* tailChunks(term: ServerTerminal, maxLines: number): Generator<string> {
   const normal = term.screenView('normal');
   const history = normal.getScrollbackCount();
   const total = history + normal.getRows();
   let last = total - 1;
   while (last >= 0 && !rowText(normal, last, history, true)) last--;
-  let out = '';
   if (last >= 0) {
     let start = Math.max(0, last - maxLines + 1);
     while (start > 0 && rowMeta(normal, start, history)?.continuesPrevious) start--;
     let cur: SgrStyle = DEFAULT_STYLE;
     const chunks: string[] = [];
     for (let y = start; y <= last; y++) {
+      if (y !== start && (y - start) % 64 === 0) {
+        yield chunks.join('');
+        chunks.length = 0;
+      }
       const wrapsNext = y < last && rowMeta(normal, y + 1, history)?.continuesPrevious === true;
       const { len, get } = rowCells(normal, y, history);
-      const entries: { ch: string; style: SgrStyle }[] = [];
+      let blanks = 0;
       for (let col = 0; col < len; col++) {
         const c = get(col);
         if (c.width === 0 || c.spacerHead) continue;
         const raw = cellChars(c);
-        if (isKittyPlaceholderCell(raw)) entries.push({ ch: ' ', style: DEFAULT_STYLE });
-        else entries.push({ ch: raw, style: cellStyle(c) });
-      }
-      if (!wrapsNext) while (entries.length && isDefaultBlank(entries[entries.length - 1].ch, entries[entries.length - 1].style)) entries.pop();
-      for (const entry of entries) {
-        const sgr = sgrTransition(cur, entry.style);
-        if (sgr) void (chunks.push(sgr), (cur = entry.style));
-        chunks.push(entry.ch);
+        const placeholder = isKittyPlaceholderCell(raw);
+        const ch = placeholder ? ' ' : raw;
+        const style = placeholder ? DEFAULT_STYLE : cellStyle(c);
+        if (!wrapsNext && isDefaultBlank(ch, style)) {
+          blanks++;
+          continue;
+        }
+        if (blanks) {
+          chunks.push(sgrTransition(cur, DEFAULT_STYLE), ' '.repeat(blanks));
+          cur = DEFAULT_STYLE;
+          blanks = 0;
+        }
+        const sgr = sgrTransition(cur, style);
+        if (sgr) void (chunks.push(sgr), (cur = style));
+        chunks.push(ch);
       }
       if (y < last && !wrapsNext) {
         if (!sameStyle(cur, DEFAULT_STYLE)) void (chunks.push('\x1b[0m'), (cur = DEFAULT_STYLE));
         chunks.push('\r\n');
       }
     }
-    out = `${chunks.join('')}\x1b[0m`;
+    yield `${chunks.join('')}\x1b[0m`;
   }
   if (term.usingAltScreen) {
     const screen = Array.from(newestLines(screenBuffer(term.screenView('alternate'))), (l) => l.text.trimEnd()).reverse();
     while (screen.length && !screen[screen.length - 1]) screen.pop();
-    if (screen.length) out += `${out ? '\r\n' : ''}${screen.join('\r\n')}`;
+    if (screen.length) yield `${last >= 0 ? '\r\n' : ''}${screen.join('\r\n')}`;
   }
-  return out;
 }
 const TAIL_LINE_MAX = 4000;
 export function plainTail(term: ServerTerminal, lines: number): string {

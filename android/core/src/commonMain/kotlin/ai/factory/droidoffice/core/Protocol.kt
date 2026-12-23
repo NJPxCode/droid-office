@@ -113,7 +113,7 @@ sealed interface ServerMsg {
     data class Floors(val floors: List<FloorInfo>) : ServerMsg
     data class WorkerUpdate(val worker: WorkerInfo) : ServerMsg
     data class WorkerRemove(val workerId: String) : ServerMsg
-    data class Worktree(val workerId: String, val state: WorktreeState) : ServerMsg
+    data class Worktree(val workerId: String, val inspectionId: String, val state: WorktreeState) : ServerMsg
     data class WorktreeSetup(val state: WorktreeSetupState) : ServerMsg
     data class Screen(val workerId: String, val cols: Int, val rows: Int, val lines: Map<Int, List<Run>>, val full: Boolean, val cursor: Pair<Int, Int>) : ServerMsg
     data class TermSnapshot(val workerId: String, val event: TermEvent.Snapshot) : ServerMsg
@@ -179,7 +179,7 @@ object Protocol {
         "subscriptions" -> ServerMsg.Subscriptions(Availability.parse(o["state"]), Subscriptions.parse(o["state"]))
         "worker.update" -> ServerMsg.WorkerUpdate(OfficeJson.decodeFromJsonElement(o.getValue("worker")))
         "worker.remove" -> ServerMsg.WorkerRemove(o.str("workerId").orEmpty())
-        "worker.worktree" -> ServerMsg.Worktree(o.str("workerId").orEmpty(), o.obj("state")?.let { OfficeJson.decodeFromJsonElement<WorktreeState>(it) } ?: WorktreeState())
+        "worker.worktree" -> ServerMsg.Worktree(o.str("workerId").orEmpty(), o.str("inspectionId").orEmpty(), o.obj("state")?.let { OfficeJson.decodeFromJsonElement<WorktreeState>(it) } ?: WorktreeState(error = "the office did not answer"))
         "screen" -> screen(o)
         "term.snapshot" -> ServerMsg.TermSnapshot(o.str("workerId").orEmpty(), TermEvent.Snapshot(o.str("data").orEmpty(), o.int("cols") ?: 80, o.int("rows") ?: 24, o.str("format"), o.str("graphics"), o.obj("continuation")))
         "term.data" -> ServerMsg.TermData(o.str("workerId").orEmpty(), TermEvent.Data(o.str("data").orEmpty()))
@@ -314,7 +314,7 @@ object ClientMsg {
     fun detach(workerId: String) = obj("worker.detach") { put("workerId", workerId) }
     fun resume(workerId: String) = obj("worker.resume") { put("workerId", workerId) }
     fun pr(workerId: String) = obj("worker.pr") { put("workerId", workerId) }
-    fun worktree(workerId: String) = obj("worker.worktree") { put("workerId", workerId) }
+    fun worktree(workerId: String, inspectionId: String) = obj("worker.worktree") { put("workerId", workerId); put("inspectionId", inspectionId) }
     fun fork(workerId: String, prompt: String?, requestId: String, floor: String?) = obj("worker.fork") {
         put("workerId", workerId); prompt?.trim()?.takeIf { it.isNotEmpty() }?.let { put("prompt", it) }
         put("requestId", requestId); floor?.let { put("requestFloor", it) }

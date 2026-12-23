@@ -248,14 +248,12 @@ const SCREEN_INTERVAL_MS = 250;
 const WATCH_MS = 10_000;
 const SCREEN_CHECK_MS = 1000;
 const SAVE_SCROLLBACK_MS = 15_000;
-export function startWorkerTimers(workers: ReadonlyMap<string, Worker>, terminal: { flushScreens(): void; saveScrollback(w: Worker): void }, watchFolder: (w: Worker) => void, reconcile: () => void) {
+export function startWorkerTimers(workers: ReadonlyMap<string, Worker>, terminal: { flushScreens(): void; savePending(): Promise<void> }, watchFolder: (w: Worker) => void, reconcile: () => void) {
   const screen = setInterval(terminal.flushScreens, SCREEN_INTERVAL_MS);
   const watch = setInterval(() => {
     for (const w of workers.values()) watchFolder(w);
   }, WATCH_MS);
   const status = setInterval(reconcile, SCREEN_CHECK_MS);
-  const save = setInterval(() => {
-    for (const w of workers.values()) if (w.unsaved) terminal.saveScrollback(w);
-  }, SAVE_SCROLLBACK_MS);
+  const save = setInterval(() => void terminal.savePending(), SAVE_SCROLLBACK_MS);
   return () => void (clearInterval(screen), clearInterval(watch), clearInterval(status), clearInterval(save));
 }

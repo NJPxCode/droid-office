@@ -134,9 +134,20 @@ export async function startOffice(o: OfficeOptions): Promise<Office> {
     exited,
     async stop(keepWorkers) {
       if (exitCode !== undefined) return;
+      const force = () => child.kill('SIGKILL');
+      let timer = setTimeout(force, STOP_GRACE_MS);
+      const draining = (msg: unknown) => {
+        if (!msg || typeof msg !== 'object' || !('t' in msg) || msg.t !== 'office.drainingHires') return;
+        // Allow Git's 60s checkout timeout plus rollback, without delaying an ordinary quit.
+        child.off('message', draining);
+        clearTimeout(timer);
+        timer = setTimeout(force, 90_000);
+      };
+      child.on('message', draining);
       child.kill(keepWorkers ? 'SIGTERM' : 'SIGINT');
-      const timer = setTimeout(() => child.kill('SIGKILL'), STOP_GRACE_MS);
-      void (await exited, clearTimeout(timer));
+      await exited;
+      child.off('message', draining);
+      clearTimeout(timer);
     },
   };
 }

@@ -80,7 +80,7 @@ export function createDashboardDialogs({ connection, action, canDismiss, goFloor
           where: floor,
           worktree: w.worktree,
           repos: w.repos?.length ? [floor, ...w.repos.map((r) => r.name)] : undefined,
-          ask: () => net.send({ t: 'worker.worktree', workerId: w.id }),
+          ask: (inspectionId) => net.send({ t: 'worker.worktree', workerId: w.id, inspectionId }),
           onConfirm: confirm,
         });
       else

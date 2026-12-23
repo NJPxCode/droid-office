@@ -1768,7 +1768,7 @@ export async function startServer(cfg: Config) {
       }
       case 'worker.worktree': {
         const w = worker(msg.workerId);
-        if (w) void w.floor.workers.inspectWorktree(w.wid).then((state) => state && sendTo(c, { t: 'worker.worktree', workerId: w.wid, state }));
+        if (w) void w.floor.workers.inspectWorktree(w.wid).then((state) => state && sendTo(c, { t: 'worker.worktree', workerId: w.wid, inspectionId: msg.inspectionId, state }));
         break;
       }
       case 'worker.rebuild': {
@@ -2535,6 +2535,7 @@ export async function startServer(cfg: Config) {
   const httpsReady = cfg.tailnetHttps ? httpsGateway.start() : Promise.resolve(httpsGateway.state());
   void guestFunnel.start(guestLinks.on);
   const shutdown = (keep = false) => {
+    if (pendingHires.size && process.connected) process.send?.({ t: 'office.drainingHires' }, () => {});
     memoryChecks?.setMode('off');
     void ((closed = true), threadWatches.close(), voiceSessions.closeAll('The office is shutting down.'));
     const labelsStopped = workerLabels.stop();

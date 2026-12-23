@@ -1,10 +1,11 @@
 import { isDeepStrictEqual } from 'node:util';
+import { setImmediate } from 'node:timers/promises';
 import type { TerminalHit, WorkerAsk, WorkerInfo, WorkerStatus } from '../../shared/protocol.js';
 import type { TerminalSnapshot } from '../../shared/terminal-snapshot.js';
 import { readDroidQueue } from '../../shared/droid-queue.js';
 import type { WorkerRuntimeSnapshot } from '../worker-status.js';
 import { SCROLLBACK, type Adopted, type Pty } from '../ptys.js';
-import { type ScrollbackStore, searchTerminal, terminalTail } from '../history.js';
+import { type ScrollbackStore, periodicTail, searchTerminal, terminalTail } from '../history.js';
 import { ServerTerminal, setTerminalResponder } from '../screen.js';
 import { snapshotScreen, type ScreenFrame } from '../screen-frame.js';
 import { readScreenMenu } from '../../shared/asks.js';
@@ -304,5 +305,31 @@ export function createTerminal(ctx: TerminalDependencies) {
     if (!w.term) return;
     void ((w.unsaved = false), ctx.scrollback.save(w.info.id, terminalTail(w.term, SCROLLBACK)));
   }
-  return { open, attach, search, detach, detachAll, resize, adopt, newTerm, follow, startFailed, runtime, screenLines, screenMenu, fullScreen, fullScreens, flushScreens, saveScrollback };
+  let saving = false;
+  async function savePending() {
+    if (saving) return;
+    saving = true;
+    try {
+      for (const w of ctx.workers.values()) {
+        if (ctx.closing()) break;
+        const term = w.term;
+        if (!term || !w.unsaved) continue;
+        // Remain dirty for shutdown. Output arriving during this save sets the flag back to true.
+        w.unsaved = 'saving';
+        try {
+          const data = await periodicTail(term, SCROLLBACK);
+          if (!ctx.closing() && ctx.workers.get(w.info.id) === w && w.term === term) {
+            ctx.scrollback.save(w.info.id, data);
+            if (w.unsaved === 'saving') w.unsaved = false;
+          }
+        } catch {
+          if (!ctx.closing() && ctx.workers.get(w.info.id) === w && w.term === term) saveScrollback(w);
+        }
+        await setImmediate();
+      }
+    } finally {
+      saving = false;
+    }
+  }
+  return { open, attach, search, detach, detachAll, resize, adopt, newTerm, follow, startFailed, runtime, screenLines, screenMenu, fullScreen, fullScreens, flushScreens, saveScrollback, savePending };
 }
