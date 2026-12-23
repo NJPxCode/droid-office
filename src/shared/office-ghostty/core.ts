@@ -79,7 +79,13 @@ export class OfficeGhosttyCore implements W.TerminalCore {
     this._cbPairs = this._installCallbacks();
   }
   private _live = () => !this._disposed && this._term !== 0;
-  private _view = () => new DataView(this._ex.memory.buffer);
+  private _memoryView?: DataView;
+  private _view(): DataView {
+    // WASM growth replaces the buffer, including during a callback or a long grapheme read.
+    const buffer = this._ex.memory.buffer;
+    if (this._memoryView?.buffer !== buffer) this._memoryView = new DataView(buffer);
+    return this._memoryView;
+  }
   getCols = (): number => this._cols;
   getRows = (): number => this._rows;
   isDirtyRow = (row: number): boolean => this.isRowContentDirty(row);
