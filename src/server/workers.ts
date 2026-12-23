@@ -383,8 +383,14 @@ export class WorkerManager {
   get selectedBranch(): string | undefined {
     return this.trees.selectedBranch();
   }
+  private workspaceHires = 0;
+  holdWorkspaceBranch(): (() => void) | undefined {
+    if (this.checkout.selectingBranch) return undefined;
+    this.workspaceHires++;
+    return () => void this.workspaceHires--;
+  }
   selectBranch(branch: string | null): Promise<string | undefined> {
-    if (this.reservedDesks.size) return Promise.resolve('Wait for the worktree checkout to finish before changing the floor branch');
+    if (this.reservedDesks.size || this.workspaceHires) return Promise.resolve('Wait for the worktree checkout to finish before changing the floor branch');
     return this.checkout.selectBranch(branch);
   }
   fetchStart(lead: string, from?: string): Promise<void> | undefined {

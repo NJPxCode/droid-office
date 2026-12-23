@@ -22,14 +22,8 @@ export class Worktrees extends FloorCheckout {
     if (workers === 1 || this.gitSync(['config', '--default', '', '--get', 'checkout.workers'])) return add;
     return ['-c', `checkout.workers=${workers}`, ...add];
   }
-  create(slug: string, sub?: string, root = this.dir, start: WorktreeStart = 'checkout', requestedBranch?: string): (Required<Omit<WorktreeRef, 'made'>> & { from?: string; note?: string }) | string {
-    const made = this.createOwned(slug, sub, root, start, requestedBranch);
-    if (typeof made === 'string') return made;
-    const { ownership: _ownership, ...ref } = made;
-    return ref;
-  }
   private planAdd(slug: string, sub: string | undefined, root: string, start: WorktreeStart, requestedBranch?: string, lock?: string) {
-    const { base, from, note, existingHeads } = this.startOf(start);
+    const { base, from, note } = this.startOf(start);
     const rel = path.join(WORKTREES_DIR, slug, sub ?? '');
     const branch = requestedBranch ?? `${BRANCH_PREFIX}${slug}`;
     const fastSafeBranch = !requestedBranch && /^[a-z0-9][a-z0-9._-]*$/i.test(slug) && !slug.includes('..') && !slug.endsWith('.lock') && !slug.endsWith('.');
@@ -38,17 +32,13 @@ export class Worktrees extends FloorCheckout {
     const options = [...(lock ? ['--lock', '--reason', lock] : []), '-b', branch, dir, base];
     // Multi-project hires already run one checkout per repository concurrently.
     const args = sub && lock ? ['worktree', 'add', ...options] : this.addArgs(...options);
-    const finish = () => {
-      const ownership: WorktreeOwnership = existingHeads ? { branch, existing: existingHeads.filter((b) => b !== branch), createdAt: Math.floor(Date.now() / 1000) } : this.ownership(branch);
-      return { path: rel, branch, base, from, note, ownership };
-    };
-    return { args, finish, dir };
+    return { args, ref: { path: rel, branch, base, from, note }, dir };
   }
-  createOwned(slug: string, sub?: string, root = this.dir, start: WorktreeStart = 'checkout', requestedBranch?: string) {
+  create(slug: string, sub?: string, root = this.dir, start: WorktreeStart = 'checkout', requestedBranch?: string) {
     try {
-      const { args, finish } = this.planAdd(slug, sub, root, start, requestedBranch);
+      const { args, ref } = this.planAdd(slug, sub, root, start, requestedBranch);
       this.gitSync(args);
-      return finish();
+      return ref;
     } catch (err) {
       return `Could not create a git worktree: ${gitError(err)}`;
     }
@@ -57,7 +47,7 @@ export class Worktrees extends FloorCheckout {
     try {
       // A failing post-checkout hook leaves a registered worktree. Only roll back our own add.
       const lock = `Droid Office hire ${randomUUID()}`;
-      const { args, finish, dir } = this.planAdd(slug, sub, home, start, undefined, lock);
+      const { args, ref, dir } = this.planAdd(slug, sub, home, start, undefined, lock);
       if (existsSync(dir)) throw new Error(`The folder ${dir} already exists`);
       const failure = await this.git(args).then(() => undefined, gitError);
       const dirs = resolveGitDirs(dir);
@@ -67,10 +57,10 @@ export class Worktrees extends FloorCheckout {
       if (reason === lock) await this.git(['worktree', 'unlock', dir]);
       else if (failure || reason !== undefined) throw new Error(failure ?? `Kept the locked worktree at ${dir}`);
       if (failure) {
-        const kept = await this.cancelHire(finish(), home);
+        const kept = await this.cancelHire(ref, home);
         return `Could not create a git worktree: ${failure}${kept ? `. ${kept}` : ''}`;
       }
-      return finish();
+      return ref;
     } catch (err) {
       return `Could not create a git worktree: ${gitError(err)}`;
     }

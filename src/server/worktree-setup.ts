@@ -1,7 +1,8 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import {
   INCLUDE_FILE,
   PROJECT_FILES,
@@ -149,17 +150,10 @@ export function setupState(floor: string, checkout: string, dataDir: string, git
     .slice(0, 20);
   return { floor, git, ...inputs, branch, override, resolved, warning, error, revision };
 }
-export function setupStep(root: string, dir: string, dataDir: string, label?: string): SetupStep | undefined {
+function setupCandidate(root: string, dir: string, dataDir: string, label?: string): SetupStep {
   const state = setupState('', dir, dataDir, true);
   const r = state.resolved;
-  let problem = state.error ?? (!state.override ? state.repo?.error : undefined);
-  if (!r.setup && !problem) {
-    try {
-      if (!listCopies(root, r.copy).length) return undefined;
-    } catch {
-      problem = 'Could not list the files to copy from the checkout.';
-    }
-  }
+  const problem = state.error ?? (!state.override ? state.repo?.error : undefined);
   const from = r.setupFrom === 'office' ? 'set for this floor in Settings' : r.setupFrom === 'repo' ? `from ${SETUP_FILE}` : r.setupFrom === 'detected' ? `from ${r.detectedFrom?.join(' and ')}` : undefined;
   return { dir, root, ...(label ? { label } : {}), ...(r.setup ? { setup: r.setup, from } : {}), copy: r.copy, ...(problem ? { problem } : {}) };
 }
@@ -173,11 +167,32 @@ function copyPaths(patterns: string[]): string[] {
   }
   return [...prefixes];
 }
-function listCopies(root: string, patterns: string[]): string[] {
-  if (!patterns.length) return [];
-  return gitRead(root, ['ls-files', '-z', '--others', '--ignored', ...patterns.map((p) => `--exclude=${p}`), '--', ...copyPaths(patterns), ':(exclude).droid-office'], 64 * 1024 * 1024)
-    .split('\0')
-    .filter((e) => e && !e.endsWith('/') && !e.split('/').some((p) => p === '.droid-office' || p === '.git'));
+function copyArgs(patterns: string[]) {
+  return ['ls-files', '-z', '--others', '--ignored', ...patterns.map((p) => `--exclude=${p}`), '--', ...copyPaths(patterns), ':(exclude).droid-office'];
+}
+const COPY_LIMIT = 64 * 1024 * 1024;
+const COPY_ERROR = 'Could not list the files to copy from the checkout.';
+const hasCopies = (listed: string) => listed.split('\0').some((e) => e && !e.endsWith('/') && !e.split('/').some((p) => p === '.droid-office' || p === '.git'));
+export function setupStep(...args: Parameters<typeof setupCandidate>): SetupStep | undefined {
+  const step = setupCandidate(...args);
+  if (step.setup || step.problem) return step;
+  try {
+    return step.copy.length && hasCopies(gitRead(step.root, copyArgs(step.copy), COPY_LIMIT)) ? step : undefined;
+  } catch {
+    return { ...step, problem: COPY_ERROR };
+  }
+}
+const execFileAsync = promisify(execFile);
+export async function hireSetupStep(...args: Parameters<typeof setupCandidate>): Promise<SetupStep | undefined> {
+  const step = setupCandidate(...args);
+  if (step.setup || step.problem) return step;
+  if (!step.copy.length) return undefined;
+  try {
+    const { stdout } = await execFileAsync('git', copyArgs(step.copy), { cwd: step.root, encoding: 'utf8', timeout: 5000, maxBuffer: COPY_LIMIT, env: { ...process.env, GIT_NO_LAZY_FETCH: '1' } });
+    return hasCopies(stdout) ? step : undefined;
+  } catch {
+    return { ...step, problem: COPY_ERROR };
+  }
 }
 export const planFile = (dataDir: string, workerId: string) => path.join(dataDir, PLANS_DIR, `${workerId}.json`);
 export function writePlan(dataDir: string, workerId: string, steps: SetupStep[]): string {

@@ -88,8 +88,7 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
   term.beginSnapshot();
   let opened = false;
   let alive = true;
-  let initialFocus = inline?.focus !== false;
-  const opener = document.activeElement;
+  let focusFrom = inline?.focus === false ? undefined : document.activeElement;
   const expanded = { modal: null as Modal | null };
   const workspace = inline?.mount.closest('.dash-workspace');
   const sizer = createTerminalSizer({ term, readOnly, ignoreSameGridGeometry: true, canSend: () => mirror.ready && opened && net.up, sendResize: (cols, rows) => net.send({ t: 'term.resize', workerId, cols, rows }) });
@@ -138,8 +137,9 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
       refresh());
       if (pendingFind) jumpTo(pendingFind);
       pendingFind = undefined;
-      if (initialFocus) {
-        initialFocus = false;
+      if (focusFrom !== undefined) {
+        const opener = focusFrom;
+        focusFrom = undefined;
         const active = inline ? !modalOpen() && inline.mount.closest('.dash-pane.focused') : terminalOnTop();
         if (active && !findOpen && (document.activeElement === opener || document.activeElement === document.body)) term.focus();
       }
@@ -243,11 +243,11 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
     workerId,
     info,
     host,
-    onEnterThread: () => void (term.setRenderingPaused(true), mirror.disconnect(), detach()),
+    onEnterThread: () => void ((focusFrom = undefined), term.setRenderingPaused(true), mirror.disconnect(), detach()),
     onEnterRaw: (focus) => {
+      if (focus) focusFrom = document.activeElement;
       void (term.setRenderingPaused(false), mirror.disconnect(), (captureRawReader = true));
       if (opened) attach();
-      if (focus) setTimeout(() => alive && term.focus(), 0);
     },
     onAfterSwitch: () => void (el.classList.toggle('thread-open', deskThread.isThreadView()), paintZoom(), refresh()),
   });

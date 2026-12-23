@@ -1643,16 +1643,17 @@ export async function startServer(cfg: Config) {
             });
           break;
         }
-        const repos: RepoSource[] = [];
+        const projects: Floor[] = [];
         for (const id of Array.isArray(msg.repos) ? [...new Set(msg.repos.slice(0, MAX_REPOS + 1).map((x) => str(x, 64)))] : []) {
           const other = floors.get(id);
           if (!other || other === floor) return floor.workers.unstage(images), refuse(other ? "The worker's own floor's project is already in its workspace" : 'That project is no longer in the building');
           if (other.plain) return floor.workers.unstage(images), refuse(`${other.def.name} is a plain folder, not a git checkout, so a worker can't have a worktree of it`);
-          repos.push({ floor: other.id, name: other.def.name, repo: other.def.repo, dir: other.dir });
+          projects.push(other);
         }
+        const repos: RepoSource[] = projects.map((other) => ({ floor: other.id, name: other.def.name, repo: other.def.repo, dir: other.dir }));
         const checkHire = () => {
           if (c.floor !== floor.id || floors.get(floor.id) !== floor || c.ws.readyState !== WebSocket.OPEN) return 'The active floor changed before hiring. No worker was hired.';
-          if (repos.some((r) => floors.get(r.floor)?.dir !== r.dir)) return 'A workspace project changed before hiring. No worker was hired.';
+          if (projects.some((other) => floors.get(other.id) !== other)) return 'A workspace project changed before hiring. No worker was hired.';
           if (msg.setupRevision !== undefined && msg.setupRevision !== floor.worktreeSetup.read().revision) {
             floor.refreshSetup();
             return 'The setup changed. Reopen worktree setup to review the current plan.';
@@ -1668,12 +1669,16 @@ export async function startServer(cfg: Config) {
           if (!deskId) return floor.workers.unstage(images), refuse('Every desk and bean bag on this floor is taken');
           const prompt = str(msg.prompt, 20000) || undefined;
           if (msg.worktree === true) {
+            const releases = projects.map((other) => other.workers.holdWorkspaceBranch());
+            const release = () => releases.forEach((unlock) => unlock?.());
+            if (releases.includes(undefined)) return release(), rejectHire('Wait for the floor branch switch to finish before hiring');
             if (resumeSessionId) resuming.add(resumeSessionId);
             const pending = floor.workers
               .spawnIsolated(deskId, who, prompt, kind, model, effort, images, checkHire, resumeSessionId, forkSessionId, repos)
               .then(finishHire)
               .catch(abortHire)
               .finally(() => {
+                release();
                 pendingHires.delete(pending);
                 if (resumeSessionId) resuming.delete(resumeSessionId);
               });
@@ -1690,7 +1695,7 @@ export async function startServer(cfg: Config) {
         };
         const abortHire = () => void (floor.workers.unstage(images), done('The office could not confirm the hire. Check the floor before trying again; it was not replayed.'));
         const prepare = () => {
-          if (msg.worktree === true) void (defer(), withFreshBase(c, [floor, ...repos.map((x) => floors.get(x.floor)!)], hire, false, abortHire));
+          if (msg.worktree === true) void (defer(), withFreshBase(c, [floor, ...projects], hire, false, abortHire));
           else if (kind === 'agent') void (defer(), withFreshBase(c, floor, hire, true, abortHire));
           else hire();
         };
@@ -1702,7 +1707,8 @@ export async function startServer(cfg: Config) {
               // Validate the saved choice rather than a model supplied by the client.
               model = session.model;
               effort = session.effort;
-              if (c.ws.readyState !== WebSocket.OPEN || c.floor !== floor.id || floors.get(floor.id) !== floor || repos.some((r) => floors.get(r.floor)?.dir !== r.dir)) return abortHire();
+              const why = checkHire();
+              if (why) return rejectHire(why);
               prepare();
             },
             () => rejectHire('Could not read that Droid session'),

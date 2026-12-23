@@ -107,7 +107,7 @@ export abstract class FloorCheckout {
   private branchFor(start: 'main' | 'checkout'): string | undefined {
     return start === 'main' || this.selectedBranch() ? (this.baseBranch() ?? this.currentBranch()) : this.currentBranch();
   }
-  startOf(start: WorktreeStart): { base: string; from?: string; note?: string; existingHeads?: string[] } {
+  startOf(start: WorktreeStart): { base: string; from?: string; note?: string } {
     if (typeof start === 'object') return { base: start.commit, from: start.branch };
     const snap = this.readRefSnapshot();
     const selected = this.selectedBranch();
@@ -115,16 +115,15 @@ export abstract class FloorCheckout {
     const fallbackDefault = snap.originHead ?? ['main', 'master'].find((b) => snap.remotes.has(b) || snap.heads.has(b));
     const from = start === 'main' || selected ? (selected ?? fallbackDefault ?? cur) : cur;
     if (selected && from && !snap.heads.has(from) && !snap.remotes.has(from)) throw new Error(`The selected floor branch ${from} no longer exists`);
-    const existingHeads = [...snap.heads.keys()];
     const head = (cur ? snap.heads.get(cur) : undefined) ?? this.gitSync(['rev-parse', 'HEAD']);
-    if (!from) return { base: head, existingHeads };
+    if (!from) return { base: head };
     const local = from === cur ? head : snap.heads.get(from);
     const remote = snap.remotes.get(from);
-    if (!remote) return { from, base: local ?? head, existingHeads };
-    if (local === remote || !local || this.isAncestor(local, remote)) return { from, base: remote, existingHeads };
-    if (this.isAncestor(remote, local)) return { from, base: local, existingHeads };
+    if (!remote) return { from, base: local ?? head };
+    if (local === remote || !local || this.isAncestor(local, remote)) return { from, base: remote };
+    if (this.isAncestor(remote, local)) return { from, base: local };
     const n = Number(this.gitSync(['rev-list', '--count', local, '--not', remote]));
-    return { from, base: remote, note: `starts from origin/${from}, without the ${n} commit${n === 1 ? '' : 's'} on ${from} that origin doesn't have`, existingHeads };
+    return { from, base: remote, note: `starts from origin/${from}, without the ${n} commit${n === 1 ? '' : 's'} on ${from} that origin doesn't have` };
   }
   fetch(start: 'main' | 'checkout' = 'checkout'): Promise<void> | undefined {
     const from = this.branchFor(start);

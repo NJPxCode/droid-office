@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { WorkerInfo, WorkerRepo } from '../../shared/protocol.js';
 import { WORKSPACE_FILES, WORKTREES_DIR, Worktrees, describeWork, workspaceOf, type WorktreeCleanup, type WorktreeRef, type WorktreeStart, type WorktreeState } from '../worktrees.js';
 import { officePrompt, type PromptSource } from '../prompts.js';
-import { setupStep, writePlan, type SetupStep } from '../worktree-setup.js';
+import { hireSetupStep, setupStep, writePlan, type SetupStep } from '../worktree-setup.js';
 import { readHeadBranch } from '../floor-watch.js';
 import { midTurn, type Worker } from './state.js';
 import type { RepoSource, WorkerEvents } from './contracts.js';
@@ -26,13 +26,16 @@ type WorkspaceDependencies = {
 };
 export function createWorkspace(ctx: WorkspaceDependencies) {
   function planSetup(id: string, wt: Worktree, others: WorkerRepo[] | undefined, source?: WorkerInfo, rebuilt?: Set<string>): string | undefined {
+    const many = !!others?.length;
+    return saveSetup(id, [
+      !rebuilt || rebuilt.has(ctx.dir) ? setupStep(source?.worktree ? path.join(ctx.dir, source.worktree.path) : ctx.dir, path.join(ctx.dir, wt.path), ctx.dataDir, many ? path.basename(wt.path) : undefined) : undefined,
+      ...(others ?? []).map((r, i) => (!rebuilt || rebuilt.has(r.dir) ? setupStep(source?.repos?.[i] ? path.join(ctx.dir, source.repos[i].path) : r.dir, path.join(ctx.dir, r.path), path.join(r.dir, '.droid-office'), r.name) : undefined)),
+    ]);
+  }
+  function saveSetup(id: string, planned: (SetupStep | undefined)[]) {
     try {
       if (!ctx.setupScript || !existsSync(ctx.setupScript)) throw new Error('The setup script is unavailable. Restart the office to recreate it.');
-      const many = !!others?.length;
-      const steps = [
-        !rebuilt || rebuilt.has(ctx.dir) ? setupStep(source?.worktree ? path.join(ctx.dir, source.worktree.path) : ctx.dir, path.join(ctx.dir, wt.path), ctx.dataDir, many ? path.basename(wt.path) : undefined) : undefined,
-        ...(others ?? []).map((r, i) => (!rebuilt || rebuilt.has(r.dir) ? setupStep(source?.repos?.[i] ? path.join(ctx.dir, source.repos[i].path) : r.dir, path.join(ctx.dir, r.path), path.join(r.dir, '.droid-office'), r.name) : undefined)),
-      ].filter((s): s is SetupStep => !!s);
+      const steps = planned.filter((s): s is SetupStep => !!s);
       return steps.length ? writePlan(ctx.dataDir, id, steps) : undefined;
     } catch (err) {
       ctx.events.toast(`Worktree setup could not start: ${(err as Error).message} The worker will start without setup.`, 'warn', id);
@@ -83,6 +86,12 @@ export function createWorkspace(ctx: WorkspaceDependencies) {
     }
   }
   async function addWorkspace(slug: string, repos: RepoSource[], start: WorktreeStart) {
+    if (!repos.length) {
+      const wt = await ctx.trees.addForHire(slug, start);
+      if (typeof wt === 'string') return wt;
+      const step = await hireSetupStep(ctx.dir, path.join(ctx.dir, wt.path), ctx.dataDir);
+      return { cancel: () => ctx.trees.cancelHire(wt), finish: () => wt, setup: (id: string) => saveSetup(id, [step]) };
+    }
     const projects = workspaceProjects(repos, start);
     if (typeof projects === 'string') return projects;
     const dir = path.join(ctx.dir, WORKTREES_DIR, slug);
@@ -103,14 +112,19 @@ export function createWorkspace(ctx: WorkspaceDependencies) {
       return kept.filter(Boolean).join('. ');
     };
     const checkouts: Checkout[] = [];
-    const ownership: NonNullable<Worker['worktreeOwnership']> = {};
+    const errors: string[] = [];
     for (const [i, wt] of results.entries()) {
-      if (typeof wt === 'string') return [`${projects[i].name}: ${wt}`, await cancel()].filter(Boolean).join('. ');
-      const { ownership: owned, ...ref } = wt;
-      ownership[projects[i].dir] = owned;
-      checkouts.push(ref);
+      if (typeof wt === 'string') errors.push(`${projects[i].name}: ${wt}`);
+      else checkouts.push(wt);
     }
-    return { cancel, ownership, finish: () => finishWorkspace(repos, checkouts) };
+    if (errors.length) return [...errors, await cancel()].filter(Boolean).join('. ');
+    const steps: (SetupStep | undefined)[] = [];
+    // Copy-only setups can walk large untracked trees. Bound concurrent Git listings.
+    for (let i = 0; i < projects.length; i += 3) {
+      const batch = projects.slice(i, i + 3).map((p, j) => hireSetupStep(p.dir, path.join(ctx.dir, checkouts[i + j].path), i + j === 0 ? ctx.dataDir : path.join(p.dir, '.droid-office'), p.name));
+      steps.push(...(await Promise.all(batch)));
+    }
+    return { cancel, finish: () => finishWorkspace(repos, checkouts), setup: (id: string) => saveSetup(id, steps) };
   }
   function finishWorkspace(repos: RepoSource[], [first, ...rest]: Checkout[]) {
     const { note, ...primary } = first;

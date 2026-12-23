@@ -128,6 +128,47 @@ test('shutdown drains an unfinished companion hire without leaving a checkout or
   assert.equal(git('branch', '--list', 'office/*'), '');
   assert.equal(server.floors()[0].workers.list().length, 0);
 });
+test('a workspace hire holds secondary branches and refuses a replacement floor at the same path', async (t) => {
+  const { dir, base, server } = await office(t);
+  const owner = socket(t, base, 'client=dashboard');
+  const { floor } = await owner.wait('welcome');
+  const project = path.join(dir, 'other');
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd, encoding: 'utf8' });
+  git(dir, 'init', '-q', project);
+  for (const root of [dir, project]) git(root, 'commit', '--allow-empty', '-qm', 'start');
+  owner.send({ t: 'floor.add', dir: project });
+  const { floor: id } = await owner.wait('floor.added');
+  assert.ok(id);
+  const other = server.floors().find((f) => f.id === id)!;
+  await other.ready;
+  const original = Worktrees.prototype.addForHire;
+  let ready!: () => void;
+  const checkout = new Promise<void>((resolve) => (ready = resolve));
+  let resume!: () => void;
+  const finish = new Promise<void>((resolve) => (resume = resolve));
+  t.mock.method(Worktrees.prototype, 'addForHire', async function (this: Worktrees, ...args: Parameters<typeof original>) {
+    const result = await original.apply(this, args);
+    if (args[2] === 'other') ready();
+    await finish;
+    return result;
+  });
+  owner.send({ t: 'worker.spawn', deskId: 'auto', kind: 'agent', worktree: true, requestFloor: floor, requestId: 'pending', repos: [id] });
+  const result = owner.wait('action.result', (m) => m.requestId === 'pending');
+  try {
+    await Promise.race([checkout, result.then((m) => assert.fail(m.error ?? 'hire finished early'))]);
+    assert.equal(other.workers.reservedDesks.size, 0);
+    assert.match((await other.workers.selectBranch(null)) ?? '', /checkout to finish/);
+    owner.send({ t: 'floor.remove', floor: id, addedAt: other.def.addedAt, requestId: 'remove' });
+    assert.ok((await owner.wait('action.result', (m) => m.requestId === 'remove')).ok);
+    owner.send({ t: 'floor.add', dir: project, requestId: 'again' });
+    assert.ok((await owner.wait('action.result', (m) => m.requestId === 'again')).ok);
+  } finally {
+    resume();
+  }
+  assert.match((await result).error!, /workspace project changed/);
+  assert.doesNotMatch((await other.workers.selectBranch('missing')) ?? '', /checkout to finish/);
+  for (const root of [dir, project]) assert.equal(git(root, 'branch', '--list', 'office/*'), '');
+});
 test('a passive dashboard gets the exact terminal checkpoint and ordered output across another window’s resize', async (t) => {
   const { base } = await office(t);
   const owner = socket(t, base, 'client=dashboard');
