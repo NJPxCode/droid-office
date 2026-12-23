@@ -31,6 +31,32 @@ function fixture(t: { after(fn: () => void): void }) {
   };
   return { root, dir, git: (...args: string[]) => run(dir, ...args), commit: (file: string) => commit(dir, file), merge };
 }
+test('a fresh Send Home check covers every path group and counts cross-group renames once', async (t) => {
+  const f = fixture(t);
+  const trees = new Worktrees(f.dir);
+  const wt = await trees.addForHire('inspect', 'main');
+  if (typeof wt === 'string') throw new Error(wt);
+  const dir = path.join(f.dir, wt.path);
+  const inspect = async (count: number) => {
+    const state = await trees.inspect(wt, undefined, true);
+    assert.equal(state.error, undefined);
+    assert.equal(state.dirty, count);
+    assert.deepEqual(state, await trees.inspect(wt));
+  };
+  await inspect(0);
+  writeFileSync(path.join(dir, 'a.txt'), 'b');
+  await inspect(1);
+  writeFileSync(path.join(dir, 'a.txt'), 'a');
+  for (const name of ['inner', 'src', 'z', '.dot', 'UPPER', '日本語', 'line\nbreak']) {
+    const folder = path.join(dir, name);
+    mkdirSync(folder);
+    for (const file of ['one', 'two']) writeFileSync(path.join(folder, file), 'test');
+    await inspect(1);
+    rmSync(folder, { recursive: true });
+  }
+  execFileSync('git', ['mv', 'a.txt', 'z.txt'], { cwd: dir });
+  await inspect(1);
+});
 test('cancelled checkouts remove an untouched fetched tip but preserve commits made in the worktree', async (t) => {
   const f = fixture(t);
   const trees = new Worktrees(f.dir);
@@ -212,6 +238,16 @@ test('a fork refuses an intervening git add even when HEAD stays put', async (t)
   assert.match(String(await trees.fork('index-race', f.dir)), /source index changed/);
   assert.equal(trees.branchState('office/index-race'), 'gone');
   assert.equal(f.git('show', ':a.txt'), 'changed during checkout');
+});
+test('forking untracked files refuses a linked parent created by a checkout hook', async (t) => {
+  const f = fixture(t);
+  const outside = path.join(f.root, 'outside');
+  mkdirSync(outside);
+  mkdirSync(path.join(f.dir, 'notes'));
+  writeFileSync(path.join(f.dir, 'notes', 'draft'), 'local');
+  writeFileSync(path.join(f.dir, '.git', 'hooks', 'post-checkout'), `#!/bin/sh\nln -s '${outside}' notes\n`, { mode: 0o755 });
+  assert.match(String(await new Worktrees(f.dir).fork('link', f.dir)), /Could not fork.*Kept the changed worktree/s);
+  assert.equal(existsSync(path.join(outside, 'draft')), false);
 });
 test('a failed fork preserves a file created in its destination during checkout', async (t) => {
   const f = fixture(t);

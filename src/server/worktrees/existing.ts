@@ -1,5 +1,6 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
+import { availableParallelism } from 'node:os';
 import path from 'node:path';
 import type { WorktreeState } from '../../shared/protocol.js';
 import { BRANCH_PREFIX, WORKTREES_DIR, describeWork, gitError, isDir, real, within } from './paths.js';
@@ -29,13 +30,26 @@ export async function wouldLose(ctx: ExistingWorktrees, branch: string, besides:
   }
   return describeWork(state);
 }
-export async function inspect(ctx: ExistingWorktrees, wt: WorktreeRef, landed?: string): Promise<WorktreeState> {
+async function statusForInspection(ctx: ExistingWorktrees, abs: string, fresh: boolean) {
+  const status = ['--no-optional-locks', 'status', '--porcelain'];
+  if (!fresh || availableParallelism() < 3) return ctx.git(status, abs);
+  // Git rehashes files whose timestamps match a new index. Divide that work across
+  // three readers, including every other name in the complement (dotfiles, Unicode…).
+  const groups = ['[a-i]*', '[j-s]*'];
+  const parts = await Promise.all([...groups.map((pattern) => ctx.git([...status, '--', `:(top)${pattern}`], abs)), ctx.git([...status, '--', '.', ...groups.map((pattern) => `:(top,exclude)${pattern}`)], abs)]);
+  // Only a full scan can pair a rename across groups. Simple modifications and
+  // untracked directories stay entirely inside a single top-level group.
+  const result = parts.filter(Boolean).join('\n');
+  if (!result) return '';
+  return result.split('\n').some((line) => !/^(?:\?\?| ?M|MM) /.test(line)) ? ctx.git(status, abs) : result;
+}
+export async function inspect(ctx: ExistingWorktrees, wt: WorktreeRef, landed?: string, fresh = false): Promise<WorktreeState> {
   const abs = wt.path ? path.join(ctx.dir, wt.path) : undefined;
   const exists = !!abs && existsSync(abs);
   const state: WorktreeState = { exists, dirty: 0, ahead: 0, unpushed: 0 };
   try {
     const [status, known, originalExists] = await Promise.all([
-      exists ? ctx.git(['status', '--porcelain'], abs) : '',
+      exists ? statusForInspection(ctx, abs!, fresh) : '',
       landed &&
         /^[0-9a-f]{40,64}$/.test(landed) &&
         ctx.git(['cat-file', '-e', `${landed}^{commit}`]).then(

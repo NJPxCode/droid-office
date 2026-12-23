@@ -610,7 +610,7 @@ export async function startServer(cfg: Config) {
   attachLimitManager(ORCHESTRATOR_ID, null, orchestrator.workers);
   const holds = new Set<string>();
   const resuming = new Set<string>();
-  const pendingHires = new Set<Promise<void>>();
+  const pendingHires = new Set<Promise<unknown>>();
   const computerInUse = (cid: string) => [...floors.values()].flatMap((f) => f.everyone()).find((w) => w.ssh?.computerId === cid || w.cloud?.computerId === cid);
   const computerConflict = (cid: string) => {
     const existing = computerInUse(cid);
@@ -757,6 +757,7 @@ export async function startServer(cfg: Config) {
     sessionProvisioner: localDaemon,
     hook: { url: hookUrl, token: '' },
     capacity: machine,
+    pendingHires,
     jira,
     prompts,
     emit: toFloor,

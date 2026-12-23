@@ -10,7 +10,7 @@ The iOS companion packages the same terminal assets and opens them in a WKWebVie
 
 Reading a Thread marks the worker open and keeps compact screen updates for questions. Raw TTY and Changes Log request a checkpoint and live terminal bytes. The connection keeps streaming until the last terminal view closes, then returns to compact updates if Thread remains open. Reconnecting restores the current mode. Restarting the Orchestrator replaces its subscriptions even when the new terminal has the same dimensions.
 
-Opening a terminal search result at a desk starts in Raw TTY so the hit can load. It leaves the saved Thread or Raw TTY choice in place for the next ordinary visit.
+Opening a desk in Thread waits until the first Raw TTY request to create its Ghostty core and grid. Switching back to Thread pauses the same grid so Raw TTY can restore the reading position. Opening a terminal search result at a desk starts in Raw TTY so the hit can load. It leaves the saved Thread or Raw TTY choice in place for the next ordinary visit.
 
 On Android and iOS, a newly ready terminal page waits for an in-flight checkpoint instead of requesting a second one, retrying after three seconds if the same request is still pending. When opening a worker on another floor, the page can register its listener immediately. The connection waits for the floor change before requesting that worker's checkpoint, since leaving a floor drops desk attachments. The socket consumer decodes large messages off the UI thread in arrival order.
 

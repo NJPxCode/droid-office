@@ -137,7 +137,10 @@ export function createWorkerFork(ctx: WorkerForkDependencies) {
         twinId,
         plans.map((p) => p.step),
       );
-    return ctx.workers.set(twinId, w), ctx.persist(), ctx.launch(w, text, undefined), info;
+    ctx.workers.set(twinId, w);
+    ctx.launch(w, text, undefined);
+    if (!w.pty && !w.provisioning) ctx.persist();
+    return info;
   }
   return { fork };
 }

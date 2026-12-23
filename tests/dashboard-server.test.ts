@@ -371,6 +371,43 @@ async function ownerWindow(t: TestContext, base: string) {
   if (welcome.missionControl?.orchestrator.blocked) void (owner.send({ t: 'setup.check' }), await owner.wait('missionControl', (m) => !m.state.orchestrator.blocked));
   return owner;
 }
+test('team hires honor the requested base and branch and cancel if the lead leaves during checkout', async (t) => {
+  const o = await missionOffice(t);
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: o.dir, encoding: 'utf8' }).trim();
+  git('commit', '--allow-empty', '-qm', 'base');
+  git('branch', 'review-base');
+  git('commit', '--allow-empty', '-qm', 'later');
+  const owner = await ownerWindow(t, o.base);
+  owner.send({ t: 'worker.spawn', deskId: 'auto', requestId: 'lead' });
+  const id = (await owner.wait('action.result', (m) => m.requestId === 'lead')).workerId!;
+  const lead = await o.mcp(await o.launched(id));
+  const hire = (branch: string) => lead('team_hire', { task: { title: 'Review', brief: 'Check the base', baseBranch: 'review-base', branch } });
+  const first = await hire('review-one');
+  assert.equal(first.error, false, first.text);
+  assert.equal(git('rev-parse', 'review-one'), git('rev-parse', 'review-base'));
+  const workers = o.server.floors()[0].workers;
+  assert.equal(workers.get((first.data.worker as { id: string }).id)?.lead, id);
+  const original = Worktrees.prototype.addForHire;
+  const checkout = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  t.mock.method(Worktrees.prototype, 'addForHire', async function (this: Worktrees, ...args: Parameters<typeof original>) {
+    const result = await original.apply(this, args);
+    checkout.resolve();
+    await finish.promise;
+    return result;
+  });
+  const pending = hire('review-two');
+  try {
+    await Promise.race([checkout.promise, pending.then((r) => assert.fail(r.text))]);
+    assert.equal(workers.reservedDesks.size, 1);
+    assert.equal((await workers.kill(id)).error, undefined);
+  } finally {
+    finish.resolve();
+  }
+  assert.equal((await pending).error, true);
+  assert.equal(workers.reservedDesks.size, 0);
+  assert.equal(git('branch', '--list', 'review-two'), '');
+});
 test('the building roster can fork an idle worker without visiting the source floor', async (t) => {
   const o = await missionOffice(t);
   execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '--allow-empty', '-qm', 'initial'], { cwd: o.dir });

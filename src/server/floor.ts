@@ -60,6 +60,7 @@ export type FloorContext = {
   sessionProvisioner?: SessionProvisioner;
   hook: HookEnv;
   capacity: Capacity;
+  pendingHires: Set<Promise<unknown>>;
   jira: JiraOffice;
   prompts: PromptSource;
   emit(floor: Floor, msg: ServerMsg, droppable?: boolean, about?: readonly GuestNamed[]): unknown;
@@ -292,7 +293,16 @@ export class Floor {
         get officeDefault() {
           return workers.officeDefault;
         },
-        hire: (deskId, by, prompt, worktree, c, lead, from, branch, images) => workers.spawn(deskId, by, prompt, worktree, 'agent', c.model, c.effort, [], lead, images, from, branch),
+        hire: (deskId, by, prompt, worktree, c, lead, from, branch, images) => {
+          if (!worktree) return workers.spawn(deskId, by, prompt, false, 'agent', c.model, c.effort, [], lead, images);
+          const check = () => {
+            const boss = workers.get(lead) ?? workers.buildingIdentity(lead);
+            return boss ? (this.team.cannotHire(boss) ?? this.team.hireLimit(boss)) : 'Its lead has left';
+          };
+          const pending = workers.spawnIsolated(deskId, by, prompt, 'agent', c.model, c.effort, images ?? [], check, undefined, undefined, [], { lead, from, branch }).finally(() => ctx.pendingHires.delete(pending));
+          ctx.pendingHires.add(pending);
+          return pending;
+        },
         prompt: (id, text, queue, images) => (queue === undefined && !images?.length ? workers.tell(id, text) : workers.prompt(id, text, images ?? [], queue ?? false)),
         urgentPrompt: (id, text, images) => workers.urgentPrompt(id, text, images),
         notice: (id, text, images) => workers.notice(id, text, images),

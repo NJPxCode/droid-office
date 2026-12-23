@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { cp, mkdir } from 'node:fs/promises';
+import { cp, lstat, mkdir } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -46,11 +46,11 @@ export class Worktrees extends FloorCheckout {
       return `Could not create a git worktree: ${gitError(err)}`;
     }
   }
-  async addForHire(slug: string, start: WorktreeStart, sub?: string, home = this.dir) {
+  async addForHire(slug: string, start: WorktreeStart, sub?: string, home = this.dir, branch?: string) {
     try {
       // A failing post-checkout hook leaves a registered worktree. Only roll back our own add.
       const lock = `Droid Office hire ${randomUUID()}`;
-      const { args, ref, dir } = this.planAdd(slug, sub, home, start, undefined, lock);
+      const { args, ref, dir } = this.planAdd(slug, sub, home, start, branch, lock);
       if (existsSync(dir)) throw new Error(`The folder ${dir} already exists`);
       const failure = await this.git(args).then(() => undefined, gitError);
       const dirs = resolveGitDirs(dir);
@@ -131,7 +131,15 @@ export class Worktrees extends FloorCheckout {
       if (unstaged.length) await git(['apply', '--binary', '-'], target, unstaged);
       for (const file of untracked) {
         const dest = path.join(target, file);
-        await mkdir(path.dirname(dest), { recursive: true });
+        let parent = target;
+        for (const part of file.split('/').slice(0, -1)) {
+          parent = path.join(parent, part);
+          try {
+            await mkdir(parent);
+          } catch (err) {
+            if ((err as NodeJS.ErrnoException).code !== 'EEXIST' || !(await lstat(parent)).isDirectory()) throw err;
+          }
+        }
         await cp(path.join(source, file), dest, { dereference: false, verbatimSymlinks: true, errorOnExist: true, force: false });
       }
       await validateSource();
@@ -220,8 +228,8 @@ export class Worktrees extends FloorCheckout {
   wouldLose(branch: string, besides: string[] = []): Promise<string> {
     return wouldLose(this.existing, branch, besides);
   }
-  inspect(wt: WorktreeRef, landed?: string): Promise<WorktreeState> {
-    return inspect(this.existing, wt, landed);
+  inspect(wt: WorktreeRef, landed?: string, fresh = false): Promise<WorktreeState> {
+    return inspect(this.existing, wt, landed, fresh);
   }
   sendHome(wt: WorktreeRef, cleanup: 'worktree' | 'all', ownership?: WorktreeOwnership): Promise<SentHome> {
     return sendHome(this.existing, wt, cleanup, ownership);

@@ -185,13 +185,14 @@ export function createSeating(ctx: SeatingDependencies) {
     resume?: string,
     fork?: string,
     repos: RepoSource[] = [],
+    team?: { lead: string; from?: string; branch?: string },
   ) {
-    const hire = plan(deskId, by, prompt, true, kind, model, effort, repos, undefined, images, undefined, undefined, undefined, resume, fork);
+    const hire = plan(deskId, by, prompt, true, kind, model, effort, repos, team?.lead, images, team?.from, team?.branch, undefined, resume, fork);
     if (typeof hire === 'string') return hire;
     reservations.set(deskId, hire.name);
     let made: Awaited<ReturnType<SeatingDependencies['addWorkspace']>>;
     try {
-      made = await ctx.addWorkspace(hire.slug, repos, hire.start);
+      made = await ctx.addWorkspace(hire.slug, repos, hire.start, team?.branch);
     } finally {
       reservations.delete(deskId);
     }

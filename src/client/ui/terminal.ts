@@ -238,6 +238,21 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
       },
     });
   if (header?.maximize) wireThreadWindow(el, header.maximize);
+  let opening = false;
+  const openRaw = async () => {
+    if (opening) return;
+    opening = true;
+    try {
+      await loadFonts();
+      if (!alive) return;
+      await openTerminalRenderer(term, host, () => alive, !readOnly);
+      if (!alive) return;
+      void ((opened = true), sizer.setAdoptShared(store.worker(workerId)?.open === true));
+      if (!deskThread.isThreadView() && (!inline || !document.hidden)) attach();
+    } catch (error) {
+      if (alive) void (toast(`Could not open terminal: ${error}`, 'error'), modal.close());
+    }
+  };
   deskThread.mount({
     net,
     workerId,
@@ -248,6 +263,7 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
       if (focus) focusFrom = document.activeElement;
       void (term.setRenderingPaused(false), mirror.disconnect(), (captureRawReader = true));
       if (opened) attach();
+      else void openRaw();
     },
     onAfterSwitch: () => void (el.classList.toggle('thread-open', deskThread.isThreadView()), paintZoom(), refresh()),
   });
@@ -266,17 +282,7 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
     onPaste: (text) => void (term.paste(text), term.focus()),
   });
   refresh();
-  void loadFonts()
-    .then(async () => {
-      if (!alive) return;
-      await openTerminalRenderer(term, host, () => alive, !readOnly);
-      if (!alive) return;
-      void ((opened = true), sizer.setAdoptShared(store.worker(workerId)?.open === true));
-      if (!deskThread.isThreadView() && (!inline || !document.hidden)) attach();
-    })
-    .catch((error: unknown) => {
-      if (alive) void (toast(`Could not open terminal: ${error}`, 'error'), modal.close());
-    });
+  if (!canThread) void openRaw();
   if (!inline) return;
   return {
     workerId,

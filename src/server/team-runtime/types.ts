@@ -21,7 +21,7 @@ export type TeamWorkers = {
   deskOccupied(deskId: string): boolean;
   pickSeat?(choose: (taken: (id: string) => boolean) => DeskDef | undefined): DeskDef | undefined;
   readonly officeDefault: AgentChoice | undefined;
-  hire(deskId: string, by: string, prompt: string, worktree: boolean, choice: Partial<AgentChoice>, lead: string, from?: string, branch?: string, images?: string[]): WorkerInfo | string;
+  hire(deskId: string, by: string, prompt: string, worktree: boolean, choice: Partial<AgentChoice>, lead: string, from?: string, branch?: string, images?: string[]): WorkerInfo | string | Promise<WorkerInfo | string>;
   prompt(id: string, text: string, queue?: boolean, images?: readonly string[]): string | undefined;
   urgentPrompt?(id: string, text: string, images?: readonly string[]): Promise<{ error?: string; interrupted?: boolean }>;
   cancelTurn?(id: string): boolean;
@@ -261,6 +261,7 @@ export type TeamRuntimeContext = {
   board(lead: string): TeamBoardMember[];
   canControlWatched(lead: WorkerInfo): boolean;
   cannotHire(w: WorkerInfo): string | undefined;
+  hireLimit(w: WorkerInfo): string | undefined;
   floorTreeContext(): FloorTreeContext & { workers: WorkerInfo[] };
   onPullState(w: WorkerInfo, pr: { number: number; url: string; title?: string; state: 'open' | 'merged' | 'closed'; createdAt?: number }, opts?: { excludeLead?: string; initialScan?: boolean }): void;
   inspectWorker(w: WorkerInfo, precomputed?: { last?: TeamEvent; open?: TeamEvent }): WorkerInspection;

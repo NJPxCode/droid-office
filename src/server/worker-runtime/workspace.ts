@@ -85,9 +85,9 @@ export function createWorkspace(ctx: WorkspaceDependencies) {
       return fail(`Could not write the workspace's brief: ${(err as Error).message}`);
     }
   }
-  async function addWorkspace(slug: string, repos: RepoSource[], start: WorktreeStart) {
+  async function addWorkspace(slug: string, repos: RepoSource[], start: WorktreeStart, branch?: string) {
     if (!repos.length) {
-      const wt = await ctx.trees.addForHire(slug, start);
+      const wt = await ctx.trees.addForHire(slug, start, undefined, ctx.dir, branch);
       if (typeof wt === 'string') return wt;
       const plan = await hireSetupStep(ctx.dir, path.join(ctx.dir, wt.path), ctx.dataDir);
       const finish = () => {
@@ -220,7 +220,7 @@ export function createWorkspace(ctx: WorkspaceDependencies) {
     const w = ctx.workers.get(id);
     const info = w?.info;
     if (!w || !info?.worktree) return undefined;
-    if (!info.repos?.length) return await syncBranch(w), ctx.trees.inspect(info.worktree);
+    if (!info.repos?.length) return await syncBranch(w), ctx.trees.inspect(info.worktree, undefined, Date.now() - info.createdAt < 60_000);
     const repos = await Promise.all(treesOf(info).map(async (t) => ({ name: t.name, state: await t.trees.inspect(t.ref) })));
     const sum = (k: 'dirty' | 'ahead' | 'unpushed') => repos.reduce((n, r) => n + r.state[k], 0);
     const errors = repos.filter((r) => r.state.error).map((r) => `${r.name}: ${r.state.error}`);
