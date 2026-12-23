@@ -10,7 +10,7 @@ import { DEFAULT_COPY, describeSetup, detectSetup, parsePatterns, parseSetupFile
 import { FloorSetup } from '../src/server/floor-setup.js';
 import { OfficePrompts } from '../src/server/prompts.js';
 import { Worktrees } from '../src/server/worktrees.js';
-import { inspectCheckout, planKey, readOverride, setupState, setupStep, writeOverride, writePlan, writeSetupScript } from '../src/server/worktree-setup.js';
+import { hireSetupStep, inspectCheckout, planKey, readOverride, setupState, setupStep, writeOverride, writePlan, writeSetupScript } from '../src/server/worktree-setup.js';
 import { setupFailedNote, setupLine } from '../src/server/workers.js';
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd, encoding: 'utf8' }).trim();
 function checkout(t: { after(fn: () => void): void }, files: Record<string, string> = {}): string {
@@ -58,7 +58,7 @@ function floorSetup(dir: string, gitFloor = true) {
   const setup = new FloorSetup('one', { name: 'One', dir, branch: gitFloor ? 'main' : undefined, forge: 'gitlab', agentCmd: 'droid' }, new OfficePrompts(data, () => {}), () => trees.startOf('main'));
   return { setup, trees, data };
 }
-test('the warning and automatic choice follow the fresh worker commit, not dirty files, and yield to a committed setup', (t) => {
+test('the warning and automatic choice follow the fresh worker commit, not dirty files, and yield to a committed setup', async (t) => {
   const dir = checkout(t, { 'cli/uv.lock': '', 'cli/pyproject.toml': '' });
   const { setup, trees, data } = floorSetup(dir);
   const file = path.join(dir, '.droid-office.json');
@@ -75,6 +75,7 @@ test('the warning and automatic choice follow the fresh worker commit, not dirty
   assert.equal(chosen.warning, undefined);
   assert.equal(chosen.override?.automatic, true);
   assert.equal(setupStep(dir, wt, data)?.setup, before.suggestion?.setup);
+  assert.equal((await hireSetupStep(dir, wt, data)).step?.setup, '(cd ./cli && uv sync)');
   assert.equal(floorSetup(dir).setup.read().warning, undefined);
   assert.throws(() => setup.save(null, 'owner', before.revision), /changed/);
   git(dir, 'checkout', '-qb', 'other');

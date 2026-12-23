@@ -36,12 +36,7 @@ type LifecycleDependencies = {
   readonly briefed: (w: Worker, prompt: string | undefined) => string | undefined;
   readonly buildingIdentity: (id: string) => WorkerInfo | undefined;
   readonly checkLost: (w: Worker, recheck?: boolean) => boolean;
-  readonly clearRepos: (
-    info: WorkerInfo,
-    cleanup: WorktreeCleanup | undefined,
-    landed?: string | undefined,
-    landedRepos?: Record<string, string | undefined> | undefined,
-  ) => Promise<{ note?: string | undefined; error?: string | undefined }>;
+  readonly clearRepos: (w: Worker, cleanup: WorktreeCleanup | undefined, landed?: string | undefined, landedRepos?: Record<string, string | undefined> | undefined) => Promise<{ note?: string | undefined; error?: string | undefined }>;
   readonly closing: () => boolean;
   readonly cwd: (info: WorkerInfo) => string;
   readonly current: (wt: { path: string; branch: string; base: string; from?: string | undefined; made?: string | undefined }) => Promise<{ path: string; branch: string; base: string; from?: string | undefined; made?: string | undefined }>;
@@ -216,7 +211,7 @@ export function createLifecycle(ctx: LifecycleDependencies) {
     if (!w.info.worktree) return {};
     if (shot) return ctx.dismissWorktrees(w);
     const name = w.info.name;
-    if (w.info.repos?.length) return ctx.clearRepos(w.info, cleanup, landed, landedRepos);
+    if (w.info.repos?.length) return ctx.clearRepos(w, cleanup, landed, landedRepos);
     // sendHome follows the live branch itself. Only inspection and keep need it here.
     const wt = cleanup && cleanup !== 'keep' ? w.info.worktree : await ctx.current(w.info.worktree);
     if (!cleanup) {
@@ -225,7 +220,7 @@ export function createLifecycle(ctx: LifecycleDependencies) {
       cleanup = 'all';
     }
     if (cleanup === 'keep') return { note: `Kept ${name}'s worktree and branch ${wt.branch}` };
-    const sent = await ctx.trees.sendHome(wt, cleanup);
+    const sent = await ctx.trees.sendHome(wt, cleanup, w.worktreeOwnership?.[ctx.dir]);
     return sent.error ? { error: `Couldn't delete ${name}'s worktree: ${sent.error}` } : { note: `Deleted ${name}'s ${sent.note}` };
   }
   return { start, resume, halt, forget, wakeAll, shoot, dismissTeam, kill, stopRecoveryTimer: () => clearTimeout(spoolTimer) };

@@ -9,16 +9,16 @@ export type DeskThreadController = {
   viewSwitch: HTMLElement | null;
   threadHost: HTMLElement | null;
   isThreadView(): boolean;
-  setThreadView(next: 'thread' | 'raw', focus?: boolean): void;
+  showRawForFind(): void;
   mount(opts: { net: Net; workerId: string; info: WorkerInfo; host: HTMLElement; onEnterThread: () => void; onEnterRaw: (focus: boolean) => void; onAfterSwitch: () => void }): void;
   update(w: WorkerInfo, up: boolean): void;
   refreshQuestion(w: WorkerInfo): void;
   dispose(): void;
 };
-export function createDeskThreadController(canThread: boolean): DeskThreadController {
+export function createDeskThreadController(canThread: boolean, openingFind: boolean): DeskThreadController {
   let thread: WorkerThread | undefined;
   let threadView: boolean | undefined;
-  let switchFn = (_next: 'thread' | 'raw', _focus = true) => {};
+  let switchFn = (_next: 'thread' | 'raw', _explicit = true) => {};
   const threadButton = canThread ? h('button.btn.sm', { type: 'button', 'data-tel': 'worker.thread', onclick: () => switchFn('thread') }, 'Thread') : null;
   const rawButton = canThread ? h('button.btn.sm', { type: 'button', 'data-tel': 'worker.terminal', onclick: () => switchFn('raw') }, 'Raw TTY') : null;
   const viewSwitch = canThread ? h('span.seg.term-view', { role: 'group', 'aria-label': 'Worker view' }, threadButton, rawButton) : null;
@@ -27,7 +27,7 @@ export function createDeskThreadController(canThread: boolean): DeskThreadContro
     viewSwitch,
     threadHost,
     isThreadView: () => !!threadView,
-    setThreadView: (next, focus = true) => switchFn(next, focus),
+    showRawForFind: () => switchFn('raw', false),
     mount({ net, workerId, info, host, onEnterThread, onEnterRaw, onAfterSwitch }) {
       if (!canThread || !threadHost) return;
       const question = h('section.dash-question', { 'aria-label': 'Question requiring input', hidden: true });
@@ -56,18 +56,19 @@ export function createDeskThreadController(canThread: boolean): DeskThreadContro
       try {
         saved = localStorage.getItem(`${THREAD_VIEW_KEY}${workerId}`) ?? fallback;
       } catch {}
-      switchFn = (next, focus = true) => {
+      switchFn = (next, explicit = true) => {
         if (!thread || !threadHost || threadView === (next === 'thread')) return;
         void ((threadView = next === 'thread'), (threadHost.hidden = !threadView), (host.hidden = threadView), threadButton?.classList.toggle('on', threadView), rawButton?.classList.toggle('on', !threadView));
         void (threadButton?.setAttribute('aria-pressed', String(threadView)), rawButton?.setAttribute('aria-pressed', String(!threadView)));
-        try {
-          localStorage.setItem(`${THREAD_VIEW_KEY}${workerId}`, next);
-        } catch {}
+        if (explicit)
+          try {
+            localStorage.setItem(`${THREAD_VIEW_KEY}${workerId}`, next);
+          } catch {}
         if (threadView) void (thread.activate(true), onEnterThread());
-        else void (onEnterRaw(focus), thread.activate(false));
+        else void (onEnterRaw(explicit), thread.activate(false));
         onAfterSwitch();
       };
-      switchFn(saved === 'raw' || saved === 'thread' ? saved : fallback, false);
+      switchFn(openingFind ? 'raw' : saved === 'raw' || saved === 'thread' ? saved : fallback, false);
     },
     update(w, up) {
       thread?.update(w, up);

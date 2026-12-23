@@ -112,7 +112,7 @@ export function createSeating(ctx: SeatingDependencies) {
     const name = pickUniqueWorkerName(NAMES, sameFloorNames, ctx.holds()?.liveNamesElsewhere?.() ?? [], ctx.holds()?.allNamesElsewhere?.() ?? []);
     const id = randomBytes(6).toString('hex');
     const slug = `${name.toLowerCase()}-${id.slice(0, 4)}`;
-    const seat = (prepared?: Exclude<ReturnType<Worktrees['create'] | SeatingDependencies['makeWorkspace']>, string>, setup?: (id: string) => string | undefined): WorkerInfo | string => {
+    const seat = (prepared?: Exclude<ReturnType<Worktrees['create'] | SeatingDependencies['makeWorkspace']>, string>, setup?: (id: string) => string | undefined, ownership?: Worker['worktreeOwnership']): WorkerInfo | string => {
       let wt: WorkerInfo['worktree'];
       let others: WorkerRepo[] | undefined;
       if (!worktree && fresh && kind === 'agent' && lead === undefined && !ssh) ctx.freshenCheckout(name);
@@ -159,8 +159,7 @@ export function createSeating(ctx: SeatingDependencies) {
       if (savedSessionId) w.hiredSession = true;
       if (forkSessionId) w.pendingFork = { sessionId: forkSessionId, prompt: text || undefined };
       ctx.notePrompt(w, shown ?? '');
-      // Branches created during checkout by hooks or another terminal predate this worker.
-      if (info.worktree) w.worktreeOwnership = Object.fromEntries(ctx.treesOf(info).map((t) => [t.dir, t.trees.ownership(t.ref.branch)]));
+      if (info.worktree) w.worktreeOwnership = ownership ?? Object.fromEntries(ctx.treesOf(info).map((t) => [t.dir, t.trees.ownership(t.ref.branch)]));
       if (wt) w.setupPlan = setup ? setup(id) : ctx.planSetup(id, wt, others);
       ctx.workers.set(id, w);
       ctx.launch(w, briefed(w, kind === 'shell' ? undefined : text || undefined), resumeSessionId);
@@ -205,13 +204,13 @@ export function createSeating(ctx: SeatingDependencies) {
           ? 'That desk is taken'
           : (check() ?? ctx.capacity?.full() ?? (kind === 'agent' ? ctx.modelGate(hire.model) : undefined));
     if (!why) {
-      let prepared: ReturnType<typeof made.finish>;
+      let workspace: ReturnType<typeof made.finish>;
       try {
-        prepared = made.finish();
+        workspace = made.finish();
       } catch (err) {
-        return [`Could not write the workspace's brief: ${(err as Error).message}`, await made.cancel()].filter(Boolean).join('. ');
+        return [`Could not finish the workspace: ${(err as Error).message}`, await made.cancel()].filter(Boolean).join('. ');
       }
-      return hire.seat(prepared, made.setup);
+      return hire.seat(workspace.prepared, made.setup, workspace.ownership);
     }
     const kept = await made.cancel();
     return kept ? `${why}. ${kept}` : why;

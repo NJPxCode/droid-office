@@ -110,7 +110,10 @@ private const val USER_LINES = 8
             sawLatest = visible && connected
         }
     }
-    DisposableEffect(feed, connected, visible) { if (connected && visible) { connection.send(ClientMsg.threadWatch(w.id, true, have = feed.latestHave(w.sessionId))) }; onDispose { if (connected && visible) { connection.send(ClientMsg.threadWatch(w.id, false)) } } }
+    DisposableEffect(feed, connected, visible, MissionControl.floorScope(data.floorId, w.id)) {
+        if (connected && visible) connection.send(ClientMsg.threadWatch(w.id, true, have = feed.latestHave(w.sessionId)))
+        onDispose { if (connected && visible) connection.send(ClientMsg.threadWatch(w.id, false)) }
+    }
     LaunchedEffect(feed, w.sessionId, connected, visible, polls) {
         if (!connected) { feed.disconnected(); state = feed.state; return@LaunchedEffect }
         if (!visible) return@LaunchedEffect

@@ -89,8 +89,12 @@ export function createWorkspace(ctx: WorkspaceDependencies) {
     if (!repos.length) {
       const wt = await ctx.trees.addForHire(slug, start);
       if (typeof wt === 'string') return wt;
-      const step = await hireSetupStep(ctx.dir, path.join(ctx.dir, wt.path), ctx.dataDir);
-      return { cancel: () => ctx.trees.cancelHire(wt), finish: () => wt, setup: (id: string) => saveSetup(id, [step]) };
+      const plan = await hireSetupStep(ctx.dir, path.join(ctx.dir, wt.path), ctx.dataDir);
+      const finish = () => {
+        plan.validate();
+        return { prepared: wt, ownership: { [ctx.dir]: ctx.trees.ownership(wt.branch) } };
+      };
+      return { cancel: () => ctx.trees.cancelHire(wt), finish, setup: (id: string) => saveSetup(id, [plan.step]) };
     }
     const projects = workspaceProjects(repos, start);
     if (typeof projects === 'string') return projects;
@@ -118,13 +122,27 @@ export function createWorkspace(ctx: WorkspaceDependencies) {
       else checkouts.push(wt);
     }
     if (errors.length) return [...errors, await cancel()].filter(Boolean).join('. ');
-    const steps: (SetupStep | undefined)[] = [];
+    const plans: Awaited<ReturnType<typeof hireSetupStep>>[] = [];
     // Copy-only setups can walk large untracked trees. Bound concurrent Git listings.
     for (let i = 0; i < projects.length; i += 3) {
       const batch = projects.slice(i, i + 3).map((p, j) => hireSetupStep(p.dir, path.join(ctx.dir, checkouts[i + j].path), i + j === 0 ? ctx.dataDir : path.join(p.dir, '.droid-office'), p.name));
-      steps.push(...(await Promise.all(batch)));
+      plans.push(...(await Promise.all(batch)));
     }
-    return { cancel, finish: () => finishWorkspace(repos, checkouts), setup: (id: string) => saveSetup(id, steps) };
+    const finish = () => {
+      for (const plan of plans) plan.validate();
+      // Hooks and other terminals can create branches while a sibling is checking out.
+      const ownership = Object.fromEntries(projects.map((p, i) => [p.dir, p.trees.ownership(checkouts[i].branch)]));
+      return { prepared: finishWorkspace(repos, checkouts), ownership };
+    };
+    return {
+      cancel,
+      finish,
+      setup: (id: string) =>
+        saveSetup(
+          id,
+          plans.map((p) => p.step),
+        ),
+    };
   }
   function finishWorkspace(repos: RepoSource[], [first, ...rest]: Checkout[]) {
     const { note, ...primary } = first;
@@ -174,7 +192,7 @@ export function createWorkspace(ctx: WorkspaceDependencies) {
     if (w.info.repos?.length) clearWorkspace(path.join(ctx.dir, workspaceOf(w.info)!));
     return { note: `Deleted ${w.info.name}'s worktrees and owned branches` };
   }
-  async function clearRepos(info: WorkerInfo, cleanup: WorktreeCleanup | undefined, landed?: string, landedRepos?: Record<string, string | undefined>): Promise<{ note?: string; error?: string }> {
+  async function clearRepos({ info, worktreeOwnership }: Worker, cleanup: WorktreeCleanup | undefined, landed?: string, landedRepos?: Record<string, string | undefined>): Promise<{ note?: string; error?: string }> {
     const trees = treesOf(info, landed, landedRepos);
     const { name } = info;
     const branch = info.worktree!.branch;
@@ -185,7 +203,7 @@ export function createWorkspace(ctx: WorkspaceDependencies) {
       cleanup = 'all';
     }
     if (cleanup === 'keep') return { note: `Kept ${name}'s worktrees and branch ${branch} in ${where}` };
-    const sent = await Promise.all(trees.map(async (t) => ({ name: t.name, ...(await t.trees.sendHome(t.ref, cleanup)) })));
+    const sent = await Promise.all(trees.map(async (t) => ({ name: t.name, ...(await t.trees.sendHome(t.ref, cleanup, worktreeOwnership?.[t.dir])) })));
     const errors = sent.filter((t) => t.error).map((t) => `${t.name}: ${t.error}`);
     return errors.length ? { error: `Couldn't delete all of ${name}'s worktrees: ${errors.join('; ')}` } : (clearWorkspace(path.join(ctx.dir, workspaceOf(info)!)), { note: reposHomeNote(name, branch, where, sent) });
   }

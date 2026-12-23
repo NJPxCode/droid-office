@@ -51,7 +51,7 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
   if (!info || info.remote) return;
   const canThread = !inline && info.kind === 'agent' && !info.cloud && !info.ssh;
   const readOnly = !!inline?.readOnly;
-  const deskThread = createDeskThreadController(canThread);
+  const deskThread = createDeskThreadController(canThread, !!find);
   let modalRef: Modal | undefined;
   let zoomBy: (dir: 1 | -1) => void = () => {};
   const header = inline ? undefined : createWorkerHeader({ net, workerId, info, viewSwitch: deskThread.viewSwitch, onChanges, onClose: () => modalRef?.close(), onZoomBy: (dir) => zoomBy(dir) });
@@ -232,7 +232,7 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
       workerId,
       modal,
       find: (f) => {
-        deskThread.setThreadView('raw', false);
+        deskThread.showRawForFind();
         if (mirror.ready) jumpTo(f);
         else pendingFind = f;
       },

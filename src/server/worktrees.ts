@@ -202,8 +202,8 @@ export class Worktrees extends FloorCheckout {
   inspect(wt: WorktreeRef, landed?: string): Promise<WorktreeState> {
     return inspect(this.existing, wt, landed);
   }
-  sendHome(wt: WorktreeRef, cleanup: 'worktree' | 'all'): Promise<SentHome> {
-    return sendHome(this.existing, wt, cleanup);
+  sendHome(wt: WorktreeRef, cleanup: 'worktree' | 'all', ownership?: WorktreeOwnership): Promise<SentHome> {
+    return sendHome(this.existing, wt, cleanup, ownership);
   }
   removeClean(wt: WorktreeRef, keepBranch: boolean, home = this.dir, ownership?: WorktreeOwnership): Promise<SentHome> {
     return removeClean(this.existing, wt, keepBranch, home, ownership);

@@ -4,6 +4,8 @@ A companion app for your phone. Pair it with your office once over Tailscale HTT
 
 Markdown cards keep their floating index in the visible portion of the card as you pinch and pan, and the surrounding surface follows the card's light or dark theme.
 
+Opening a worker on another floor keeps the loaded Thread visible and reconnects live updates when you arrive.
+
 <p>
   <img src="docs/workers.jpg" alt="The Workers tab: every worker across every floor, each with its floor, repository, model, status and task" width="24%">
   <img src="docs/home.jpg" alt="The Office tab: the floor chips, Mission Control's Orchestrator and Grok Bot, and the current floor's workers" width="24%">

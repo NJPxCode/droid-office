@@ -59,7 +59,7 @@ export async function inspect(ctx: ExistingWorktrees, wt: WorktreeRef, landed?: 
   }
   return state;
 }
-export async function sendHome(ctx: ExistingWorktrees, wt: WorktreeRef, cleanup: 'worktree' | 'all'): Promise<SentHome> {
+export async function sendHome(ctx: ExistingWorktrees, wt: WorktreeRef, cleanup: 'worktree' | 'all', ownership?: WorktreeOwnership): Promise<SentHome> {
   const cur = await ctx.followed(wt);
   let mode = cleanup;
   let gone = cur;
@@ -70,7 +70,7 @@ export async function sendHome(ctx: ExistingWorktrees, wt: WorktreeRef, cleanup:
     else {
       const work = await ctx.wouldLose(cur.made, [cur.branch]);
       if (work) void ((keptBranch = cur.made), (keptWhy = work));
-      if (await ctx.madeSince(cur.branch, cur.made)) {
+      if (!ownership?.existing.includes(cur.branch) && (await ctx.madeSince(cur.branch, cur.made))) {
         if (work) gone = { ...cur, made: undefined };
       } else if (work) mode = 'worktree';
       else void ((gone = { ...cur, branch: cur.made, made: undefined }), (keptBranch = undefined), (keptWhy = undefined));

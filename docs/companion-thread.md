@@ -4,6 +4,8 @@
 
 Web dashboard updates refresh the live line without walking unchanged transcript rows. New pages, deltas, display preferences, status, turn starts and delegate roster changes still reconcile rows. Editing a draft updates the send controls without rebuilding the queue or task list. Both companions skip receipt matching when the queue is empty, while tracking the latest sequence for the next send.
 
+When mobile opens a worker on a different floor, it keeps the loaded Thread and renews its live subscription on arrival. The Orchestrator's subscription spans the building.
+
 ## What to borrow, and why
 
 The [T3 product image](https://github.com/pingdotgg/t3code/blob/a154aa719262b714f65e043f020516cfb3764ef1/.github/readme/hero.webp) shows the distinction in one frame: on desktop, **Worked for 2m 14s** sits between the prompt and the answer, with changed files below; on the phone, **Read 1 file** is quiet but the pending command approval is unmistakable. Its renderer and [activity-log guide](https://github.com/pingdotgg/t3code/blob/a154aa719262b714f65e043f020516cfb3764ef1/docs/user/activity-log.md) explain what a still image cannot:
