@@ -73,7 +73,7 @@ internal abstract class TerminalPage(private val onMessage: (TerminalPage, PageM
                         p.send(TermPage.config(latestScale, latestView))
                         val feed = connection.feed(workerId)
                         p.clipboardWritable = { latestLive && feed != null && connection.feed(workerId) === feed && connection.link.value.phase == Phase.Connected && connection.data.value.synced }
-                        if (feed == null || !feed.listen(p.listener)) connection.resnapshot(workerId)
+                        connection.listenTerminal(workerId, p.listener)
                     }
                     PageMsg.Drawn -> { unavailable = false; drawn = true; navigation.onDrawn() }
                     is PageMsg.Matches -> if (navigation.page === p) navigation.accept(msg)

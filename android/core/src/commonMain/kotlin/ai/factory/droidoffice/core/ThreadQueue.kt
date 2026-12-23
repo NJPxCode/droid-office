@@ -39,6 +39,7 @@ class ThreadQueue(saved: String? = null) {
         if (sessionId != null && session != null && sessionId != session) { pending = emptyList(); consumed.clear(); sequence = -1 }
         if (sessionId != null) session = sessionId
         for (e in entries) sequence = maxOf(sequence, e.seq)
+        if (pending.isEmpty()) { consumed.clear(); return pending }
         for (e in entries.sortedBy { it.seq }) {
             if (e.role != ThreadRole.User || e.id in consumed) continue
             var matched = false

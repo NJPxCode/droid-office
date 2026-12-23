@@ -21,8 +21,17 @@ class TermFeed(private val maxPendingChars: Int = MAX_PENDING_CHARS) {
     private val pending = ArrayList<TermEvent>()
     private var pendingChars = 0
     private var listener: ((TermEvent) -> Unit)? = null
+    private var request: Any? = null
+    private var waitingForSnapshot = false
+    fun requested(sent: Boolean) {
+        if (sent) clear()
+        request = if (sent) Any() else null
+    }
+    fun pendingRequest(forListener: (TermEvent) -> Unit): Any? = if (listener === forListener) request else null
     private fun clear(next: TermEvent.Snapshot? = null) { snapshot = next; pending.clear(); pendingChars = 0 }
     fun push(e: TermEvent) {
+        if (e is TermEvent.Snapshot) { request = null; waitingForSnapshot = false }
+        else if (waitingForSnapshot) return
         listener?.let { return it(e) }
         if (e is TermEvent.Snapshot) { clear(e); return }
         if (snapshot == null) return
@@ -32,6 +41,7 @@ class TermFeed(private val maxPendingChars: Int = MAX_PENDING_CHARS) {
     }
     fun listen(l: (TermEvent) -> Unit): Boolean {
         val s = snapshot
+        waitingForSnapshot = s == null && request != null
         if (s != null) { l(s); pending.forEach { l(if (it is TermEvent.Data) it.copy(replayed = true) else it) } }
         clear(); listener = l; return s != null
     }

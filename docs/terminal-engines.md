@@ -8,7 +8,7 @@ Android Raw TTY packages the JavaScript, CSS and WASM inside the APK. The native
 
 The iOS companion packages the same terminal assets and opens them in a WKWebView. The shared Compose surface owns Phone/Desktop sizing, quick keys, Find and the live feed; a native text view handles iOS keyboard and composition input. The terminal page does not connect to the office itself.
 
-On Android and iOS, reading a Thread marks the worker open and keeps compact screen updates for questions. Only Raw TTY requests a checkpoint and live terminal bytes. If several views share a worker, the connection keeps streaming until the last Raw TTY closes and restores the current mode on reconnect.
+On Android and iOS, reading a Thread marks the worker open and keeps compact screen updates for questions. Only Raw TTY requests a checkpoint and live terminal bytes. If several views share a worker, the connection keeps streaming until the last Raw TTY closes and restores the current mode on reconnect. A newly ready terminal page waits for an in-flight checkpoint instead of requesting a second one, retrying after three seconds if the same request is still pending. The socket consumer decodes large messages off the UI thread in arrival order.
 
 A replacement snapshot closes Find on web and Mac. On Android, a replacement snapshot on an existing renderer closes Find, clears the query and keeps the reading position when the line is still in history. A fresh Android renderer can rerun a preserved query.
 

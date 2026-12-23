@@ -19,6 +19,28 @@ class TermFeedTest {
         assertEquals(null, back.update("detail", null))
     }
     @Test
+    fun readyCanWaitForTheCurrentRequestButNotAnEarlierPageOrConnection() {
+        val feed = TermFeed()
+        val events = mutableListOf<TermEvent>()
+        val page: (TermEvent) -> Unit = { events += it }
+        feed.requested(true)
+        assertFalse(feed.listen(page))
+        val first = requireNotNull(feed.pendingRequest(page))
+        feed.requested(true)
+        assertTrue(first !== feed.pendingRequest(page))
+        feed.unlisten(page)
+        assertEquals(null, feed.pendingRequest(page))
+        assertFalse(feed.listen(page))
+        feed.push(TermEvent.Data("old connection"))
+        feed.push(snap)
+        assertEquals(null, feed.pendingRequest(page))
+        feed.requested(true)
+        feed.push(TermEvent.Data("live"))
+        assertEquals(listOf(snap, TermEvent.Data("live")), events)
+        feed.requested(false)
+        assertEquals(null, feed.pendingRequest(page))
+    }
+    @Test
     fun whatArrivesBeforeThePageIsReadyIsReplayedInOrder() {
         val feed = TermFeed()
         feed.push(TermEvent.Data("before any snapshot"))

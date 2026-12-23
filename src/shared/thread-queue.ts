@@ -64,6 +64,7 @@ export class ThreadQueue {
     if (session && this.session && session !== this.session) void ((this.items = []), this.consumed.clear(), (this.sequence = -1));
     if (session) this.session = session;
     for (const entry of entries) this.sequence = Math.max(this.sequence, entry.seq);
+    if (!this.items.length) return this.consumed.clear(), this.items;
     for (const entry of [...entries].sort((a, b) => a.seq - b.seq)) {
       if (entry.role !== 'user' || this.consumed.has(entry.id)) continue;
       let matched = false;

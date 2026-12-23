@@ -154,10 +154,23 @@ private data class SessionEnd(val welcomed: Boolean, val reason: String, val unp
         val next = holds.value[workerId]
         if (previous?.streaming == next?.streaming) return
         if (next?.streaming == true) feeds[workerId] = TermFeed() else feeds.remove(workerId)
-        send(next?.attach(workerId) ?: ClientMsg.detach(workerId))
+        if (next == null) send(ClientMsg.detach(workerId)) else resnapshot(workerId)
     }
     fun feed(workerId: String): TermFeed? = feeds[workerId]
-    fun resnapshot(workerId: String) { holds.value[workerId]?.let { send(it.attach(workerId)) } }
+    fun resnapshot(workerId: String) {
+        val views = holds.value[workerId] ?: return
+        val sent = send(views.attach(workerId))
+        feeds[workerId]?.requested(sent)
+    }
+    fun listenTerminal(workerId: String, listener: (TermEvent) -> Unit) {
+        val feed = feeds[workerId] ?: return resnapshot(workerId)
+        if (feed.listen(listener)) return
+        val pending = feed.pendingRequest(listener) ?: return resnapshot(workerId)
+        scope.launch {
+            delay(3_000)
+            if (feeds[workerId] === feed && feed.pendingRequest(listener) === pending) resnapshot(workerId)
+        }
+    }
     fun goFloor(floorId: String): Boolean { val sent = send(ClientMsg.floorGo(floorId)); if (sent) scope.launch { _data.value.officeId?.let { id -> store.update(id) { it.copy(lastFloor = floorId) } } }; return sent }
     fun reorderFloor(floorId: String, before: String?): Boolean = send(ClientMsg.floorReorder(floorId, before))
     suspend fun hireSetupWorker(plan: WorktreeSetupState, prompt: String, model: String?, effort: String?): String? {
@@ -311,7 +324,17 @@ private data class SessionEnd(val welcomed: Boolean, val reason: String, val unp
         try {
             for (e in events) {
                 when (e) {
-                    is SocketEvent.Text -> { val msg = Protocol.decode(e.text) ?: continue; if (msg is ServerMsg.Welcome) { welcomed = true; _link.value = Link(Phase.Connected, office.id, base = base, kind = kind); for ((id, views) in holds.value) ws.send(views.attach(id)) }; handle(office.id, msg) }
+                    is SocketEvent.Text -> {
+                        // Await each decode so a delta can never overtake its checkpoint.
+                        val msg = if (e.text.length < 16_384) Protocol.decode(e.text) else withContext(Dispatchers.Default) { Protocol.decode(e.text) }
+                        if (msg == null) continue
+                        if (msg is ServerMsg.Welcome) {
+                            welcomed = true
+                            _link.value = Link(Phase.Connected, office.id, base = base, kind = kind)
+                            for (id in holds.value.keys) resnapshot(id)
+                        }
+                        handle(office.id, msg)
+                    }
                     is SocketEvent.Closed -> return SessionEnd(welcomed, e.reason, unpaired = e.code == CLOSE_UNPAIRED)
                     is SocketEvent.Failed -> return SessionEnd(welcomed, if (e.code == 401) "The office refused the connection" else e.reason, unpaired = e.code == 401 && auth is OfficeAuth.Device)
                     SocketEvent.Upgrade -> return SessionEnd(welcomed, "Moving to a better route", upgrade = true)
