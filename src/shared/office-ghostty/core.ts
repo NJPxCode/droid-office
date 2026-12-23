@@ -116,6 +116,7 @@ export class OfficeGhosttyCore implements W.TerminalCore {
   getResponse = (): string | null => (this._disposed || !this._io.res.length ? null : (this._io.res.shift() ?? null));
   getScrollbackCount = (): number => (this._live() ? Math.min(this._physSb(), this._sbLines) : 0);
   getScrollbackDiscardedCount = (): number => (this._live() ? this._sb.logDisc : 0);
+  getScrollbackRow = (offset: number): readonly A.OfficeCellData[] | null => (this._live() ? this._ensureSbRow(offset) : null);
   getScrollbackLineLen = (offset: number): number => (this._live() ? (this._ensureSbRow(offset)?.length ?? 0) : 0);
   getCell = (row: number, col: number): A.OfficeCellData => (!this._live() || row < 0 || row >= this._rows || col < 0 || col >= this._cols ? A.BLANK_CELL : (this._ensureViewport(), this._vp.cells[row]?.[col] ?? A.BLANK_CELL));
   getRowMetadata = (row: number): W.TerminalRowMetadata | null => (!this._live() || !Number.isInteger(row) || row < 0 || row >= this._rows ? null : (this._ensureViewport(), this._vp.meta[row] ? { ...this._vp.meta[row]! } : null));
@@ -661,6 +662,11 @@ export class OfficeGhosttyCore implements W.TerminalCore {
     const styles = new Map<number, A.DecodedStyle>();
     const out: A.OfficeCellData[] = new Array(len);
     for (let col = 0; col < len; col++) {
+      const plain = A.plainCell(this._view(), ptr + col * 8);
+      if (plain) {
+        out[col] = plain;
+        continue;
+      }
       const raw = A.decodeRawCell(this._view(), ptr + col * 8);
       let style = raw.styleId ? styles.get(raw.styleId) : undefined;
       if (raw.styleId && !style) {
@@ -719,6 +725,11 @@ export class OfficeGhosttyCore implements W.TerminalCore {
       this._view().setUint16(ref + 4, col, true);
       if (this._ex.ghostty_grid_ref_cell(ref, cellPtr) !== A.OK) {
         out[col] = A.BLANK_CELL;
+        continue;
+      }
+      const plain = A.plainCell(this._view(), cellPtr);
+      if (plain) {
+        out[col] = plain;
         continue;
       }
       const raw = A.decodeRawCell(this._view(), cellPtr);

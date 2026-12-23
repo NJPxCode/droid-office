@@ -46,6 +46,8 @@ node tools/vendor-wterm-dom.mjs --upstream=/tmp/wterm/packages/@wterm/dom
    - A glyph counts as color only if the font painted it in color. Text symbols with an emoji form (✔ ⚠ ☐) take the cell's color.
 5. **GPU text during wheel input (`dist/wterm.js`)**: a wheel event brings the DOM text current only when it can scroll back into history, and never hides the GPU canvas itself. The canvas scrolls with the rows, and the render after a scroll that leaves the tail hides it. Wheel events past the end or sent to the application no longer alternate between GPU and DOM text.
 
+6. **DOM text during live output (`dist/renderer.js`)**: a mounted history row skips rebuilding its spans when the Office core confirms that all its cells still match. Row metadata is always refreshed. ASCII runs use their text directly for cursor splits.
+
 ## Fixed upstream
 
 - **Issue #305 (`_setScrollTop` forced layout on ALT frames)**: upstream #329 skips a frame's `scrollTop` write when it would move less than one pixel, except for explicit restores.

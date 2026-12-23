@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as pty from '@lydell/node-pty';
 import type { TerminalCheckpoint } from '../shared/terminal-snapshot.js';
-export const PTY_PROTOCOL = 7;
+export const PTY_PROTOCOL = 8;
 export const SCROLLBACK = 3000;
 export type SpawnOpts = { file: string; args: string[]; cwd: string; env: Record<string, string>; cols: number; rows: number; prelude?: string };
 export type PtyExit = { exitCode: number; error?: string; lost?: boolean };

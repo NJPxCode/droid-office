@@ -606,7 +606,6 @@ export class Renderer {
         };
         let runStyle = "";
         let runText = "";
-        let runCells = [];
         let runStart = 0;
         let runLinkKey = "";
         let runLinkUri;
@@ -649,9 +648,9 @@ export class Renderer {
             const append = (className, style, text) => appendContent(cellSpanPart(className, style, text), runLinkKey, runLinkUri);
             if (cursorCol >= runStart && cursorCol < endCol) {
                 const offset = cursorCol - runStart;
-                const before = runCells.slice(0, offset).join("");
-                const cursorChar = runCells[offset] || " ";
-                const after = runCells.slice(offset + 1).join("");
+                const before = runText.slice(0, offset);
+                const cursorChar = runText[offset] || " ";
+                const after = runText.slice(offset + 1);
                 if (before) {
                     const style = columnStyle(offset) + runStyle;
                     append("", style, before);
@@ -659,16 +658,15 @@ export class Renderer {
                 const cursorStyle = cursorCellStyle(runStyle);
                 append("term-cursor", cursorStyle, cursorChar);
                 if (after) {
-                    const style = columnStyle(runCells.length - offset - 1) + runStyle;
+                    const style = columnStyle(runText.length - offset - 1) + runStyle;
                     append("", style, after);
                 }
             }
             else {
-                const style = columnStyle(runCells.length) + runStyle;
+                const style = columnStyle(runText.length) + runStyle;
                 append("", style, runText);
             }
             runText = "";
-            runCells = [];
         };
         const appendStyledSpan = (className, style, text, linkKey, linkUri) => {
             appendContent(cellSpanPart(className, style, text), linkKey, linkUri);
@@ -770,7 +768,6 @@ export class Renderer {
                 runLinkKey = "";
                 runLinkUri = undefined;
                 runText = "";
-                runCells = [];
                 runStart = col + 1;
                 continue;
             }
@@ -789,7 +786,6 @@ export class Renderer {
                     runLinkKey = "";
                     runLinkUri = undefined;
                     runText = "";
-                    runCells = [];
                     runStart = col + 1;
                     continue;
                 }
@@ -803,7 +799,6 @@ export class Renderer {
                 runLinkKey = "";
                 runLinkUri = undefined;
                 runText = "";
-                runCells = [];
                 runStart = col + 2;
                 continue;
             }
@@ -820,7 +815,6 @@ export class Renderer {
                 runLinkKey = "";
                 runLinkUri = undefined;
                 runText = "";
-                runCells = [];
                 runStart = col + 1;
             }
             else {
@@ -855,12 +849,10 @@ export class Renderer {
                     runLinkKey = cellLinkKey;
                     runLinkUri = cellLinkUri;
                     runText = ch;
-                    runCells = [ch];
                     runStart = col;
                 }
                 else {
                     runText += ch;
-                    runCells.push(ch);
                 }
             }
         }
@@ -942,8 +934,12 @@ export class Renderer {
     }
     _updateScrollbackRow(core, sbOffset, rowEl) {
         const lineLen = core.getScrollbackLineLen(sbOffset);
-        this._buildRowContent(rowEl, (col) => core.getScrollbackCell(sbOffset, col), lineLen, -1, -1);
+        const prior = this.rowText.get(rowEl)?.snapshot;
+        const snapshot = core.scrollbackSnapshot?.(sbOffset, prior);
+        if (!snapshot || snapshot !== prior || this.colorsChanged)
+            this._buildRowContent(rowEl, (col) => core.getScrollbackCell(sbOffset, col), lineLen, -1, -1);
         const content = this.rowText.get(rowEl);
+        content.snapshot = snapshot;
         const metadata = core.getScrollbackRowMetadata?.(sbOffset);
         content.metadata =
             metadata && lineLen <= this.cols ? { ...metadata } : null;

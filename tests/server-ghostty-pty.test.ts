@@ -61,7 +61,7 @@ class FakeLocalPty implements Pty {
   }
 }
 const fakeHost = (pty: Pty): PtyHost => ({ ready: async () => {}, spawn: () => pty, attach: async () => undefined, close: () => {} }) as unknown as PtyHost;
-test('PTY_PROTOCOL is bumped to 7 for binary ghostty-v1 checkpoints and ordered resized framing', () => void assert.equal(PTY_PROTOCOL, 7));
+test('PTY_PROTOCOL refreshes detached hosts for the shared Ghostty decoder', () => void assert.equal(PTY_PROTOCOL, 8));
 test('WorkerManager orders hosted mirror resize and events.resize at the host resized boundary, while local PTYs stay synchronous', async (t) => {
   const hostedDir = tmpDir(t);
   const hostedPty = new FakeHostedPty();
