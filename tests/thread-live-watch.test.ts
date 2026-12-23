@@ -46,6 +46,36 @@ test('watch starts with idle live settings and a repaint pushes a changed live s
   void (hub.notifyWorker('worker'), await new Promise((resolve) => setTimeout(resolve, 60)), assert.equal(sent.filter((msg) => msg.t === 'thread.live').length, count, 'the same rev is not pushed again'));
   void ((current = liveState(2, 'Streaming...')), hub.screenChanged('worker'), await waitUntil(() => sent.some((msg) => msg.t === 'thread.live' && msg.live.rev === 2)));
 });
+test('a rewind during live computation cannot publish the previous session', async (t) => {
+  let sessionId = 'original';
+  const sent: ThreadWatchMsg[] = [];
+  const hub = new ThreadWatchHub({
+    workerThreads: {
+      read: async (source) => ({ sessionId: source.sessionId, entries: [], hasMore: false }),
+      sessionPaths: async () => undefined,
+      sessionPathsSync: () => undefined,
+      childSession: async () => undefined,
+    },
+    resolveWorker: () => ({ kind: 'local', floorId: null, busy: false, local: { sessionId, cwd: '/tmp/thread-live-watch' } }),
+    live: async () => {
+      if (sessionId === 'original') {
+        sessionId = 'rewound';
+        hub.notifyWorker('worker');
+        return liveState(1);
+      }
+      return liveState(2);
+    },
+    send: (_, msg) => sent.push(msg),
+    localCoalesceMs: 1,
+  });
+  t.after(() => hub.close());
+  hub.watch('web', 'worker', true);
+  await waitUntil(() => sent.some((msg) => msg.t === 'thread.snapshot' && msg.sessionId === 'rewound'));
+  assert.deepEqual(
+    sent.map((msg) => msg.sessionId),
+    ['rewound', 'rewound'],
+  );
+});
 test('new and returning clients receive unchanged live settings without duplicating existing clients', async (t) => {
   const page = { sessionId: 'session-one', entries: [], hasMore: false };
   let computations = 0;

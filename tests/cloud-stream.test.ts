@@ -45,6 +45,21 @@ const COMPUTER = {
   computerIdentity: { publicKey: 'GtSzvU7iBsjXE/Hi8VyK52xPMo2Z3DJ0SLzNwIkvDUc=', keyId: 'test-key-id', algorithm: 'X25519' },
 };
 const parsed = (raw: readonly unknown[]) => raw.map(messageOf).filter((m): m is FactoryMessage => !!m);
+test('interleaved text deltas keep earlier pages intact and canonical messages can reorder the stream', () => {
+  const stream = new CloudStreamMessages(parsed([USER]));
+  stream.event(DELTA);
+  const before = stream.event({ ...DELTA, messageId: 'other', type: 'thinking_text_delta' });
+  const after = stream.event({ ...DELTA, textDelta: '!' });
+  assert.deepEqual(before[1].blocks, [{ type: 'text', text: 'ok' }]);
+  assert.deepEqual(after[1].blocks, [{ type: 'text', text: 'ok!' }]);
+  assert.deepEqual(after[2].blocks, [{ type: 'thinking', text: 'ok' }]);
+  const final = stream.event({ type: 'create_message', message: ASSISTANT });
+  assert.deepEqual(
+    final.map((m) => m.id),
+    [USER.id, 'other', ASSISTANT.id],
+  );
+  assert.deepEqual(final[2].blocks, ASSISTANT.content);
+});
 class Client implements CloudStreamClient {
   message: (message: unknown) => void = () => {};
   closed: () => void = () => {};

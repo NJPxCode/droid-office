@@ -25,11 +25,13 @@ export type ThreadNarrationRead = { file?: string; rebuilt: boolean; records: Th
 type Projection = { text: string; since: number; entries: ThreadEntry[]; tools: Map<string, ThreadEntry>; bytes: number; seq: number; dropped: boolean; before: number; drops?: string; blocked?: string; lastAt?: number };
 type CachedSession = {
   file?: string;
+  fileStamp?: string;
   stamp?: string;
   inode?: string;
   size: number;
   position: number;
   pending: Buffer;
+  pendingBytes: number;
   oversized: boolean;
   head: Buffer;
   tail: Buffer;
@@ -95,6 +97,7 @@ function visibleMessage(row: Record<string, unknown>): { message: Record<string,
 }
 export class WorkerThreadReader {
   private sessions = new Map<string, CachedSession>();
+  private revision = 0;
   private files = new WorkspaceTexts();
   private heads = new Map<string, { calling?: string; tool?: string }>();
   constructor(
@@ -346,6 +349,7 @@ export class WorkerThreadReader {
       size: 0,
       position: 0,
       pending: Buffer.alloc(0),
+      pendingBytes: 0,
       oversized: false,
       head: Buffer.alloc(0),
       tail: Buffer.alloc(0),
@@ -409,16 +413,28 @@ export class WorkerThreadReader {
       const info = await handle.stat();
       const inode = `${info.dev}:${info.ino}`;
       const stamp = `${inode}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
-      if (stamp === state.stamp) return false;
+      // Two rewrites can share a filesystem clock tick. Check the saved suffix
+      // before reusing the projection, even if the file length is unchanged.
+      if (stamp === state.fileStamp && (await this.bytes(handle, state.position - state.tail.length, state.tail.length)).equals(state.tail)) return false;
       let reset = state.inode !== inode || info.size <= state.size;
       if (!reset && state.position) {
         const head = await this.bytes(handle, 0, state.head.length);
         const tail = await this.bytes(handle, state.position - state.tail.length, state.tail.length);
         reset = !head.equals(state.head) || !tail.equals(state.tail);
       }
-      if (reset) void ((state.position = 0), (state.pending = Buffer.alloc(0)), (state.oversized = false), (state.projection = projection(Infinity, state.projection.since, state.projection.drops)));
+      if (reset) {
+        state.position = state.pendingBytes = 0;
+        state.pending = Buffer.alloc(0);
+        state.oversized = false;
+        state.linked = undefined;
+        state.projection = projection(Infinity, state.projection.since, state.projection.drops);
+      }
       void (await this.consume(handle, state, info.size, record), (state.head = await this.bytes(handle, 0, Math.min(256, state.position))));
-      void ((state.tail = await this.bytes(handle, Math.max(0, state.position - 256), Math.min(256, state.position))), (state.inode = inode), (state.size = info.size), (state.stamp = stamp));
+      state.tail = await this.bytes(handle, Math.max(0, state.position - 256), Math.min(256, state.position));
+      state.inode = inode;
+      state.size = info.size;
+      state.fileStamp = stamp;
+      state.stamp = `${stamp}:${++this.revision}`;
       return reset;
     } finally {
       await handle.close();
@@ -438,17 +454,29 @@ export class WorkerThreadReader {
       let start = 0;
       for (let at = chunk.indexOf(10); at >= 0; at = chunk.indexOf(10, start)) {
         const part = chunk.subarray(start, at);
-        if (!state.oversized && state.pending.length + part.length <= LINE_BYTES) {
-          const line = Buffer.concat([state.pending, part]).toString('utf8');
-          const offset = chunkStart + start - state.pending.length;
+        if (!state.oversized && state.pendingBytes + part.length <= LINE_BYTES) {
+          const line = state.pendingBytes ? Buffer.concat([state.pending.subarray(0, state.pendingBytes), part]).toString('utf8') : part.toString('utf8');
+          const offset = chunkStart + start - state.pendingBytes;
           if (record) record(line, offset);
           else await this.record(state.projection, line, offset);
         } else if (!record) this.add(state.projection, { id: `oversized:${state.projection.seq}`, role: 'system', kind: 'notice', text: 'A conversation record was too large to display.' });
-        void ((state.pending = Buffer.alloc(0)), (state.oversized = false), (start = at + 1));
+        if (state.pendingBytes) state.pending = Buffer.alloc(0);
+        void ((state.pendingBytes = 0), (state.oversized = false), (start = at + 1));
       }
-      if (start < chunk.length && !state.oversized)
-        if (state.pending.length + chunk.length - start > LINE_BYTES) void ((state.pending = Buffer.alloc(0)), (state.oversized = true));
-        else state.pending = Buffer.concat([state.pending, chunk.subarray(start)]);
+      if (start === chunk.length || state.oversized) continue;
+      const needed = state.pendingBytes + chunk.length - start;
+      if (needed > LINE_BYTES) {
+        void ((state.pending = Buffer.alloc(0)), (state.pendingBytes = 0), (state.oversized = true));
+        continue;
+      }
+      // Grow geometrically instead of recopying a multi-MiB image for each chunk.
+      if (needed > state.pending.length) {
+        const buffer = Buffer.alloc(Math.min(LINE_BYTES, Math.max(needed, state.pending.length * 2)));
+        state.pending.copy(buffer, 0, 0, state.pendingBytes);
+        state.pending = buffer;
+      }
+      chunk.copy(state.pending, state.pendingBytes, start);
+      state.pendingBytes = needed;
     }
     // The final unterminated record stays pending, and is never parsed until its newline arrives.
   }

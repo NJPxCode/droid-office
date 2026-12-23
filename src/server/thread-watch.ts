@@ -316,7 +316,7 @@ export class ThreadWatchHub {
           return;
         }
         if (page.error && !entry.hasSnapshot) return;
-        void (await this.pushLive(entry, page, target.local), this.push(entry, page));
+        await this.publish(entry, page, target);
         return;
       }
       const page = await this.opts.readCloud?.(entry.workerId);
@@ -328,10 +328,7 @@ export class ThreadWatchHub {
         return;
       }
       if (target.cloudSessionId && !page.error && page.sessionId !== target.cloudSessionId) return;
-      await this.pushLive(entry, page.error ? { ...page, sessionId: target.cloudSessionId } : page);
-      if (entry.closed || entry.sessionKey !== key) return;
-      if (page.error && !entry.hasSnapshot) return;
-      this.push(entry, page);
+      await this.publish(entry, page, target);
     } finally {
       entry.reading = false;
       if (entry.again && !this.stopped && !entry.closed && entry.clients.size) void ((entry.again = false), this.schedule(entry, nextDelay));
@@ -354,19 +351,30 @@ export class ThreadWatchHub {
     const seeded = this.clientSeeds.get(clientId)?.get(key);
     return seeded && seeded.rev === rev ? seeded : this.recentPages.get(key)?.get(rev);
   }
-  private async pushLive(entry: WorkerWatch, page: ThreadPage, session?: ThreadSession): Promise<void> {
-    if (entry.child || !this.opts.live) return;
-    const key = entry.sessionKey;
-    const live = await this.opts.live(entry.workerId, page.entries, session);
-    if (!live || this.stopped || entry.closed || !entry.clients.size || entry.sessionKey !== key) return;
-    const msg: ThreadLivePushMsg = { t: 'thread.live', workerId: entry.workerId, ...(page.sessionId ? { sessionId: page.sessionId } : {}), live };
-    for (const clientId of entry.clients) {
-      const sub = entry.subs.get(clientId);
-      if (sub?.liveRev === live.rev) continue;
-      if (sub) sub.liveRev = live.rev;
-      else entry.subs.set(clientId, { liveRev: live.rev });
-      this.opts.send(clientId, msg);
+  private async publish(entry: WorkerWatch, page: ThreadPage, target: WatchedThreadTarget): Promise<void> {
+    if (entry.closed || this.stopped) return;
+    if (!entry.child && this.opts.live) {
+      const key = sessionKeyOf(target);
+      const live = await this.opts.live(entry.workerId, page.entries, target.local);
+      if (this.stopped || entry.closed || !entry.clients.size) return;
+      const current = this.opts.resolveWorker(entry.workerId);
+      if (!current || entry.sessionKey !== key || sessionKeyOf(current) !== key || current.busy !== target.busy) {
+        entry.again = true;
+        return;
+      }
+      if (live) {
+        const sessionId = page.error && target.kind === 'cloud' ? target.cloudSessionId : page.sessionId;
+        const msg: ThreadLivePushMsg = { t: 'thread.live', workerId: entry.workerId, ...(sessionId ? { sessionId } : {}), live };
+        for (const clientId of entry.clients) {
+          const sub = entry.subs.get(clientId);
+          if (sub?.liveRev === live.rev) continue;
+          if (sub) sub.liveRev = live.rev;
+          else entry.subs.set(clientId, { liveRev: live.rev });
+          this.opts.send(clientId, msg);
+        }
+      }
     }
+    if (!page.error || entry.hasSnapshot) this.push(entry, page);
   }
   private push(entry: WorkerWatch, page: ThreadPage): void {
     const state = toSnapshotState(page);

@@ -1541,6 +1541,7 @@ export async function startServer(cfg: Config) {
               const selected = child ? await workerThreads.childSession(source, child) : source;
               if (!selected) return none('That subagent conversation does not belong to the Orchestrator.');
               const page = await workerThreads.read(selected, before, busy);
+              if (clients.get(c.id) !== c) return;
               if (orch.threadSession(ORCHESTRATOR_ID)?.sessionId !== source.sessionId) return none('The Orchestrator’s conversation changed. Read the thread again.');
               sendTo(c, threadWatches.prepareReadReply(c.id, ORCHESTRATOR_ID, request, page, { before, child, have }));
             })();
@@ -1901,6 +1902,7 @@ export async function startServer(cfg: Config) {
         if (remote && floor) {
           const sessionId = cloudOwner?.info.sessionId;
           void remote.then((page) => {
+            if (clients.get(c.id) !== c) return;
             const still = cloud.find(workerId);
             if (floors.get(floor.id) !== floor || still?.info.sessionId !== sessionId) return none('The active floor or worker session changed. Read the thread again.');
             sendTo(c, threadWatches.prepareReadReply(c.id, workerId, request, page, { before, child, have }));
@@ -1916,6 +1918,7 @@ export async function startServer(cfg: Config) {
           const selected = child ? await workerThreads.childSession(source, child) : source;
           if (!selected) return none('That subagent conversation does not belong to this worker.');
           const page = await workerThreads.read(selected, before, busy);
+          if (clients.get(c.id) !== c) return;
           const current = floor.workers.threadSession(workerId);
           if (floors.get(floor.id) !== floor || current?.sessionId !== source.sessionId || current.cwd !== source.cwd) return none('The active floor or worker session changed. Read the thread again.');
           sendTo(c, threadWatches.prepareReadReply(c.id, workerId, request, page, { before, child, have }));
