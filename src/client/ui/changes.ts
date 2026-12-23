@@ -185,11 +185,14 @@ export function openChanges(net: Net, workerId: string, onTerminal?: () => void,
     }
     void ((loading = true), (requestedSig = f.sig), net.send({ t: 'changes.diff', workerId, path: selected, repo }));
   };
-  const select = (p: string | null) => {
-    if (p === selected) return;
-    void ((selected = p), (shownSig = null), renderList(), renderDiffHead(), diffBody.replaceChildren());
-    if (p) requestDiff();
-    else renderEmpty();
+  const select = (index: number) => {
+    const file = state?.files[index];
+    if (!file || file.path === selected) return;
+    const previous = list.querySelector('li.on');
+    const row = list.children[index];
+    void (previous?.classList.remove('on'), previous?.setAttribute('aria-selected', 'false'));
+    void (row.classList.add('on'), row.setAttribute('aria-selected', 'true'), row.scrollIntoView({ block: 'nearest' }));
+    void ((selected = file.path), (shownSig = null), renderDiffHead(), diffBody.replaceChildren(), requestDiff());
   };
   const renderEmpty = () => {
     diffHead.replaceChildren();
@@ -209,10 +212,10 @@ export function openChanges(net: Net, workerId: string, onTerminal?: () => void,
     if (!s) return;
     const n = s.files.length;
     filesHead.textContent = n ? `${n}${s.more ? '+' : ''} changed file${n > 1 || s.more ? 's' : ''}` : 'Changed files';
-    for (const f of s.files) {
+    for (const [index, f] of s.files.entries()) {
       const li = h(
         'li.list-row',
-        { class: f.path === selected ? 'on' : '', role: 'option', 'aria-selected': f.path === selected ? 'true' : 'false', tabindex: -1, onclick: () => select(f.path) },
+        { class: f.path === selected ? 'on' : '', role: 'option', 'aria-selected': f.path === selected ? 'true' : 'false', tabindex: -1, onclick: () => select(index) },
         h('span.list-icon', {}, statusLetter(f, STATUS_WORD[f.status])),
         h('span.list-main', {}, pathLabel(f.path)),
         h('span.list-end', {}, h('span.dirty', f.uncommitted ? { class: 'on', title: 'Not committed yet' } : {}), plusMinus(f.additions, f.deletions, f.binary)),
@@ -261,15 +264,25 @@ export function openChanges(net: Net, workerId: string, onTerminal?: () => void,
     branch.title = branch.textContent;
   };
   const onState = (s: ChangesState) => {
+    const old = state;
     void ((state = s), renderHeader(), renderFooter());
+    const unchanged =
+      old &&
+      old.more === s.more &&
+      old.files.length === s.files.length &&
+      s.files.every((f, i) => {
+        const last = old.files[i];
+        return last.path === f.path && last.status === f.status && last.binary === f.binary && last.uncommitted === f.uncommitted && last.additions === f.additions && last.deletions === f.deletions;
+      });
+    if (!unchanged) renderList();
     const f = selected ? s.files.find((x) => x.path === selected) : undefined;
     if (!f) {
-      void ((selected = null), (shownSig = null), renderList());
-      if (s.files.length) select(s.files[0].path);
+      void ((selected = null), (shownSig = null));
+      if (s.files.length) select(0);
       else renderEmpty();
       return;
     }
-    void (renderList(), renderDiffHead());
+    renderDiffHead();
     if (shownSig !== null && shownSig !== f.sig && !loading) requestDiff();
   };
   const onMsg = (msg: ServerMsg) => {
@@ -292,8 +305,7 @@ export function openChanges(net: Net, workerId: string, onTerminal?: () => void,
   const move = (delta: number) => {
     if (!state?.files.length) return;
     const i = state.files.findIndex((f) => f.path === selected);
-    const next = state.files[Math.max(0, Math.min(state.files.length - 1, i + delta))];
-    if (next) select(next.path);
+    select(Math.max(0, Math.min(state.files.length - 1, i + delta)));
   };
   el.addEventListener('keydown', (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;

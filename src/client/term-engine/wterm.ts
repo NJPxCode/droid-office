@@ -134,8 +134,20 @@ export class WTermAdapter {
     const { baseY, viewportY } = this.buffer.active;
     if (pending?.revision === this.readerRevision) return pending;
     const [c, el] = [this.core, this.root];
-    if (!c || !el || (redraw ? this.isAtTail() : !this.paintPending && viewportY >= baseY)) return;
+    if (!c || !el || (redraw && this.isAtTail())) return;
     const savedRevision = this.readerRevision;
+    // A shared live grid can be taller than this window even with no history.
+    // viewportY stops at baseY, so retain the actual row inside the grid.
+    if (!redraw && !this.paintPending && viewportY >= baseY) {
+      if (!el.clientHeight || this.isAtTail()) return;
+      const row = el.scrollTop / this.rowHeight - baseY;
+      return Object.assign(
+        () => {
+          if (this.root === el && (explicit || this.readerRevision === savedRevision)) el.scrollTop = (c.getScrollbackCount() + row) * this.rowHeight;
+        },
+        { revision: savedRevision },
+      );
+    }
     const inset = redraw ? parseFloat(getComputedStyle(el).paddingTop) / this.rowHeight : 0;
     const position = (this.paintPending || redraw ? el.scrollTop / this.rowHeight : viewportY + ((this.readerRow ?? 0) % 1)) - inset;
     const [startRow, fraction] = [Math.max(0, Math.floor(position)), position - Math.max(0, Math.floor(position))];

@@ -96,8 +96,11 @@ async function checkoutHistory(ctx: ExistingWorktrees, wt: WorktreeRef, ownershi
   // A branch advanced outside this checkout need not appear in its HEAD log.
   if (!matched || !live || previous.has(live) || !created || !log.startsWith(`${created.current} `) || ownership.reflog !== branchLogIdentity(ctx.commonDir(), ownership.branch)) return { previous, secondary: false };
   // Git records the starting commit but not which checkout created the ref.
-  // Never delete the last branch protecting an unpublished starting point.
-  return { previous, secondary: !(await ctx.wouldLose(created.tip)) };
+  // A detached floor HEAD is not a lasting reference to that commit.
+  const floor = ctx.currentBranch();
+  const retained = floor && floor !== ownership.branch && floor !== live ? [`refs/heads/${floor}`] : [];
+  const unpublished = await ctx.git(['rev-list', '-1', created.tip, '--not', '--remotes', ...retained, '--']).catch(() => undefined);
+  return { previous, secondary: unpublished === '' };
 }
 export async function sendHome(ctx: ExistingWorktrees, wt: WorktreeRef, cleanup: 'worktree' | 'all', ownership?: WorktreeOwnership): Promise<SentHome> {
   const cur = await ctx.followed(wt);

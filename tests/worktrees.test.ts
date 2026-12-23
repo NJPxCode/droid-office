@@ -166,23 +166,24 @@ for (const mode of ['all', 'shot'])
       assert.equal(f.git('branch', '--list', '--format=%(objectname)', 'external'), tip);
     });
 for (const mode of ['all', 'shot'])
-  test(`${mode} cleanup keeps a rescue branch cut elsewhere from the worker's unpublished HEAD`, async (t) => {
-    const f = fixture(t);
-    const trees = new Worktrees(f.dir);
-    const wt = await trees.addForHire('first', 'main');
-    if (typeof wt === 'string') throw new Error(wt);
-    const ownership = trees.ownership(wt.branch);
-    f.git('-C', wt.path, 'commit', '--allow-empty', '-qm', 'unpublished');
-    const tip = f.git('rev-parse', wt.branch);
-    const env = { ...process.env, GIT_COMMITTER_DATE: `@${ownership.createdAt} +0000` };
-    f.git('switch', '-q', '--detach', tip);
-    execFileSync('git', ['branch', 'rescue', 'HEAD'], { cwd: f.dir, env });
-    f.git('switch', '-q', 'main');
-    execFileSync('git', ['switch', '-q', 'rescue'], { cwd: path.join(f.dir, wt.path), env });
-    if (mode === 'shot') assert.equal(await trees.dismiss(wt, f.dir, ownership), undefined);
-    else assert.equal((await trees.sendHome(wt, 'all', ownership)).error, undefined);
-    assert.equal(f.git('branch', '--list', '--format=%(objectname)', 'rescue'), tip);
-  });
+  for (const floor of ['main', 'detached'])
+    test(`${mode} cleanup keeps a rescue branch cut elsewhere from the worker's unpublished HEAD with the floor on ${floor}`, async (t) => {
+      const f = fixture(t);
+      const trees = new Worktrees(f.dir);
+      const wt = await trees.addForHire('first', 'main');
+      if (typeof wt === 'string') throw new Error(wt);
+      const ownership = trees.ownership(wt.branch);
+      f.git('-C', wt.path, 'commit', '--allow-empty', '-qm', 'unpublished');
+      const tip = f.git('rev-parse', wt.branch);
+      const env = { ...process.env, GIT_COMMITTER_DATE: `@${ownership.createdAt} +0000` };
+      f.git('switch', '-q', '--detach', tip);
+      execFileSync('git', ['branch', 'rescue', 'HEAD'], { cwd: f.dir, env });
+      if (floor === 'main') f.git('switch', '-q', 'main');
+      execFileSync('git', ['switch', '-q', 'rescue'], { cwd: path.join(f.dir, wt.path), env });
+      if (mode === 'shot') assert.equal(await trees.dismiss(wt, f.dir, ownership), undefined);
+      else assert.equal((await trees.sendHome(wt, 'all', ownership)).error, undefined);
+      assert.equal(f.git('branch', '--list', '--format=%(objectname)', 'rescue'), tip);
+    });
 for (const target of ['detached', 'revisited', 'replaced'])
   test(`charged dismissal finds the renamed hired branch with a ${target} HEAD`, async (t) => {
     const f = fixture(t);
