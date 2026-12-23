@@ -17,6 +17,7 @@ import { Store } from '../src/client/state.js';
 import { leaveFloorTerminals, startServer } from '../src/server/server.js';
 import { readTelemetry, type TelemetryEvent } from '../src/server/telemetry/store.js';
 import { HOOK_VERSION } from '../src/server/workers.js';
+import { WorkerThreadReader } from '../src/server/worker-thread.js';
 import { Worktrees } from '../src/server/worktrees.js';
 import { DevicesStore } from '../src/server/devices.js';
 import { OFFICE_MCP_PATH, OFFICE_MCP_WORKER_HEADER } from '../src/server/office-mcp/index.js';
@@ -686,6 +687,23 @@ test('a read of the Orchestrator’s conversation and a resize of its terminal e
   assert.deepEqual([worker.cols, worker.rows], [100, 30]);
   const thread = await call('office_worker_thread', { workerId: ORCHESTRATOR_ID });
   void (assert.equal(thread.data.pending, undefined, thread.text), assert.match(thread.text, /no conversation yet/));
+  const reader = new WorkerThreadReader(o.dir);
+  const read = reader.read.bind(reader);
+  t.mock.method(WorkerThreadReader.prototype, 'read', read);
+  owner.send({ t: 'worker.spawn', deskId: 'auto', requestId: 'local' });
+  const local = (await owner.wait('action.result', (m) => m.requestId === 'local')).workerId!;
+  for (const workerId of [ORCHESTRATOR_ID, local]) {
+    const sessionId = `session-${workerId}`;
+    const transcript = path.join(o.dir, `${sessionId}.jsonl`);
+    const row = { type: 'message', id: 'reply', message: { role: 'assistant', content: `Visible response from ${workerId}` } };
+    writeFileSync(transcript, `${JSON.stringify({ type: 'session_start', id: sessionId })}\n${JSON.stringify(row)}\n`);
+    await o.hook(await o.launched(workerId), 'SessionStart', { source: 'startup', transcript_path: transcript });
+    for (const before of [undefined, 100]) {
+      const page = await call('office_worker_thread', { workerId, before });
+      assert.equal(page.data.pending, undefined, page.text);
+      assert.ok(page.text.includes(`Visible response from ${workerId}`), page.text);
+    }
+  }
 });
 test('a prompt from a floor injects that floor once via UserPromptSubmit, keeping the typed prompt and Thread clean', async (t) => {
   const o = await missionOffice(t);

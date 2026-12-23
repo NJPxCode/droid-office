@@ -1547,9 +1547,9 @@ export async function startServer(cfg: Config) {
               const selected = child ? await workerThreads.childSession(source, child) : source;
               if (!selected) return none('That subagent conversation does not belong to the Orchestrator.');
               const page = await workerThreads.read(selected, before, busy);
-              if (clients.get(c.id) !== c) return;
+              if (!c.owner && clients.get(c.id) !== c) return;
               if (orch.threadSession(ORCHESTRATOR_ID)?.sessionId !== source.sessionId) return none('The Orchestrator’s conversation changed. Read the thread again.');
-              sendTo(c, threadWatches.prepareReadReply(c.id, ORCHESTRATOR_ID, request, page, { before, child, have }));
+              sendTo(c, c.owner ? { ...reply, ...page } : threadWatches.prepareReadReply(c.id, ORCHESTRATOR_ID, request, page, { before, child, have }));
             })();
           return unanswered();
         }
@@ -1643,7 +1643,7 @@ export async function startServer(cfg: Config) {
           if (conflict) return refuse(conflict);
           defer();
           void cloud
-            .hire({ floor: floor.id, deskId, computerId: computerId || undefined, environmentId: where.environmentId, cwd: where.cwd, prompt: msg.prompt, model, effort, images }, who)
+            .hire({ floor: floor.id, deskId, computerId: computerId || undefined, environmentId: where.environmentId, cwd: where.cwd, prompt: msg.prompt, model, effort, images }, who, c.owner?.checkModel)
             .then((r) => (typeof r === 'string' ? refuse(r) : done(undefined, r.id)))
             .finally(() => {
               if (computerId) holds.delete(computerId);
@@ -1951,10 +1951,10 @@ export async function startServer(cfg: Config) {
         if (remote && floor) {
           const sessionId = cloudOwner?.info.sessionId;
           void remote.then((page) => {
-            if (clients.get(c.id) !== c) return;
+            if (!c.owner && clients.get(c.id) !== c) return;
             const still = cloud.find(workerId);
             if (floors.get(floor.id) !== floor || still?.info.sessionId !== sessionId) return none('The active floor or worker session changed. Read the thread again.');
-            sendTo(c, threadWatches.prepareReadReply(c.id, workerId, request, page, { before, child, have }));
+            sendTo(c, c.owner ? { ...reply, ...page } : threadWatches.prepareReadReply(c.id, workerId, request, page, { before, child, have }));
           });
           break;
         }
@@ -1967,10 +1967,10 @@ export async function startServer(cfg: Config) {
           const selected = child ? await workerThreads.childSession(source, child) : source;
           if (!selected) return none('That subagent conversation does not belong to this worker.');
           const page = await workerThreads.read(selected, before, busy);
-          if (clients.get(c.id) !== c) return;
+          if (!c.owner && clients.get(c.id) !== c) return;
           const current = floor.workers.threadSession(workerId);
           if (floors.get(floor.id) !== floor || current?.sessionId !== source.sessionId || current.cwd !== source.cwd) return none('The active floor or worker session changed. Read the thread again.');
-          sendTo(c, threadWatches.prepareReadReply(c.id, workerId, request, page, { before, child, have }));
+          sendTo(c, c.owner ? { ...reply, ...page } : threadWatches.prepareReadReply(c.id, workerId, request, page, { before, child, have }));
         })();
         break;
       }

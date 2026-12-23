@@ -86,6 +86,21 @@ test('charged dismissal follows a renamed branch without deleting a replacement 
   assert.equal(f.git('branch', '--list', 'review-two'), '');
   assert.equal(f.git('rev-parse', 'review-one'), unrelated);
 });
+test('a rename outside the worktree releases the original name even when the worker switched away', async (t) => {
+  const f = fixture(t);
+  const trees = new Worktrees(f.dir);
+  f.git('branch', 'existing');
+  const wt = await trees.addForHire('named', 'main', undefined, f.dir, 'review-one');
+  if (typeof wt === 'string') throw new Error(wt);
+  const ownership = trees.ownership(wt.branch);
+  f.git('-C', wt.path, 'switch', '-q', 'existing');
+  f.git('branch', '-m', 'review-one', 'review-two');
+  const unrelated = f.git('commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'unpublished');
+  f.git('branch', 'review-one', unrelated);
+  assert.equal(await trees.dismiss(wt, f.dir, ownership), undefined);
+  assert.equal(f.git('rev-parse', 'review-one'), unrelated);
+  assert.equal(f.git('rev-parse', 'existing'), f.git('rev-parse', 'main'));
+});
 test('cancelled checkouts remove an untouched fetched tip but preserve commits made in the worktree', async (t) => {
   const f = fixture(t);
   const trees = new Worktrees(f.dir);

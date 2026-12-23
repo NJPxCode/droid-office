@@ -4,7 +4,7 @@
 
 Web dashboard updates refresh the live line without walking unchanged transcript rows. New pages, deltas, display preferences, status, turn starts and delegate roster changes still reconcile rows. Editing a draft updates the send controls without rebuilding the queue or task list. Both companions skip receipt matching when the queue is empty, while tracking the latest sequence for the next send.
 
-When mobile opens a worker on a different floor, it keeps the loaded Thread and renews its live subscription on arrival. The Orchestrator's subscription spans the building.
+When mobile opens a worker on a different floor, it keeps the loaded Thread and renews its live subscription on arrival. The Orchestrator's subscription spans the building. When a watch and an initial read look for the same local transcript at the same time, they share one lookup. The next read retries if the file was missing.
 
 ## What to borrow, and why
 

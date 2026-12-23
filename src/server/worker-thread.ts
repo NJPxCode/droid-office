@@ -95,6 +95,7 @@ function visibleMessage(row: Record<string, unknown>): { message: Record<string,
 }
 export class WorkerThreadReader {
   private sessions = new Map<string, CachedSession>();
+  private discoveries = new Map<string, Promise<string | undefined>>();
   private revision = 0;
   private files = new WorkspaceTexts();
   private heads = new Map<string, { calling?: string; tool?: string }>();
@@ -373,7 +374,15 @@ export class WorkerThreadReader {
       linked: undefined,
     };
   }
-  private async find({ sessionId, cwd, transcript }: ThreadSession): Promise<string | undefined> {
+  private find(source: ThreadSession): Promise<string | undefined> {
+    const key = JSON.stringify([source.cwd, source.sessionId, source.transcript]);
+    const pending = this.discoveries.get(key);
+    if (pending) return pending;
+    const lookup = this.locate(source).finally(() => this.discoveries.delete(key));
+    this.discoveries.set(key, lookup);
+    return lookup;
+  }
+  private async locate({ sessionId, cwd, transcript }: ThreadSession): Promise<string | undefined> {
     const name = `${sessionId}.jsonl`;
     if (transcript && path.basename(transcript) === name) {
       const rel = path.relative(this.root, transcript);

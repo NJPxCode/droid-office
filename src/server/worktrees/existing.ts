@@ -147,8 +147,9 @@ export async function dismiss(ctx: ExistingWorktrees, wt: WorktreeRef, home = ct
     if (ownership ? !ownership.existing.includes(original) : original.startsWith(BRANCH_PREFIX)) branches.add(original);
     const renamed = new Set<string>();
     const candidates = new Set([wt.branch]);
+    let live: string | undefined;
     if (existsSync(abs)) {
-      const live = await ctx.branchOf(wt);
+      live = await ctx.branchOf(wt);
       if (live) candidates.add(live);
       const log = await ctx.git(['reflog', 'show', '--format=%gs', 'HEAD'], abs);
       for (const line of log.split('\n').reverse()) {
@@ -174,6 +175,11 @@ export async function dismiss(ctx: ExistingWorktrees, wt: WorktreeRef, home = ct
         const [createdAt, originalAt] = await Promise.all([ctx.createdAt(branch), ctx.createdAt(original)]);
         if (createdAt !== undefined && originalAt !== undefined && createdAt > originalAt) branches.add(branch);
       }
+    }
+    // Once switched away, the branch can be renamed without a trace in this worktree's HEAD.
+    if (live !== original && branches.has(original) && (await ctx.hasBranch(original))) {
+      const moved = await ctx.git(['log', '-g', '--branches', '-1', '--fixed-strings', `--grep-reflog=Branch: renamed refs/heads/${original} to refs/heads/`, '--format=%gs', '--']);
+      if (moved) branches.delete(original);
     }
     branches.delete(ctx.currentBranch() ?? '');
     if (existsSync(abs))
