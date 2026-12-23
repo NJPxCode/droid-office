@@ -166,6 +166,11 @@ export function openChanges(net: Net, workerId: string, onTerminal?: () => void,
   const requestDiff = () => {
     const f = state?.files.find((x) => x.path === selected);
     if (!selected || !f) return;
+    const type = changedImageType(f.path);
+    if (type && type !== 'image/svg+xml') {
+      void ((loading = false), (shownSig = f.sig), diffBody.replaceChildren(renderPreview(workerId, repo, f)));
+      return;
+    }
     void ((loading = true), (requestedSig = f.sig), net.send({ t: 'changes.diff', workerId, path: selected, repo }));
   };
   const select = (p: string | null) => {
@@ -264,8 +269,7 @@ export function openChanges(net: Net, workerId: string, onTerminal?: () => void,
       void ((loading = false), (shownSig = requestedSig));
       const f = state?.files.find((x) => x.path === selected);
       const text = msg.error ? h('div.empty-state', {}, h('p', {}, msg.error)) : renderDiff(msg.diff, msg.truncated);
-      const type = f ? changedImageType(f.path) : undefined;
-      if (f && type) diffBody.replaceChildren(renderPreview(workerId, repo, f), ...(type === 'image/svg+xml' ? [text] : []));
+      if (f && changedImageType(f.path) === 'image/svg+xml') diffBody.replaceChildren(renderPreview(workerId, repo, f), text);
       else diffBody.replaceChildren(text);
       if (f && f.sig !== shownSig) requestDiff();
     }

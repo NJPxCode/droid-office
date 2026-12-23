@@ -201,6 +201,21 @@ test('Boss Shell shutdown flushes new output even while an older checkpoint is s
   for (let i = 0; i < 10; i++) await new Promise<void>((resolve) => setImmediate(resolve));
   assert.match(saved(), /last command/);
 });
+test('Boss Shell keeps the newest periodic save after clearing a large history', async (t) => {
+  const dir = tmpDir(t);
+  const data = path.join(dir, '.droid-office');
+  const pty = new FakeHostedPty();
+  const shell = new OfficeShell(dir, data, fakeHost(pty), { screen() {}, data() {} });
+  t.after(() => shell.shutdown(false));
+  await shell.start();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  pty.pushData('history\r\n'.repeat(300));
+  t.mock.timers.tick(15_000);
+  pty.pushData('\x1b[3J\x1b[2J\x1b[Hnew screen');
+  t.mock.timers.tick(15_000);
+  for (let i = 0; i < 10; i++) await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.match(readFileSync(path.join(data, 'shell.ansi'), 'utf8'), /new screen/);
+});
 test('OfficeShell orders hosted mirror resize and events.resize at the host resized boundary, while local PTYs stay synchronous', async (t) => {
   const hostedDir = tmpDir(t);
   const hostedPty = new FakeHostedPty();

@@ -12,7 +12,7 @@ import path from 'node:path';
 import { glBackend, gpuReport } from '../src/desktop/gpu.ts';
 import { companionEditMenu } from '../src/desktop/edit-menu.js';
 import { companionNavigation, companionWindowOpenAction, linkAction } from '../src/desktop/links.ts';
-import { forwardDesktopErrors, isOwnOffice, logTail, ownOffice, probePort, startOffice } from '../src/desktop/office.js';
+import { forwardDesktopErrors, isOwnOffice, logTail, officeRestarter, ownOffice, probePort, startOffice } from '../src/desktop/office.js';
 import { officeRuntime } from '../src/desktop/runtime.ts';
 import { DEFAULT_PORT, defaultOfficeDir, isolatedPortOk, loadSettings, officeArgs, saveSettings, startedInProject } from '../src/desktop/settings.ts';
 import { desktopEnv, fencedEnv, loginShellEnv, mergeEnv } from '../src/desktop/shell-path.ts';
@@ -23,6 +23,33 @@ function tmp(t: { after: (fn: () => void) => void }): string {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'desktop-test-'));
   return t.after(() => rmSync(dir, { recursive: true, force: true })), dir;
 }
+test('Restart and Change Office Folder share one restart and quit cancels reopening during checkout cleanup', async () => {
+  let quitting = false;
+  const events: string[] = [];
+  let finish!: () => void;
+  const restart = officeRestarter(
+    async (keep) => {
+      events.push(keep ? 'keep' : 'stop');
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+    },
+    async () => void events.push('open'),
+    () => quitting,
+  );
+  const first = restart();
+  await restart();
+  await restart(async () => assert.fail('must not choose a folder while restarting'));
+  finish();
+  await first;
+  assert.deepEqual(events, ['keep', 'open']);
+  const next = restart(async () => true);
+  await restart();
+  quitting = true;
+  finish();
+  await next;
+  assert.deepEqual(events, ['keep', 'open', 'stop']);
+});
 const listen = (handler: http.RequestListener): Promise<{ port: number; close: () => Promise<void> }> =>
   new Promise((resolve) => {
     const server = http.createServer(handler);

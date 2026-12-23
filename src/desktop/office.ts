@@ -12,6 +12,20 @@ function stopOnce(stop: Office['stop']): Office['stop'] {
   let pending: Promise<void> | undefined;
   return (keepWorkers) => (pending ??= stop(keepWorkers));
 }
+export function officeRestarter(stop: Office['stop'], open: () => Promise<void>, blocked: () => boolean) {
+  let restarting = false;
+  return async (changeFolder?: () => Promise<boolean>) => {
+    if (restarting || blocked()) return;
+    restarting = true;
+    try {
+      if (changeFolder && (!(await changeFolder()) || blocked())) return;
+      await stop(!changeFolder);
+      if (!blocked()) await open();
+    } finally {
+      restarting = false;
+    }
+  };
+}
 // Windows can outlive an office restart. Send only to the current app-spawned daemon; it owns the opt-in.
 let errorTarget: ChildProcess | undefined;
 export function forwardDesktopErrors(child: ChildProcess) {

@@ -194,6 +194,31 @@ test('buildOfficeMcpServers matches syncOfficeMcpConnection server name and omit
   void (assert.equal(daemonServers[0].url, profile.mcpServers['droid-office'].url), assert.equal('oauth' in daemonServers[0], false, 'oauth key must be omitted for @factory/droid-sdk'));
   assert.equal(buildOfficeMcpServers({ hookUrl, workerHookToken: 'tok-123', workerId: 'w-1', enabled: false }), undefined);
 });
+test('concurrent prewarm and hires share one cold daemon startup and can retry a failure', async (t) => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'local-daemon-start-'));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  let picks = 0;
+  let spawns = 0;
+  const daemon = new LocalDaemon({
+    dataDir,
+    env: () => ({ FACTORY_API_KEY: 'fk-test-key' }),
+    agentCmd: '/usr/local/bin/droid',
+    resolveDroidPath: (cmd) => cmd,
+    pickPort: async () => {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      if (++picks === 1) throw new Error('no port');
+      return 49123;
+    },
+    spawnDaemon: () => fakeSpawnedProcess(41000 + ++spawns),
+    createClient: () => fakeClientDouble().client,
+    killPid() {},
+  });
+  t.after(() => daemon.stop());
+  await assert.rejects(daemon.prewarm(), /no port/);
+  await Promise.all([daemon.prewarm(), daemon.ensureStarted(), daemon.ensureStarted()]);
+  assert.equal(spawns, 1);
+  assert.equal(picks, 2);
+});
 test('LocalDaemon provisions 0-turn sessions with full settings, disabledToolIds, and preserveEmptyDraft closeSession before handoff', async (t) => {
   const dataDir = mkdtempSync(path.join(tmpdir(), 'local-daemon-prov-'));
   t.after(() => rmSync(dataDir, { recursive: true, force: true }));

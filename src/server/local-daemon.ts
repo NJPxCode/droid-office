@@ -354,20 +354,23 @@ export class LocalDaemon implements SessionProvisioner {
     if (folderPath && !this.stopped) await this.ensureFolderTrusted(folderPath);
   }
   async ensureStarted(): Promise<void> {
+    // Reserve startup before resolving credentials. A waiting hire must still check for rotation.
+    while (this.starting) await this.starting;
     if (this.stopped) throw new Error('LocalDaemon has been stopped');
+    this.starting = this.ensureCurrentDaemon();
+    try {
+      await this.starting;
+    } finally {
+      this.starting = undefined;
+    }
+  }
+  private async ensureCurrentDaemon(): Promise<void> {
     const droidPath = this.resolveDroidBinary();
     if (!droidPath) throw new Error('Droid CLI executable could not be found');
-    if (this.starting) {
-      await this.starting;
-      if (this.stopped) throw new Error('LocalDaemon has been stopped');
-    }
     const auth = await this.resolveAuth(droidPath);
     if (this.stopped) throw new Error('LocalDaemon has been stopped');
     if (this.client?.isConnected() && this.activeDaemon && this.activeDaemon.droidPath === droidPath && this.activeDaemon.authFingerprint === auth.fingerprint && this.sameToken(this.activeAuth, auth)) return;
-    const run = this.startOrAttach(droidPath, auth).finally(() => {
-      if (this.starting === run) this.starting = undefined;
-    });
-    void ((this.starting = run), await run);
+    await this.startOrAttach(droidPath, auth);
   }
   private hasTrustedAncestor(resolved: string): boolean {
     let cur = resolved;

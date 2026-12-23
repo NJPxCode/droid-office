@@ -9,7 +9,7 @@ import { companionEditMenu, contextMenu, editMenu } from './edit-menu.js';
 import { gpuReport } from './gpu.js';
 import type { NativeEvent } from './input-events.js';
 import { linkAction, windowOpenAction } from './links.js';
-import { fetchStatus, forwardDesktopErrors, type Office, ownOffice, probePort, startOffice } from './office.js';
+import { fetchStatus, forwardDesktopErrors, type Office, officeRestarter, ownOffice, probePort, startOffice } from './office.js';
 import { type InputNative, PresenterInput } from './presenter-input.js';
 import { DISABLED_CHROMIUM_FEATURES } from './presenter-model.js';
 import { PresenterWindow, presenterModule } from './presenter.js';
@@ -296,6 +296,7 @@ async function stopLeftOffice(port: number): Promise<boolean> {
   return await left.stop(true), true;
 }
 async function openOffice() {
+  if (quitting || opening || stopping) return;
   quickSendEndpoint();
   void ((opening = true), void refreshTray(), show(page('Opening the office…')));
   try {
@@ -303,6 +304,7 @@ async function openOffice() {
     if (running && !(await stopLeftOffice(port))) officeUrl = `http://localhost:${port}/`;
     else {
       officeEnv = await ensureOfficeEnv();
+      if (quitting) return;
       const dir = settings.officeDir ?? defaultOfficeDir();
       mkdirSync(logDir, { recursive: true });
       watchOffice(
@@ -349,7 +351,7 @@ async function stopOffice(keepWorkers: boolean) {
 }
 async function changeOfficeDir() {
   const dir = await chooseOfficeDir(false);
-  if (!dir || dir === settings.officeDir) return;
+  if (!dir || dir === settings.officeDir || quitting) return false;
   void ((settings = { ...settings, officeDir: dir }), saveSettings(settingsFile, settings));
   if (!office && officeUrl) {
     await dialog.showMessageBox({
@@ -358,9 +360,9 @@ async function changeOfficeDir() {
       detail: `This window shows an office that was already running on ${officeUrl}, which the app didn't start. The app opens ${dir} once that one is stopped.`,
       buttons: ['OK'],
     });
-    return;
+    return false;
   }
-  void (await stopOffice(false), await openOffice());
+  return true;
 }
 async function writeGpuReport() {
   try {
@@ -532,10 +534,7 @@ async function refreshTray() {
   const badge = trayTitle(view);
   if (badge !== lastBadge) void ((lastBadge = badge), app.dock?.setBadge(badge));
 }
-async function restartOffice() {
-  if (!office) return openOffice();
-  void (await stopOffice(true), await openOffice());
-}
+const restartOffice = officeRestarter(stopOffice, openOffice, () => quitting || opening || starting);
 function menu(): Menu {
   const contents = () => win?.contents;
   const base = () => win?.base;
@@ -563,7 +562,7 @@ function menu(): Menu {
         { label: switchLabel(settings.mode ?? 'office'), click: () => trayAction('switch') },
         { label: 'Quick Send to Orchestrator…', click: quickSend },
         { label: 'Restart Office', click: () => void restartOffice() },
-        { label: 'Change Office Folder…', click: () => void changeOfficeDir() },
+        { label: 'Change Office Folder…', click: () => void restartOffice(changeOfficeDir) },
         { type: 'separator' },
         { label: 'Show Office Log', click: () => shell.showItemInFolder(officeLog) },
         { label: 'Show GPU Report', click: () => void writeGpuReport().then(() => shell.showItemInFolder(gpuLog)) },

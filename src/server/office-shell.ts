@@ -39,6 +39,7 @@ export class OfficeShell {
   private screenTimer?: NodeJS.Timeout;
   private keyframeTimer?: NodeJS.Timeout;
   private saveTimer?: NodeJS.Timeout;
+  private saveGeneration = 0;
   private readonly statePath: string;
   private readonly scrollPath: string;
   private readonly drops: DropStore;
@@ -226,9 +227,10 @@ export class OfficeShell {
   private async saveScrollback(shutdown: boolean) {
     const term = this.term;
     if (!term) return;
+    const generation = ++this.saveGeneration;
     try {
       const data = shutdown ? terminalTail(term, SCROLLBACK) : await periodicTail(term, SCROLLBACK);
-      if (!shutdown && (this.closing || term !== this.term)) return;
+      if (generation !== this.saveGeneration || term !== this.term) return;
       if (data) writeFileSync(this.scrollPath, data, { mode: 0o600 });
       else rmSync(this.scrollPath, { force: true });
     } catch {

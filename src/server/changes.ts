@@ -76,10 +76,10 @@ function fields(out: string): string[] {
   if (f[f.length - 1] === '') f.pop();
   return f;
 }
-async function diffFiles(cwd: string, ref?: string): Promise<Map<string, ChangedFile>> {
+async function diffFiles(cwd: string, ref: string | undefined, counts: boolean): Promise<Map<string, ChangedFile>> {
   const refs = ref ? [ref] : [];
   // Git writes the raw records first, then the line counts for that same diff.
-  const records = fields(await git(['diff', '--raw', '--numstat', '-M', '-z', ...refs], cwd));
+  const records = fields(await git(['diff', '--raw', ...(counts ? ['--numstat'] : []), '-M', '-z', ...refs], cwd));
   const files = new Map<string, ChangedFile>();
   let i = 0;
   while (records[i]?.startsWith(':')) {
@@ -188,15 +188,16 @@ export class Changes {
   async diff(workerId: string, filePath: string, repo?: string): Promise<{ diff: string; truncated: boolean } | string> {
     const t = this.target(workerId, repo);
     if (!t) return 'No such worker';
-    const file = await this.changedFile(workerId, repo, t, filePath);
-    if (typeof file === 'string') return file;
+    const match = await this.changedFile(t, filePath);
+    if (typeof match === 'string') return match;
+    const { file, commit } = match;
     try {
       let out: string;
       if (file.status === '?') {
         const r = await run('git', ['diff', '--no-index', '--', '/dev/null', file.path], t.cwd);
         if (r.code > 1) throw new GitError(reason(r, 'git diff failed'));
         out = r.out;
-      } else out = (await this.comparison(t, file)).diff;
+      } else out = (await this.comparison(t, file, commit)).diff;
       const truncated = out.length > MAX_DIFF;
       return { diff: truncated ? out.slice(0, MAX_DIFF) : out, truncated };
     } catch (err) {
@@ -207,8 +208,9 @@ export class Changes {
     if (!changedImageType(filePath)) return { status: 415, error: 'Only pictures can be previewed' };
     const t = this.target(workerId, repo);
     if (!t) return { status: 404, error: 'No such worker' };
-    const file = await this.changedFile(workerId, repo, t, filePath);
-    if (typeof file === 'string') return { status: 404, error: file };
+    const match = await this.changedFile(t, filePath);
+    if (typeof match === 'string') return { status: 404, error: match };
+    const { file, commit } = match;
     const name = side === 'old' ? (file.from ?? file.path) : file.path;
     const type = changedImageType(name);
     if (!type) return { status: 415, error: 'Only pictures can be previewed' };
@@ -222,7 +224,7 @@ export class Changes {
         return s.size > MAX_IMAGE_BYTES ? { status: 413, error: `That picture is over ${MAX_IMAGE_BYTES / 1024 / 1024} MB` } : { type, body: await readFile(abs) };
       }
       if (file.status === '?' || file.status === 'A') return { status: 404, error: 'That file is new' };
-      const object = `${(await this.comparison(t, file)).commit ?? ''}:${name}`;
+      const object = `${(await this.comparison(t, file, commit)).commit ?? ''}:${name}`;
       const size = Number(await git(['cat-file', '-s', object], t.cwd));
       return size > MAX_IMAGE_BYTES ? { status: 413, error: `That picture is over ${MAX_IMAGE_BYTES / 1024 / 1024} MB` } : { type, body: await runBytes('git', ['cat-file', 'blob', object], t.cwd, MAX_IMAGE_BYTES + 1) };
     } catch (err) {
@@ -289,17 +291,21 @@ export class Changes {
     if (!w) void ((w = { workerId, repo, clients: new Set(), polling: false }), this.watches.set(key, w));
     return w;
   }
-  private async changedFile(workerId: string, repo: string | undefined, t: ChangesTarget, filePath: string): Promise<ChangedFile | string> {
-    const state = await this.compute({ workerId, repo }, t);
-    return state.files.find((f) => f.path === filePath) ?? state.error ?? 'That file has no changes';
+  private async changedFile(t: ChangesTarget, filePath: string) {
+    try {
+      const { base, list } = await this.scan(t, false);
+      const file = list.find((f) => f.path === filePath);
+      return file ? { file, commit: base.commit } : 'That file has no changes';
+    } catch (err) {
+      return String((err as Error).message ?? err);
+    }
   }
-  private async comparison(t: ChangesTarget, file: ChangedFile): Promise<{ diff: string; commit?: string }> {
-    const base = await this.baseCommit(t);
-    for (const commit of file.uncommitted ? [base.commit, 'HEAD', undefined] : [base.commit]) {
+  private async comparison(t: ChangesTarget, file: ChangedFile, base: string): Promise<{ diff: string; commit?: string }> {
+    for (const commit of file.uncommitted ? [base, 'HEAD', undefined] : [base]) {
       const diff = await git(['diff', '-M', ...(commit ? [commit] : []), '--', ...(file.from ? [file.from] : []), file.path], t.cwd);
       if (diff || !file.uncommitted || commit === undefined) return { diff, commit };
     }
-    return { diff: '', commit: base.commit };
+    return { diff: '', commit: base };
   }
   private async action(workerId: string, repo: string | undefined, label: string, fn: (t: ChangesTarget, w: Watch) => Promise<string | undefined>): Promise<string | undefined> {
     const t = this.target(workerId, repo);
@@ -343,7 +349,7 @@ export class Changes {
     w.last = state;
     if (w.clients.size) this.events.state(state, [...w.clients]);
   }
-  private async baseCommit(t: ChangesTarget): Promise<{ commit: string; label: string; branch?: string; prBase?: string }> {
+  private async baseCommit(t: ChangesTarget) {
     const head = await git(['rev-parse', '--verify', '--quiet', 'HEAD'], t.cwd).catch(() => {
       throw new GitError('No commits yet');
     });
@@ -361,34 +367,38 @@ export class Changes {
       if (up) void ((refs = [up]), (label = up));
     }
     const commit = (refs.length && (await gitMaybe(['merge-base', 'HEAD', ...refs], t.cwd))) || head;
-    const trees = new Worktrees(t.cwd);
-    const named = (b: string | null | undefined) => (b && b !== 'HEAD' ? b : undefined);
-    const configured = t.openPull ? undefined : this.baseBranch;
-    const prBase = onBranch && branch !== baseBranch ? await choosePullBase(trees, branch, { from: named(t.baseBranch), configured, current: named(t.prBaseFallback), defaultBranch: trees.defaultBranch() }) : undefined;
-    return { commit, label, branch: onBranch ? branch : undefined, prBase };
+    return { commit, label, branch: onBranch ? branch : undefined, baseBranch };
+  }
+  private async scan(t: ChangesTarget, counts: boolean) {
+    const base = await this.baseCommit(t);
+    const [files, status] = await Promise.all([diffFiles(t.cwd, base.commit, counts), git(['status', '--porcelain=v1', '-z', '-uall'], t.cwd)]);
+    const dirty = dirtyFiles(status);
+    const missing = [...dirty.values()].filter((f) => f.status !== '?' && !files.has(f.path));
+    for (const ref of ['HEAD', undefined]) {
+      if (!missing.length) break;
+      const fallback = await diffFiles(t.cwd, ref, counts);
+      for (let i = missing.length - 1; i >= 0; i--) {
+        const f = fallback.get(missing[i].path);
+        if (f) void (files.set(f.path, f), missing.splice(i, 1));
+      }
+    }
+    for (const f of dirty.values()) {
+      if (f.status === '?' || !files.has(f.path)) files.set(f.path, f);
+      files.get(f.path)!.uncommitted = true;
+      const old = f.from === undefined ? undefined : files.get(f.from);
+      if (old) old.uncommitted = true;
+    }
+    const all = [...files.values()].sort((a, b) => Number(b.uncommitted) - Number(a.uncommitted) || a.path.localeCompare(b.path));
+    const list = all.slice(0, MAX_FILES);
+    return { base, list, more: all.length - list.length };
   }
   private async compute({ workerId, repo }: { workerId: string; repo?: string }, t: ChangesTarget): Promise<ChangesState> {
     try {
-      const base = await this.baseCommit(t);
-      const [files, status] = await Promise.all([diffFiles(t.cwd, base.commit), git(['status', '--porcelain=v1', '-z', '-uall'], t.cwd)]);
-      const dirty = dirtyFiles(status);
-      const missing = [...dirty.values()].filter((f) => f.status !== '?' && !files.has(f.path));
-      for (const ref of ['HEAD', undefined]) {
-        if (!missing.length) break;
-        const fallback = await diffFiles(t.cwd, ref);
-        for (let i = missing.length - 1; i >= 0; i--) {
-          const f = fallback.get(missing[i].path);
-          if (f) void (files.set(f.path, f), missing.splice(i, 1));
-        }
-      }
-      for (const f of dirty.values()) {
-        if (f.status === '?' || !files.has(f.path)) files.set(f.path, f);
-        files.get(f.path)!.uncommitted = true;
-        const old = f.from === undefined ? undefined : files.get(f.from);
-        if (old) old.uncommitted = true;
-      }
-      const all = [...files.values()].sort((a, b) => Number(b.uncommitted) - Number(a.uncommitted) || a.path.localeCompare(b.path));
-      const list = all.slice(0, MAX_FILES);
+      const { base, list, more } = await this.scan(t, true);
+      const trees = new Worktrees(t.cwd);
+      const named = (b: string | null | undefined) => (b && b !== 'HEAD' ? b : undefined);
+      const configured = t.openPull ? undefined : this.baseBranch;
+      const prBase = base.branch && base.branch !== base.baseBranch ? await choosePullBase(trees, base.branch, { from: named(t.baseBranch), configured, current: named(t.prBaseFallback), defaultBranch: trees.defaultBranch() }) : undefined;
       await Promise.all(
         list.map(async (f) => {
           const abs = path.join(t.cwd, f.path);
@@ -402,7 +412,7 @@ export class Changes {
       const ahead = Number(await gitMaybe(['rev-list', '--count', `${base.commit}..HEAD`], t.cwd)) || 0;
       const subject = ahead ? await gitMaybe(['log', '-1', '--format=%s'], t.cwd) : undefined;
       const pr = base.branch ? (this.opened.get(openedKey(repo, base.branch)) ?? (t.openPull ?? this.openPull)(base.branch)) : undefined;
-      return { workerId, ...(repo ? { repo } : {}), dir: t.rel, branch: base.branch ?? 'HEAD', base: base.label, ahead, subject, files: list, more: all.length - list.length, prBase: base.prBase, pr, at: Date.now() };
+      return { workerId, ...(repo ? { repo } : {}), dir: t.rel, branch: base.branch ?? 'HEAD', base: base.label, ahead, subject, files: list, more, prBase, pr, at: Date.now() };
     } catch (err) {
       return errorState({ workerId, repo }, t.rel, err instanceof GitError ? err.message : String((err as Error).message ?? err));
     }
