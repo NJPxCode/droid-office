@@ -27,14 +27,14 @@ export class WorkerDelivery {
   constructor(private context: DeliveryContext) {}
   cancelTurn(id: string): boolean {
     const w = this.context.get(id);
-    return !w?.pty || !w.term || w.info.kind !== 'agent' || w.info.status !== 'working' ? false : readDroidScreen(screenRows(w.term)) !== 'busy' ? false : (w.pty.write('\x1b'), (w.cancelAt = Date.now()), true);
+    return !w?.pty || !w.term || w.info.kind !== 'agent' || w.info.status !== 'working' ? false : readDroidScreen(screenRows(w)) !== 'busy' ? false : (w.pty.write('\x1b'), (w.cancelAt = Date.now()), true);
   }
   turnScreen(id: string): DroidScreen | undefined {
     const w = this.context.get(id);
-    return w?.term && w.info.kind === 'agent' ? readDroidScreen(screenRows(w.term)) : undefined;
+    return w?.term && w.info.kind === 'agent' ? readDroidScreen(screenRows(w)) : undefined;
   }
   private isAsking(w: Worker): boolean {
-    return w.info.status === 'needs_input' || (!!w.term && w.info.kind === 'agent' && readDroidScreen(screenRows(w.term)) === 'asking');
+    return w.info.status === 'needs_input' || (!!w.term && w.info.kind === 'agent' && readDroidScreen(screenRows(w)) === 'asking');
   }
   prompt(id: string, text: string, images?: readonly string[], queue = false, options?: { avoidMenu?: boolean; internal?: boolean }): string | undefined {
     const { avoidMenu = false, internal = false } = options ?? {};
@@ -51,7 +51,7 @@ export class WorkerDelivery {
       w.inputEpoch = (w.inputEpoch ?? 0) + 1;
       this.context.onManualPrompt?.(w.info);
     }
-    const side = w.term && w.info.kind === 'agent' ? readSideChat(screenRows(w.term)) : undefined;
+    const side = w.term && w.info.kind === 'agent' ? readSideChat(screenRows(w)) : undefined;
     const question = side ? sideQuestion(clean) : undefined;
     if (question) this.typeIn(w, question, '\r', false, undefined, avoidMenu);
     else {
@@ -101,7 +101,7 @@ export class WorkerDelivery {
     return any;
   }
   private resolvedQueue(w: Worker, now = Date.now()) {
-    const res = resolveWorkerQueue({ outbox: w.outbox, sent: w.sentQueue, inFlight: [...w.inFlight].filter((f) => f.queued).map((f) => ({ text: f.text, queued: true })), rows: w.term ? screenRows(w.term) : undefined, now });
+    const res = resolveWorkerQueue({ outbox: w.outbox, sent: w.sentQueue, inFlight: [...w.inFlight].filter((f) => f.queued).map((f) => ({ text: f.text, queued: true })), rows: w.term ? screenRows(w) : undefined, now });
     return (w.sentQueue = res.keptSent), res;
   }
   queueState(id: string, now = Date.now()): WorkerQueueState | undefined {
@@ -126,7 +126,7 @@ export class WorkerDelivery {
     if (w.info.kind === 'agent' && w.info.status === 'working') {
       void (this.cancelInFlightQueued(w), (interrupted = this.cancelTurn(id)));
       if (!interrupted && w.activeTool.size > 0 && this.context.get(id)?.info.status !== 'needs_input') {
-        const screen = w.term ? readDroidScreen(screenRows(w.term)) : undefined;
+        const screen = w.term ? readDroidScreen(screenRows(w)) : undefined;
         if (screen !== 'idle' && screen !== 'asking' && this.turnScreen(id) !== 'asking') void (w.pty.write('\x1b'), (w.cancelAt = Date.now()), (interrupted = true));
       }
       if (interrupted) {
@@ -162,7 +162,7 @@ export class WorkerDelivery {
     const cleared = [...current.items];
     this.cancelInFlightQueued(w);
     if (this.takeOutbox(w).length) this.context.persist();
-    if (w.pty && w.term) await clearDroidPendingAll({ write: (d) => w.pty?.write(d), rows: () => (w.term ? screenRows(w.term) : undefined) });
+    if (w.pty && w.term) await clearDroidPendingAll({ write: (d) => w.pty?.write(d), rows: () => (w.term ? screenRows(w) : undefined) });
     return (w.queued = 0), (w.sentQueue = []), { cleared, remaining: this.queueState(id) ?? empty };
   }
   private async deleteSingleQueueItem(w: Worker, item: ResolvedQueueItem, droidTotal: number): Promise<string | undefined> {
@@ -182,7 +182,7 @@ export class WorkerDelivery {
       return undefined;
     }
     if (item.droidIndex !== undefined && w.pty && w.term) {
-      const ok = await driveDroidQueueItem({ write: (d) => w.pty?.write(d), rows: () => (w.term ? screenRows(w.term) : undefined) }, item.droidIndex, droidTotal, 'delete', {
+      const ok = await driveDroidQueueItem({ write: (d) => w.pty?.write(d), rows: () => (w.term ? screenRows(w) : undefined) }, item.droidIndex, droidTotal, 'delete', {
         group: item.delivery === 'after_turn' ? 'queued' : 'steering',
         text: item.text,
       });
@@ -192,7 +192,7 @@ export class WorkerDelivery {
     if (item.sentId !== undefined) {
       const pos = w.sentQueue.findIndex((s) => s.id === item.sentId);
       if (pos >= 0) w.sentQueue.splice(pos, 1);
-      if (item.droidIndex === undefined && !w.sentQueue.length && !droidTotal && w.pty && w.term) await clearDroidPendingAll({ write: (d) => w.pty?.write(d), rows: () => (w.term ? screenRows(w.term) : undefined) });
+      if (item.droidIndex === undefined && !w.sentQueue.length && !droidTotal && w.pty && w.term) await clearDroidPendingAll({ write: (d) => w.pty?.write(d), rows: () => (w.term ? screenRows(w) : undefined) });
     }
     return undefined;
   }
@@ -290,10 +290,10 @@ export class WorkerDelivery {
         if (item.droidIndex !== undefined && w.pty && w.term) {
           const queuedBefore = w.queued;
           const statusBefore = w.info.status;
-          const ok = await driveDroidQueueItem({ write: (d) => w.pty?.write(d), rows: () => (w.term ? screenRows(w.term) : undefined) }, item.droidIndex, current.droid?.items.length ?? 1, 'promote', { group: 'queued', text: item.text });
+          const ok = await driveDroidQueueItem({ write: (d) => w.pty?.write(d), rows: () => (w.term ? screenRows(w) : undefined) }, item.droidIndex, current.droid?.items.length ?? 1, 'promote', { group: 'queued', text: item.text });
           if (!ok) {
             const drainedByHook = w.queued < queuedBefore;
-            const afterRows = w.term ? screenRows(w.term) : undefined;
+            const afterRows = w.term ? screenRows(w) : undefined;
             const afterPending = afterRows ? readDroidPending(afterRows) : undefined;
             const afterScreen = afterRows ? readDroidScreen(afterRows) : undefined;
             const turnEndedCleanly = statusBefore === 'working' && (w.info.status === 'done' || w.info.status === 'idle' || afterScreen === 'idle');
@@ -329,7 +329,7 @@ export class WorkerDelivery {
           if (item.sentId !== undefined) {
             const pos = w.sentQueue.findIndex((s) => s.id === item.sentId);
             if (pos >= 0) w.sentQueue.splice(pos, 1);
-            if (!w.sentQueue.length && !(current.droid?.items.length ?? 0) && w.pty && w.term) await clearDroidPendingAll({ write: (d) => w.pty?.write(d), rows: () => (w.term ? screenRows(w.term) : undefined) });
+            if (!w.sentQueue.length && !(current.droid?.items.length ?? 0) && w.pty && w.term) await clearDroidPendingAll({ write: (d) => w.pty?.write(d), rows: () => (w.term ? screenRows(w) : undefined) });
           }
         }
     }

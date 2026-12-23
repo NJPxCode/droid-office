@@ -50,17 +50,20 @@ export async function refuseModel(ctx: TeamRuntimeContext, model: string | undef
   const shown = fine.slice(0, 8);
   return `${head}${which} Pick one that can: ${shown.join(', ')}${fine.length > shown.length ? `, and ${fine.length - shown.length} more in team_models` : ''}.`;
 }
-export async function refuseSpawnModel(ctx: TeamRuntimeContext, _caller: WorkerInfo, model?: string, cloud = false): Promise<string | undefined> {
+export async function resolveSpawnModel(ctx: TeamRuntimeContext, _caller: WorkerInfo, model?: string, cloud = false): Promise<Partial<AgentChoice> & { error?: string }> {
   const list = modelList(ctx.opts.settings());
   const explicit = model?.trim() ? model.trim() : undefined;
   const named = explicit !== undefined;
-  const officeModel = ctx.workers.officeDefault?.model;
+  const office = ctx.workers.officeDefault;
   const catalogue = await fetchCatalogue(ctx);
   let resolved = explicit;
   if (resolved === undefined)
-    if (cloud) resolved = officeModel && !officeModel.startsWith('custom:') ? officeModel : undefined;
-    else resolved = officeModel ?? catalogue?.defaultModel;
-  return outsideModelList(list, resolved) ? outsideModelListMessage(resolved ? clip(resolved, 60) : undefined, list!, named) : resolved ? refuseModel(ctx, resolved, named, list, catalogue) : undefined;
+    if (cloud) resolved = office?.model && !office.model.startsWith('custom:') ? office.model : undefined;
+    else resolved = office?.model ?? catalogue?.defaultModel;
+  if (list && outsideModelList(list, resolved)) return { error: outsideModelListMessage(resolved ? clip(resolved, 60) : undefined, list, named) };
+  const error = resolved && (await refuseModel(ctx, resolved, named, list, catalogue));
+  if (error) return { error };
+  return list && !named ? { model: resolved, effort: cloud ? undefined : office?.effort } : { model: explicit };
 }
 export function resolveModelChoice(ctx: TeamRuntimeContext, b: Record<string, unknown>, droidDefault: string | undefined, list: readonly SubagentModel[] | undefined): Partial<AgentChoice> | string {
   const s = ctx.opts.settings();
@@ -69,9 +72,9 @@ export function resolveModelChoice(ctx: TeamRuntimeContext, b: Record<string, un
   if (effort !== undefined && !isAgentEffort(effort)) return `Effort is one of ${AGENT_EFFORTS.join(', ')}`;
   const resolved = model ?? defaultModel(ctx, droidDefault);
   if (outsideModelList(list, resolved)) return outsideModelListMessage(resolved ? clip(resolved, 60) : undefined, list!, model !== undefined);
-  if (model === undefined && effort === undefined) return s.agent ? { ...s.agent } : {};
+  if (!list && model === undefined && effort === undefined) return s.agent ? { ...s.agent } : {};
   const base = s.agent ?? ctx.workers.officeDefault;
-  const pickedModel = model ?? base?.model;
+  const pickedModel = list ? resolved : (model ?? base?.model);
   const pickedEffort = effort ?? base?.effort;
   return { ...(pickedModel ? { model: pickedModel } : {}), ...(pickedEffort ? { effort: pickedEffort } : {}) };
 }

@@ -60,6 +60,7 @@ export type FloorContext = {
   sessionProvisioner?: SessionProvisioner;
   hook: HookEnv;
   capacity: Capacity;
+  pendingHires: Set<Promise<unknown>>;
   jira: JiraOffice;
   prompts: PromptSource;
   emit(floor: Floor, msg: ServerMsg, droppable?: boolean, about?: readonly GuestNamed[]): unknown;
@@ -70,6 +71,7 @@ export type FloorContext = {
   workerChanged(floor: Floor, w: WorkerInfo | string, about?: readonly GuestNamed[]): void;
   offFloorScreen?(floor: Floor, workerId: string): void;
   screenChanged?(workerId: string): void;
+  hasScreenViewer(floor: Floor): boolean;
   connections(floor: Floor): number;
   watches?(clientId: string): boolean;
   leaveOnMerge(): boolean;
@@ -87,7 +89,7 @@ export type FloorContext = {
   recheckFactoryLimits?(): Promise<void>;
   workerLabelsOn?(): boolean;
   floor(id: string): Floor | undefined;
-  liveDeskElsewhere?(floor: Floor, deskId: string): { worker: WorkerInfo; floorName: string } | undefined;
+  liveDeskElsewhere?(floor: Floor, deskId: string): boolean;
   liveNamesElsewhere?(floor: Floor): Iterable<string>;
   allNamesElsewhere?(floor: Floor): Iterable<string>;
   pullsChanged(floor: Floor): void;
@@ -203,6 +205,11 @@ export class Floor {
         },
         data: (workerId, data, connectionIds) => ctx.termData(workerId, data, connectionIds),
         resize: (workerId, cols, rows, connectionIds) => ctx.termGeometry?.(workerId, cols, rows, connectionIds),
+        previewNeeded: (worker) => {
+          if (worker.status === 'needs_input' || ctx.hasScreenViewer(this)) return true;
+          ctx.screenChanged?.(worker.id);
+          return false;
+        },
         screen: (workerId, frame) => {
           ctx.screenChanged?.(workerId);
           const dropped = ctx.emit(this, { t: 'screen', workerId, ...frame }, true);
@@ -232,7 +239,11 @@ export class Floor {
     this.workers.onBackgroundHold = (info) => this.team.leadRested(info.id);
     this.worktreeSetup = new FloorSetup(this.id, this.project, ctx.prompts, () => this.workers.worktreeStart());
     const own = this.workers;
-    const ownNames = () => own.list().map((w) => w.name.replace(/ 🐚$/, ''));
+    const ownNames = () =>
+      own
+        .list()
+        .map((w) => w.name.replace(/ 🐚$/, ''))
+        .concat([...own.reservedDesks.values()]);
     this.cloud = new CloudWorkers(
       dataDir,
       { deskTaken: (id) => own.ownDesk(id), names: ownNames, liveNamesElsewhere: () => ctx.liveNamesElsewhere?.(this) ?? [], allNamesElsewhere: () => ctx.allNamesElsewhere?.(this) ?? [], pool: { names: NAMES, colors: COLORS } },
@@ -246,7 +257,7 @@ export class Floor {
     this.workers.holds = {
       desk: (id) => this.cloud.deskTaken(id),
       names: () => this.cloud.names(),
-      liveDeskElsewhere: (id) => ctx.liveDeskElsewhere?.(this, id),
+      liveDeskElsewhere: (id) => ctx.liveDeskElsewhere?.(this, id) ?? false,
       liveNamesElsewhere: () => ctx.liveNamesElsewhere?.(this) ?? [],
       allNamesElsewhere: () => ctx.allNamesElsewhere?.(this) ?? [],
     };
@@ -288,7 +299,11 @@ export class Floor {
         get officeDefault() {
           return workers.officeDefault;
         },
-        hire: (deskId, by, prompt, worktree, c, lead, from, branch, images) => workers.spawn(deskId, by, prompt, worktree, 'agent', c.model, c.effort, [], lead, images, from, branch),
+        hire: (...args) => {
+          const pending = workers.spawnTeam(...args).finally(() => ctx.pendingHires.delete(pending));
+          ctx.pendingHires.add(pending);
+          return pending;
+        },
         prompt: (id, text, queue, images) => (queue === undefined && !images?.length ? workers.tell(id, text) : workers.prompt(id, text, images ?? [], queue ?? false)),
         urgentPrompt: (id, text, images) => workers.urgentPrompt(id, text, images),
         notice: (id, text, images) => workers.notice(id, text, images),
@@ -302,7 +317,6 @@ export class Floor {
         tail: (id, lines) => workers.tail(id, lines),
         runtime: (id) => workers.runtime(id),
         awaitingBackground: (id) => workers.awaitingBackground(id) || Boolean(ctx.building?.awaitingBackground?.(id)),
-        setTask: (id, task) => workers.setTask(id, task),
         fetchStart: (lead, from) => workers.fetchStart(lead, from),
       },
       {
@@ -422,6 +436,7 @@ export class Floor {
       dataDir,
       this.workers.terminals,
       {
+        previewNeeded: () => ctx.hasScreenViewer(this),
         screen: (frame) => ctx.emit(this, { t: 'screen', workerId: OFFICE_SHELL_ID, ...frame }, true),
         data: (data, ids) => ctx.termData(OFFICE_SHELL_ID, data, ids),
         resize: (cols, rows, ids) => ctx.termGeometry?.(OFFICE_SHELL_ID, cols, rows, ids),
@@ -528,8 +543,8 @@ export class Floor {
   private active(): boolean {
     return this.ctx.connections(this) > 0 || this.ctx.lent(this) || this.workers.list().some((w) => isBusy(w.status));
   }
-  refreshSetup() {
-    if (!this.plain && this.ctx.connections(this)) this.ctx.emit(this, { t: 'worktreeSetup', state: this.worktreeSetup.read() });
+  refreshSetup(state?: ReturnType<FloorSetup['read']>) {
+    if (!this.plain && this.ctx.connections(this)) this.ctx.emit(this, { t: 'worktreeSetup', state: state ?? this.worktreeSetup.read() });
   }
   info(): FloorInfo {
     const ws = this.everyone();

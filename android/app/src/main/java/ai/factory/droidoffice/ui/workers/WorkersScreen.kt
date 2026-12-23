@@ -40,13 +40,21 @@ fun WorkersScreen(onOpenWorker: (String) -> Unit, onOpenRawTty: (String) -> Unit
     val connection = graph.connection
     val link by connection.link.collectAsStateWithLifecycle()
     val data by connection.data.collectAsStateWithLifecycle()
-    val screens by connection.screens.collectAsStateWithLifecycle()
+    val waiting = remember(data.floorId, data.workers, data.buildingWorkers, data.mission) {
+        val workers = data.workersByFloor.values.asSequence().flatten() + listOfNotNull(data.mission?.orchestrator?.agent?.worker)
+        workers.filter { !it.remote && !it.isShell && !it.isCloud && it.state == WorkerStatus.NeedsInput }.mapTo(HashSet()) { it.id }
+    }
+    val screens = if (waiting.isEmpty()) emptyMap() else {
+        val all = connection.screens.collectAsStateWithLifecycle()
+        val menus by remember(all, waiting) { derivedStateOf { all.value.filterKeys { it in waiting } } }
+        menus
+    }
     val catalogue by connection.catalogue.collectAsStateWithLifecycle()
     val store by graph.store.snapshot.collectAsStateWithLifecycle()
     val office = store.active
     var action by remember(data.officeId) { mutableStateOf<RosterAction?>(null) }
     LaunchedEffect(link.phase, link.officeId) { if (link.phase == Phase.Connected) connection.models() }
-    val view = remember(data.floors, data.workers, data.buildingWorkers, data.pulls, data.buildingPulls, data.mission, screens) { BuildingRoster.build(floors = data.floors, workersByFloor = data.workersByFloor, pullsByFloor = data.pullsByFloor, mission = data.mission, screens = screens) }
+    val view = remember(data.floorId, data.floors, data.workers, data.buildingWorkers, data.pulls, data.buildingPulls, data.mission, screens) { BuildingRoster.build(floors = data.floors, workersByFloor = data.workersByFloor, pullsByFloor = data.pullsByFloor, mission = data.mission, screens = screens) }
     BoxWithConstraints(Modifier.fillMaxSize().tagged(Tags.Screen.WORKERS).background(Palette.Screen)) {
         val wide = maxWidth >= 840.dp
         Row(Modifier.fillMaxSize()) {

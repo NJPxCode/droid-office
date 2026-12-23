@@ -8,14 +8,13 @@ import { furnitureFinish } from '../workbench';
 import { finishDisplay } from '../board-frame';
 import { screenMaterial } from '../screen';
 import { beveledBox, mergeByMaterial, mesh, roundedBox, textPlane, toon, toonUnique } from '../toon';
-import { box, chair, PALETTE, seatable, wallBoard } from './materials';
+import { box, chair, copyFurniture, PALETTE, seatable, wallBoard } from './materials';
 import type { Collider, DeskView, FixtureRecorder, GitOnlyParts, Interactable, Office } from './types';
 
 const INK = '#293441';
 
-export function buildDesk(def: DeskDef, index: number): DeskView {
-  const group = new THREE.Group();
-  void (group.position.set(def.x, 0, def.z), (group.rotation.y = def.rotY));
+let bench: THREE.Group | undefined;
+function buildBench(): THREE.Group {
   const { width, depth, height } = DESK_SIZE;
   const body = new THREE.Group();
   const top = 0.05;
@@ -32,7 +31,14 @@ export function buildDesk(def: DeskDef, index: number): DeskView {
   void (body.add(mesh(box(2 * lx, 0.05, 0.05), frame, 0, legH - 0.04, -lz)), body.add(mesh(box(width - 0.3, 0.32, 0.02), toon('#7b7b7b'), 0, height - 0.26, -depth / 2 + 0.07)));
   body.add(mesh(box(0.03, 0.03, 0.01), toon(PALETTE.accent, { emissive: PALETTE.accent }), width / 2 - 0.3, height - 0.17, -depth / 2 + 0.055));
   const workbench = mergeByMaterial(body);
-  void ((workbench.name = 'workbench'), group.add(workbench));
+  workbench.name = 'workbench';
+  return workbench;
+}
+export function buildDesk(def: DeskDef, index: number): DeskView {
+  const group = new THREE.Group();
+  void (group.position.set(def.x, 0, def.z), (group.rotation.y = def.rotY));
+  const { height } = DESK_SIZE;
+  group.add(copyFurniture((bench ??= buildBench())));
   const laptopAnchor = new THREE.Object3D();
   void (laptopAnchor.position.set(0, height, DESK_LAPTOP.z), laptopAnchor.scale.setScalar(DESK_LAPTOP.scale), group.add(laptopAnchor));
   const seatAnchor = new THREE.Object3D();

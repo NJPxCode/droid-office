@@ -6,6 +6,7 @@ import { WebSocket } from 'ws';
 import type { Floor } from '../src/server/floor.js';
 import type { DevicesStore } from '../src/server/devices.js';
 import type { Client } from '../src/server/server-runtime/client.js';
+import type { ServerMsg } from '../src/shared/protocol.js';
 import { createClientTransport } from '../src/server/server-runtime/transport.js';
 import { createHttpHandler } from '../src/server/server-runtime/http.js';
 import { isFloorHttpPath } from '../src/server/server-runtime/floor-http.js';
@@ -44,6 +45,40 @@ test('transport preserves floor routing, exclusions and exact droppable buffer t
   void (assert.equal(closed.sent.length, 0), b.ws.bufferedAmount++, assert.equal(transport.broadcast(msg, 'a', true), true), assert.equal(b.sent.length, 1), assert.equal(transport.toFloor(floor, msg, true), false));
   void (assert.deepEqual(a.sent, [msg]), assert.equal(transport.broadcast(msg), false, 'non-droppable messages ignore backpressure'), assert.equal(b.sent.length, 2));
 });
+test('companion previews keep the styled grid but omit laptop-only history and graphics', () => {
+  const office = connection('office');
+  const web = connection('web');
+  const phone = connection('phone');
+  const guest = connection('guest');
+  guest.client.dashboard = true;
+  guest.client.guest = {
+    linkId: 'link',
+    label: 'Guest',
+    preset: 'view-worker',
+    floorId: 'a',
+    workerId: 'other',
+    session: { preset: 'view-worker', write: false, scope: 'worker', floorId: 'a', workerId: 'other', missionControl: false },
+  };
+  web.client.dashboard = true;
+  phone.client.device = 'paired';
+  const clients = new Map([web, office, phone, guest].map((c) => [c.client.id, c.client]));
+  const transport = createClientTransport({ clients, floors: new Map() });
+  const screen: ServerMsg = { t: 'screen', workerId: 'worker', cols: 80, rows: 24, lines: { 0: [['menu', 2, -1, 1]] }, cursor: [3, 0], full: true };
+  const frame: ServerMsg = {
+    ...screen,
+    above: [[['history', -1, -1, 0]]],
+    placements: [{ id: 7, x: 1, y: 0, cols: 1, rows: 1, srcCol: 0, srcRow: 0, totalCols: 1, totalRows: 1 }],
+    images: { 7: { format: 24, width: 1, height: 1, data: 'AAAA' } },
+  };
+  transport.toFloor({ id: 'a' } as Floor, frame);
+  for (const c of clients.values()) transport.sendTo(c, frame);
+  assert.deepEqual(office.sent, [frame, frame]);
+  assert.deepEqual(web.sent, [screen, screen]);
+  assert.deepEqual(phone.sent, [screen, screen]);
+  assert.deepEqual(guest.sent, [], 'a cached preview must not bypass the guest grant');
+  transport.toFloor({ id: 'a' } as Floor, { ...frame, workerId: 'other' });
+  assert.deepEqual(guest.sent, [{ ...screen, workerId: 'other' }]);
+});
 test('terminal delivery marks stale once, resnapshots attached terminals after recovery, and stops timers', (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] });
   const a = connection('a');
@@ -65,14 +100,24 @@ test('off-floor screen coalescing uses the latest frame and cancels removed-work
   const local = connection('local');
   const remote = connection('remote', 'b');
   const slow = connection('slow', 'b');
+  const second = connection('second', 'c');
+  const closed = connection('closed', 'c');
+  closed.ws.readyState = WebSocket.CLOSED;
   slow.ws.bufferedAmount = 4 * 1024 * 1024 + 1;
   let generation = 0;
-  const floor = { id: 'a', workers: { get: () => ({ status: 'needs_input' }), fullScreen: () => ({ cols: 80, rows: 24, seq: generation, lines: {} }) } } as unknown as Floor;
+  const reads: number[] = [];
+  const floor = { id: 'a', workers: { get: () => ({ status: 'needs_input' }), fullScreen: () => (reads.push(generation), { cols: 80, rows: 24, seq: generation, lines: {} }) } } as unknown as Floor;
   const floors = new Map([[floor.id, floor]]);
-  const clients = new Map([local, remote, slow].map((c) => [c.client.id, c.client]));
+  const clients = new Map([local, closed, slow].map((c) => [c.client.id, c.client]));
   const transport = createClientTransport({ clients, floors });
+  transport.broadcastOffFloorScreen(floor, 'worker');
+  assert.deepEqual(reads, []);
+  t.mock.timers.tick(50);
+  for (const c of [remote, second]) clients.set(c.client.id, c.client);
   void (t.after(() => transport.clearOffFloorScreens()), transport.broadcastOffFloorScreen(floor, 'worker'), (generation = 1), transport.broadcastOffFloorScreen(floor, 'worker'), (generation = 2));
   void (transport.broadcastOffFloorScreen(floor, 'worker'), assert.equal(remote.sent.length, 1), t.mock.timers.tick(49), assert.equal(remote.sent.length, 1), t.mock.timers.tick(1), assert.equal(remote.sent.length, 2));
+  assert.deepEqual(reads, [0, 2]);
+  assert.deepEqual(second.sent, remote.sent);
   void (assert.equal((remote.sent[1] as { seq: number }).seq, 2), assert.equal(local.sent.length, 0), assert.equal(slow.sent.length, 0), transport.broadcastOffFloorScreen(floor, 'worker'));
   void (transport.clearOffFloorThrottle('worker'), t.mock.timers.tick(50), assert.equal(remote.sent.length, 2), transport.broadcastOffFloorScreen(floor, 'worker'), transport.broadcastOffFloorScreen(floor, 'worker'));
   void (floors.delete(floor.id), t.mock.timers.tick(50), assert.equal(remote.sent.length, 3, 'a removed floor never flushes its pending frame'), floors.set(floor.id, floor));

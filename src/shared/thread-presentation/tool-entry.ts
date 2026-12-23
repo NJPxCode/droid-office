@@ -15,10 +15,9 @@ export function argumentsOf(entry: ThreadEntry): Record<string, unknown> {
     return {};
   }
 }
-export function threadArguments(entry: ThreadEntry): ThreadArgumentsRef | undefined {
+export function threadArguments(entry: ThreadEntry, args = argumentsOf(entry)): ThreadArgumentsRef | undefined {
   const raw = entry.input?.trim();
   if (!raw || raw === '{}') return;
-  const args = argumentsOf(entry);
   const name = leaf(entry.name);
   const isPatch = name === 'applypatch' || name === 'apply_patch';
   if (str(args.command)) return { label: 'Command', field: 'command' };
@@ -27,7 +26,7 @@ export function threadArguments(entry: ThreadEntry): ThreadArgumentsRef | undefi
   if (isPatch && str(args.input)) return { label: 'Patch', field: 'input' };
   if (isPatch && str(args.patch)) return { label: 'Patch', field: 'patch' };
   try {
-    if (typeof JSON.parse(raw) === 'string') return { label: name === 'script' ? 'Script' : isPatch ? 'Patch' : 'Arguments', field: '.' };
+    if (raw.startsWith('"') && typeof JSON.parse(raw) === 'string') return { label: name === 'script' ? 'Script' : isPatch ? 'Patch' : 'Arguments', field: '.' };
   } catch {
     /* Older tools can record plain-text arguments. */
   }

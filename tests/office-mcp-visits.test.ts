@@ -63,7 +63,6 @@ async function rig(t: { after(fn: () => void | Promise<void>): void }) {
     deskOccupied: () => false,
     hire: () => 'Unused',
     kill: async () => ({}),
-    setTask() {},
   };
   const visits = new Visits(workers, { on: () => settings.visits, emit: (message) => emitted.push(message), now: () => clock });
   const team = new Team(workers, { dataDir: dir, dir, git: true, settings: () => settings, toast() {} });

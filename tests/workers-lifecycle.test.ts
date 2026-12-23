@@ -28,10 +28,32 @@ import {
   pastedInto,
   settleIdle,
   setupLaunchTimeout,
+  show,
   showIdle,
   startedWith,
   waitFor,
 } from './helpers/workers-fixture.js';
+test('runtime screens track resizes and new output without sharing mutable rows with readers', async (t) => {
+  const { workers, worker } = await liveWorker(t, 'screen');
+  const read = () => workers.runtime(worker.id)!.screenRows!;
+  const initial = read();
+  const lines = () => workers.screenLines(worker.id)!;
+  assert.notEqual(lines().length, 12);
+  assert.equal(workers.search('fresh output', 5).hits.length, 0);
+  workers.resize(worker.id, 87, 12);
+  await waitFor(read, (rows) => rows.length === 12);
+  assert.equal(lines().length, 12);
+  assert.notEqual(initial.length, 12);
+  assert.equal(workers.search('fresh output', 5).hits.length, 0);
+  await show(workers, worker.id, 'fresh output');
+  lines().fill('changed by reader');
+  assert.match(lines().join('\n'), /fresh output/);
+  assert.equal(workers.search('fresh output', 5).hits[0].workerId, worker.id);
+  const snapshot = read();
+  assert.match(snapshot.join('\n'), /fresh output/);
+  snapshot.fill('changed by reader');
+  assert.match(read().join('\n'), /fresh output/);
+});
 test("a new worktree is set up in the worker's terminal before its agent starts, and a failed setup is passed on to it", async (t) => {
   const f = carryOnFixture(t);
   const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd, encoding: 'utf8' }).trim();
@@ -114,6 +136,20 @@ test('a worktree worker that makes its own branch is followed there: O finds the
   void (assert.equal(named.worktree!.branch, 'feat/structured-task'), (named.status = 'working'));
   const namedCwd = path.join(f.root, named.worktree!.path);
   void (writeFileSync(path.join(namedCwd, 'a.txt'), 'uncommitted'), assert.match((await workers.dismissTeam(named.id, true, true)).error!, /dirty/), assert.ok(workers.get(named.id), 'dirty preflight does not dismiss'));
+  writeFileSync(path.join(namedCwd, 'a.txt'), 'a');
+  git(namedCwd, 'switch', '-q', '--detach');
+  assert.ok((await workers.dismissTeam(named.id, true, true)).error);
+  assert.ok(workers.get(named.id), 'a detached checkout stays seated when pruning is refused');
+  git(namedCwd, 'switch', '-q', named.worktree!.branch);
+  const pointer = path.join(namedCwd, '.git');
+  const savedPointer = readFileSync(pointer);
+  writeFileSync(path.join(f.root, '.git', 'info', 'exclude'), '*\n');
+  rmSync(pointer);
+  writeFileSync(path.join(namedCwd, 'a.txt'), 'invisible to the parent');
+  assert.equal(git(namedCwd, 'status', '--porcelain'), '');
+  assert.ok((await workers.dismissTeam(named.id, true, true)).error);
+  assert.ok(workers.get(named.id), 'a missing worktree pointer must not fall through to the clean parent');
+  writeFileSync(pointer, savedPointer);
   writeFileSync(path.join(namedCwd, 'a.txt'), 'a');
   const removed = await workers.dismissTeam(named.id, true, true);
   void (assert.equal(removed.error, undefined),
@@ -292,6 +328,12 @@ test('a worker whose worktree was deleted outside the office waits, marked lost,
   const again = await after.rebuild(gone.id);
   void (assert.equal(again.rebuilt, true), assert.match(again.note ?? '', /was deleted too/), assert.equal(git(path.join(f.root, gone.worktree!.path), 'rev-parse', 'HEAD'), gone.worktree!.base));
   void (assert.equal(after.get(gone.id)?.lost, undefined), assert.deepEqual(toasts, []));
+  await waitFor(
+    () => launchesOf(f).slice(launched),
+    (x) => x.length === 2,
+  );
+  assert.equal((await after.kill(gone.id, 'all')).error, undefined);
+  assert.equal(git(f.root, 'branch', '--list', gone.worktree!.branch), '');
 });
 test('a share link guest streams a terminal or thread without opening or acknowledging it for the owner', async (t) => {
   const f = carryOnFixture(t);
@@ -832,7 +874,6 @@ test('sibling notes use real worker hooks without contaminating launch, permissi
       resume: (id, text) => workers.resume(id, text),
       kill: (id) => workers.kill(id),
       tail: (id, lines) => workers.tail(id, lines),
-      setTask: (id, task) => workers.setTask(id, task),
     },
     { dataDir: f.data, dir: f.root, git: false, settings: () => ({ ...SUBAGENT_DEFAULTS, wakeLead: false }), toast() {} },
   );

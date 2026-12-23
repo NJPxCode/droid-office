@@ -3,8 +3,7 @@ import type { ThreadEntry } from '../worker-thread.js';
 import { baseName, clip, plural, sentence, str, threadToolName, threadToolPath } from './format.js';
 import { argumentsOf, bookkeeping, isMemoryTool, mcpParts, threadArguments } from './tool-entry.js';
 import type { ActionKind, ActivityState, ThreadAction, ThreadCardKind, ThreadCommandMeta, ThreadDelegationMeta, ThreadModelAction, ThreadToolIcon } from './types.js';
-function extractDelegationMeta(entry: ThreadEntry): ThreadDelegationMeta {
-  const args = argumentsOf(entry);
+function extractDelegationMeta(entry: ThreadEntry, args: Record<string, unknown>): ThreadDelegationMeta {
   const taskObj = args.task && typeof args.task === 'object' && !Array.isArray(args.task) ? (args.task as Record<string, unknown>) : {};
   const role = str(args.subagent_type) || undefined;
   const output = entry.output ?? '';
@@ -45,13 +44,13 @@ export function threadAction(entry: ThreadEntry, live = false, cancelled = false
       return action('search', str(args.pattern) ? `Searched for “${clip(str(args.pattern), 48)}”` : 'Searched the code', detail);
     case 'execute': {
       const summary = str(args.summary);
+      if (summary) return action('command', sentence(summary));
       const command = str(args.command)
-        .split('\n')
-        .find((line) => line.trim())
-        ?.trim()
+        .split('\n', 1)[0]
+        .trim()
         .replace(/[^\s'"]*\/\.droid-office\/worktrees\/[^/\s'"]+\/?/g, '')
         .replace(/\/(?:Users|home)\/[^/\s'"]+\//g, '~/');
-      return action('command', summary ? sentence(summary) : 'Ran a command', summary ? undefined : command);
+      return action('command', 'Ran a command', command);
     }
     case 'edit':
     case 'multiedit':
@@ -64,7 +63,7 @@ export function threadAction(entry: ThreadEntry, live = false, cancelled = false
       const patch = str(args.input ?? args.patch) || entry.input || '';
       let files = [...patch.replace(/\\n/g, '\n').matchAll(/\*\*\* (?:Update|Add|Delete) File: (\S.*)/g)].map((m) => m[1].trim().replace(/[",]+$/, ''));
       if (!files.length) {
-        const extracted = extractThreadChanges(entry);
+        const extracted = extractThreadChanges(entry, undefined, args);
         if (extracted?.length) files = extracted.map((c) => c.path);
       }
       const names = [...new Set(files.map(baseName))];
@@ -84,7 +83,7 @@ export function threadAction(entry: ThreadEntry, live = false, cancelled = false
       return action('delegate', str(args.description) ? sentence(str(args.description)) : 'Ran a subagent', str(args.subagent_type));
     case 'team_hire':
     case 'office_worker_spawn': {
-      const meta = extractDelegationMeta(entry);
+      const meta = extractDelegationMeta(entry, args);
       const hasExplicitTitle = Boolean(str(args.title) || str(args.description) || (args.task && typeof args.task === 'object' && str((args.task as Record<string, unknown>).title)) || str(args.prompt));
       const title = hasExplicitTitle ? sentence(meta.summary) : meta.workerName ? `Hired ${meta.workerName}` : 'Ran a subagent';
       return action('delegate', title, meta.workerName ?? meta.branch);
@@ -213,18 +212,18 @@ const STATUS: Record<ActivityState, string> = { complete: '', working: 'Running'
 export const cardKindFor = (category: ActionKind): ThreadCardKind | undefined => (category === 'edit' || category === 'create' ? 'change' : category === 'command' ? 'command' : category === 'delegate' ? 'delegate' : undefined);
 export const detailedThreadAction = (entry: ThreadEntry, live: boolean): ThreadModelAction => modelAction(threadAction(entry, live, false));
 export function modelAction(action: ThreadAction, fileText?: ThreadFileText): ThreadModelAction {
-  const args = leaf(action.entry.name) === 'read' && action.entry.images?.length ? undefined : threadArguments(action.entry);
+  const parsed = argumentsOf(action.entry);
+  const args = leaf(action.entry.name) === 'read' && action.entry.images?.length ? undefined : threadArguments(action.entry, parsed);
   const card = cardKindFor(action.category);
-  const changes = card === 'change' ? extractThreadChanges(action.entry, fileText) : undefined;
+  const changes = card === 'change' ? extractThreadChanges(action.entry, fileText, parsed) : undefined;
   let command: ThreadCommandMeta | undefined;
   if (card === 'command') {
-    const parsed = argumentsOf(action.entry);
     const cmd = str(parsed.command);
     const summary = str(parsed.summary);
     command = { command: cmd, ...(summary ? { summary } : {}) };
   }
-  const delegation = card === 'delegate' ? extractDelegationMeta(action.entry) : undefined;
-  const face = toolFace(action, changes);
+  const delegation = card === 'delegate' ? extractDelegationMeta(action.entry, parsed) : undefined;
+  const face = toolFace(action, changes, parsed);
   return {
     id: action.entry.id,
     title: action.title,
@@ -250,10 +249,9 @@ const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filt
 const more = (items: string[], keep: number) => (items.length > keep ? `${items.slice(0, keep).join(', ')}... (+${items.length - keep} more)` : items.join(', '));
 const lines = (count: number, verb: string) => (count > 0 ? `${verb} ${plural(count, 'line')}` : `${verb} file`);
 type ToolFace = Pick<ThreadModelAction, 'icon' | 'verb' | 'subject' | 'failedLabel'>;
-function toolFace(action: ThreadAction, changes: readonly ThreadFileChange[] | undefined): ToolFace {
+function toolFace(action: ThreadAction, changes: readonly ThreadFileChange[] | undefined, args: Record<string, unknown>): ToolFace {
   const entry = action.entry;
   const name = leaf(entry.name);
-  const args = argumentsOf(entry);
   const path = str(args.file_path ?? args.path ?? args.directory_path ?? args.folder);
   const fallback: ToolFace = { icon: 'tool', verb: action.title, ...(action.detail ? { subject: action.detail } : {}) };
   const changed = (changes ?? []).reduce((total, change) => total + change.additions + change.deletions, 0);
@@ -316,7 +314,7 @@ function toolFace(action: ThreadAction, changes: readonly ThreadFileChange[] | u
       return { icon: 'bot', verb: str(args.subagent_type) || 'Task', subject: str(args.description) || clip(str(args.prompt).split('\n')[0] ?? '', 80) };
     case 'team_hire':
     case 'office_worker_spawn': {
-      const meta = extractDelegationMeta(entry);
+      const meta = extractDelegationMeta(entry, args);
       return { icon: 'bot', verb: meta.workerName ? `Hired ${meta.workerName}` : (meta.role ?? 'Subagent'), subject: meta.summary };
     }
     case 'askuser': {

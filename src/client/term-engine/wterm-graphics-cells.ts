@@ -42,15 +42,15 @@ export function graphicsAnchors(core: GhosttyCore, parser: VtScanner) {
     return anchors.set(anchor, handle), anchor;
   };
   const dropLive = (start = 0) => {
-    if (saved) return false;
+    if (!anchors.size || saved) return false;
     const first = core.getScrollbackCount() + start;
     for (const a of anchors.keys()) if (a.line < 0 || a.line >= first) a.dispose();
     return false;
   };
   const hooks = [
-    ...['L', 'M'].map((final) => parser.registerCsiHandler({ final }, () => dropLive(core.getCursor().row))),
+    ...['L', 'M'].map((final) => parser.registerCsiHandler({ final }, () => anchors.size > 0 && !saved && dropLive(core.getCursor().row))),
     ...['S', 'T'].map((final) => parser.registerCsiHandler({ final }, () => dropLive())),
-    parser.registerEscHandler({ final: 'M' }, () => core.getCursor().row === 0 && dropLive()),
+    parser.registerEscHandler({ final: 'M' }, () => anchors.size > 0 && !saved && core.getCursor().row === 0 && dropLive()),
     ...['', '?'].map((prefix) =>
       parser.registerCsiHandler({ prefix, final: 'J' }, ([mode]) => {
         if (anchors.size && !saved) {

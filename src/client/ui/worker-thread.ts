@@ -178,7 +178,7 @@ export function mountWorkerThread(net: Net, opts: ThreadOptions): WorkerThread {
     update(next, online) {
       const reconnected = online && !connected;
       const workerChanged = next.id !== worker.id;
-      const sessionChanged = next.sessionId !== worker.sessionId || workerChanged;
+      const sessionChanged = next.sessionId !== worker.sessionId || next.createdAt !== worker.createdAt || workerChanged;
       if (sessionChanged) void (sync.onSessionChanged(worker, next), transcript.resetSession(), transcript.paintEntries(false));
       worker = next;
       if (workerChanged) composer.syncScope();
@@ -186,7 +186,7 @@ export function mountWorkerThread(net: Net, opts: ThreadOptions): WorkerThread {
       if (!online) sync.onDisconnected();
       if (reconnected || sessionChanged || !online) refreshTeam();
       void (sync.syncAttach(), sync.syncWatch());
-      if (received) transcript.paintEntries(false);
+      if (received) transcript.refreshWorker();
       updateControls();
       if (reconnected || sessionChanged) sync.read(undefined, 0);
       else sync.read(undefined, received && sync.hasPushed() ? RECONCILE_INTERVAL_MS : 1000);

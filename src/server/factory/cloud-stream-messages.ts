@@ -25,7 +25,21 @@ export class CloudStreamMessages {
     const d = this.droppedOldest;
     return (this.droppedOldest = false), d;
   };
-  merge = (page: readonly FactoryMessage[], older = false): FactoryMessage[] => (page.forEach((m) => !this.retracted.has(m.id) && this.upsert(m, false, older)), this.messages);
+  merge = (page: readonly FactoryMessage[], older = false): FactoryMessage[] => {
+    // A fresh snapshot or disjoint history page needs just one stable sort.
+    // Keep sequential reconciliation for placeholders, edits and retention.
+    if (page.length > 1 && this.messages.length + page.length <= this.limit(older) && !this.messages.some((m) => m.id.startsWith('stream-tool:'))) {
+      const ids = new Set(this.messages.map((m) => m.id));
+      const fresh = page.every((m) => {
+        if (ids.has(m.id) || this.retracted.has(m.id) || m.id.startsWith('stream-tool:') || !Number.isSafeInteger(m.seq) || m.seq! < 0) return false;
+        ids.add(m.id);
+        return true;
+      });
+      if (fresh) return (this.messages = mergeMessages(this.messages, page));
+    }
+    for (const m of page) if (!this.retracted.has(m.id)) this.upsert(m, false, older);
+    return this.messages;
+  };
   snapshot = (raw: readonly unknown[]): FactoryMessage[] => this.merge(raw.map(messageOf).filter((m): m is FactoryMessage => !!m));
   event(value: unknown): FactoryMessage[] {
     const n = record(value);
@@ -63,13 +77,26 @@ export class CloudStreamMessages {
   private delta(n: Record<string, unknown>) {
     const { messageId, blockIndex, textDelta } = n;
     if (typeof messageId !== 'string' || typeof blockIndex !== 'number' || !Number.isInteger(blockIndex) || blockIndex < 0 || blockIndex >= 128 || typeof textDelta !== 'string' || this.finished.has(messageId)) return;
-    const prior = this.messages.find((m) => m.id === messageId);
+    let index = this.messages.length - 1;
+    while (index >= 0 && this.messages[index].id !== messageId) index--;
+    const prior = this.messages[index];
     let pending = this.pending.get(messageId);
     if (!pending) this.pending.set(messageId, (pending = new Map(prior?.blocks.map((b, i) => [i, b]))));
     const type = n.type === 'thinking_text_delta' ? 'thinking' : 'text';
     const old = pending.get(blockIndex);
     pending.set(blockIndex, { type, text: `${old && 'text' in old ? old.text : ''}${textDelta}`.slice(0, type === 'text' ? TEXT_MAX : RESULT_MAX) });
-    this.upsert({ id: messageId, role: 'assistant', createdAt: prior?.createdAt ?? this.now(), seq: prior?.seq, blocks: [...pending].sort(([a], [b]) => a - b).map(([, block]) => block) }, false);
+    const blocks = [...pending].sort(([a], [b]) => a - b).map(([, block]) => block);
+    const message = { id: messageId, role: 'assistant', createdAt: prior?.createdAt ?? this.now(), seq: prior?.seq, blocks };
+    // The delta inherits its position. Keep previous snapshots immutable, but
+    // skip the full merge unless placeholders or retention need reconciling.
+    if (prior && this.messages.length <= this.limit(false) && blocks.every((b) => b.type !== 'tool_use')) {
+      this.messages = this.messages.slice();
+      this.messages[index] = complete(prior, message);
+      this.syncPending(this.messages[index], pending);
+    } else this.upsert(message, false);
+  }
+  private syncPending(merged: FactoryMessage, pending: Map<number, FactoryBlock>) {
+    [...pending.keys()].sort((a, b) => a - b).forEach((index, i) => merged.blocks[i] && pending.set(index, merged.blocks[i]));
   }
   private upsert(message: FactoryMessage, canonical: boolean, older = false) {
     const prior = this.messages.find((m) => m.id === message.id);
@@ -85,11 +112,8 @@ export class CloudStreamMessages {
     const seq = Number.isSafeInteger(message.seq) && message.seq! >= 0 ? message.seq : (inherited ?? this.messages.reduce((max, m) => Math.max(max, m.seq ?? -1), -1) + 1);
     const next = { ...message, seq };
     this.messages = mergeMessages(this.messages, [prior && !canonical ? complete(prior, next) : next]);
-    if (!canonical && this.pending.has(message.id)) {
-      const merged = this.messages.find((m) => m.id === message.id)!;
-      const pending = this.pending.get(message.id)!;
-      [...pending.keys()].sort((a, b) => a - b).forEach((index, i) => merged.blocks[i] && pending.set(index, merged.blocks[i]));
-    }
+    const pending = this.pending.get(message.id);
+    if (!canonical && pending) this.syncPending(this.messages.find((m) => m.id === message.id)!, pending);
     const max = this.limit(older);
     if (this.messages.length > max) {
       const dropped = this.messages.slice(0, -max);

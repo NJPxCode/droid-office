@@ -12,7 +12,7 @@ import path from 'node:path';
 import { glBackend, gpuReport } from '../src/desktop/gpu.ts';
 import { companionEditMenu } from '../src/desktop/edit-menu.js';
 import { companionNavigation, companionWindowOpenAction, linkAction } from '../src/desktop/links.ts';
-import { forwardDesktopErrors, isOwnOffice, logTail, ownOffice, probePort, startOffice } from '../src/desktop/office.js';
+import { forwardDesktopErrors, isOwnOffice, logTail, officeRestarter, ownOffice, probePort, startOffice } from '../src/desktop/office.js';
 import { officeRuntime } from '../src/desktop/runtime.ts';
 import { DEFAULT_PORT, defaultOfficeDir, isolatedPortOk, loadSettings, officeArgs, saveSettings, startedInProject } from '../src/desktop/settings.ts';
 import { desktopEnv, fencedEnv, loginShellEnv, mergeEnv } from '../src/desktop/shell-path.ts';
@@ -23,6 +23,33 @@ function tmp(t: { after: (fn: () => void) => void }): string {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'desktop-test-'));
   return t.after(() => rmSync(dir, { recursive: true, force: true })), dir;
 }
+test('Restart and Change Office Folder share one restart and quit cancels reopening during checkout cleanup', async () => {
+  let quitting = false;
+  const events: string[] = [];
+  let finish!: () => void;
+  const restart = officeRestarter(
+    async (keep) => {
+      events.push(keep ? 'keep' : 'stop');
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+    },
+    async () => void events.push('open'),
+    () => quitting,
+  );
+  const first = restart();
+  await restart();
+  await restart(async () => assert.fail('must not choose a folder while restarting'));
+  finish();
+  await first;
+  assert.deepEqual(events, ['keep', 'open']);
+  const next = restart(async () => true);
+  await restart();
+  quitting = true;
+  finish();
+  await next;
+  assert.deepEqual(events, ['keep', 'open', 'stop']);
+});
 const listen = (handler: http.RequestListener): Promise<{ port: number; close: () => Promise<void> }> =>
   new Promise((resolve) => {
     const server = http.createServer(handler);
@@ -105,11 +132,46 @@ const port = Number(process.argv[process.argv.indexOf('--port') + 1]);
 console.log('args ' + process.argv.slice(2).join(' ') + ' node-mode ' + process.env.ELECTRON_RUN_AS_NODE);
 if (process.send) process.on('message', (message) => process.send(message));
 const server = http.createServer((_q, r) => r.end('<title>Droid Office</title>')).listen(port, '127.0.0.1');
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { console.log('stopped by ' + sig); server.close(); process.exit(0); });
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => {
+  if (process.argv.includes('--drain')) {
+    process.send({ t: 'office.drainingHires' });
+    process.once('message', () => process.exit(0));
+    return;
+  }
+  console.log('stopped by ' + sig); server.close(); process.exit(0);
+});
 `,
   );
   return file;
 }
+test('desktop quit gives a pending Git checkout time to roll back before killing the daemon', async (t) => {
+  const dir = tmp(t);
+  const port = await freePort();
+  let child!: ChildProcess;
+  const office = await startOffice({
+    runtime: process.execPath,
+    cli: fakeCli(dir, 'serve'),
+    args: ['--port', String(port), '--drain'],
+    port,
+    env: process.env,
+    log: path.join(dir, 'office.log'),
+    onSpawn: (c) => {
+      child = c;
+    },
+  });
+  t.after(() => {
+    if (child.exitCode === null) child.kill('SIGKILL');
+  });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const draining = once(child, 'message', { signal: AbortSignal.timeout(5000) });
+  const stop = office.stop(true);
+  await draining;
+  assert.equal(office.stop(false), stop);
+  t.mock.timers.tick(61_000);
+  child.send('finished');
+  await stop;
+  assert.equal(await office.exited, 0);
+});
 test('an office that exits as it starts is reported with the end of its log', async (t) => {
   const dir = tmp(t);
   const port = await freePort();
@@ -136,7 +198,10 @@ test('an office the app left running is found on its port and stopped with the s
   assert.equal(await ownOffice({ port: await freePort(), runtime: process.execPath, cli }), undefined));
   const own = await ownOffice({ port, runtime: process.execPath, cli, pollMs: 20 });
   if (!own) return assert.fail('the orphaned office was not recognised');
-  void (assert.equal(own.url, `http://localhost:${port}/`), await own.stop(true));
+  assert.equal(own.url, `http://localhost:${port}/`);
+  const stop = own.stop(true);
+  assert.equal(own.stop(false), stop);
+  await stop;
   void (assert.equal(await own.exited, null), assert.equal(await probePort(port), 'free'), assert.match(readFileSync(log, 'utf8'), /stopped by SIGTERM/));
 });
 test('commands written for workers run Electron as Node only under the Mac app', () => {

@@ -341,10 +341,6 @@ test('MCP end-to-end: office_look, worker_log, team_status, office_roster, team_
     kill: async () => ({}),
     tail: (id, lines) => `raw thinking noise (${lines} lines of ${id})\nRetrying the model request (attempt 4)...`,
     runtime: (id) => runtimes.get(id),
-    setTask: (id, task) => {
-      const w = people.get(id);
-      if (w) w.task = task;
-    },
   };
   const teamOpts: TeamOptions = {
     dataDir: dir,

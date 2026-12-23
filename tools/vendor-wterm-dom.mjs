@@ -88,7 +88,26 @@ export function patchRendererJs(source) {
             last >= Math.min(scrollbackCount, firstVisible + visibleRows + marginAfter))
             return;`,
   );
-  return out;
+  return patchRowContent(out);
+}
+export function patchRowContent(source) {
+  const out = replaceExact(
+    source,
+    'renderer.js retained history',
+    `        this._buildRowContent(rowEl, (col) => core.getScrollbackCell(sbOffset, col), lineLen, -1, -1);
+        const content = this.rowText.get(rowEl);`,
+    `        const prior = this.rowText.get(rowEl)?.snapshot;
+        const snapshot = core.scrollbackSnapshot?.(sbOffset, prior);
+        if (!snapshot || snapshot !== prior || this.colorsChanged)
+            this._buildRowContent(rowEl, (col) => core.getScrollbackCell(sbOffset, col), lineLen, -1, -1);
+        const content = this.rowText.get(rowEl);
+        content.snapshot = snapshot;`,
+  );
+  // Only single-code-unit ASCII enters a run. Its string already has one index per cell.
+  return out
+    .replace(/^ +(?:let )?runCells(?: = \[(?:ch)?\]|\.push\(ch\));\n/gm, '')
+    .replaceAll('runCells', 'runText')
+    .replaceAll(/runText\.slice\(([^)]+)\)\.join\(""\)/g, 'runText.slice($1)');
 }
 export function patchRendererDts(source) {
   return replaceExact(
@@ -732,6 +751,8 @@ node tools/vendor-wterm-dom.mjs --upstream=/tmp/wterm/packages/@wterm/dom
    - An atlas glyph takes up to three extra slots on each side its ink needs. After the cells, two blended draws add the ink left and right of them, skipped when no row has any. A block element, a focused block cursor or a cell on a different background covers ink reaching it from the cells before it.
    - A glyph counts as color only if the font painted it in color. Text symbols with an emoji form (✔ ⚠ ☐) take the cell's color.
 5. **GPU text during wheel input (\`dist/wterm.js\`)**: a wheel event brings the DOM text current only when it can scroll back into history, and never hides the GPU canvas itself. The canvas scrolls with the rows, and the render after a scroll that leaves the tail hides it. Wheel events past the end or sent to the application no longer alternate between GPU and DOM text.
+
+6. **DOM text during live output (\`dist/renderer.js\`)**: a mounted history row skips rebuilding its spans when the Office core confirms that all its cells still match. Row metadata is always refreshed. ASCII runs use their text directly for cursor splits.
 
 ## Fixed upstream
 

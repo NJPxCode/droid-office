@@ -59,7 +59,7 @@ class WorkerActionsTest {
         assertTrue(Json.parseToJsonElement(ClientMsg.kill("cloud", null, deleteSession = true)).jsonObject.containsKey("deleteSession"))
     }
     @Test fun actionReceiptsPreserveSuccessAndServerRefusals() {
-        assertEquals(ServerMsg.ActionResult("fork", true, null), Protocol.decode("""{"t":"action.result","requestId":"fork","ok":true,"workerId":"twin"}"""))
+        assertEquals(ServerMsg.ActionResult("fork", true, null, "twin"), Protocol.decode("""{"t":"action.result","requestId":"fork","ok":true,"workerId":"twin"}"""))
         assertEquals(ServerMsg.ActionResult("dismiss", false, "The active floor changed. Nothing was sent."), Protocol.decode("""{"t":"action.result","requestId":"dismiss","ok":false,"error":"The active floor changed. Nothing was sent."}"""))
     }
     @Test fun compactIndicatorsKeepSpokenStatusesAndAttentionStatesDistinct() {

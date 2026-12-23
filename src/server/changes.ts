@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
-import { readFile, realpath, stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { open, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { ImageResult } from './decor.js';
 import { changedImageType, type ChangedFile, type ChangeStatus, type ChangesState } from '../shared/protocol.js';
@@ -76,25 +77,28 @@ function fields(out: string): string[] {
   if (f[f.length - 1] === '') f.pop();
   return f;
 }
-async function diffFiles(cwd: string, ref?: string): Promise<Map<string, ChangedFile>> {
+async function diffFiles(cwd: string, ref: string | undefined, counts: boolean): Promise<Map<string, ChangedFile>> {
   const refs = ref ? [ref] : [];
-  const [names, numstat] = await Promise.all([git(['diff', '--name-status', '-M', '-z', ...refs], cwd), git(['diff', '--numstat', '-M', '-z', ...refs], cwd)]);
+  // Git writes the raw records first, then the line counts for that same diff.
+  const records = fields(await git(['diff', '--raw', ...(counts ? ['--numstat', '--no-abbrev'] : []), '-M', '-z', ...refs], cwd));
   const files = new Map<string, ChangedFile>();
-  const ns = fields(names);
-  for (let i = 0; i < ns.length; ) {
-    const kind = ns[i++][0];
+  let i = 0;
+  while (records[i]?.startsWith(':')) {
+    const header = records[i++];
+    const kind = header[header.lastIndexOf(' ') + 1];
     const renamed = kind === 'R' || kind === 'C';
-    const from = renamed ? ns[i++] : undefined;
-    const p = ns[i++];
+    const from = renamed ? records[i++] : undefined;
+    const p = records[i++];
     if (p === undefined) break;
     const status: ChangeStatus = renamed ? 'R' : kind === 'A' || kind === 'D' || kind === 'T' ? kind : 'M';
-    files.set(p, { path: p, from, status, additions: 0, deletions: 0, binary: false, uncommitted: false, sig: '' });
+    // A deletion has no filesystem timestamp. Use the compared blob and modes
+    // from this exact diff, including when it falls back to HEAD or the index.
+    files.set(p, { path: p, from, status, additions: 0, deletions: 0, binary: false, uncommitted: false, sig: header });
   }
-  const st = fields(numstat);
-  for (let i = 0; i < st.length; ) {
-    const [a, d, ...name] = st[i++].split('\t');
+  while (i < records.length) {
+    const [a, d, ...name] = records[i++].split('\t');
     const p0 = name.join('\t');
-    const p = p0 === '' ? st[(i += 2) - 1] : p0;
+    const p = p0 === '' ? records[(i += 2) - 1] : p0;
     const f = p === undefined ? undefined : files.get(p);
     if (!f) continue;
     if (a === '-') f.binary = true;
@@ -116,18 +120,30 @@ function dirtyFiles(status: string): Map<string, ChangedFile> {
   }
   return files;
 }
-async function countLines(file: string): Promise<{ lines: number; binary: boolean }> {
+async function countLines(file: string, buf: Buffer): Promise<{ lines: number; binary: boolean } | undefined> {
   try {
     const s = await stat(file);
-    if (!s.isFile() || s.size > MAX_COUNT_BYTES) return { lines: 0, binary: false };
-    const buf = await readFile(file);
-    if (buf.subarray(0, 8000).includes(0)) return { lines: 0, binary: true };
-    let n = 0;
-    for (let i = 0; i < buf.length; i++) if (buf[i] === 10) n++;
-    if (buf.length && buf[buf.length - 1] !== 10) n++;
-    return { lines: n, binary: false };
+    if (!s.isFile() || !s.size || s.size > MAX_COUNT_BYTES) return { lines: 0, binary: false };
+    const handle = await open(file, 'r');
+    try {
+      let total = 0;
+      let lines = 0;
+      let last = 10;
+      while (total < s.size) {
+        const length = Math.min(s.size - total, total < 8000 ? 8000 - total : buf.length);
+        const { bytesRead } = await handle.read(buf, 0, length);
+        if (!bytesRead) return undefined;
+        if (total < 8000 && buf.subarray(0, bytesRead).includes(0)) return { lines: 0, binary: true };
+        for (let i = 0; i < bytesRead; i++) if (buf[i] === 10) lines++;
+        last = buf[bytesRead - 1];
+        total += bytesRead;
+      }
+      return { lines: lines + Number(last !== 10), binary: false };
+    } finally {
+      await handle.close();
+    }
   } catch {
-    return { lines: 0, binary: false };
+    return undefined;
   }
 }
 export async function insideCheckout(cwd: string, file: string): Promise<string | undefined> {
@@ -142,8 +158,8 @@ export async function insideCheckout(cwd: string, file: string): Promise<string 
 }
 async function signature(file: string): Promise<string> {
   try {
-    const s = await stat(file);
-    return `${s.size}:${Math.round(s.mtimeMs)}`;
+    const s = await stat(file, { bigint: true });
+    return `${s.dev}:${s.ino}:${s.size}:${s.mtimeNs}:${s.ctimeNs}`;
   } catch {
     return '';
   }
@@ -187,15 +203,16 @@ export class Changes {
   async diff(workerId: string, filePath: string, repo?: string): Promise<{ diff: string; truncated: boolean } | string> {
     const t = this.target(workerId, repo);
     if (!t) return 'No such worker';
-    const file = await this.changedFile(workerId, repo, t, filePath);
-    if (typeof file === 'string') return file;
+    const match = await this.changedFile(t, filePath);
+    if (typeof match === 'string') return match;
+    const { file, commit } = match;
     try {
       let out: string;
       if (file.status === '?') {
         const r = await run('git', ['diff', '--no-index', '--', '/dev/null', file.path], t.cwd);
         if (r.code > 1) throw new GitError(reason(r, 'git diff failed'));
         out = r.out;
-      } else out = (await this.comparison(t, file)).diff;
+      } else out = (await this.comparison(t, file, commit)).diff;
       const truncated = out.length > MAX_DIFF;
       return { diff: truncated ? out.slice(0, MAX_DIFF) : out, truncated };
     } catch (err) {
@@ -206,8 +223,9 @@ export class Changes {
     if (!changedImageType(filePath)) return { status: 415, error: 'Only pictures can be previewed' };
     const t = this.target(workerId, repo);
     if (!t) return { status: 404, error: 'No such worker' };
-    const file = await this.changedFile(workerId, repo, t, filePath);
-    if (typeof file === 'string') return { status: 404, error: file };
+    const match = await this.changedFile(t, filePath);
+    if (typeof match === 'string') return { status: 404, error: match };
+    const { file, commit } = match;
     const name = side === 'old' ? (file.from ?? file.path) : file.path;
     const type = changedImageType(name);
     if (!type) return { status: 415, error: 'Only pictures can be previewed' };
@@ -221,7 +239,7 @@ export class Changes {
         return s.size > MAX_IMAGE_BYTES ? { status: 413, error: `That picture is over ${MAX_IMAGE_BYTES / 1024 / 1024} MB` } : { type, body: await readFile(abs) };
       }
       if (file.status === '?' || file.status === 'A') return { status: 404, error: 'That file is new' };
-      const object = `${(await this.comparison(t, file)).commit ?? ''}:${name}`;
+      const object = `${(await this.comparison(t, file, commit)).commit ?? ''}:${name}`;
       const size = Number(await git(['cat-file', '-s', object], t.cwd));
       return size > MAX_IMAGE_BYTES ? { status: 413, error: `That picture is over ${MAX_IMAGE_BYTES / 1024 / 1024} MB` } : { type, body: await runBytes('git', ['cat-file', 'blob', object], t.cwd, MAX_IMAGE_BYTES + 1) };
     } catch (err) {
@@ -288,17 +306,21 @@ export class Changes {
     if (!w) void ((w = { workerId, repo, clients: new Set(), polling: false }), this.watches.set(key, w));
     return w;
   }
-  private async changedFile(workerId: string, repo: string | undefined, t: ChangesTarget, filePath: string): Promise<ChangedFile | string> {
-    const state = await this.compute({ workerId, repo }, t);
-    return state.files.find((f) => f.path === filePath) ?? state.error ?? 'That file has no changes';
+  private async changedFile(t: ChangesTarget, filePath: string) {
+    try {
+      const { base, list } = await this.scan(t, false);
+      const file = list.find((f) => f.path === filePath);
+      return file ? { file, commit: base.commit } : 'That file has no changes';
+    } catch (err) {
+      return String((err as Error).message ?? err);
+    }
   }
-  private async comparison(t: ChangesTarget, file: ChangedFile): Promise<{ diff: string; commit?: string }> {
-    const base = await this.baseCommit(t);
-    for (const commit of file.uncommitted ? [base.commit, 'HEAD', undefined] : [base.commit]) {
+  private async comparison(t: ChangesTarget, file: ChangedFile, base: string): Promise<{ diff: string; commit?: string }> {
+    for (const commit of file.uncommitted ? [base, 'HEAD', undefined] : [base]) {
       const diff = await git(['diff', '-M', ...(commit ? [commit] : []), '--', ...(file.from ? [file.from] : []), file.path], t.cwd);
       if (diff || !file.uncommitted || commit === undefined) return { diff, commit };
     }
-    return { diff: '', commit: base.commit };
+    return { diff: '', commit: base };
   }
   private async action(workerId: string, repo: string | undefined, label: string, fn: (t: ChangesTarget, w: Watch) => Promise<string | undefined>): Promise<string | undefined> {
     const t = this.target(workerId, repo);
@@ -342,7 +364,7 @@ export class Changes {
     w.last = state;
     if (w.clients.size) this.events.state(state, [...w.clients]);
   }
-  private async baseCommit(t: ChangesTarget): Promise<{ commit: string; label: string; branch?: string; prBase?: string }> {
+  private async baseCommit(t: ChangesTarget) {
     const head = await git(['rev-parse', '--verify', '--quiet', 'HEAD'], t.cwd).catch(() => {
       throw new GitError('No commits yet');
     });
@@ -360,48 +382,70 @@ export class Changes {
       if (up) void ((refs = [up]), (label = up));
     }
     const commit = (refs.length && (await gitMaybe(['merge-base', 'HEAD', ...refs], t.cwd))) || head;
-    const trees = new Worktrees(t.cwd);
-    const named = (b: string | null | undefined) => (b && b !== 'HEAD' ? b : undefined);
-    const configured = t.openPull ? undefined : this.baseBranch;
-    const prBase = onBranch && branch !== baseBranch ? await choosePullBase(trees, branch, { from: named(t.baseBranch), configured, current: named(t.prBaseFallback), defaultBranch: trees.defaultBranch() }) : undefined;
-    return { commit, label, branch: onBranch ? branch : undefined, prBase };
+    return { commit, label, branch: onBranch ? branch : undefined, baseBranch };
   }
-  private async compute({ workerId, repo }: { workerId: string; repo?: string }, t: ChangesTarget): Promise<ChangesState> {
+  private async scan(t: ChangesTarget, counts: boolean) {
+    const base = await this.baseCommit(t);
+    const [files, status] = await Promise.all([diffFiles(t.cwd, base.commit, counts), git(['status', '--porcelain=v1', '-z', '-uall'], t.cwd)]);
+    const dirty = dirtyFiles(status);
+    const missing = [...dirty.values()].filter((f) => f.status !== '?' && !files.has(f.path));
+    for (const ref of ['HEAD', undefined]) {
+      if (!missing.length) break;
+      const fallback = await diffFiles(t.cwd, ref, counts);
+      for (let i = missing.length - 1; i >= 0; i--) {
+        const f = fallback.get(missing[i].path);
+        if (f) void (files.set(f.path, f), missing.splice(i, 1));
+      }
+    }
+    for (const f of dirty.values()) {
+      if (f.status === '?' || !files.has(f.path)) files.set(f.path, f);
+      files.get(f.path)!.uncommitted = true;
+      const old = f.from === undefined ? undefined : files.get(f.from);
+      if (old) old.uncommitted = true;
+    }
+    const all = [...files.values()].sort((a, b) => Number(b.uncommitted) - Number(a.uncommitted) || a.path.localeCompare(b.path));
+    const list = all.slice(0, MAX_FILES);
+    return { base, list, more: all.length - list.length };
+  }
+  private async compute({ workerId, repo, last }: Watch, t: ChangesTarget): Promise<ChangesState> {
     try {
-      const base = await this.baseCommit(t);
-      const [files, status] = await Promise.all([diffFiles(t.cwd, base.commit), git(['status', '--porcelain=v1', '-z', '-uall'], t.cwd)]);
-      const dirty = dirtyFiles(status);
-      const missing = [...dirty.values()].filter((f) => f.status !== '?' && !files.has(f.path));
-      for (const ref of ['HEAD', undefined]) {
-        if (!missing.length) break;
-        const fallback = await diffFiles(t.cwd, ref);
-        for (let i = missing.length - 1; i >= 0; i--) {
-          const f = fallback.get(missing[i].path);
-          if (f) void (files.set(f.path, f), missing.splice(i, 1));
-        }
-      }
-      for (const f of dirty.values()) {
-        if (f.status === '?' || !files.has(f.path)) files.set(f.path, f);
-        files.get(f.path)!.uncommitted = true;
-        const old = f.from === undefined ? undefined : files.get(f.from);
-        if (old) old.uncommitted = true;
-      }
-      const all = [...files.values()].sort((a, b) => Number(b.uncommitted) - Number(a.uncommitted) || a.path.localeCompare(b.path));
-      const list = all.slice(0, MAX_FILES);
+      const { base, list, more } = await this.scan(t, true);
+      const trees = new Worktrees(t.cwd);
+      const named = (b: string | null | undefined) => (b && b !== 'HEAD' ? b : undefined);
+      const configured = t.openPull ? undefined : this.baseBranch;
+      const prBase = base.branch && base.branch !== base.baseBranch ? await choosePullBase(trees, base.branch, { from: named(t.baseBranch), configured, current: named(t.prBaseFallback) }) : undefined;
+      const previous = new Map(last?.files.filter((f) => f.status === '?' && f.sig).map((f) => [f.path, f]));
+      const pending = list.values();
       await Promise.all(
-        list.map(async (f) => {
-          const abs = path.join(t.cwd, f.path);
-          if (f.status === '?') {
-            const { lines, binary } = await countLines(abs);
-            void ((f.additions = lines), (f.binary = binary));
+        Array.from({ length: Math.min(8, list.length) }, async () => {
+          let buffer: Buffer | undefined;
+          for (const f of pending) {
+            const abs = path.join(t.cwd, f.path);
+            const stamp = f.status === 'D' ? '' : await signature(abs);
+            if (f.status !== '?') {
+              f.sig = createHash('sha256')
+                .update(`${stamp}\0${f.sig}\0${f.from ?? ''}`)
+                .digest('base64url');
+              continue;
+            }
+            f.sig = stamp;
+            if (!f.sig) continue;
+            const old = previous.get(f.path);
+            if (old?.sig === f.sig) {
+              f.additions = old.additions;
+              f.binary = old.binary;
+              continue;
+            }
+            const counts = await countLines(abs, (buffer ??= Buffer.allocUnsafe(64 * 1024)));
+            if (!counts || (await signature(abs)) !== f.sig) f.sig = '';
+            if (counts) void ((f.additions = counts.lines), (f.binary = counts.binary));
           }
-          f.sig = f.status === 'D' ? '' : await signature(abs);
         }),
       );
       const ahead = Number(await gitMaybe(['rev-list', '--count', `${base.commit}..HEAD`], t.cwd)) || 0;
       const subject = ahead ? await gitMaybe(['log', '-1', '--format=%s'], t.cwd) : undefined;
       const pr = base.branch ? (this.opened.get(openedKey(repo, base.branch)) ?? (t.openPull ?? this.openPull)(base.branch)) : undefined;
-      return { workerId, ...(repo ? { repo } : {}), dir: t.rel, branch: base.branch ?? 'HEAD', base: base.label, ahead, subject, files: list, more: all.length - list.length, prBase: base.prBase, pr, at: Date.now() };
+      return { workerId, ...(repo ? { repo } : {}), dir: t.rel, branch: base.branch ?? 'HEAD', base: base.label, ahead, subject, files: list, more, prBase, pr, at: Date.now() };
     } catch (err) {
       return errorState({ workerId, repo }, t.rel, err instanceof GitError ? err.message : String((err as Error).message ?? err));
     }

@@ -99,7 +99,7 @@ data class FloorView(val floor: String?, val project: ProjectInfo?, val workers:
 @Serializable data class FloorRoster(val floor: String = "", val workers: List<WorkerInfo> = emptyList(), val pulls: List<GhPull> = emptyList())
 sealed interface ServerMsg {
     data class Welcome(val connection: String, val arrival: Arrival, val floors: List<FloorInfo>, val version: String, val view: FloorView, val availability: Map<String, ModelAvailability> = emptyMap(), val subscriptions: SubscriptionState? = null, val hiddenModels: Set<String> = emptySet(), val hideNativeModels: Boolean = false, val workerAnswerMultiSelect: Boolean = false, val threadActions: Boolean = false, val factory: FactoryState? = null, val missionControl: MissionControlState? = null, val building: List<FloorRoster>? = null, val labelsOn: Boolean = false, val limitAutoContinue: LimitAutoContinueState? = null) : ServerMsg
-    data class ActionResult(val requestId: String, val ok: Boolean, val error: String?) : ServerMsg
+    data class ActionResult(val requestId: String, val ok: Boolean, val error: String?, val workerId: String? = null) : ServerMsg
     data class WorkerLabels(val on: Boolean) : ServerMsg
     data class LimitAutoContinue(val state: LimitAutoContinueState) : ServerMsg
     data class HiddenModels(val ids: Set<String>, val hideNative: Boolean = false) : ServerMsg
@@ -113,7 +113,7 @@ sealed interface ServerMsg {
     data class Floors(val floors: List<FloorInfo>) : ServerMsg
     data class WorkerUpdate(val worker: WorkerInfo) : ServerMsg
     data class WorkerRemove(val workerId: String) : ServerMsg
-    data class Worktree(val workerId: String, val state: WorktreeState) : ServerMsg
+    data class Worktree(val workerId: String, val inspectionId: String, val state: WorktreeState) : ServerMsg
     data class WorktreeSetup(val state: WorktreeSetupState) : ServerMsg
     data class Screen(val workerId: String, val cols: Int, val rows: Int, val lines: Map<Int, List<Run>>, val full: Boolean, val cursor: Pair<Int, Int>) : ServerMsg
     data class TermSnapshot(val workerId: String, val event: TermEvent.Snapshot) : ServerMsg
@@ -179,7 +179,7 @@ object Protocol {
         "subscriptions" -> ServerMsg.Subscriptions(Availability.parse(o["state"]), Subscriptions.parse(o["state"]))
         "worker.update" -> ServerMsg.WorkerUpdate(OfficeJson.decodeFromJsonElement(o.getValue("worker")))
         "worker.remove" -> ServerMsg.WorkerRemove(o.str("workerId").orEmpty())
-        "worker.worktree" -> ServerMsg.Worktree(o.str("workerId").orEmpty(), o.obj("state")?.let { OfficeJson.decodeFromJsonElement<WorktreeState>(it) } ?: WorktreeState())
+        "worker.worktree" -> ServerMsg.Worktree(o.str("workerId").orEmpty(), o.str("inspectionId").orEmpty(), o.obj("state")?.let { OfficeJson.decodeFromJsonElement<WorktreeState>(it) } ?: WorktreeState(error = "the office did not answer"))
         "screen" -> screen(o)
         "term.snapshot" -> ServerMsg.TermSnapshot(o.str("workerId").orEmpty(), TermEvent.Snapshot(o.str("data").orEmpty(), o.int("cols") ?: 80, o.int("rows") ?: 24, o.str("format"), o.str("graphics"), o.obj("continuation")))
         "term.data" -> ServerMsg.TermData(o.str("workerId").orEmpty(), TermEvent.Data(o.str("data").orEmpty()))
@@ -193,7 +193,7 @@ object Protocol {
         "thread.delta" -> ThreadDeltaCodec.decodePageDelta(o) ?: ServerMsg.Ignored(t)
         "thread.live" -> ThreadLive.of(o["live"])?.let { ServerMsg.ThreadLiveUpdate(o.str("workerId").orEmpty(), o.str("sessionId"), it) } ?: ServerMsg.Ignored(t)
         "worker.rewound" -> ServerMsg.WorkerRewound(o.str("workerId").orEmpty(), o.str("entryId").orEmpty(), o.bool("ok") == true, o.str("sessionId"), o.str("text"), o.str("error"), o.str("note"))
-        "action.result" -> ServerMsg.ActionResult(o.str("requestId").orEmpty(), o.bool("ok") == true, o.str("error"))
+        "action.result" -> ServerMsg.ActionResult(o.str("requestId").orEmpty(), o.bool("ok") == true, o.str("error"), o.str("workerId"))
         else -> ServerMsg.Ignored(t)
     }
     private inline fun <reified T> decodeList(e: JsonElement?): List<T> = (e as? JsonArray)?.mapNotNull { runCatching { OfficeJson.decodeFromJsonElement<T>(it) }.getOrNull() }.orEmpty()
@@ -310,11 +310,11 @@ object ClientMsg {
     fun closeSide(workerId: String) = obj("worker.side") { put("workerId", workerId); put("close", true) }
     fun attach(workerId: String) = obj("worker.attach") { put("workerId", workerId) }
     /** Watches a worker without its terminal stream, so its finished turns count as read. */
-    fun watch(workerId: String, requestId: String) = obj("worker.attach") { put("workerId", workerId); put("stream", false); put("requestId", requestId) }
+    fun watch(workerId: String, requestId: String? = null) = obj("worker.attach") { put("workerId", workerId); put("stream", false); if (requestId != null) put("requestId", requestId) }
     fun detach(workerId: String) = obj("worker.detach") { put("workerId", workerId) }
     fun resume(workerId: String) = obj("worker.resume") { put("workerId", workerId) }
     fun pr(workerId: String) = obj("worker.pr") { put("workerId", workerId) }
-    fun worktree(workerId: String) = obj("worker.worktree") { put("workerId", workerId) }
+    fun worktree(workerId: String, inspectionId: String) = obj("worker.worktree") { put("workerId", workerId); put("inspectionId", inspectionId) }
     fun fork(workerId: String, prompt: String?, requestId: String, floor: String?) = obj("worker.fork") {
         put("workerId", workerId); prompt?.trim()?.takeIf { it.isNotEmpty() }?.let { put("prompt", it) }
         put("requestId", requestId); floor?.let { put("requestFloor", it) }

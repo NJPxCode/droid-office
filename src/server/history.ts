@@ -1,9 +1,12 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import type { UnderlineStyle } from '@wterm/core';
-import { isKittyPlaceholderCell, stripKittyPlaceholders } from '../shared/kitty.js';
-import { logicalLines, searchKey, snippet, type BufferLike } from '../shared/search.js';
-import type { GhosttyScreenView, ServerCellData, ServerTerminal } from './screen.js';
+import { isKittyPlaceholderCell } from '../shared/kitty.js';
+import { CANCEL_TO_PRIMARY } from '../shared/office-ghostty/core.js';
+import { BLANK_CELL, DEFAULT_COLOR, OfficeGhosttyCore } from '../shared/office-ghostty/index.js';
+import { newestLines, searchKey, snippet, type BufferLike } from '../shared/search.js';
+import { ServerTerminal, type GhosttyScreenView, type ServerCellData } from './screen.js';
 export class ScrollbackStore {
   private dir: string;
   constructor(dataDir: string) {
@@ -63,6 +66,7 @@ const RGB_BIT = 0x1000000;
 const cellChars = (cell: ServerCellData): string => (cell.chars ? cell.chars : cell.char ? String.fromCodePoint(cell.char) : ' ');
 const encodeColor = (index: number, rgb?: number): number => (index >= 0 && index < 256 ? index : rgb !== undefined ? RGB_BIT | (rgb & 0xffffff) : -1);
 function cellStyle(cell: ServerCellData): SgrStyle {
+  if (!cell.flags && !cell.overline && (!cell.underlineStyle || cell.underlineStyle === 'none') && cell.fg === DEFAULT_COLOR && cell.bg === DEFAULT_COLOR && cell.fgRgb === undefined && cell.bgRgb === undefined) return DEFAULT_STYLE;
   const underline: UnderlineStyle = cell.underlineStyle && cell.underlineStyle !== 'none' ? cell.underlineStyle : cell.flags & WTERM_FLAG_UNDERLINE ? 'single' : 'none';
   let flags = cell.flags & (WTERM_FLAG_BOLD | WTERM_FLAG_DIM | WTERM_FLAG_ITALIC | WTERM_FLAG_BLINK | WTERM_FLAG_REVERSE | WTERM_FLAG_INVISIBLE | WTERM_FLAG_STRIKETHROUGH | WTERM_FLAG_OVERLINE);
   if (cell.overline) flags |= WTERM_FLAG_OVERLINE;
@@ -114,15 +118,26 @@ function sgrTransition(prev: SgrStyle, next: SgrStyle): string {
   return params.length ? `\x1b[${params.join(';')}m` : '';
 }
 const rowMeta = (view: GhosttyScreenView, row: number, history: number) => (row < history ? view.getScrollbackRowMetadata?.(history - 1 - row) : view.getRowMetadata?.(row - history));
-function rowCells(view: GhosttyScreenView, row: number, history: number): { len: number; get(col: number): ServerCellData } {
+function rowCells(view: GhosttyScreenView, row: number, history: number, trimPadding = false): { len: number; get(col: number): ServerCellData } {
   if (row < history) {
     const offset = history - 1 - row;
+    const cells = view instanceof OfficeGhosttyCore && view.getScrollbackRow(offset);
+    if (cells) {
+      let len = cells.length;
+      if (trimPadding) while (len && cells[len - 1] === BLANK_CELL) len--;
+      return { len, get: (col) => cells[col] };
+    }
     return { len: view.getScrollbackLineLen(offset), get: (col) => view.getScrollbackCell(offset, col) };
   }
   const liveRow = row - history;
   return { len: view.getCols(), get: (col) => view.getCell(liveRow, col) };
 }
-function rowText(view: GhosttyScreenView, row: number, history: number, trimRight: boolean): string {
+type TextView = GhosttyScreenView & { getScrollbackText?(offset: number): string };
+function rowText(view: TextView, row: number, history: number, trimRight: boolean): string {
+  if (row < history && view.getScrollbackText) {
+    const text = view.getScrollbackText(history - 1 - row);
+    return trimRight ? text.trimEnd() : text;
+  }
   const { len, get } = rowCells(view, row, history);
   let text = '';
   for (let col = 0; col < len; col++) {
@@ -132,7 +147,7 @@ function rowText(view: GhosttyScreenView, row: number, history: number, trimRigh
   }
   return trimRight ? text.trimEnd() : text;
 }
-export function screenBuffer(view: GhosttyScreenView): BufferLike {
+export function screenBuffer(view: TextView): BufferLike {
   const history = view.getScrollbackCount();
   const length = history + view.getRows();
   return {
@@ -143,80 +158,133 @@ export function screenBuffer(view: GhosttyScreenView): BufferLike {
   };
 }
 export function terminalTail(term: ServerTerminal, maxLines: number): string {
+  return Array.from(tailChunks(term, maxLines)).join('');
+}
+// Periodic saves may yield between batches, so read an immutable point-in-time screen.
+// Shutdown still drains the live terminal synchronously.
+export async function periodicTail(term: ServerTerminal, maxLines: number): Promise<string> {
+  if (!term.usingAltScreen && term.core.getScrollbackCount() < 128) return terminalTail(term, maxLines);
+  const copy = new ServerTerminal({ cols: term.cols, rows: term.rows, scrollback: maxLines });
+  try {
+    const frozen = term.core.checkpoint();
+    await setImmediate();
+    copy.core.restore(frozen);
+    await setImmediate();
+    // Reading an inactive screen would clone the entire history again. Only switch the disposable copy.
+    const alternate = alternateTail(copy);
+    if (copy.usingAltScreen && copy.core instanceof OfficeGhosttyCore) copy.core.writeRaw(CANCEL_TO_PRIMARY);
+    const parts: string[] = [];
+    for (const chunk of tailChunks(copy, maxLines, alternate)) {
+      parts.push(chunk);
+      await setImmediate();
+    }
+    return parts.join('');
+  } finally {
+    copy.dispose();
+  }
+}
+function alternateTail(term: ServerTerminal): string {
+  if (!term.usingAltScreen) return '';
+  const screen = Array.from(newestLines(screenBuffer(term.screenView('alternate'))), (l) => l.text.trimEnd()).reverse();
+  while (screen.length && !screen[screen.length - 1]) screen.pop();
+  return screen.join('\r\n');
+}
+function* tailChunks(term: ServerTerminal, maxLines: number, alternate = alternateTail(term)): Generator<string> {
   const normal = term.screenView('normal');
   const history = normal.getScrollbackCount();
   const total = history + normal.getRows();
   let last = total - 1;
-  while (last >= 0 && !rowText(normal, last, history, true)) last--;
-  let out = '';
+  while (last >= 0 && !rowText(normal, last, history, true)) {
+    last--;
+    if ((total - 1 - last) % 64 === 0) yield '';
+  }
   if (last >= 0) {
     let start = Math.max(0, last - maxLines + 1);
     while (start > 0 && rowMeta(normal, start, history)?.continuesPrevious) start--;
     let cur: SgrStyle = DEFAULT_STYLE;
     const chunks: string[] = [];
     for (let y = start; y <= last; y++) {
+      if (y !== start && (y - start) % 64 === 0) {
+        yield chunks.join('');
+        chunks.length = 0;
+      }
       const wrapsNext = y < last && rowMeta(normal, y + 1, history)?.continuesPrevious === true;
-      const { len, get } = rowCells(normal, y, history);
-      const entries: { ch: string; style: SgrStyle }[] = [];
+      const { len, get } = rowCells(normal, y, history, !wrapsNext);
+      let blanks = 0;
       for (let col = 0; col < len; col++) {
         const c = get(col);
         if (c.width === 0 || c.spacerHead) continue;
         const raw = cellChars(c);
-        if (isKittyPlaceholderCell(raw)) entries.push({ ch: ' ', style: DEFAULT_STYLE });
-        else entries.push({ ch: raw, style: cellStyle(c) });
-      }
-      if (!wrapsNext) while (entries.length && isDefaultBlank(entries[entries.length - 1].ch, entries[entries.length - 1].style)) entries.pop();
-      for (const entry of entries) {
-        const sgr = sgrTransition(cur, entry.style);
-        if (sgr) void (chunks.push(sgr), (cur = entry.style));
-        chunks.push(entry.ch);
+        const placeholder = isKittyPlaceholderCell(raw);
+        const ch = placeholder ? ' ' : raw;
+        const style = placeholder ? DEFAULT_STYLE : cellStyle(c);
+        if (!wrapsNext && isDefaultBlank(ch, style)) {
+          blanks++;
+          continue;
+        }
+        if (blanks) {
+          chunks.push(sgrTransition(cur, DEFAULT_STYLE), ' '.repeat(blanks));
+          cur = DEFAULT_STYLE;
+          blanks = 0;
+        }
+        const sgr = sgrTransition(cur, style);
+        if (sgr) void (chunks.push(sgr), (cur = style));
+        chunks.push(ch);
       }
       if (y < last && !wrapsNext) {
         if (!sameStyle(cur, DEFAULT_STYLE)) void (chunks.push('\x1b[0m'), (cur = DEFAULT_STYLE));
         chunks.push('\r\n');
       }
     }
-    out = `${chunks.join('')}\x1b[0m`;
+    yield `${chunks.join('')}\x1b[0m`;
   }
-  if (term.usingAltScreen) {
-    const screen = logicalLines(screenBuffer(term.screenView('alternate'))).map((l) => l.text.trimEnd());
-    while (screen.length && !screen[screen.length - 1]) screen.pop();
-    if (screen.length) out += `${out ? '\r\n' : ''}${screen.join('\r\n')}`;
-  }
-  return out;
+  if (alternate) yield `${last >= 0 ? '\r\n' : ''}${alternate}`;
 }
 const TAIL_LINE_MAX = 4000;
 export function plainTail(term: ServerTerminal, lines: number): string {
   const buf = screenBuffer(term.screenView('active'));
   const want = Math.max(1, lines);
   const out: string[] = [];
-  let run: string[] = [];
-  const flush = () => {
-    const text = run.reverse().join('').trimEnd();
-    run = [];
+  for (const line of newestLines(buf)) {
+    const text = line.text.trimEnd();
     if (out.length || text) out.push(text.length > TAIL_LINE_MAX ? `…${text.slice(-TAIL_LINE_MAX)}` : text);
-  };
-  for (let y = buf.length - 1; y >= 0 && out.length < want; y--) {
-    const line = buf.getLine(y);
-    if (!line) continue;
-    run.push(stripKittyPlaceholders(line.translateToString(buf.getLine(y + 1)?.isWrapped !== true)));
-    if (!line.isWrapped) flush();
+    if (out.length >= want) break;
   }
-  if (run.length && out.length < want) flush();
   return out.reverse().join('\n');
 }
-export function searchTerminal(term: ServerTerminal, needle: string, limit: number): { hits: { text: string; row: number; rows: number }[]; more: boolean } {
-  const buffers = term.usingAltScreen ? [screenBuffer(term.screenView('alternate')), screenBuffer(term.screenView('normal'))] : [screenBuffer(term.screenView('normal'))];
+type SearchLine = { row: number; rows: number; text: string; key: string };
+const searchPages = new WeakMap<ServerTerminal, { seq: number; lines: SearchLine[] }>();
+function* searchLines(term: ServerTerminal, seq?: number) {
+  const cached = searchPages.get(term);
+  if (cached && cached.seq === seq) return yield* cached.lines;
+  if (cached) searchPages.delete(term);
+  // A miss while typing often leads to another full scan. Retain only complete,
+  // bounded pages; a limited search can still stop before opening normal history.
+  let lines: SearchLine[] | undefined = seq === undefined ? undefined : [];
+  let remaining = 512 * 1024;
+  for (const kind of ['alternate', 'normal'] as const) {
+    if (kind === 'alternate' && !term.usingAltScreen) continue;
+    const view = term.screenView(kind);
+    const core = term.core;
+    const buf = screenBuffer(view !== core && core instanceof OfficeGhosttyCore ? { ...view, getScrollbackText: (offset) => core.getScrollbackText(offset, kind) } : view);
+    for (const { row, text } of newestLines(buf)) {
+      const line = { row, rows: buf.length, text, key: searchKey(text) };
+      if (!line.key) continue;
+      remaining -= text.length + line.key.length + 32;
+      if (remaining < 0) lines = undefined;
+      lines?.push(line);
+      yield line;
+    }
+  }
+  if (lines && seq !== undefined) searchPages.set(term, { seq, lines });
+}
+export function searchTerminal(term: ServerTerminal, needle: string, limit: number, seq?: number): { hits: { text: string; row: number; rows: number }[]; more: boolean } {
   const seen = new Set<string>();
   const hits: { text: string; row: number; rows: number }[] = [];
-  for (const buf of buffers) {
-    const lines = logicalLines(buf);
-    for (let i = lines.length - 1; i >= 0; i--) {
-      const key = searchKey(lines[i].text);
-      if (!key.includes(needle) || seen.has(key)) continue;
-      if (hits.length === limit) return { hits, more: true };
-      void (seen.add(key), hits.push({ text: snippet(lines[i].text, needle), row: lines[i].row, rows: buf.length }));
-    }
+  for (const { row, rows, text, key } of searchLines(term, seq)) {
+    if (!key.includes(needle) || seen.has(key)) continue;
+    if (hits.length === limit) return { hits, more: true };
+    void (seen.add(key), hits.push({ text: snippet(text, needle), row, rows }));
   }
   return { hits, more: false };
 }

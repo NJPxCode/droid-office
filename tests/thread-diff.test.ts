@@ -82,6 +82,16 @@ test('extractThreadChanges computes Myers unified hunks with 3 context lines for
     ],
   );
 });
+test('large Edits keep repeated matches up to the distance limit and fall back above it', () => {
+  const old_str = 'old\n'.repeat(300) + 'shared\nshared\n' + 'old\n'.repeat(300);
+  for (const extra of [0, 1]) {
+    const new_str = 'new\n'.repeat(300) + 'shared\nshared\n' + 'new\n'.repeat(300 + extra);
+    const [change] = extractThreadChanges(toolEntry('Edit', { file_path: 'large.ts', old_str, new_str }))!;
+    assert.equal(change.additions, extra ? 603 : 600);
+    assert.equal(change.deletions, extra ? 602 : 600);
+    assert.equal(change.truncated, true);
+  }
+});
 test('Edit diffs carry the real file lines where the snippet sits, deep in the file', () => {
   const head = Array.from({ length: 899 }, (_, i) => `row ${i + 1}`);
   const file = [...head, 'function target() {', '  return 2;', '}', 'tail'].join('\n');

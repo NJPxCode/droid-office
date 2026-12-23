@@ -4,6 +4,8 @@ A companion app for your phone. Pair it with your office once over Tailscale HTT
 
 Markdown cards keep their floating index in the visible portion of the card as you pinch and pan, and the surrounding surface follows the card's light or dark theme.
 
+Opening a worker on another floor keeps the loaded Thread visible and reconnects live updates when you arrive. Raw TTY waits for arrival before downloading the terminal screen and scrollback.
+
 <p>
   <img src="docs/workers.jpg" alt="The Workers tab: every worker across every floor, each with its floor, repository, model, status and task" width="24%">
   <img src="docs/home.jpg" alt="The Office tab: the floor chips, Mission Control's Orchestrator and Grok Bot, and the current floor's workers" width="24%">
@@ -17,6 +19,8 @@ Markdown cards keep their floating index in the visible portion of the card as y
 </p>
 
 ## What it does
+
+The companion opens your new Shell or offers to open your new Droid, even if another worker appears first. A local worktree hire or fork allows 90 seconds for Git and file copying. Reconnecting does not repeat either action.
 
 On a Git floor, tap **Set up worktrees** under the floor chips to see which files new workers copy and which command they run. Confirm the suggested setup, customize it for this floor, or review a task for a local Droid that tests the repository setup in its own worktree. After setup, the branch icon next to the connection badge reopens the plan. If setup fails, the worker still starts and the warning returns.
 

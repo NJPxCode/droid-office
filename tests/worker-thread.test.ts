@@ -421,6 +421,24 @@ test('handles append, same-size rewrite, truncation, inode replacement and missi
   const missing = await reader.read(source);
   void (assert.ok(missing.error), assert.deepEqual(missing.entries, []), await writeFile(file, lines(text('g', 'Back'))), assert.equal((await reader.read(source)).entries[0].text, 'Back'));
 });
+test('a temporary missing directory cannot erase a cached conversation on recovery', async (t) => {
+  const { reader, source, file } = await rig(t, [text('a', 'Original')]);
+  const page = await reader.read(source);
+  assert.equal(page.entries[0].text, 'Original');
+  const dir = path.dirname(file);
+  await rename(dir, `${dir}.away`);
+  assert.ok((await reader.read(source)).error);
+  await rename(`${dir}.away`, dir);
+  assert.deepEqual(await reader.read(source), page);
+});
+test('a screen repaint still sees a same-size transcript edit before a long unchanged suffix', async (t) => {
+  const { reader, source, file } = await rig(t);
+  const suffix = text('b', 'unchanged '.repeat(100));
+  await writeFile(file, lines(text('a', 'old'), suffix));
+  assert.equal((await reader.read(source)).entries[0].text, 'old');
+  await writeFile(file, lines(text('a', 'new'), suffix));
+  assert.equal((await reader.read(source, undefined, false, () => assert.fail('changed transcripts must refresh immediately'))).entries[0].text, 'new');
+});
 test('detects a growing rewrite rather than appending new data onto stale entries', async (t) => {
   const { reader, source, file } = await rig(t, [text('a', 'Old')]);
   void (await reader.read(source), await writeFile(file, lines(text('b', 'New session contents'), text('c', 'More content'))));
@@ -720,9 +738,15 @@ test("a Task call names its subagent's session, which reads like the worker's ow
   const { reader, source, file, root } = await rig(t, [message('task', 'assistant', [{ type: 'tool_use', id: 'call-task', name: 'Task', input: { prompt: 'Look around' } }])]);
   const child = '0b3a5f1e-7c1d-4d55-9a9e-2f8c7a6b5c4d';
   const stranger = '1c4b6a2f-8d2e-4e66-8b0f-3a9d8b7c6d5e';
+  const childFile = path.join(path.dirname(file), `${child}.jsonl`);
+  const header = JSON.stringify({ type: 'session_start', id: child, title: 'x'.repeat(5000), callingSessionId: source.sessionId, callingToolUseId: 'call-task' });
+  await writeFile(childFile, header);
+  t.mock.timers.enable({ apis: ['Date'] });
   assert.equal((await reader.read(source)).entries[0].child, undefined);
   await writeFile(path.join(path.dirname(file), `${stranger}.jsonl`), lines({ type: 'session_start', id: stranger, callingSessionId: 'someone-else', callingToolUseId: 'call-task' }, text('x', 'PRIVATE_OTHER')));
-  await writeFile(path.join(path.dirname(file), `${child}.jsonl`), lines({ type: 'session_start', id: child, callingSessionId: source.sessionId, callingToolUseId: 'call-task' }, text('found', 'Found three files')));
+  await appendFile(childFile, `\n${lines(text('found', 'Found three files'))}`);
+  t.mock.timers.tick(1000);
+  for (const page of await Promise.all([reader.read(source), reader.read(source)])) assert.equal(page.entries[0].child, child);
   const fresh = new WorkerThreadReader(root);
   void (assert.equal((await fresh.read(source)).entries[0].child, child), assert.equal(await fresh.childSession(source, stranger), undefined));
   assert.equal(await fresh.childSession(source, '../test-session'), undefined);

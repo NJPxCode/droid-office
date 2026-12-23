@@ -14,7 +14,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlin.uuid.Uuid
 import kotlinx.coroutines.launch
 @Composable fun ForkWorkerDialog(worker: WorkerInfo, onDismiss: () -> Unit) {
     val graph = LocalGraph.current
@@ -68,8 +67,7 @@ import kotlinx.coroutines.launch
                     pending = true
                     error = null
                     scope.launch {
-                        val id = Uuid.random().toString()
-                        val result = WorkerActions.confirm(onFinished = { pending = false }) { connection.actionConfirmed(id, ClientMsg.fork(worker.id, prompt, id, floor)) }
+                        val result = WorkerActions.confirm(onFinished = { pending = false }) { connection.forkConfirmed(worker.id, prompt, floor) }
                         if (result?.ok == true) { onDismiss(); graph.scope.launch { snackbar.showSnackbar("Fork created at the nearest free seat") } } else error = result?.error ?: "The fork could not be confirmed. Check the floor before trying again. Nothing will be resent automatically."
                     }
                 },

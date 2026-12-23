@@ -85,7 +85,7 @@ private const val USER_LINES = 8
     val store by graph.store.snapshot.collectAsStateWithLifecycle()
     val effectiveFloor = data.workerFloorId(w.id) ?: data.floorId
     val floorScope = MissionControl.floorScope(effectiveFloor, w.id)
-    val kept = "${data.officeId}/$floorScope/${w.id}"
+    val kept = "${data.officeId}/$floorScope/${w.id}/${w.createdAt}"
     val feed = remember(kept) { feeds.obtain(kept, w.id) }
     DisposableEffect(feed) { onDispose { feed.disconnected() } }
     var state by remember(feed) { mutableStateOf(feed.state) }
@@ -110,7 +110,10 @@ private const val USER_LINES = 8
             sawLatest = visible && connected
         }
     }
-    DisposableEffect(feed, connected, visible) { if (connected && visible) { connection.send(ClientMsg.threadWatch(w.id, true, have = feed.latestHave(w.sessionId))) }; onDispose { if (connected && visible) { connection.send(ClientMsg.threadWatch(w.id, false)) } } }
+    DisposableEffect(feed, connected, visible, MissionControl.floorScope(data.floorId, w.id)) {
+        if (connected && visible) connection.send(ClientMsg.threadWatch(w.id, true, have = feed.latestHave(w.sessionId)))
+        onDispose { if (connected && visible) connection.send(ClientMsg.threadWatch(w.id, false)) }
+    }
     LaunchedEffect(feed, w.sessionId, connected, visible, polls) {
         if (!connected) { feed.disconnected(); state = feed.state; return@LaunchedEffect }
         if (!visible) return@LaunchedEffect
@@ -174,8 +177,8 @@ private const val USER_LINES = 8
         if (info.totalItemsCount == 0 || last.index != info.totalItemsCount - 1) return Float.MAX_VALUE
         return with(density) { (last.offset + last.size - info.viewportEndOffset).toDp().value }
     }
-    LaunchedEffect(list) { snapshotFlow { Triple(list.isScrollInProgress, list.canScrollForward, list.lastScrolledBackward) }.collect { (scrolling, _, back) -> if (scrolling && !autoScrolling) { follow = ThreadScroll.follows(follow, back, fromBottom()) && !inspecting } } }
-    LaunchedEffect(list, rows) {
+    LaunchedEffect(list, feed) { snapshotFlow { Triple(list.isScrollInProgress, list.canScrollForward, list.lastScrolledBackward) }.collect { (scrolling, _, back) -> if (scrolling && !autoScrolling) { follow = ThreadScroll.follows(follow, back, fromBottom()) && !inspecting } } }
+    LaunchedEffect(list, feed, rows) {
         snapshotFlow { list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset }.collect { (index, offset) -> if (place.pending || rows.isEmpty()) return@collect
             place.key = if (index == 0) null else rows.getOrNull(index - 1)?.id
             place.offset = offset

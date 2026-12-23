@@ -151,6 +151,13 @@ test('snapshotScreen coalesces Kitty U=1 placeholders, strips U+10EEEE from text
   void (assert.ok(next), assert.equal(next.images, undefined), assert.equal(next.placements, undefined), write('\x1b_Ga=T,U=1,q=2,f=32,s=18,v=36,i=7,c=2,r=2;////////////////\x1b\\'));
   const updated = snapshotScreen(term, last);
   void (assert.equal(updated?.images?.[7]?.data, '////////////////'), assert.equal(plainTail(term, 10).includes(KITTY_PLACEHOLDER_CHAR), false));
+  write('\x1b[?1049h');
+  assert.deepEqual(snapshotScreen(term, last)?.placements, []);
+  assert.equal(snapshotScreen(term, [])?.images, undefined, 'a viewer arriving in the alternate screen has no bitmap');
+  write('\x1b[?1049l');
+  const back = snapshotScreen(term, last);
+  assert.deepEqual(back?.placements, first.placements);
+  assert.equal(back?.images?.[7]?.data, '////////////////');
   const search = searchTerminal(term, 'caption', 5);
   void (assert.equal(search.hits.length, 1), assert.equal(search.hits[0].text, 'caption'));
 });
@@ -254,4 +261,40 @@ test('screen events identify both synchronous updates and delayed image-only upd
   });
   void (finishDecode(bitmap), await painted, assert.deepEqual(events, ['boss-shell'], 'a decoded image wakes its own screen without another WebSocket message'));
   void (assert.equal(store.screens.get(frame.workerId)!.version, version + 1), assert.equal(store.screens.get(frame.workerId)!.bitmaps?.get(1)?.source, bitmap));
+});
+test('laptop images follow the latest placement even when a replacement finishes late', async (t) => {
+  const { Store } = await import('../src/client/state.js');
+  const store = new Store();
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'createImageBitmap');
+  const late = Promise.withResolvers<ImageBitmap>();
+  const started = Promise.withResolvers<void>();
+  const closed: string[] = [];
+  const bitmap = (name: string) => ({ width: 1, height: 1, close: () => void closed.push(name) }) as ImageBitmap;
+  const first = bitmap('A');
+  let calls = 0;
+  Object.defineProperty(globalThis, 'createImageBitmap', { configurable: true, value: () => (++calls === 1 ? first : (started.resolve(), late.promise)) });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'createImageBitmap', original);
+    else Reflect.deleteProperty(globalThis, 'createImageBitmap');
+  });
+  const frame = { t: 'screen' as const, workerId: 'desk', cols: 80, rows: 4, full: true, lines: {}, cursor: [0, 0] as [number, number] };
+  const placements = [{ id: 1, x: 0, y: 0, cols: 1, rows: 1, srcCol: 0, srcRow: 0, totalCols: 1, totalRows: 1 }];
+  const send = (data: string) => store.apply({ ...frame, placements, images: { 1: { format: 100, width: 1, height: 1, data } } });
+  send('AAAA');
+  const screen = store.screens.get(frame.workerId)!;
+  await new Promise<void>((resolve) => {
+    const off = store.on('screens', () => void (off(), resolve()));
+  });
+  send('BBBB');
+  await started.promise;
+  send('BBBB');
+  send('AAAA');
+  late.resolve(bitmap('B'));
+  await new Promise(setImmediate);
+  assert.equal(screen.bitmaps?.get(1)?.source, first);
+  assert.equal(calls, 2);
+  assert.deepEqual(closed, ['B']);
+  store.apply({ ...frame, full: false, placements: [] });
+  assert.equal(screen.bitmaps?.size, 0);
+  assert.deepEqual(closed, ['B', 'A']);
 });

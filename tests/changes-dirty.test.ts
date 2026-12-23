@@ -103,6 +103,24 @@ test('a picture cancelling a branch change previews HEAD, not the identical bran
   const now = await f.changes.file('w1', 'logo.png', 'new');
   void (assert.ok(!('error' in old) && !('error' in now)), assert.equal(old.body.toString(), 'committed picture'), assert.equal(now.body.toString(), 'baseline picture'));
 });
+test('deletion previews refresh when the comparison content changes but the path and line count stay the same', async (t) => {
+  const f = fixture(t);
+  f.git('switch', 'main');
+  const remove = async () => {
+    rmSync(path.join(f.dir, 'demo.txt'));
+    const { files } = await f.snapshot();
+    assert.equal(files[0].status, 'D');
+    assert.equal(files[0].deletions, 1);
+    return files[0].sig;
+  };
+  const before = await remove();
+  assert.match(await f.diff(), /-baseline/);
+  f.write('demo.txt', 'replacement\n');
+  f.commit();
+  const after = await remove();
+  assert.match(await f.diff(), /-replacement/);
+  assert.notEqual(after, before);
+});
 test('deleting a committed branch addition stays dirty even with no branch diff', async (t) => {
   const f = fixture(t);
   void (f.write('added.txt', 'branch addition\n'), f.commit(), rmSync(path.join(f.dir, 'added.txt')), await f.snapshot());

@@ -251,6 +251,7 @@ export class WorkerManager {
       list: (...args) => this.list(...args),
       localDeskOccupied: (...args) => this.localDeskOccupied(...args),
       makeWorkspace: (...args) => this.workspace.makeWorkspace(...args),
+      addWorkspace: (...args) => this.workspace.addWorkspace(...args),
       modelGate: (model) => this.modelGate?.(model),
       notePrompt: (...args) => this.turns.notePrompt(...args),
       officeDefault: () => this.officeDefault,
@@ -266,13 +267,16 @@ export class WorkerManager {
       ...workerState,
       capacity: this.capacity,
       closing: () => this.closing,
+      dataDir,
       dir: this.dir,
       holds: () => this.holds,
       launch: (...args) => this.sessionLaunch.launch(...args),
       modelGate: (model) => this.modelGate?.(model),
       pickSeat: (...args) => this.pickSeat(...args),
       plain: this.plain,
-      planSetup: (...args) => this.workspace.planSetup(...args),
+      localDeskOccupied: (id) => this.localDeskOccupied(id),
+      reservations: this.seating.reservations,
+      saveSetup: this.workspace.saveSetup,
       selectingBranch: () => this.checkout.selectingBranch,
       trees: this.trees,
       treesOf: (...args) => this.workspace.treesOf(...args),
@@ -382,7 +386,14 @@ export class WorkerManager {
   get selectedBranch(): string | undefined {
     return this.trees.selectedBranch();
   }
+  private workspaceHires = 0;
+  holdWorkspaceBranch(): (() => void) | undefined {
+    if (this.checkout.selectingBranch) return undefined;
+    this.workspaceHires++;
+    return () => void this.workspaceHires--;
+  }
   selectBranch(branch: string | null): Promise<string | undefined> {
+    if (this.reservedDesks.size || this.workspaceHires) return Promise.resolve('Wait for the worktree checkout to finish before changing the floor branch');
     return this.checkout.selectBranch(branch);
   }
   fetchStart(lead: string, from?: string): Promise<void> | undefined {
@@ -448,7 +459,7 @@ export class WorkerManager {
       ...(w.asking ? { asking: w.asking } : {}),
       ...(w.backgroundAt !== undefined ? { background: true } : {}),
       activeTool: w.activeTool,
-      ...(w.term ? { screen: screenRows(w.term) } : {}),
+      ...(w.term ? { screen: screenRows(w).slice() } : {}),
       ...(w.rewind ? { rewind: w.rewind } : {}),
     };
   }
@@ -472,8 +483,18 @@ export class WorkerManager {
     return pickUniqueSeat(choose, (id) => this.localDeskOccupied(id), this.holds?.liveDeskElsewhere ? (id) => !!this.holds?.liveDeskElsewhere?.(id) : undefined);
   }
   ownDesk(deskId: string): boolean {
+    if (this.seating.reservations.has(deskId)) return true;
     for (const w of this.workers.values()) if (w.info.deskId === deskId) return true;
     return false;
+  }
+  get reservedDesks(): ReadonlyMap<string, string> {
+    return this.seating.reservations;
+  }
+  spawnTeam(...args: Parameters<typeof this.seating.spawnTeam>) {
+    return this.seating.spawnTeam(...args);
+  }
+  spawnIsolated(...args: Parameters<typeof this.seating.spawnIsolated>) {
+    return this.seating.spawnIsolated(...args);
   }
   spawn(
     deskId: string,
@@ -492,10 +513,10 @@ export class WorkerManager {
     resumeSessionId?: string,
     forkSessionId?: string,
   ): WorkerInfo | string {
-    return this.seating.spawn(deskId, by, prompt, worktree, kind, model, effort, repos, lead, images, from, branch, ssh, resumeSessionId, forkSessionId);
+    return this.seating.spawn(deskId, by, prompt, worktree, kind, model, effort, { repos, lead, images, from, branch, ssh, resumeSessionId, forkSessionId });
   }
-  fork(id: string, by: string, prompt?: string): Promise<WorkerInfo | string> {
-    return this.forking.fork(id, by, prompt);
+  fork(...args: Parameters<typeof this.forking.fork>): Promise<WorkerInfo | string> {
+    return this.forking.fork(...args);
   }
   settleCheckout(): Promise<void> {
     return this.checkout.settleCheckout();
@@ -745,7 +766,7 @@ export class WorkerManager {
         [...this.workers.values()].map((w) => ({
           info: w.info,
           hasActiveTool: w.activeTool.size > 0 || !!w.currentTool,
-          ...(w.term ? { screenRows: screenRows(w.term) } : {}),
+          ...(w.term ? { screenRows: screenRows(w).slice() } : {}),
           ...(w.info.status === 'needs_input' ? { menu: this.screenMenu(w.info.id) } : {}),
           ...(w.limitPauseHitAt !== undefined ? { limitPauseHitAt: w.limitPauseHitAt } : {}),
           ...(w.limitPauseRestoreEffort !== undefined ? { limitPauseRestoreEffort: w.limitPauseRestoreEffort } : {}),

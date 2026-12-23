@@ -113,6 +113,28 @@ test('cell colors distinguish ANSI palette, RGB truecolor, default, OSC 4 overri
     core.dispose();
   }
 });
+test('mounted history follows cell contents across scrolling, palette changes and same-size restores', () => {
+  const core = makeCore(20, 3);
+  const replacement = makeCore(20, 3);
+  try {
+    const mirror = wtermAppearance(core);
+    core.writeString('a\x1b[32mb\x1b[0m界e\u0301\r\n2\r\n3\r\n4');
+    const first = mirror.scrollbackSnapshot(0)!;
+    core.writeString('\r\n5');
+    assert.equal(mirror.scrollbackSnapshot(1, first), first);
+    core.writeString('\x1b]4;2;rgb:12/34/56\x1b\\');
+    const recolored = mirror.scrollbackSnapshot(1, first)!;
+    assert.equal(recolored[1].fgRgb, 0x123456);
+    assert.notEqual(first[1].fgRgb, 0x123456);
+    replacement.writeString('a\x1b[32mb\x1b[0m界e\u0300\r\n2\r\n3\r\n4\r\n5');
+    core.restore(replacement.checkpoint());
+    assert.equal(mirror.scrollbackSnapshot(1, first)![4].chars, 'e\u0300');
+    assert.equal(first[4].chars, 'e\u0301');
+  } finally {
+    core.dispose();
+    replacement.dispose();
+  }
+});
 test('same-grid resize is a strict no-op preserving pending wrap, sync output, and mode 2048', () => {
   const core = makeCore(6, 4);
   try {

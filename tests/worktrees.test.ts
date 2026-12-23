@@ -31,6 +31,250 @@ function fixture(t: { after(fn: () => void): void }) {
   };
   return { root, dir, git: (...args: string[]) => run(dir, ...args), commit: (file: string) => commit(dir, file), merge };
 }
+test('a fresh Send Home check covers every path group and counts cross-group renames once', async (t) => {
+  const f = fixture(t);
+  const trees = new Worktrees(f.dir);
+  const wt = await trees.addForHire('inspect', 'main');
+  if (typeof wt === 'string') throw new Error(wt);
+  const dir = path.join(f.dir, wt.path);
+  const inspect = async (count: number) => {
+    const state = await trees.inspect(wt, undefined, true);
+    assert.equal(state.error, undefined);
+    assert.equal(state.dirty, count);
+    assert.deepEqual(state, await trees.inspect(wt));
+  };
+  await inspect(0);
+  writeFileSync(path.join(dir, 'a.txt'), 'b');
+  await inspect(1);
+  writeFileSync(path.join(dir, 'a.txt'), 'a');
+  f.git('config', 'status.showUntrackedFiles', 'no');
+  for (const name of ['inner', 'src', 'z', '.dot', 'UPPER', '日本語', 'line\nbreak']) {
+    const folder = path.join(dir, name);
+    mkdirSync(folder);
+    for (const file of ['one', 'two']) writeFileSync(path.join(folder, file), 'test');
+    await inspect(1);
+    rmSync(folder, { recursive: true });
+  }
+  execFileSync('git', ['mv', 'a.txt', 'z.txt'], { cwd: dir });
+  await inspect(1);
+});
+test('charged dismissal removes the named branch created before seating but keeps pre-existing branches', async (t) => {
+  const f = fixture(t);
+  const trees = new Worktrees(f.dir);
+  f.git('branch', 'preserve');
+  f.git('branch', 'review-one');
+  f.git('branch', '-m', 'review-one', 'previous-review');
+  const wt = await trees.addForHire('named', 'main', undefined, f.dir, 'review-one');
+  if (typeof wt === 'string') throw new Error(wt);
+  const ownership = trees.ownership(wt.branch);
+  ownership.createdAt += 2;
+  execFileSync('git', ['switch', '-q', 'preserve'], { cwd: path.join(f.dir, wt.path) });
+  assert.equal(await trees.dismiss(wt, f.dir, ownership), undefined);
+  assert.equal(f.git('branch', '--list', 'review-one'), '');
+  assert.equal(f.git('rev-parse', 'preserve'), f.git('rev-parse', 'main'));
+});
+test('charged dismissal follows a renamed branch without deleting a replacement at its old name', async (t) => {
+  const f = fixture(t);
+  const trees = new Worktrees(f.dir);
+  const wt = await trees.addForHire('named', 'main', undefined, f.dir, 'review-one');
+  if (typeof wt === 'string') throw new Error(wt);
+  const ownership = trees.ownership(wt.branch);
+  f.git('-C', wt.path, 'branch', '-m', 'review-two');
+  const followed = await trees.followed(wt);
+  assert.equal(followed.branch, 'review-two');
+  const unrelated = f.git('commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'unpublished');
+  f.git('branch', 'review-one', unrelated);
+  assert.equal(await trees.dismiss(followed, f.dir, ownership), undefined);
+  assert.equal(f.git('branch', '--list', 'review-two'), '');
+  assert.equal(f.git('rev-parse', 'review-one'), unrelated);
+});
+for (const mode of ['shot', 'all', 'automatic'])
+  test(`${mode} cleanup keeps a deleted and recreated branch even when it starts at the same commit`, async (t) => {
+    const f = fixture(t);
+    const trees = new Worktrees(f.dir);
+    f.git('branch', 'existing');
+    const wt = await trees.addForHire('named', 'main', undefined, f.dir, 'review-one');
+    if (typeof wt === 'string') throw new Error(wt);
+    const ownership = trees.ownership(wt.branch);
+    f.git('-C', wt.path, 'switch', '-q', 'existing');
+    f.git('branch', '-D', wt.branch);
+    f.git('branch', wt.branch, wt.base);
+    f.git('-C', wt.path, 'switch', '-q', wt.branch);
+    if (mode !== 'automatic') f.git('-C', wt.path, 'commit', '--allow-empty', '-qm', 'unpublished');
+    const tip = f.git('rev-parse', wt.branch);
+    if (mode === 'shot') assert.equal(await trees.dismiss(wt, f.dir, ownership), undefined);
+    else if (mode === 'all') assert.equal((await trees.sendHome(wt, 'all', ownership)).error, undefined);
+    else assert.equal((await trees.removeClean(wt, false, f.dir, ownership)).error, undefined);
+    assert.equal(f.git('rev-parse', wt.branch), tip);
+  });
+for (const mode of ['all', 'automatic'])
+  for (const reused of [false, true])
+    test(`${mode} cleanup ${reused ? 'keeps a replacement of' : 'removes'} a worker-created secondary branch`, async (t) => {
+      const f = fixture(t);
+      const trees = new Worktrees(f.dir);
+      const wt = await trees.addForHire('named', 'main');
+      if (typeof wt === 'string') throw new Error(wt);
+      const ownership = trees.ownership(wt.branch);
+      f.git('-C', wt.path, 'switch', '-qc', 'fix-x');
+      if (reused) {
+        f.git('-C', wt.path, 'switch', '-q', wt.branch);
+        f.git('branch', '-D', 'fix-x');
+        f.git('branch', 'fix-x', mode === 'all' ? f.git('commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'unpublished') : 'main');
+        f.git('-C', wt.path, 'switch', '-q', 'fix-x');
+      }
+      const tip = f.git('rev-parse', 'fix-x');
+      const result = mode === 'all' ? await trees.sendHome(wt, 'all', ownership) : await trees.removeClean(wt, false, f.dir, ownership);
+      assert.equal(result.error, undefined);
+      assert.equal(f.git('branch', '--list', '--format=%(objectname)', 'fix-x'), reused ? tip : '');
+    });
+for (const mode of ['all', 'shot'])
+  test(`${mode} cleanup leaves another worker's retained branch intact after inspection`, async (t) => {
+    const f = fixture(t);
+    const trees = new Worktrees(f.dir);
+    const first = await trees.addForHire('first', 'main');
+    if (typeof first === 'string') throw new Error(first);
+    const ownership = trees.ownership(first.branch);
+    const other = await trees.addForHire('other', 'main', undefined, f.dir, 'review-b');
+    if (typeof other === 'string') throw new Error(other);
+    f.git('-C', other.path, 'commit', '--allow-empty', '-qm', 'unpublished');
+    const tip = f.git('rev-parse', other.branch);
+    assert.equal((await trees.sendHome(other, 'worktree', trees.ownership(other.branch))).error, undefined);
+    f.git('-C', first.path, 'switch', '-q', other.branch);
+    if (mode === 'shot') assert.equal(await trees.dismiss(first, f.dir, ownership), undefined);
+    else assert.equal((await trees.sendHome(first, 'all', ownership)).error, undefined);
+    assert.equal(f.git('branch', '--list', '--format=%(objectname)', other.branch), tip);
+    assert.equal(f.git('branch', '--list', first.branch), '');
+  });
+for (const mode of ['all', 'shot'])
+  for (const start of ['unpublished', 'main', 'detached'])
+    test(`${mode} cleanup keeps an external branch created from ${start} in the checkout second`, async (t) => {
+      const f = fixture(t);
+      const trees = new Worktrees(f.dir);
+      const wt = await trees.addForHire('first', 'main');
+      if (typeof wt === 'string') throw new Error(wt);
+      const ownership = trees.ownership(wt.branch);
+      const tip = start === 'main' ? f.git('rev-parse', 'main') : f.git('commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'unpublished');
+      if (start === 'detached') {
+        f.git('switch', '-q', '--detach', tip);
+        f.git('-C', wt.path, 'switch', '-q', '--detach', tip);
+      }
+      const env = { ...process.env, GIT_COMMITTER_DATE: `@${ownership.createdAt} +0000` };
+      execFileSync('git', ['branch', 'external', start === 'detached' ? 'HEAD' : start === 'main' ? 'main' : tip], { cwd: f.dir, env });
+      execFileSync('git', ['switch', '-q', 'external'], { cwd: path.join(f.dir, wt.path), env });
+      if (mode === 'shot') assert.equal(await trees.dismiss(wt, f.dir, ownership), undefined);
+      else assert.equal((await trees.sendHome(wt, 'all', ownership)).error, undefined);
+      assert.equal(f.git('branch', '--list', '--format=%(objectname)', 'external'), tip);
+    });
+for (const mode of ['all', 'shot'])
+  for (const floor of ['main', 'detached'])
+    test(`${mode} cleanup keeps a rescue branch cut elsewhere from the worker's unpublished HEAD with the floor on ${floor}`, async (t) => {
+      const f = fixture(t);
+      const trees = new Worktrees(f.dir);
+      const wt = await trees.addForHire('first', 'main');
+      if (typeof wt === 'string') throw new Error(wt);
+      const ownership = trees.ownership(wt.branch);
+      f.git('-C', wt.path, 'commit', '--allow-empty', '-qm', 'unpublished');
+      const tip = f.git('rev-parse', wt.branch);
+      const env = { ...process.env, GIT_COMMITTER_DATE: `@${ownership.createdAt} +0000` };
+      f.git('switch', '-q', '--detach', tip);
+      execFileSync('git', ['branch', 'rescue', 'HEAD'], { cwd: f.dir, env });
+      if (floor === 'main') f.git('switch', '-q', 'main');
+      execFileSync('git', ['switch', '-q', 'rescue'], { cwd: path.join(f.dir, wt.path), env });
+      if (mode === 'shot') assert.equal(await trees.dismiss(wt, f.dir, ownership), undefined);
+      else assert.equal((await trees.sendHome(wt, 'all', ownership)).error, undefined);
+      assert.equal(f.git('branch', '--list', '--format=%(objectname)', 'rescue'), tip);
+    });
+for (const target of ['detached', 'revisited', 'replaced'])
+  test(`charged dismissal finds the renamed hired branch with a ${target} HEAD`, async (t) => {
+    const f = fixture(t);
+    const trees = new Worktrees(f.dir);
+    f.git('branch', 'x');
+    f.git('branch', 'y');
+    const wt = await trees.addForHire('first', 'main');
+    if (typeof wt === 'string') throw new Error(wt);
+    const ownership = trees.ownership(wt.branch);
+    f.git('-C', wt.path, 'branch', '-m', 'renamed');
+    if (target === 'replaced') {
+      f.git('branch', wt.branch, 'main');
+      f.git('-C', wt.path, 'switch', '-q', wt.branch);
+    } else for (const branch of target === 'detached' ? ['--detach'] : ['x', 'y', 'x']) f.git('-C', wt.path, 'switch', '-q', branch);
+    assert.equal(await trees.dismiss(wt, f.dir, ownership), undefined);
+    if (target === 'replaced') assert.equal(f.git('rev-parse', wt.branch), wt.base);
+    assert.equal(f.git('branch', '--list', '--format=%(refname:short)', 'renamed', 'x', 'y'), 'x\ny');
+  });
+for (const name of ['review-one', 'review-two'])
+  for (const switchBack of [false, true])
+    test(`a rename outside the worktree releases ${name} when the worker switches away${switchBack ? ' and back' : ''}`, async (t) => {
+      const f = fixture(t);
+      const trees = new Worktrees(f.dir);
+      f.git('branch', 'existing');
+      const wt = await trees.addForHire('named', 'main', undefined, f.dir, 'review-one');
+      if (typeof wt === 'string') throw new Error(wt);
+      const ownership = trees.ownership(wt.branch);
+      if (name !== wt.branch) f.git('-C', wt.path, 'branch', '-m', name);
+      f.git('-C', wt.path, 'switch', '-q', 'existing');
+      f.git('branch', '-m', name, 'review-three');
+      const unrelated = f.git('commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'unpublished');
+      f.git('branch', name, unrelated);
+      if (switchBack) f.git('-C', wt.path, 'switch', '-q', name);
+      assert.equal(await trees.dismiss(wt, f.dir, ownership), undefined);
+      assert.equal(f.git('rev-parse', name), unrelated);
+      assert.equal(f.git('rev-parse', 'existing'), f.git('rev-parse', 'main'));
+    });
+test('cancelled checkouts remove an untouched fetched tip but preserve commits made in the worktree', async (t) => {
+  const f = fixture(t);
+  const trees = new Worktrees(f.dir);
+  const ahead = f.merge('ahead');
+  f.git('fetch', 'origin');
+  const made = await trees.addForHire('ahead', 'main');
+  if (typeof made === 'string') throw new Error(made);
+  assert.equal(made.base, ahead);
+  assert.equal(await trees.cancelHire(made), undefined);
+  assert.equal(f.git('branch', '--list', made.branch), '');
+  const next = await trees.addForHire('changed', 'main');
+  if (typeof next === 'string') throw new Error(next);
+  f.git('-C', next.path, 'commit', '--allow-empty', '-qm', 'keep this');
+  assert.match((await trees.cancelHire(next)) ?? '', /Kept/);
+  assert.equal(f.git('-C', next.path, 'log', '-1', '--format=%s'), 'keep this');
+});
+test('a failed post-checkout hook only rolls back a clean worktree owned by the hire', async (t) => {
+  const f = fixture(t);
+  const trees = new Worktrees(f.dir);
+  const hook = path.join(f.dir, '.git', 'hooks', 'post-checkout');
+  f.git('config', 'core.hooksPath', path.dirname(hook));
+  const fail = (command: string) => writeFileSync(hook, `#!/bin/sh\n${command}\nexit 1\n`, { mode: 0o755 });
+  const folder = (slug: string) => path.join(f.dir, '.droid-office/worktrees', slug);
+  fail('');
+  assert.match(String(await trees.addForHire('clean', 'main')), /Could not create/);
+  assert.equal(existsSync(folder('clean')), false);
+  assert.equal(f.git('branch', '--list', 'office/clean'), '');
+  fail('echo keep > untracked');
+  assert.match(String(await trees.addForHire('dirty', 'main')), /Kept/);
+  assert.equal(readFileSync(path.join(folder('dirty'), 'untracked'), 'utf8'), 'keep\n');
+  fail('git -c user.name=t -c user.email=t@t commit -qm advanced --allow-empty');
+  assert.match(String(await trees.addForHire('tip', 'main')), /Kept/);
+  assert.equal(f.git('log', '-1', '--format=%s', 'office/tip'), 'advanced');
+  assert.doesNotMatch(f.git('worktree', 'list', '--porcelain'), /locked/);
+  unlinkSync(hook);
+  f.git('worktree', 'add', '--lock', '--reason', 'owner', '-b', 'office/other', folder('other'));
+  assert.match(String(await trees.addForHire('other', 'main')), /Could not create/);
+  assert.match(f.git('worktree', 'list', '--porcelain'), /locked owner/);
+});
+test('a checkout hook can release the hire lock or replace it with its own', async (t) => {
+  const f = fixture(t);
+  const trees = new Worktrees(f.dir);
+  const hook = path.join(f.dir, '.git', 'hooks', 'post-checkout');
+  f.git('config', 'core.hooksPath', path.dirname(hook));
+  const unlock = '#!/bin/sh\ngit worktree unlock .\n';
+  writeFileSync(hook, unlock, { mode: 0o755 });
+  assert.equal(typeof (await trees.addForHire('released', 'main')), 'object');
+  writeFileSync(hook, `${unlock}git worktree lock --reason owner .\n`);
+  assert.match(String(await trees.addForHire('locked', 'main')), /Kept the locked worktree/);
+  assert.match(f.git('worktree', 'list', '--porcelain'), /locked owner/);
+  mkdirSync(path.join(f.dir, '.droid-office/worktrees/empty'));
+  assert.match(String(await trees.addForHire('empty', 'main')), /already exists/);
+  assert.equal(f.git('branch', '--list', 'office/empty'), '');
+});
 test('MCP worktree creation accepts a new named branch but refuses collisions and invalid names', (t) => {
   const f = fixture(t);
   const trees = new Worktrees(f.dir);
@@ -55,6 +299,21 @@ test('MCP cleanup refuses the checkout, dirty/untracked and detached worktrees, 
   const remove = trees.create('delete-branch');
   if (typeof remove === 'string') throw new Error(remove);
   void (assert.equal((await trees.removeClean(remove, false)).error, undefined), assert.equal(f.git('branch', '--list', remove.branch), ''));
+});
+test('dismissal refuses a .git pointer linked to a different worker', async (t) => {
+  const f = fixture(t);
+  const trees = new Worktrees(f.dir);
+  const first = trees.create('first');
+  const second = trees.create('second');
+  if (typeof first === 'string') throw new Error(first);
+  if (typeof second === 'string') throw new Error(second);
+  const pointer = path.join(f.dir, first.path, '.git');
+  unlinkSync(pointer);
+  symlinkSync(path.join(f.dir, second.path, '.git'), pointer);
+  assert.equal(await trees.canPrune(first), false);
+  assert.match((await trees.sendHome(first, 'all')).error!, /could not verify/);
+  assert.ok(existsSync(pointer));
+  assert.equal(f.git('-C', second.path, 'branch', '--show-current'), second.branch);
 });
 test('worker diffs distinguish working changes and last commits, bound output and refuse option injection', async (t) => {
   const f = fixture(t);
@@ -93,7 +352,6 @@ test('diff inspection refuses a plain floor nested inside a Git checkout without
     resume: () => undefined,
     kill: async () => ({}),
     tail: () => undefined,
-    setTask: () => {},
   };
   const team = new Team(workers, { dataDir: floor, dir: floor, git: false, settings: () => SUBAGENT_DEFAULTS, toast: () => {} });
   t.after(() => team.stop());
@@ -102,7 +360,7 @@ test('diff inspection refuses a plain floor nested inside a Git checkout without
     void (assert.equal(result.status, 400), assert.match(String(result.body.error), /require a Git floor/), assert.equal('diff' in result.body, false));
   }
 });
-test('forks copy staged, unstaged, binary, deleted, executable and untracked files without touching the source', (t) => {
+test('forks copy staged, unstaged, binary, deleted, executable and untracked files without touching the source', async (t) => {
   const f = fixture(t);
   void (writeFileSync(path.join(f.dir, 'removed.txt'), 'remove me'), writeFileSync(path.join(f.dir, 'image.bin'), Buffer.from([0, 1, 2])), writeFileSync(path.join(f.dir, '.gitignore'), '.env\n.droid-office/\n'));
   void (f.git('add', '.'), f.git('commit', '-qm', 'snapshot inputs'), writeFileSync(path.join(f.dir, 'a.txt'), 'staged\n'), f.git('add', 'a.txt'), writeFileSync(path.join(f.dir, 'a.txt'), 'staged\nand unstaged\n'));
@@ -116,7 +374,7 @@ test('forks copy staged, unstaged, binary, deleted, executable and untracked fil
   const index = readFileSync(path.join(f.dir, '.git', 'index'));
   const trees = new Worktrees(f.dir);
   trees.saveBranch('missing-floor-override');
-  const made = trees.fork('twin', f.dir);
+  const made = await trees.fork('twin', f.dir);
   assert.ok(typeof made !== 'string', String(made));
   if (typeof made === 'string') return;
   const target = path.join(f.dir, made.path);
@@ -128,36 +386,76 @@ test('forks copy staged, unstaged, binary, deleted, executable and untracked fil
   void (assert.deepEqual(readFileSync(path.join(f.dir, '.git', 'index')), index), assert.equal(f.git('status', '--porcelain=v1', '-z'), status), assert.equal(f.git('rev-parse', 'HEAD'), head));
   void (assert.equal(f.git('stash', 'list'), ''), writeFileSync(path.join(target, 'a.txt'), 'alternative'), assert.equal(readFileSync(path.join(f.dir, 'a.txt'), 'utf8'), 'staged\nand unstaged\n'));
 });
-test('forks start at a detached source HEAD and preserve staged additions deleted from the working tree', (t) => {
+test('forks start at a detached source HEAD and preserve staged additions deleted from the working tree', async (t) => {
   const f = fixture(t);
   void (f.git('switch', '--detach', '-q'), writeFileSync(path.join(f.dir, 'new.txt'), 'indexed'), f.git('add', 'new.txt'), unlinkSync(path.join(f.dir, 'new.txt')));
-  const made = new Worktrees(f.dir).fork('detached-twin', f.dir);
+  const made = await new Worktrees(f.dir).fork('detached-twin', f.dir);
   assert.ok(typeof made !== 'string', String(made));
   if (typeof made === 'string') return;
   const target = path.join(f.dir, made.path);
   void (assert.equal(execFileSync('git', ['show', ':new.txt'], { cwd: target, encoding: 'utf8' }), 'indexed'), assert.equal(existsSync(path.join(target, 'new.txt')), false));
 });
-test('forks refuse unresolved conflicts and changed gitlinks without making a new branch', (t) => {
+test('forks refuse unresolved conflicts and changed gitlinks without making a new branch', async (t) => {
   const f = fixture(t);
   const trees = new Worktrees(f.dir);
   void (f.git('switch', '-q', '-c', 'conflicting'), writeFileSync(path.join(f.dir, 'a.txt'), 'other'), f.git('commit', '-qam', 'other edit'), f.git('switch', '-q', 'main'));
   void (writeFileSync(path.join(f.dir, 'a.txt'), 'main'), f.git('commit', '-qam', 'main edit'), assert.throws(() => f.git('merge', 'conflicting')));
-  void (assert.match(String(trees.fork('conflicted', f.dir)), /conflicts before forking/), assert.equal(trees.branchState('office/conflicted'), 'gone'), f.git('merge', '--abort'));
-  void (f.git('update-index', '--add', '--cacheinfo', `160000,${f.git('rev-parse', 'HEAD')},submodule`), assert.match(String(trees.fork('submodule', f.dir)), /submodule changes before forking/));
+  void (assert.match(String(await trees.fork('conflicted', f.dir)), /conflicts before forking/), assert.equal(trees.branchState('office/conflicted'), 'gone'), f.git('merge', '--abort'));
+  void (f.git('update-index', '--add', '--cacheinfo', `160000,${f.git('rev-parse', 'HEAD')},submodule`), assert.match(String(await trees.fork('submodule', f.dir)), /submodule changes before forking/));
   assert.equal(trees.branchState('office/submodule'), 'gone');
 });
-test('a failed fork cleans up only its new worktree and branch', (t) => {
+test('a fork refuses an intervening git add even when HEAD stays put', async (t) => {
+  const f = fixture(t);
+  const trees = new Worktrees(f.dir);
+  const create = trees.addForHire.bind(trees);
+  trees.addForHire = async (...args) => {
+    writeFileSync(path.join(f.dir, 'a.txt'), 'changed during checkout');
+    f.git('add', 'a.txt');
+    return create(...args);
+  };
+  assert.match(String(await trees.fork('index-race', f.dir)), /source index changed/);
+  assert.equal(trees.branchState('office/index-race'), 'gone');
+  assert.equal(f.git('show', ':a.txt'), 'changed during checkout');
+});
+test('forking untracked files refuses a linked parent created by a checkout hook', async (t) => {
+  const f = fixture(t);
+  const outside = path.join(f.root, 'outside');
+  mkdirSync(outside);
+  mkdirSync(path.join(f.dir, 'notes'));
+  writeFileSync(path.join(f.dir, 'notes', 'draft'), 'local');
+  const hook = path.join(f.dir, '.git', 'hooks', 'post-checkout');
+  f.git('config', 'core.hooksPath', path.dirname(hook));
+  writeFileSync(hook, `#!/bin/sh\nln -s '${outside}' notes\n`, { mode: 0o755 });
+  assert.match(String(await new Worktrees(f.dir).fork('link', f.dir)), /Could not fork.*Kept the changed worktree/s);
+  assert.equal(existsSync(path.join(outside, 'draft')), false);
+});
+test('a failed fork preserves a file created in its destination during checkout', async (t) => {
   const f = fixture(t);
   writeFileSync(path.join(f.dir, 'untracked'), 'source');
   const trees = new Worktrees(f.dir);
-  const create = trees.create.bind(trees);
-  trees.create = (...args) => {
-    const made = create(...args);
+  const create = trees.addForHire.bind(trees);
+  trees.addForHire = async (...args) => {
+    const made = await create(...args);
     if (typeof made !== 'string') writeFileSync(path.join(f.dir, made.path, 'untracked'), 'collision');
     return made;
   };
-  void (assert.match(String(trees.fork('broken-twin', f.dir)), /Could not fork/), assert.equal(existsSync(path.join(f.dir, '.droid-office', 'worktrees', 'broken-twin')), false));
-  void (assert.equal(trees.branchState('office/broken-twin'), 'gone'), assert.equal(readFileSync(path.join(f.dir, 'untracked'), 'utf8'), 'source'));
+  assert.match(String(await trees.fork('broken-twin', f.dir)), /Could not fork.*Kept the changed worktree/s);
+  assert.equal(readFileSync(path.join(f.dir, '.droid-office', 'worktrees', 'broken-twin', 'untracked'), 'utf8'), 'collision');
+  assert.equal(readFileSync(path.join(f.dir, 'untracked'), 'utf8'), 'source');
+});
+test('a failed fork removes its untouched checkout and branch when a source file disappears', async (t) => {
+  const f = fixture(t);
+  const trees = new Worktrees(f.dir);
+  writeFileSync(path.join(f.dir, 'untracked'), 'source');
+  const create = trees.addForHire.bind(trees);
+  trees.addForHire = async (...args) => {
+    const made = await create(...args);
+    unlinkSync(path.join(f.dir, 'untracked'));
+    return made;
+  };
+  assert.match(String(await trees.fork('broken-twin', f.dir)), /Could not fork/);
+  assert.equal(existsSync(path.join(f.dir, '.droid-office', 'worktrees', 'broken-twin')), false);
+  assert.equal(trees.branchState('office/broken-twin'), 'gone');
 });
 test('floor branch initialization creates a readable setting without pinning the repository default', (t) => {
   const f = fixture(t);
@@ -321,11 +619,24 @@ test("with 'main', a worktree is cut from origin's latest main whatever branch t
   if (typeof own === 'string') return;
   void (assert.equal(own.base, wip), assert.equal(own.from, 'feature'));
 });
-test("the default branch is origin/HEAD's when it's set, else main or master", (t) => {
+test("the default branch is origin/HEAD's when it's set, else main or master", async (t) => {
   const f = fixture(t);
   void (f.git('branch', 'trunk'), f.git('push', '-q', 'origin', 'trunk'));
   const trees = new Worktrees(f.dir);
   void (assert.equal(trees.defaultBranch(), 'main'), f.git('remote', 'set-head', 'origin', 'trunk'), assert.equal(trees.defaultBranch(), 'trunk'));
+  assert.equal(await trees.pushedBranch(['main'], 'feature'), 'main');
+  assert.equal(await trees.pushedBranch(['unpublished'], 'feature'), 'trunk');
+  assert.equal(await trees.pushedBranch([], 'trunk'), undefined);
+  f.git('remote', 'set-head', 'origin', '--delete');
+  f.git('switch', '--detach', '-q');
+  assert.equal(await trees.pushedBranch([], 'feature'), 'main');
+  f.git('branch', '-r', '-d', 'origin/main');
+  f.git('push', '-q', 'origin', 'HEAD:refs/heads/master');
+  assert.equal(await trees.pushedBranch([], 'feature'), undefined);
+  f.git('branch', '-D', 'main');
+  assert.equal(await trees.pushedBranch([], 'feature'), 'master');
+  f.git('remote', 'remove', 'origin');
+  assert.equal(await trees.pushedBranch([], 'feature'), undefined);
   const bare = mkdtempSync(path.join(tmpdir(), 'office-no-main-'));
   void (t.after(() => rmSync(bare, { recursive: true, force: true })), execFileSync('git', ['init', '-q', '-b', 'dev', bare]), assert.equal(new Worktrees(bare).defaultBranch(), undefined));
 });

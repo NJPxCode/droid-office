@@ -2,11 +2,10 @@ import { cloudEntries } from '../../shared/cloud-thread.js';
 import { NEW_SESSION_GRACE_MS, mergeMessages, messageOf, type FactoryMessage } from '../../shared/factory-sessions.js';
 import { pageRows, presentThread, THREAD_MODEL_VERSION, type ThreadRow } from '../../shared/thread-presentation.js';
 import type { ThreadEntry } from '../../shared/worker-thread.js';
+import { PAGE_SIZE, pageEntries } from '../thread-page.js';
 import type { ThreadPage } from '../worker-thread.js';
 import { FactoryError, type FactoryApi } from './api.js';
 import { CloudStreamMessages } from './cloud-stream-messages.js';
-const PAGE_SIZE = 500;
-const RESPONSE_BYTES = 900_000;
 const FIRST_PAGE = 100;
 const TAIL_PAGE = 30;
 const SESSIONS = 8;
@@ -20,7 +19,7 @@ type Held = {
   older?: string;
   readAt: number;
   refresh?: Promise<void>;
-  view?: { busy: boolean; entries: ThreadEntry[]; rows: ThreadRow[] };
+  view?: { busy: boolean; entries: ThreadEntry[]; rows: ThreadRow[]; latest?: Omit<ThreadPage, 'sessionId'> };
   live?: CloudStreamMessages;
   history?: boolean;
   trimmed?: boolean;
@@ -29,7 +28,6 @@ type Held = {
 type Answer = { messages?: unknown[]; pagination?: { hasMore?: boolean; nextCursor?: string | null } };
 const unavailable = (error: string): ThreadPage => ({ entries: [], hasMore: false, error });
 const empty = (sessionId: string): ThreadPage => ({ sessionId, entries: [], hasMore: false, presentation: { version: THREAD_MODEL_VERSION, rows: [] } });
-const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
 export class CloudThreadReader {
   private sessions = new Map<string, Held>();
   private api: () => FactoryApi | undefined;
@@ -75,7 +73,9 @@ export class CloudThreadReader {
   }
   streamEvent(sessionId: string, notification: unknown): void {
     const held = this.hold(sessionId);
-    void ((held.messages = this.live(held).event(notification)), this.trimmed(held), (held.view = undefined));
+    const messages = this.live(held).event(notification);
+    if (messages === held.messages) return;
+    void ((held.messages = messages), this.trimmed(held), (held.view = undefined));
   }
   private live = (held: Held) => (held.live ??= new CloudStreamMessages(held.messages, this.now, (older) => (older ? HISTORY_MAX : held.cap)));
   private trimmed = (held: Held) => {
@@ -163,13 +163,13 @@ export class CloudThreadReader {
   }
   private page(held: Held, busy: boolean, before = Infinity): Omit<ThreadPage, 'sessionId'> {
     const view = this.view(held, before === Infinity && busy);
-    const candidates = view.entries.filter((e) => e.seq < before);
-    const entries = candidates.slice(-PAGE_SIZE).map((e) => ({ ...e }));
-    let size = bytes(entries);
-    while (size > RESPONSE_BYTES && entries.length > 1) {
-      const r = entries.shift();
-      if (r) size -= bytes(r) + 1;
-    }
-    return { entries, hasMore: candidates.length > entries.length || !!held.older || !!held.trimmed || !!held.history, presentation: { version: THREAD_MODEL_VERSION, rows: pageRows(view.rows, entries, before) } };
+    const latest = before === Infinity;
+    const more = !!held.older || !!held.trimmed || !!held.history;
+    if (latest && view.latest) return { ...view.latest, hasMore: view.latest.hasMore || more };
+    const candidates = latest ? view.entries : view.entries.filter((e) => e.seq < before);
+    const entries = pageEntries(candidates);
+    const page: Omit<ThreadPage, 'sessionId'> = { entries, hasMore: candidates.length > entries.length, presentation: { version: THREAD_MODEL_VERSION, rows: pageRows(view.rows, entries, before) } };
+    if (latest) view.latest = page;
+    return { ...page, hasMore: page.hasMore || more };
   }
 }

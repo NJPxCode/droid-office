@@ -1,4 +1,5 @@
 import type { ClientMsg, ServerMsg } from '../shared/protocol';
+import { ORCHESTRATOR_ID } from '../shared/mission-control';
 import { lastFloor, spotParams, store, type Profile, type Spot } from './state';
 import { startTelemetry, type TelemetrySources } from './telemetry';
 import { guestTokenOn, lanToken } from './token';
@@ -23,6 +24,8 @@ export class Net {
   private authorizing?: AbortController;
   private generation = 0;
   private requests = new Map<string, (result: Extract<ServerMsg, { t: 'action.result' }>) => void>();
+  private workerViews = new Map<string, Map<object, boolean>>();
+  private restoring?: Set<string>;
   private connectedBefore = false;
   capture?: ReturnType<typeof startTelemetry>;
   up = false;
@@ -100,7 +103,19 @@ export class Net {
           });
       }
       if (msg.t === 'action.result') this.requests.get(msg.requestId)?.(msg);
+      if (msg.t === 'welcome' || msg.t === 'floor.enter') {
+        this.restoring = new Set(this.workerViews.keys());
+        if (msg.t === 'floor.enter') this.restoring.delete(ORCHESTRATOR_ID);
+      }
       for (const h of this.handlers) h(msg);
+      if (this.restoring) {
+        const pending = this.restoring;
+        this.restoring = undefined;
+        for (const id of pending) {
+          const views = this.workerViews.get(id);
+          if (views && store.worker(id)) this.attach(id, [...views.values()].includes(true));
+        }
+      }
     };
     ws.onclose = (event) => {
       if (this.ws !== ws) return;
@@ -134,7 +149,26 @@ export class Net {
     const ws = this.ws;
     void ((this.ws = null), ws?.close(), (this.up = false), this.uncertain(), this.statusHandlers.forEach((h) => h(false)));
   }
-  request(msg: ClientMsg, timeoutMs = 60_000): Promise<Extract<ServerMsg, { t: 'action.result' }>> {
+  private attach(workerId: string, stream: boolean, additional = false) {
+    const restoring = this.restoring?.delete(workerId);
+    this.send({ t: 'worker.attach', workerId, ...(stream ? {} : { stream: false }), ...(additional && !restoring ? { additional: true } : {}) });
+  }
+  // The server holds a single subscription per socket. Each new renderer needs a checkpoint,
+  // but releasing one view must not interrupt any others sharing that worker.
+  workerView(workerId: string, view: object, stream: boolean | null) {
+    const previous = this.workerViews.get(workerId);
+    if (stream === null && !previous?.has(view)) return;
+    const views = previous ?? new Map<object, boolean>();
+    const wasStreaming = [...views.values()].includes(true);
+    const additional = stream === true && wasStreaming && !views.get(view);
+    if (stream === null) views.delete(view);
+    else views.set(view, stream);
+    if (!views.size) return void (this.workerViews.delete(workerId), this.send({ t: 'worker.detach', workerId }));
+    this.workerViews.set(workerId, views);
+    const streaming = [...views.values()].includes(true);
+    if (stream || !previous || streaming !== wasStreaming) this.attach(workerId, streaming, additional);
+  }
+  request(msg: ClientMsg, timeoutMs = msg.t === 'worker.fork' || (msg.t === 'worker.spawn' && msg.worktree) ? 90_000 : 60_000): Promise<Extract<ServerMsg, { t: 'action.result' }>> {
     const requestId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
     return new Promise((resolve) => {
       const done = (result: Extract<ServerMsg, { t: 'action.result' }>) => void (clearTimeout(timer), this.requests.delete(requestId), resolve(result));

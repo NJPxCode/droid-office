@@ -326,9 +326,9 @@ type ClientMessage =
   | { t: 'worker.fork'; workerId: string; prompt?: string }
   | { t: 'worker.kill'; workerId: string; cleanup?: WorktreeCleanup; deleteSession?: boolean }
   | { t: 'worker.shoot'; workerId: string; superShot?: boolean }
-  | { t: 'worker.worktree'; workerId: string }
+  | { t: 'worker.worktree'; workerId: string; inspectionId?: string }
   | { t: 'worker.rebuild'; workerId: string; all?: boolean }
-  | { t: 'worker.attach'; workerId: string; stream?: boolean }
+  | { t: 'worker.attach'; workerId: string; stream?: boolean; additional?: boolean }
   | { t: 'worker.detach'; workerId: string }
   | { t: 'worker.prompt'; workerId: string; prompt: string; issue?: number; images?: string[]; queue?: boolean; urgent?: boolean }
   | { t: 'worker.answer'; workerId: string; menu: Menu; choice?: number; choices?: number[]; text?: string }
@@ -386,7 +386,7 @@ type ClientMessage =
   | { t: 'subscriptions.refresh' }
   | { t: 'changes.watch'; workerId: string; repo?: string }
   | { t: 'changes.unwatch'; workerId: string; repo?: string }
-  | { t: 'changes.diff'; workerId: string; path: string; repo?: string }
+  | { t: 'changes.diff'; workerId: string; path: string; repo?: string; request: string }
   | { t: 'changes.commit'; workerId: string; message: string; repo?: string }
   | { t: 'changes.discard'; workerId: string; path?: string; repo?: string }
   | { t: 'changes.pr'; workerId: string; title: string; body: string; repo?: string }
@@ -506,9 +506,9 @@ export type ServerMsg =
   | { t: 'worker.update'; worker: WorkerInfo }
   | { t: 'worker.remove'; workerId: string; shot?: boolean }
   | { t: 'worker.open'; workerId: string }
-  | { t: 'worker.worktree'; workerId: string; state: WorktreeState }
+  | { t: 'worker.worktree'; workerId: string; inspectionId?: string; state: WorktreeState }
   | { t: 'screen'; workerId: string; cols: number; rows: number; lines: Record<number, Run[]>; full: boolean; cursor: [number, number]; above?: Run[][]; placements?: ScreenPlacement[]; images?: Record<number, ScreenImage> }
-  | ({ t: 'term.snapshot'; workerId: string } & TerminalSnapshot)
+  | ({ t: 'term.snapshot'; workerId: string; additional?: boolean } & TerminalSnapshot)
   | { t: 'term.data'; workerId: string; data: string }
   | { t: 'term.geometry'; workerId: string; cols: number; rows: number }
   | { t: 'gh.issues'; state: GhState<GhIssue> }
@@ -556,6 +556,6 @@ export type ServerMsg =
   | { t: 'prompts'; state: PromptsState }
   | { t: 'worktreeSetup'; state: WorktreeSetupState }
   | { t: 'changes'; state: ChangesState }
-  | { t: 'changes.diff'; workerId: string; repo?: string; path: string; diff: string; truncated: boolean; error?: string }
+  | { t: 'changes.diff'; workerId: string; repo?: string; path: string; request: string; diff: string; truncated: boolean; error?: string }
   | { t: 'automation.run'; id: string; cmd: string; args: unknown[] }
   | { t: 'pong'; at: number; now: number };

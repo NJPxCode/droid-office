@@ -190,6 +190,17 @@ class ThreadFeedTest {
         feed.receive(page(feed, feed.latest(now + 10_001)!!, run(newest - 89, newest + 10), hasMore = true))
         assertEquals(newest + 10, feed.state.entries.last().seq); assertEquals(100, feed.state.entries.size)
     }
+    @Test fun conflictingIdsAtOneSequenceExitTheHistoricalWindowInEitherOrder() {
+        val end = ThreadFeed.MAX_ENTRIES.toLong()
+        val pair = listOf(text("e$end", end), text("replacement", end))
+        for (entries in listOf(pair, pair.reversed())) {
+            val feed = loaded(run(2, end + 1), run(1, 1))
+            assertTrue(feed.state.newerTrimmed)
+            feed.receive(page(feed, feed.latest(10_000)!!, entries, hasMore = true))
+            assertFalse(feed.state.newerTrimmed)
+            assertEquals(entries, feed.state.entries.takeLast(2))
+        }
+    }
     @Test fun anEarlierPageThatNoLongerJoinsOnIsDropped() {
         val feed = ThreadFeed("w1"); feed.receive(page(feed, feed.latest(0)!!, run(901, 1_000), hasMore = true))
         var newest = 1_000L; val (req, before) = feed.earlier(1)!!; var now = 1L

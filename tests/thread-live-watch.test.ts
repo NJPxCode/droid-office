@@ -3,8 +3,9 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { threadPageDigest, ThreadWatchHub, type ThreadWatchMsg, type WatchedThreadTarget } from '../src/server/thread-watch.js';
+import { ThreadWatchHub, type ThreadWatchMsg, type WatchedThreadTarget } from '../src/server/thread-watch.js';
 import { WorkerThreadReader } from '../src/server/worker-thread.js';
+import { threadPageRev } from '../src/shared/thread-delta.js';
 import type { ThreadLive } from '../src/shared/thread-live.js';
 const waitUntil = async (predicate: () => boolean) => {
   const end = Date.now() + 2500;
@@ -14,14 +15,19 @@ const waitUntil = async (predicate: () => boolean) => {
   }
 };
 const liveState = (rev: number, label?: string): ThreadLive => ({ rev, at: 1000 + rev, status: 'idle', working: 'idle', ...(label ? { label } : {}), tools: [], settings: { model: 'claude-haiku-5-5' } });
-test('snapshot digests notice entry times and a Task child discovered after the call', () => {
+test('a cached read notices entry times, a late Task child and presentation-only changes', (t) => {
+  const hub = new ThreadWatchHub({ workerThreads: new WorkerThreadReader(), resolveWorker: () => undefined, send: () => {} });
+  t.after(() => hub.close());
   const base = { sessionId: 's1', entries: [{ id: 'tool:c1', role: 'assistant' as const, kind: 'tool' as const, name: 'Task', seq: 0 }], hasMore: false };
-  const initial = threadPageDigest(base, false);
-  void (assert.equal(threadPageDigest(base, false), initial), assert.notEqual(threadPageDigest(base, true), initial));
-  assert.notEqual(threadPageDigest({ ...base, entries: [{ ...base.entries[0], at: 100 }] }, false), initial);
-  assert.notEqual(threadPageDigest({ ...base, entries: [{ ...base.entries[0], doneAt: 200 }] }, false), initial);
-  assert.notEqual(threadPageDigest({ ...base, entries: [{ ...base.entries[0], tookMs: 20 }] }, false), initial);
-  assert.notEqual(threadPageDigest({ ...base, entries: [{ ...base.entries[0], child: 'child-session' }] }, false), initial);
+  const have = hub.prepareReadReply('web', 'w', 'read', base).rev;
+  assert.ok(have);
+  const cached = hub.prepareReadReply('web', 'w', 'read', base, { have });
+  assert.ok(cached.t === 'thread.snapshot' && cached.unchanged && cached.entries.length === 0);
+  for (const change of [{ at: 100 }, { doneAt: 200 }, { tookMs: 20 }, { child: 'child-session' }]) {
+    const next = { ...base, entries: [{ ...base.entries[0], ...change }] };
+    assert.notEqual(hub.prepareReadReply('web', 'w', 'read', next, { have }).rev, have);
+  }
+  assert.notEqual(hub.prepareReadReply('web', 'w', 'read', { ...base, presentation: { version: 1, rows: [] } }, { have }).rev, have);
 });
 test('watch starts with idle live settings and a repaint pushes a changed live state', async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'office-live-watch-'));
@@ -40,6 +46,91 @@ test('watch starts with idle live settings and a repaint pushes a changed live s
   const count = sent.filter((msg) => msg.t === 'thread.live').length;
   void (hub.notifyWorker('worker'), await new Promise((resolve) => setTimeout(resolve, 60)), assert.equal(sent.filter((msg) => msg.t === 'thread.live').length, count, 'the same rev is not pushed again'));
   void ((current = liveState(2, 'Streaming...')), hub.screenChanged('worker'), await waitUntil(() => sent.some((msg) => msg.t === 'thread.live' && msg.live.rev === 2)));
+});
+test('one repaint followed by silence still updates the watched Edit line number', async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'office-anchor-watch-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const cwd = path.join(root, 'project');
+  const local = { sessionId: 'edit', cwd };
+  const dir = path.join(root, cwd.replace(/[^a-zA-Z0-9-]/g, '-'));
+  const file = path.join(cwd, 'code.ts');
+  const input = { file_path: file, old_str: 'value = 1;', new_str: 'value = 2;' };
+  const records = [
+    { type: 'session_start', id: local.sessionId, cwd },
+    { type: 'message', id: 'call', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'e', name: 'Edit', input }] } },
+    { type: 'message', id: 'result', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'e', content: 'ok' }] } },
+  ];
+  await mkdir(cwd);
+  await mkdir(dir);
+  await writeFile(path.join(dir, 'edit.jsonl'), records.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  await writeFile(file, 'value = 2;\n');
+  const revs: string[] = [];
+  const hub = new ThreadWatchHub({
+    workerThreads: new WorkerThreadReader(root),
+    resolveWorker: () => ({ kind: 'local', floorId: null, busy: false, local }),
+    send: (_, msg) => {
+      if (msg.t !== 'thread.live' && msg.rev) revs.push(msg.rev);
+    },
+  });
+  t.after(() => hub.close());
+  hub.watch('client', 'worker', true);
+  await waitUntil(() => revs.length === 1);
+  await writeFile(file, '// header\nvalue = 2;\n');
+  hub.screenChanged('worker');
+  const expected = threadPageRev(await new WorkerThreadReader(root).read(local));
+  assert.notEqual(expected, revs[0]);
+  await waitUntil(() => revs[1] === expected);
+});
+test('watch sends an identical page once after a transient read error', async (t) => {
+  const sent: ThreadWatchMsg[] = [];
+  let reads = 0;
+  const hub = new ThreadWatchHub({
+    workerThreads: new WorkerThreadReader(),
+    resolveWorker: () => ({ kind: 'cloud', floorId: null, busy: true, cloudSessionId: 's' }),
+    readCloud: async () => ({ sessionId: 's', entries: [], hasMore: false, ...(++reads === 2 ? { error: 'Unavailable' } : {}) }),
+    send: (_, msg) => sent.push(msg),
+    cloudCoalesceMs: 1,
+  });
+  t.after(() => hub.close());
+  hub.watch('web', 'worker', true);
+  for (let i = 1; i <= 4; i++) {
+    if (i > 1) hub.notifyWorker('worker');
+    await waitUntil(() => reads === i);
+  }
+  assert.deepEqual(
+    sent.map((m) => (m.t === 'thread.snapshot' ? m.error : m.t)),
+    [undefined, 'Unavailable', undefined],
+  );
+});
+test('a rewind during live computation cannot publish the previous session', async (t) => {
+  let sessionId = 'original';
+  const sent: ThreadWatchMsg[] = [];
+  const hub = new ThreadWatchHub({
+    workerThreads: {
+      read: async (source) => ({ sessionId: source.sessionId, entries: [], hasMore: false }),
+      sessionPaths: async () => undefined,
+      sessionPathsSync: () => undefined,
+      childSession: async () => undefined,
+    },
+    resolveWorker: () => ({ kind: 'local', floorId: null, busy: false, local: { sessionId, cwd: '/tmp/thread-live-watch' } }),
+    live: async () => {
+      if (sessionId === 'original') {
+        sessionId = 'rewound';
+        hub.notifyWorker('worker');
+        return liveState(1);
+      }
+      return liveState(2);
+    },
+    send: (_, msg) => sent.push(msg),
+    localCoalesceMs: 1,
+  });
+  t.after(() => hub.close());
+  hub.watch('web', 'worker', true);
+  await waitUntil(() => sent.some((msg) => msg.t === 'thread.snapshot' && msg.sessionId === 'rewound'));
+  assert.deepEqual(
+    sent.map((msg) => msg.sessionId),
+    ['rewound', 'rewound'],
+  );
 });
 test('new and returning clients receive unchanged live settings without duplicating existing clients', async (t) => {
   const page = { sessionId: 'session-one', entries: [], hasMore: false };
@@ -100,5 +191,5 @@ test('one client seeding after a session change never suppresses the push to oth
   void (t.after(() => hub.close()), hub.watch('web', 'worker', true), hub.watch('android', 'worker', true));
   void (await waitUntil(() => sent.filter((s) => s.client === 'android' && s.msg.t === 'thread.snapshot').length === 1), await write('s2', 'After rewind'), (sessionId = 's2'), hub.notifyWorker('worker'));
   const page = await reader.read({ sessionId: 's2', cwd }, undefined, false);
-  void (hub.seed('worker', page, false, undefined, 'web'), await waitUntil(() => sent.some((s) => s.client === 'android' && s.msg.t === 'thread.snapshot' && s.msg.sessionId === 's2')));
+  void (hub.prepareReadReply('web', 'worker', 'read', page), await waitUntil(() => sent.some((s) => s.client === 'android' && s.msg.t === 'thread.snapshot' && s.msg.sessionId === 's2')));
 });

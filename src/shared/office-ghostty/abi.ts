@@ -13,6 +13,12 @@ export const FLAG_STRIKETHROUGH = 0x80;
 export const FLAG_OVERLINE = 0x100;
 export type OfficeCellData = CellData & { overline?: boolean; underlineColorIndex?: number };
 export const BLANK_CELL: OfficeCellData = Object.freeze({ char: 32, fg: DEFAULT_COLOR, bg: DEFAULT_COLOR, flags: 0, width: 1 });
+const ascii = Array.from({ length: 128 }, (_, char) => (char === 0 || char === 32 ? BLANK_CELL : Object.freeze({ ...BLANK_CELL, char })));
+export function plainCell(v: DataView, off: number): OfficeCellData | undefined {
+  // Only a bare codepoint (bits 2..8). Any style, width, link or other tag uses the full decoder.
+  const lo = v.getUint32(off, true);
+  if ((lo & ~0x1fc) === 0 && v.getUint32(off + 4, true) === 0) return ascii[lo >>> 2];
+}
 export const OK = 0;
 export const OUT_OF_SPACE = -3;
 export const SCREEN = { PRIMARY: 0, ALT: 1 } as const;

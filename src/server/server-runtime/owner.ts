@@ -8,6 +8,7 @@ import type { WorkerManager } from '../workers.js';
 import type { mountFactory } from '../factory/index.js';
 import type { mountSubscriptions } from '../subscriptions/index.js';
 import type { Subagents } from '../subagents.js';
+import { modelList, outsideModelList, outsideModelListMessage } from '../model-policy.js';
 import type { WorkerLabelPreferences } from '../worker-label-settings.js';
 import type { RemoteOffice } from '../remote-office.js';
 import type { WorkerThreadReader } from '../worker-thread.js';
@@ -123,14 +124,21 @@ export const createOwnerOffice = ({
     }
   },
   act: async (by: WorkerInfo, msg, opts = {}) => {
+    let checkModel: (() => string | undefined) | undefined;
     if (msg.t === 'worker.spawn' && msg.kind !== 'shell' && !opts.owner) {
       const model = typeof msg.model === 'string' && msg.model.trim() ? msg.model.trim() : undefined;
       const cloudSpawn = msg.kind === 'cloud' || Boolean(msg.cloud && typeof msg.cloud === 'object') || Boolean(msg.ssh && typeof msg.ssh === 'object');
       const at = floors.get(opts.floor ?? (typeof msg.floor === 'string' ? msg.floor : ''));
-      const refused = at ? await at.team.refuseSpawnModel(by, model, cloudSpawn) : undefined;
+      if (!at) return { error: 'That floor is no longer in the building', notes: [] };
+      const choice = await at.team.resolveSpawnModel(by, model, cloudSpawn);
+      if (choice.error) return { error: choice.error, notes: [] };
+      msg = { ...msg, model: choice.model, effort: msg.effort ?? choice.effort };
+      checkModel = () => {
+        const list = modelList(subagents.settings);
+        if (list && outsideModelList(list, choice.model)) return outsideModelListMessage(choice.model, list, !!model);
+      };
+      const refused = checkModel();
       if (refused) return { error: refused, notes: [] };
-      const fallback = !model && cloudSpawn && subagents.settings.models?.length ? at?.workers.officeDefault?.model : undefined;
-      if (fallback && !fallback.startsWith('custom:')) msg = { ...msg, model: fallback };
     }
     return new Promise<OwnerReply>((resolve) => {
       const notes: string[] = [];
@@ -186,7 +194,7 @@ export const createOwnerOffice = ({
         dashboard: true,
         requests: new Set(),
         boards: new Map(),
-        owner: {},
+        owner: { checkModel },
       };
       if (opts.signal?.aborted) return finish(true);
       void (opts.signal?.addEventListener('abort', onAbort, { once: true }),

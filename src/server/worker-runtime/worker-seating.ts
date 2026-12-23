@@ -12,11 +12,13 @@ import type { Forge } from '../../shared/floors.js';
 import { validateWorkerEffort, validateWorkerModel } from '../agents.js';
 import type { DropStore } from '../drops.js';
 import type { Capacity } from '../machine.js';
+import type { TeamWorkers } from '../team.js';
 import { pickUniqueWorkerName } from '../floor-watch.js';
 import { newWorker, type Worker } from './state.js';
 import { truncate } from './activity.js';
 import type { RepoSource, WorkerEvents, WorkerHolds } from './contracts.js';
 import { NAMES, COLORS, DEFAULT_COLS, DEFAULT_ROWS, MAX_REPOS } from './contracts.js';
+import type { createWorkspace } from './workspace.js';
 const PLAIN_FLOOR = 'This floor is a plain folder, not a git checkout';
 type SeatingDependencies = {
   readonly buildingIdentity: (id: string) => WorkerInfo | undefined;
@@ -35,17 +37,14 @@ type SeatingDependencies = {
   readonly leadStart: (lead: WorkerInfo, from: string | undefined) => string | { commit: string; branch?: string | undefined };
   readonly list: () => WorkerInfo[];
   readonly localDeskOccupied: (deskId: string) => boolean;
-  readonly makeWorkspace: (
-    slug: string,
-    repos: RepoSource[],
-    start?: WorktreeStart,
-  ) => string | { worktree: { path: string; branch: string; base: string; from?: string | undefined; made?: string | undefined }; repos: WorkerRepo[]; notes: string[] };
+  readonly makeWorkspace: ReturnType<typeof createWorkspace>['makeWorkspace'];
+  readonly addWorkspace: ReturnType<typeof createWorkspace>['addWorkspace'];
   readonly modelGate: (model: string | undefined) => string | undefined;
   readonly notePrompt: (w: Worker, prompt: string) => void;
   readonly officeDefault: () => AgentChoice | undefined;
   readonly persist: (onShutdown?: boolean) => void;
   readonly plain: boolean;
-  readonly planSetup: (id: string, wt: { path: string; branch: string; base: string; from?: string | undefined; made?: string | undefined }, others: WorkerRepo[] | undefined, source?: WorkerInfo | undefined) => string | undefined;
+  readonly planSetup: ReturnType<typeof createWorkspace>['planSetup'];
   readonly prompts: PromptSource | undefined;
   readonly selectingBranch: () => boolean;
   readonly subagentContext: (info: WorkerInfo) => string | undefined;
@@ -54,7 +53,8 @@ type SeatingDependencies = {
   readonly workers: Map<string, Worker>;
 };
 export function createSeating(ctx: SeatingDependencies) {
-  function spawn(
+  const reservations = new Map<string, string>();
+  function plan(
     deskId: string,
     by: string,
     prompt?: string,
@@ -62,15 +62,28 @@ export function createSeating(ctx: SeatingDependencies) {
     kind: Exclude<WorkerKind, 'cloud'> = 'agent',
     model?: string,
     effort?: AgentEffort,
-    repos: RepoSource[] = [],
-    lead?: string,
-    images?: readonly string[],
-    from?: string,
-    branch?: string,
-    ssh?: SshWorker,
-    resumeSessionId?: string,
-    forkSessionId?: string,
-  ): WorkerInfo | string {
+    {
+      repos = [],
+      lead,
+      images,
+      from,
+      branch,
+      ssh,
+      resumeSessionId,
+      forkSessionId,
+      task,
+    }: {
+      repos?: RepoSource[];
+      lead?: string;
+      images?: readonly string[];
+      from?: string;
+      branch?: string;
+      ssh?: SshWorker;
+      resumeSessionId?: string;
+      forkSessionId?: string;
+      task?: WorkerInfo['task'];
+    } = {},
+  ) {
     if (ctx.closing()) return 'The office is closing';
     if (resumeSessionId !== undefined && forkSessionId !== undefined) return 'Choose either resume or fork, not both';
     const savedSessionId = resumeSessionId ?? forkSessionId;
@@ -86,9 +99,9 @@ export function createSeating(ctx: SeatingDependencies) {
     if (effortError) return effortError;
     const gated = kind === 'agent' ? ctx.modelGate(model) : undefined;
     if (gated) return gated;
-    const seat = DESK_BY_ID.get(deskId);
-    if (!seat) return 'Unknown desk';
-    if (ctx.localDeskOccupied(deskId)) return `That ${seat.beanbag ? 'bean bag' : 'desk'} is taken`;
+    const desk = DESK_BY_ID.get(deskId);
+    if (!desk) return 'Unknown desk';
+    if (ctx.localDeskOccupied(deskId)) return `That ${desk.beanbag ? 'bean bag' : 'desk'} is taken`;
     if (ctx.plain && worktree) return `${PLAIN_FLOOR}, so workers can't have worktrees`;
     if (repos.length && (kind !== 'agent' || !worktree)) return 'Only a worker in its own worktree can work in other repositories too';
     if (repos.length > MAX_REPOS) return `A worker can take on at most ${MAX_REPOS} other repositories`;
@@ -109,62 +122,121 @@ export function createSeating(ctx: SeatingDependencies) {
     }
     const full = ctx.capacity?.full();
     if (full) return full;
-    const sameFloorNames = [...ctx.workers.values()].map((w) => w.info.name).concat([...(ctx.holds()?.names() ?? [])]);
+    const sameFloorNames = [...ctx.workers.values()].map((w) => w.info.name).concat([...reservations.values()], [...(ctx.holds()?.names() ?? [])]);
     const name = pickUniqueWorkerName(NAMES, sameFloorNames, ctx.holds()?.liveNamesElsewhere?.() ?? [], ctx.holds()?.allNamesElsewhere?.() ?? []);
     const id = randomBytes(6).toString('hex');
-    let wt: WorkerInfo['worktree'];
-    let others: WorkerRepo[] | undefined;
-    let primaryOwnership: ReturnType<Worktrees['ownership']> | undefined;
-    if (!worktree && fresh && kind === 'agent' && lead === undefined && !ssh) ctx.freshenCheckout(name);
-    if (worktree) {
-      const slug = `${name.toLowerCase()}-${id.slice(0, 4)}`;
-      const made = repos.length ? ctx.makeWorkspace(slug, repos, start) : ctx.trees.createOwned(slug, undefined, ctx.dir, start, branch);
-      if (typeof made === 'string') return made;
-      if ('repos' in made) {
-        ({ worktree: wt, repos: others } = made);
-        for (const note of made.notes) ctx.events.toast(`🌿 ${name}'s worktree of ${note}`, 'info', undefined, [{ id, repos: others }]);
-      } else {
-        const { note, ownership, ...ref } = made;
-        void ((wt = ref), (primaryOwnership = ownership));
-        if (note) ctx.events.toast(`🌿 ${name}'s worktree ${note}`, 'info');
+    const slug = `${name.toLowerCase()}-${id.slice(0, 4)}`;
+    const seat = (prepared?: Exclude<ReturnType<Worktrees['create'] | SeatingDependencies['makeWorkspace']>, string>, setup?: (id: string) => string | undefined, ownership?: Worker['worktreeOwnership']): WorkerInfo | string => {
+      let wt: WorkerInfo['worktree'];
+      let others: WorkerRepo[] | undefined;
+      if (!worktree && fresh && kind === 'agent' && lead === undefined && !ssh) ctx.freshenCheckout(name);
+      if (worktree) {
+        const made = prepared ?? (repos.length ? ctx.makeWorkspace(slug, repos, start) : ctx.trees.create(slug, undefined, ctx.dir, start, branch));
+        if (typeof made === 'string') return made;
+        if ('repos' in made) {
+          ({ worktree: wt, repos: others } = made);
+          for (const note of made.notes) ctx.events.toast(`🌿 ${name}'s worktree of ${note}`, 'info', undefined, [{ id, repos: others }]);
+        } else {
+          const { note, ...ref } = made;
+          wt = ref;
+          if (note) ctx.events.toast(`🌿 ${name}'s worktree ${note}`, 'info');
+        }
       }
-    }
-    const team = lead !== undefined ? formTeam(lead) : undefined;
-    const text = kind === 'agent' && images?.length ? withImages(prompt ?? '', ctx.drops.adopt(id, images)) : prompt?.trim();
-    const shown = prompt?.trim() || (text ? 'See the attached images' : undefined);
-    const info: WorkerInfo = {
-      id,
-      kind,
-      model,
-      effort,
-      deskId,
-      name: kind === 'shell' ? `${name} 🐚` : name,
-      color: kind === 'shell' ? '#8d99ae' : COLORS[Math.floor(Math.random() * COLORS.length)],
-      status: 'starting',
-      acked: true,
-      createdBy: by,
-      createdAt: Date.now(),
-      prompt: kind === 'shell' ? undefined : shown,
-      ...(resumeSessionId ? { sessionId: resumeSessionId } : {}),
-      worktree: wt,
-      repos: others,
-      ...(ssh ? { ssh } : {}),
-      cols: DEFAULT_COLS,
-      rows: DEFAULT_ROWS,
-      open: false,
-      activity: shown && kind !== 'shell' ? truncate(shown, 80) : prompt ? truncate(prompt, 80) : undefined,
-      ...(lead !== undefined ? { lead } : {}),
-      ...(team ? { team: memberBadge(team) } : {}),
+      const team = lead !== undefined ? formTeam(lead) : undefined;
+      const text = kind === 'agent' && images?.length ? withImages(prompt ?? '', ctx.drops.adopt(id, images)) : prompt?.trim();
+      const shown = prompt?.trim() || (text ? 'See the attached images' : undefined);
+      const info: WorkerInfo = {
+        id,
+        kind,
+        model,
+        effort,
+        deskId,
+        name: kind === 'shell' ? `${name} 🐚` : name,
+        color: kind === 'shell' ? '#8d99ae' : COLORS[Math.floor(Math.random() * COLORS.length)],
+        status: 'starting',
+        acked: true,
+        createdBy: by,
+        createdAt: Date.now(),
+        prompt: kind === 'shell' ? undefined : shown,
+        ...(resumeSessionId ? { sessionId: resumeSessionId } : {}),
+        worktree: wt,
+        repos: others,
+        ...(ssh ? { ssh } : {}),
+        cols: DEFAULT_COLS,
+        rows: DEFAULT_ROWS,
+        open: false,
+        activity: shown && kind !== 'shell' ? truncate(shown, 80) : prompt ? truncate(prompt, 80) : undefined,
+        ...(lead !== undefined ? { lead } : {}),
+        ...(team ? { team: memberBadge(team) } : {}),
+      };
+      const w = newWorker(info);
+      if (savedSessionId) w.hiredSession = true;
+      if (forkSessionId) w.pendingFork = { sessionId: forkSessionId, prompt: text || undefined };
+      ctx.notePrompt(w, shown ?? '');
+      if (task) info.task = task;
+      if (info.worktree) w.worktreeOwnership = ownership ?? Object.fromEntries(ctx.treesOf(info).map((t) => [t.dir, t.trees.ownership(t.ref.branch)]));
+      if (wt) w.setupPlan = setup ? setup(id) : ctx.planSetup(id, wt, others);
+      ctx.workers.set(id, w);
+      ctx.launch(w, briefed(w, kind === 'shell' ? undefined : text || undefined), resumeSessionId);
+      // A local launch already saves the whole roster with the PTY or pending session.
+      if (!w.pty && !w.provisioning) ctx.persist();
+      return info;
     };
-    const w = newWorker(info);
-    if (savedSessionId) w.hiredSession = true;
-    if (forkSessionId) w.pendingFork = { sessionId: forkSessionId, prompt: text || undefined };
-    ctx.notePrompt(w, shown ?? '');
-    if (info.worktree)
-      w.worktreeOwnership =
-        primaryOwnership && !others?.length ? { [ctx.dir]: primaryOwnership } : Object.fromEntries(ctx.treesOf(info).map((t) => [t.dir, t.dir === ctx.dir && primaryOwnership ? primaryOwnership : t.trees.ownership(t.ref.branch)]));
-    if (wt) w.setupPlan = ctx.planSetup(id, wt, others);
-    return ctx.workers.set(id, w), ctx.launch(w, briefed(w, kind === 'shell' ? undefined : text || undefined), resumeSessionId), ctx.persist(), info;
+    return { name, slug, start, seat, model, deskId, kind, repos, branch };
+  }
+  function spawn(...args: Parameters<typeof plan>) {
+    const hire = plan(...args);
+    return typeof hire === 'string' ? hire : hire.seat();
+  }
+  async function spawnTeam(...[deskId, by, prompt, worktree, choice, lead, { from, branch, images, task, check }]: Parameters<TeamWorkers['hire']>) {
+    const hire = plan(deskId, by, prompt, worktree, 'agent', choice.model, choice.effort, { lead, images, from, branch, task });
+    if (typeof hire === 'string') return hire;
+    return worktree ? seatIsolated(hire, check) : hire.seat();
+  }
+  async function spawnIsolated(
+    deskId: string,
+    by: string,
+    prompt: string | undefined,
+    kind: 'shell' | 'agent',
+    model: string | undefined,
+    effort: AgentEffort | undefined,
+    images: readonly string[],
+    check: () => string | undefined,
+    resume?: string,
+    fork?: string,
+    repos: RepoSource[] = [],
+  ) {
+    const hire = plan(deskId, by, prompt, true, kind, model, effort, { repos, images, resumeSessionId: resume, forkSessionId: fork });
+    return typeof hire === 'string' ? hire : seatIsolated(hire, check);
+  }
+  async function seatIsolated(hire: Exclude<ReturnType<typeof plan>, string>, check: () => string | undefined) {
+    const { deskId, kind, repos, branch } = hire;
+    reservations.set(deskId, hire.name);
+    let made: Awaited<ReturnType<SeatingDependencies['addWorkspace']>>;
+    try {
+      made = await ctx.addWorkspace(hire.slug, repos, hire.start, branch);
+    } finally {
+      reservations.delete(deskId);
+    }
+    if (typeof made === 'string') return made;
+    const why = ctx.closing()
+      ? 'The office is closing'
+      : ctx.selectingBranch()
+        ? 'The floor branch is changing'
+        : ctx.localDeskOccupied(deskId)
+          ? 'That desk is taken'
+          : (check() ?? ctx.capacity?.full() ?? (kind === 'agent' ? ctx.modelGate(hire.model) : undefined));
+    if (!why) {
+      let workspace: ReturnType<typeof made.finish>;
+      try {
+        workspace = made.finish();
+      } catch (err) {
+        return [`Could not finish the workspace: ${(err as Error).message}`, await made.cancel()].filter(Boolean).join('. ');
+      }
+      return hire.seat(workspace.prepared, made.setup, workspace.ownership);
+    }
+    const kept = await made.cancel();
+    return kept ? `${why}. ${kept}` : why;
   }
   function formTeam(leadId: string): TeamBadge | undefined {
     const lead = ctx.workers.get(leadId);
@@ -225,7 +297,10 @@ export function createSeating(ctx: SeatingDependencies) {
     };
     const w = newWorker(info);
     if (shown) ctx.notePrompt(w, shown);
-    return ctx.workers.set(id, w), ctx.launch(w, text || undefined, undefined), ctx.persist(), info;
+    ctx.workers.set(id, w);
+    ctx.launch(w, text || undefined, undefined);
+    if (!w.pty && !w.provisioning) ctx.persist();
+    return info;
   }
-  return { spawn, briefed, spawnDeskless };
+  return { spawn, spawnTeam, spawnIsolated, reservations, briefed, spawnDeskless };
 }

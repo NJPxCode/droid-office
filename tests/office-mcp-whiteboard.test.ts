@@ -84,7 +84,6 @@ async function rig(t: { after(fn: () => void | Promise<void>): void }, building 
     resume: () => undefined,
     kill: async () => ({}),
     tail: () => '',
-    setTask() {},
   };
   const team = new Team(workers, { dataDir: dir, dir, git: true, settings: () => settings, toast() {} });
   const visits = new Visits({ ...workers, cancelTurn: () => false, turnScreen: () => undefined }, { on: () => settings.visits, emit() {} });

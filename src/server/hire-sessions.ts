@@ -230,7 +230,7 @@ export class HireSessions {
   private pending?: Promise<Entry[]>;
   constructor(private root = DROID_SESSIONS_DIR) {}
 
-  private async scan() {
+  private async scan(wanted?: string) {
     const entries = new Map<string, Entry>();
     for (const dir of [path.dirname(this.root), this.root]) if (!(await lstat(dir).catch(() => undefined))?.isDirectory()) return [];
     const root = await realpath(this.root).catch(() => undefined);
@@ -241,6 +241,10 @@ export class HireSessions {
       await Promise.all(
         batch.map(async (dir) => {
           const folder = path.join(root, dir.name);
+          if (wanted) {
+            files.push({ file: path.join(folder, `${wanted}.jsonl`), id: wanted });
+            return;
+          }
           for (const child of await children(folder)) {
             if (!child.isFile() || !child.name.endsWith('.jsonl')) continue;
             const id = child.name.slice(0, -6);
@@ -260,7 +264,7 @@ export class HireSessions {
         }),
       );
     }
-    this.cache = entries;
+    if (!wanted) this.cache = entries;
     return [...entries.values()].sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs || a.file.localeCompare(b.file));
   }
   private index() {
@@ -268,7 +272,8 @@ export class HireSessions {
   }
   async resolve(id: string): Promise<HireSession | undefined> {
     if (typeof id !== 'string' || !UUID.test(id)) return;
-    const entry = (await this.index()).find((item) => item.id === id);
+    // Probe one filename per project, still choosing the newest copy if the UUID occurs twice.
+    const entry = this.pending ? (await this.pending).find((item) => item.id === id) : (await this.scan(id))[0];
     if (!entry) return;
     const item = await read(entry, preview);
     if (item) return details(entry, item.session);

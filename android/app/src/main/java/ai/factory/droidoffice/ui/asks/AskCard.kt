@@ -68,7 +68,7 @@ private fun OfficeData.askIdentity(workerId: String, sessionId: String?): String
     val graph = LocalGraph.current
     val connection = graph.connection
     val data by connection.data.collectAsStateWithLifecycle()
-    val screens by connection.screens.collectAsStateWithLifecycle()
+    val screen = connection.workerScreenState(worker.id)
     val link by connection.link.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
@@ -111,7 +111,7 @@ private fun OfficeData.askIdentity(workerId: String, sessionId: String?): String
     LaunchedEffect(connected) { if (!connected) interrupted = true }
     val now = data.worker(worker.id)
     val currentIdentity = data.askIdentity(worker.id, now?.sessionId)
-    val currentMenu = now?.let { Asks.menu(it, screens[worker.id]) }
+    val currentMenu = now?.let { Asks.menu(it, screen) }
     val asking = currentIdentity == identity && now?.state == ai.factory.droidoffice.core.WorkerStatus.NeedsInput
     val same = asking && Choices.same(shown, currentMenu)
     val supported = !shown.multiSelect || data.workerAnswerMultiSelect

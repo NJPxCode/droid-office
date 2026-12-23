@@ -120,7 +120,6 @@ test('MCP Factory quotas, model discovery, hire gates and retry rechecks share t
     kill: async () => ({}),
     tail: () => 'Retrying the model request (attempt 2/5)...',
     runtime: () => ({ screenRows: ['Retrying the model request (attempt 2/5)...'] }),
-    setTask: () => {},
   };
   const settings = { ...SUBAGENT_DEFAULTS, wakeLead: false };
   const team = new Team(workers, {
@@ -170,7 +169,7 @@ test('MCP Factory quotas, model discovery, hire gates and retry rechecks share t
   const status = await client.callTool({ name: 'team_status', arguments: {} });
   assert.match(JSON.stringify(status.structuredContent), /"modelStatus":\{"state":"cooldown"/);
   const log = await client.callTool({ name: 'worker_log', arguments: { worker: 'sub', tail: 0 } });
-  void (assert.match(JSON.stringify(log.structuredContent), /2026-11-14T06:06:30.724Z/), (factory.connection.connected = false), assert.equal(await team.refuseSpawnModel(lead, STANDARD), undefined));
-  void ((factory.connection.connected = true), (factory.limits.hasActiveSubscription = false), assert.match((await team.refuseSpawnModel(lead, STANDARD))!, /subscription/i));
-  assert.equal(await team.refuseSpawnModel(lead, CUSTOM), undefined);
+  void (assert.match(JSON.stringify(log.structuredContent), /2026-11-14T06:06:30.724Z/), (factory.connection.connected = false), assert.equal((await team.resolveSpawnModel(lead, STANDARD)).error, undefined));
+  void ((factory.connection.connected = true), (factory.limits.hasActiveSubscription = false), assert.match((await team.resolveSpawnModel(lead, STANDARD)).error!, /subscription/i));
+  assert.equal((await team.resolveSpawnModel(lead, CUSTOM)).error, undefined);
 });

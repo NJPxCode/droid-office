@@ -110,12 +110,11 @@ private data class SessionEnd(val welcomed: Boolean, val reason: String, val unp
     private var whiteboard = newWhiteboard()
     private val holders = MutableStateFlow<Set<String>>(emptySet())
     private val nonce = MutableStateFlow(0)
-    private val holds = MutableStateFlow<Map<String, Int>>(emptyMap())
+    private val holds = MutableStateFlow<Map<String, TermViews>>(emptyMap())
     private val attached get() = holds.value.keys
     private val feeds = HashMap<String, TermFeed>()
     @Volatile private var socket: OfficeSocket? = null
     @Volatile private var current: OfficeEndpoint<OfficeAuth>? = null
-    @Volatile private var hireAskedAt = 0L
     private var models: Triple<String, Long, ModelCatalogue>? = null
     private val slash = MutableStateFlow<Map<String, Triple<String, Long, List<DroidCommand>>>>(emptyMap())
     private val actionRequests = MutableStateFlow<Map<String, CompletableDeferred<ServerMsg.ActionResult?>>>(emptyMap())
@@ -142,32 +141,90 @@ private data class SessionEnd(val welcomed: Boolean, val reason: String, val unp
     val connected: Boolean get() = _link.value.phase == Phase.Connected && socket != null
     fun send(json: String): Boolean = socket?.takeIf { _link.value.phase == Phase.Connected }?.send(json) ?: false
     suspend fun answerConfirmed(requestId: String, json: String): ServerMsg.ActionResult? = actionConfirmed(requestId, json)
-    suspend fun actionConfirmed(requestId: String, json: String): ServerMsg.ActionResult? { val receipt = CompletableDeferred<ServerMsg.ActionResult?>(); actionRequests.update { it + (requestId to receipt) }; return try { if (!send(json)) return null; withTimeoutOrNull(60_000) { receipt.await() } } finally { actionRequests.update { it - requestId } } }
+    private fun sendAction(requestId: String, json: String): Deferred<ServerMsg.ActionResult?>? {
+        val receipt = CompletableDeferred<ServerMsg.ActionResult?>()
+        actionRequests.update { it + (requestId to receipt) }
+        if (send(json)) return receipt
+        actionRequests.update { it - requestId }
+        return null
+    }
+    private suspend fun awaitAction(requestId: String, receipt: Deferred<ServerMsg.ActionResult?>, timeoutMs: Long): ServerMsg.ActionResult? =
+        try { withTimeoutOrNull(timeoutMs) { receipt.await() } } finally { actionRequests.update { it - requestId } }
+    suspend fun actionConfirmed(requestId: String, json: String): ServerMsg.ActionResult? {
+        val receipt = sendAction(requestId, json) ?: return null
+        return awaitAction(requestId, receipt, 60_000)
+    }
+    suspend fun forkConfirmed(workerId: String, prompt: String?, floor: String?): ServerMsg.ActionResult? {
+        val id = Uuid.random().toString()
+        val receipt = sendAction(id, ClientMsg.fork(workerId, prompt, id, floor)) ?: return null
+        return awaitAction(id, receipt, WORKTREE_HIRE_MS)
+    }
     suspend fun sendWhenConnected(json: String, timeoutMs: Long = 12_000): Boolean { val tag = "send-${Uuid.random()}"; hold(tag); try { withTimeoutOrNull(timeoutMs) { link.first { it.phase == Phase.Connected } } ?: return false; return send(json) } finally { release(tag) } }
-    fun attach(workerId: String) { holds.update { it + (workerId to (it.getOrElse(workerId) { 0 } + 1)) }; feeds.getOrPut(workerId) { TermFeed() }; send(ClientMsg.attach(workerId)) }
-    fun detach(workerId: String) {
-        val previous = holds.getAndUpdate { val n = (it[workerId] ?: 1) - 1; if (n <= 0) it - workerId else it + (workerId to n) }
-        if ((previous[workerId] ?: 1) > 1) return
-        feeds.remove(workerId)
-        send(ClientMsg.detach(workerId))
+    fun workerView(workerId: String, view: Any, tty: Boolean?) {
+        val previous = holds.getAndUpdate { all ->
+            val old = all[workerId]
+            if (old == null && tty == null) return@getAndUpdate all
+            val next = (old ?: TermViews()).update(view, tty)
+            when { next === old -> all; next == null -> all - workerId; else -> all + (workerId to next) }
+        }[workerId]
+        val next = holds.value[workerId]
+        if (previous?.streaming == next?.streaming) return
+        if (next?.streaming == true) feeds[workerId] = TermFeed() else feeds.remove(workerId)
+        if (next == null) send(ClientMsg.detach(workerId)) else resnapshot(workerId)
     }
     fun feed(workerId: String): TermFeed? = feeds[workerId]
-    fun resnapshot(workerId: String) { if (workerId in attached) send(ClientMsg.attach(workerId)) }
+    fun resnapshot(workerId: String) = requestSnapshot(workerId, retry = true)
+    private fun requestSnapshot(workerId: String, retry: Boolean) {
+        val views = holds.value[workerId] ?: return
+        // A floor change drops desk attachments. Keep the listener, attach on arrival.
+        val data = _data.value
+        val floor = data.workerFloorId(workerId)
+        if (floor != null && floor != data.floorId) return
+        val sent = send(views.attach(workerId))
+        val feed = feeds[workerId] ?: return
+        feed.requested(sent)
+        if (sent && retry) feed.waitingListener?.let { retrySnapshot(workerId, feed, it) }
+    }
+    fun listenTerminal(workerId: String, listener: (TermEvent) -> Unit) {
+        val feed = feeds[workerId] ?: return resnapshot(workerId)
+        if (feed.listen(listener)) return
+        if (feed.pendingRequest(listener) == null) resnapshot(workerId) else retrySnapshot(workerId, feed, listener)
+    }
+    private fun retrySnapshot(workerId: String, feed: TermFeed, listener: (TermEvent) -> Unit) {
+        val pending = feed.pendingRequest(listener) ?: return
+        scope.launch {
+            delay(3_000)
+            if (feeds[workerId] === feed && feed.pendingRequest(listener) === pending) requestSnapshot(workerId, retry = false)
+        }
+    }
     fun goFloor(floorId: String): Boolean { val sent = send(ClientMsg.floorGo(floorId)); if (sent) scope.launch { _data.value.officeId?.let { id -> store.update(id) { it.copy(lastFloor = floorId) } } }; return sent }
     fun reorderFloor(floorId: String, before: String?): Boolean = send(ClientMsg.floorReorder(floorId, before))
     suspend fun hireSetupWorker(plan: WorktreeSetupState, prompt: String, model: String?, effort: String?): String? {
         val data = _data.value
         if (plan.floor != data.floorId || plan.revision != data.worktreeSetup?.revision || !plan.git) return "The floor or setup changed. Review the plan before hiring."
         val id = Uuid.random().toString()
-        hireAskedAt = nowMs()
-        val result = actionConfirmed(id, ClientMsg.spawn("auto", prompt, true, "agent", model, effort, requestId = id, setup = plan))
+        val result = sendHire(id, ClientMsg.spawn("auto", prompt, true, "agent", model, effort, requestId = id, setup = plan), WORKTREE_HIRE_MS)?.await()
         return if (result?.ok == true) null else result?.error ?: "Hire not confirmed. Check the floor before trying again."
     }
     fun hire(prompt: String?, kind: String, model: String?, effort: String?, worktree: Boolean, deskId: String? = null, cloud: ai.factory.droidoffice.core.CloudHire? = null, repos: List<String> = emptyList(), ssh: Boolean = false): Boolean {
         val office = store.snapshot.value.active
         val desk = deskId ?: if (office?.auth == AuthMode.Lan) Workers.freeDesk(_data.value.workers.values) else "auto"
-        hireAskedAt = nowMs()
-        return send(ClientMsg.spawn(desk, prompt, worktree, kind, model, effort, cloud, repos, ssh))
+        val id = Uuid.random().toString()
+        return sendHire(id, ClientMsg.spawn(desk, prompt, worktree, kind, model, effort, cloud, repos, ssh, requestId = id), if (cloud != null) 360_000 else WORKTREE_HIRE_MS) != null
+    }
+    private fun sendHire(id: String, json: String, timeoutMs: Long): Deferred<ServerMsg.ActionResult?>? {
+        val receipt = sendAction(id, json) ?: return null
+        val epoch = answerEpoch
+        return scope.async {
+            val result = awaitAction(id, receipt, timeoutMs)
+            val workerId = result?.takeIf { it.ok }?.workerId
+            if (workerId != null && epoch == answerEpoch) {
+                // The roster and the confirmation can arrive in either order.
+                val worker = withTimeoutOrNull(5_000) { _data.mapNotNull { it.deskWorker(workerId) }.first() }
+                if (worker != null && epoch == answerEpoch) _hired.tryEmit(worker)
+            }
+            result
+        }
     }
     val catalogue: StateFlow<ModelCatalogue?> = _catalogue.asStateFlow()
     suspend fun models(): ModelCatalogue? { val (base, auth) = current ?: return null; models?.let { (b, at, m) -> if (b == base && nowMs() - at < 60_000) return m }; return api.models(base, auth)?.also { models = Triple(base, nowMs(), it); _catalogue.value = it } }
@@ -306,7 +363,19 @@ private data class SessionEnd(val welcomed: Boolean, val reason: String, val unp
         try {
             for (e in events) {
                 when (e) {
-                    is SocketEvent.Text -> { val msg = Protocol.decode(e.text) ?: continue; if (msg is ServerMsg.Welcome) { welcomed = true; _link.value = Link(Phase.Connected, office.id, base = base, kind = kind); for (id in attached) ws.send(ClientMsg.attach(id)) }; handle(office.id, msg) }
+                    is SocketEvent.Text -> {
+                        // Await each decode so a delta can never overtake its checkpoint.
+                        val msg = if (e.text.length < 16_384) Protocol.decode(e.text) else withContext(Dispatchers.Default) { Protocol.decode(e.text) }
+                        if (msg == null) continue
+                        if (msg is ServerMsg.Welcome) {
+                            welcomed = true
+                            _link.value = Link(Phase.Connected, office.id, base = base, kind = kind)
+                        }
+                        handle(office.id, msg)
+                        if (msg is ServerMsg.Welcome || msg is ServerMsg.FloorEnter) {
+                            for (id in holds.value.keys) if (msg is ServerMsg.Welcome || id in _data.value.workers) resnapshot(id)
+                        }
+                    }
                     is SocketEvent.Closed -> return SessionEnd(welcomed, e.reason, unpaired = e.code == CLOSE_UNPAIRED)
                     is SocketEvent.Failed -> return SessionEnd(welcomed, if (e.code == 401) "The office refused the connection" else e.reason, unpaired = e.code == 401 && auth is OfficeAuth.Device)
                     SocketEvent.Upgrade -> return SessionEnd(welcomed, "Moving to a better route", upgrade = true)
@@ -333,7 +402,7 @@ private data class SessionEnd(val welcomed: Boolean, val reason: String, val unp
                 if (bWorkers != null && viewFloor != null) { bWorkers[viewFloor] = msg.view.workers.filter { w -> MissionControl.isDeskWorker(w, missionState) }.associateBy(WorkerInfo::id) }
                 if (bPulls != null && viewFloor != null) { bPulls[viewFloor] = msg.view.pulls.items }
                 _data.update { it.copy(workerAnswerMultiSelect = msg.workerAnswerMultiSelect, labelsOn = msg.labelsOn, threadActions = msg.threadActions, buildingWorkers = bWorkers ?: emptyMap(), buildingPulls = bPulls ?: emptyMap(), hasBuildingRoster = msg.building != null) }
-                if (missionState != null) mission(missionState) else _data.update { it.copy(mission = null) }
+                if (missionState != null) mission(missionState, reconnecting = true) else _data.update { it.copy(mission = null) }
                 whiteboard.status(true)
                 whiteboard.welcome(msg.view.floor)
                 _availability.value = msg.availability
@@ -357,8 +426,6 @@ private data class SessionEnd(val welcomed: Boolean, val reason: String, val unp
             is ServerMsg.BuildingWorker -> {
                 val w = msg.worker
                 if (w.id == ORCHESTRATOR_ID || !MissionControl.isDeskWorker(w, _data.value.mission)) return
-                val knownBefore = _data.value.deskWorker(w.id)
-                if (knownBefore == null && w.createdBy == officeName && nowMs() - hireAskedAt < HIRE_WINDOW_MS) { hireAskedAt = 0; _hired.tryEmit(w) }
                 val activeFloor = _data.value.floorId
                 _data.update { d -> val floorMap = d.buildingWorkers[msg.floor].orEmpty() + (w.id to w); d.copy(buildingWorkers = d.buildingWorkers + (msg.floor to floorMap), workers = if (msg.floor == d.floorId) d.workers + (w.id to w) else d.workers, hasBuildingRoster = true) }
                 if (msg.floor != activeFloor && w.state != WorkerStatus.NeedsInput && w.id !in attached) { _screens.update { it - w.id } }
@@ -377,7 +444,6 @@ private data class SessionEnd(val welcomed: Boolean, val reason: String, val unp
                 val w = msg.worker
                 if (w.id == ORCHESTRATOR_ID) { _data.value.mission?.let { m -> val o = m.orchestrator; mission(m.copy(orchestrator = o.copy(agent = o.agent?.copy(worker = w) ?: MissionAgent(w)))) }; return }
                 if (!MissionControl.isDeskWorker(w, _data.value.mission)) return
-                if (_data.value.deskWorker(w.id) == null && w.createdBy == officeName && nowMs() - hireAskedAt < HIRE_WINDOW_MS) { hireAskedAt = 0; _hired.tryEmit(w) }
                 _data.update { d -> val nextBuilding = if (d.hasBuildingRoster && d.floorId != null) { d.buildingWorkers + (d.floorId to (d.buildingWorkers[d.floorId].orEmpty() + (w.id to w))) } else d.buildingWorkers; d.copy(workers = d.workers + (w.id to w), buildingWorkers = nextBuilding) }
             }
             is ServerMsg.WorkerRemove -> {
@@ -405,14 +471,15 @@ private data class SessionEnd(val welcomed: Boolean, val reason: String, val unp
             is ServerMsg.Pong, is ServerMsg.Ignored -> Unit
         }
     }
-    private fun mission(state: MissionControlState) {
+    private fun mission(state: MissionControlState, reconnecting: Boolean = false) {
         val was = _data.value.orchestrator
         _data.update { d -> val filteredBuilding = d.buildingWorkers.mapValues { (_, map) -> map.filterValues { w -> MissionControl.isDeskWorker(w, state) } }; d.copy(mission = state, workers = d.workers.filterValues { w -> MissionControl.isDeskWorker(w, state) }, buildingWorkers = filteredBuilding) }
         val now = MissionControl.orchestrator(state)
         when (MissionControl.sessionChange(was, now)) {
-            MissionControl.Session.Ended -> { _screens.update { it - ORCHESTRATOR_ID }; if (feeds.containsKey(ORCHESTRATOR_ID)) feeds[ORCHESTRATOR_ID] = TermFeed() }
+            MissionControl.Session.Ended, MissionControl.Session.Replaced -> { _screens.update { it - ORCHESTRATOR_ID }; if (feeds.containsKey(ORCHESTRATOR_ID)) feeds[ORCHESTRATOR_ID] = TermFeed() }
             MissionControl.Session.Resized, MissionControl.Session.Same -> Unit
         }
+        if (!reconnecting && now != null && was?.createdAt != now.createdAt) resnapshot(ORCHESTRATOR_ID)
     }
     private fun enter(officeId: String, view: FloorView, floors: List<FloorInfo>?, version: String?, keepOffFloorScreens: Boolean) {
         val currentData = _data.value
@@ -430,7 +497,7 @@ private data class SessionEnd(val welcomed: Boolean, val reason: String, val unp
     }
     private companion object {
         const val IDLE_GRACE_MS = 20_000L
-        const val HIRE_WINDOW_MS = 30_000L
+        const val WORKTREE_HIRE_MS = 90_000L
         const val UPGRADE_CHECK_MS = 30_000L
         const val CLOSE_UNPAIRED = 4401
     }

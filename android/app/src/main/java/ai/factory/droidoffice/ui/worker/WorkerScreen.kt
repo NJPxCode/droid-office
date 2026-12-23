@@ -1,6 +1,7 @@
 package ai.factory.droidoffice.ui.worker
 import ai.factory.droidoffice.core.*
 import ai.factory.droidoffice.net.nameOf
+import ai.factory.droidoffice.session.OfficeConnection
 import ai.factory.droidoffice.session.Phase
 import ai.factory.droidoffice.ui.*
 import ai.factory.droidoffice.ui.asks.QuestionWorkspaceDialog
@@ -34,6 +35,10 @@ import androidx.compose.ui.unit.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.time.Clock
 import kotlinx.coroutines.*
+@Composable internal fun OfficeConnection.workerScreenState(workerId: String): ScreenState? {
+    val all = screens.collectAsStateWithLifecycle()
+    return remember(all, workerId) { derivedStateOf { all.value[workerId] } }.value
+}
 internal fun workerNowMillis(): Long = Clock.System.now().toEpochMilliseconds()
 internal fun initialWorkerTtyChoice(isShell: Boolean, isSsh: Boolean, draft: String?, initialView: WorkerLinkView?): Boolean? = when {
     isShell || isSsh -> true
@@ -56,7 +61,6 @@ internal val themedPhoneWorker: Boolean
     val graph = LocalGraph.current
     val connection = graph.connection
     val data by connection.data.collectAsStateWithLifecycle()
-    val screens by connection.screens.collectAsStateWithLifecycle()
     val link by connection.link.collectAsStateWithLifecycle()
     val factory by connection.factory.collectAsStateWithLifecycle()
     val mission = workerId == ORCHESTRATOR_ID
@@ -72,8 +76,9 @@ internal val themedPhoneWorker: Boolean
     val ownerFloor = if (mission) null else data.workerFloorId(workerId) ?: resolvedHintFloor?.takeIf { worker != null }
     val awaitingFloorSwitch = !mission && officeSynced && !data.hasBuildingRoster && resolvedHintFloor != null && data.floorId != resolvedHintFloor
     val effectiveFloor = ownerFloor ?: data.floorId
-    var switchedFloor by remember(workerId) { mutableStateOf(false) }
-    LaunchedEffect(workerId, targetFloor, data.floorId, link.phase) { if (link.phase != Phase.Connected || mission || targetFloor == null) return@LaunchedEffect; if (data.floorId != targetFloor) { if (connection.goFloor(targetFloor)) switchedFloor = true } else if (switchedFloor) { switchedFloor = false; connection.resnapshot(workerId) } }
+    LaunchedEffect(workerId, targetFloor, data.floorId, link.phase) {
+        if (link.phase == Phase.Connected && targetFloor != null && data.floorId != targetFloor) connection.goFloor(targetFloor)
+    }
     val floorScope = MissionControl.floorScope(effectiveFloor, workerId)
     val queueKey = "${data.officeId}/$floorScope/$workerId"
     val keepable = !data.officeId.isNullOrBlank() && !floorScope.isNullOrBlank()
@@ -104,13 +109,13 @@ internal val themedPhoneWorker: Boolean
     val sizing = rememberSaveable(workerId, saver = PhoneSizingSaver) { PhoneSizing() }
     val changingConfiguration = workerConfigurationChange()
     val ptySize by rememberUpdatedState(worker?.let { TermSize(it.cols, it.rows) })
+    val view = remember(workerId) { Any() }
     DisposableEffect(workerId) {
-        connection.attach(workerId)
         graph.visibility.viewing.value = workerId
         graph.alerts.cancel(workerId)
         onDispose {
             if (!changingConfiguration()) { ptySize?.let { now -> sizing.restore(now) }?.let { connection.send(ClientMsg.termResize(workerId, it.cols, it.rows)) }; sizing.release() }
-            connection.detach(workerId)
+            connection.workerView(workerId, view, null)
             if (graph.visibility.viewing.value == workerId) graph.visibility.viewing.value = null
         }
     }
@@ -123,7 +128,7 @@ internal val themedPhoneWorker: Boolean
         val live = !worker.state.asleep
         val composing = live || mission
         val followTeamMember = rememberFollow(onOpenWorker)
-        val screen = screens[workerId]
+        val screen = connection.workerScreenState(workerId)
         val scope = rememberCoroutineScope()
         val snackbarHost = LocalSnackbar.current
         val threadable = !worker.isShell && !worker.isSsh
@@ -142,7 +147,7 @@ internal val themedPhoneWorker: Boolean
         var rewindError by remember(workerId) { mutableStateOf<String?>(null) }
         var threadEntries by remember(workerId) { mutableStateOf<List<ThreadEntry>>(emptyList()) }
         var copying by remember(workerId) { mutableStateOf(false) }
-        val liveState = remember(workerId, link.phase) { ThreadLiveState() }
+        val liveState = remember(workerId, worker.createdAt, link.phase) { ThreadLiveState() }
         var threadLive by remember(liveState) { mutableStateOf<ThreadLive?>(null) }
         LaunchedEffect(liveState) { connection.threadLives.collect { msg -> val session = connection.data.value.worker(workerId)?.sessionId; if (msg.workerId == workerId && liveState.receive(msg.sessionId, msg.live, session)) threadLive = liveState.live } }
         val currentThreadLive = threadLive?.takeIf { liveState.session == worker.sessionId }
@@ -179,7 +184,8 @@ internal val themedPhoneWorker: Boolean
             if (!worker.isCloud) ttyChoice = true
         }
         val tty = resolveWorkerTty(worker.isShell, worker.isSsh, cloud, ttyChoice)
-        val terminalNav = remember(workerId, tty) { TerminalNavigation() }
+        SideEffect { connection.workerView(workerId, view, tty) }
+        val terminalNav = remember(workerId, worker.createdAt, tty) { TerminalNavigation() }
         val pickView: (Boolean) -> Unit = { ttyChoice = it; directInput = false }
         val viewSwitch: (@Composable () -> Unit)? = when {
             threadable && !cloud -> { -> Row(verticalAlignment = Alignment.CenterVertically) {
@@ -256,7 +262,7 @@ internal val themedPhoneWorker: Boolean
                 } } }
             }
         } else Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = if (themedPhoneWorker) 4.dp else 10.dp)) {
-            Terminal(
+            key(worker.createdAt) { Terminal(
                 workerId, screen, if (phone) TermView.Phone else TermView.Desktop, live && link.phase == Phase.Connected,
                 Modifier.fillMaxSize().onSizeChanged { pane = it },
                 navigation = terminalNav,
@@ -264,7 +270,7 @@ internal val themedPhoneWorker: Boolean
                 directInput = directInput && !worker.isCloud && !terminalNav.finding,
                 csiEnter = !worker.isShell && !worker.isCloud,
                 onKittyFlags = { kittyFlags = it },
-            )
+            ) }
             if (worker.state.asleep && !mission) Asleep(worker)
         }
         val cloudError = worker.cloud?.error?.ifBlank { null }

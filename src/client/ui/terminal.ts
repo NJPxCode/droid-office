@@ -7,7 +7,7 @@ import { createWebTerminal } from '../term-engine/web-terminal';
 import { wantsCsiEnter } from '../term-keys';
 import { isFocusReport, snapshotFocusReport, TerminalMirror } from '../term-mirror';
 import { onTermTheme, termTheme } from '../term-theme';
-import { h, openModal, toast, type Modal } from './dom';
+import { h, modalOpen, openModal, toast, type Modal } from './dom';
 import { onTermFontSize, setTermFontSize, stepTermFont, termFontSize } from './term-font';
 import { TerminalPaths } from './terminal-path-links';
 import { followTerminalPrefs, terminalOptions } from './terminal-prefs';
@@ -23,7 +23,6 @@ import {
   getCurrentTerminal,
   onOpenTeammate,
   openTerminalFor,
-  openTerminalStreams,
   routeTerminalMessage,
   setCurrentTerminal,
   terminalEscCloses,
@@ -36,7 +35,7 @@ import { wireThreadWindow } from './terminal/thread-window';
 import { onThreadViewPrefs, setThreadViewPrefs, THREAD_TEXT_SIZES, threadViewPrefs } from './thread-view-prefs';
 export type { TerminalFind } from '../term-engine/types';
 export type { InlineTerminal, InlineTerminalHandle };
-export { closeTerminal, onOpenTeammate, openOfficeShell, openTerminalFor, openTerminalStreams, routeTerminalMessage, terminalOnTop };
+export { closeTerminal, onOpenTeammate, openOfficeShell, openTerminalFor, routeTerminalMessage, terminalOnTop };
 export function openTerminal(net: Net, workerId: string, onChanges?: () => void, find?: TerminalFind): void;
 export function openTerminal(net: Net, workerId: string, onChanges: (() => void) | undefined, find: TerminalFind | undefined, inline: InlineTerminal): InlineTerminalHandle | undefined;
 export function openTerminal(net: Net, workerId: string, onChanges?: () => void, find?: TerminalFind, inline?: InlineTerminal): InlineTerminalHandle | undefined {
@@ -52,7 +51,7 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
   if (!info || info.remote) return;
   const canThread = !inline && info.kind === 'agent' && !info.cloud && !info.ssh;
   const readOnly = !!inline?.readOnly;
-  const deskThread = createDeskThreadController(canThread);
+  const deskThread = createDeskThreadController(canThread, !!find);
   let modalRef: Modal | undefined;
   let zoomBy: (dir: 1 | -1) => void = () => {};
   const header = inline ? undefined : createWorkerHeader({ net, workerId, info, viewSwitch: deskThread.viewSwitch, onChanges, onClose: () => modalRef?.close(), onZoomBy: (dir) => zoomBy(dir) });
@@ -89,10 +88,13 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
   term.beginSnapshot();
   let opened = false;
   let alive = true;
+  let focusFrom = inline?.focus === false ? undefined : document.activeElement;
   const expanded = { modal: null as Modal | null };
   const workspace = inline?.mount.closest('.dash-workspace');
   const sizer = createTerminalSizer({ term, readOnly, ignoreSameGridGeometry: true, canSend: () => mirror.ready && opened && net.up, sendResize: (cols, rows) => net.send({ t: 'term.resize', workerId, cols, rows }) });
   let session = info.createdAt;
+  const attach = () => net.workerView(workerId, term, true);
+  const detach = () => net.workerView(workerId, term, null);
   const refresh = () => {
     const w = store.worker(workerId);
     if (!w) {
@@ -102,7 +104,10 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
     // A restarted Orchestrator keeps its id but runs a new process the office no longer streams to this window.
     if (w.createdAt !== session) {
       session = w.createdAt;
-      if (opened && !deskThread.isThreadView()) void (mirror.disconnect(), net.send({ t: 'worker.attach', workerId }));
+      if (opened && !deskThread.isThreadView()) {
+        mirror.disconnect();
+        if (!inline || !document.hidden) attach();
+      }
     }
     void (header?.refresh(w), team.paint(w), deskThread.update(w, net.up), deskThread.refreshQuestion(w));
   };
@@ -132,8 +137,14 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
       refresh());
       if (pendingFind) jumpTo(pendingFind);
       pendingFind = undefined;
+      if (focusFrom !== undefined) {
+        const opener = focusFrom;
+        focusFrom = undefined;
+        const active = inline ? !modalOpen() && inline.mount.closest('.dash-pane.focused') : terminalOnTop();
+        if (active && !findOpen && (document.activeElement === opener || document.activeElement === document.body)) term.focus();
+      }
     },
-    () => net.send({ t: 'worker.attach', workerId }),
+    attach,
     (ready) => (term.options.disableStdin = !ready || readOnly || !net.up),
     () => toast('Could not restore the terminal. Reopen it to try again.', 'error'),
     (cols, rows) => sizer.onGeometry(cols, rows),
@@ -162,8 +173,8 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
     if (!inline) return;
     if (!document.hidden || term.buffer.active.viewportY >= term.buffer.active.baseY) {
       const changed = mirror.setVisible(!document.hidden);
-      if (document.hidden && changed) net.send({ t: 'worker.detach', workerId });
-      else if (!document.hidden && !changed && !mirror.ready) net.send({ t: 'worker.attach', workerId });
+      if (document.hidden && changed) detach();
+      else if (!document.hidden && !changed && !mirror.ready) attach();
     }
   };
   if (inline) document.addEventListener('visibilitychange', visibility);
@@ -173,7 +184,8 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
     if (msg.t === 'term.data' && msg.workerId === workerId) mirror.data(msg.data);
     else if (msg.t === 'term.geometry' && msg.workerId === workerId) mirror.geometry(msg.cols, msg.rows);
     else if (msg.t === 'term.snapshot' && msg.workerId === workerId) {
-      if (captureRawReader) void ((restoreReader = term.saveReader({ pending: restoreReader })), (captureRawReader = false));
+      if (msg.additional && mirror.ready) return;
+      if (captureRawReader || mirror.ready) void ((restoreReader = term.saveReader({ pending: restoreReader })), (captureRawReader = false));
       void (sizer.onSnapshot(msg.cols, msg.rows, msg.shared, true), mirror.snapshot(msg));
     }
   });
@@ -194,11 +206,12 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
   const offStatus = net.onStatus((up) => {
     void (header?.refresh(store.worker(workerId) ?? info), deskThread.update(store.worker(workerId) ?? info, up));
     if (up) return;
+    if (mirror.ready) captureRawReader = true;
     void (mirror.disconnect(), disconnected.classList.remove('hidden'));
   });
   const onClose = () => {
     offThreadPrefs?.();
-    void (document.removeEventListener('visibilitychange', visibility), deskThread.dispose(), offMsg(), unsub(), unsubCredits(), offStatus(), unbind(), offFont(), offTheme(), net.send({ t: 'worker.detach', workerId }));
+    void (document.removeEventListener('visibilitychange', visibility), deskThread.dispose(), offMsg(), unsub(), unsubCredits(), offStatus(), unbind(), offFont(), offTheme(), detach());
     void (term.dispose(), (alive = false), clearCurrentTerminal(modal));
   };
   let modal: Modal;
@@ -220,24 +233,39 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
     setCurrentTerminal({
       workerId,
       modal,
-      streams: () => !deskThread.isThreadView(),
       find: (f) => {
-        deskThread.setThreadView('raw', false);
+        deskThread.showRawForFind();
         if (mirror.ready) jumpTo(f);
         else pendingFind = f;
       },
     });
   if (header?.maximize) wireThreadWindow(el, header.maximize);
+  let opening = false;
+  const openRaw = async () => {
+    if (opening) return;
+    opening = true;
+    try {
+      await loadFonts();
+      if (!alive) return;
+      await openTerminalRenderer(term, host, () => alive, !readOnly);
+      if (!alive) return;
+      void ((opened = true), sizer.setAdoptShared(store.worker(workerId)?.open === true));
+      if (!deskThread.isThreadView() && (!inline || !document.hidden)) attach();
+    } catch (error) {
+      if (alive) void (toast(`Could not open terminal: ${error}`, 'error'), modal.close());
+    }
+  };
   deskThread.mount({
     net,
     workerId,
     info,
     host,
-    onEnterThread: () => void (term.setRenderingPaused(true), mirror.disconnect()),
+    onEnterThread: () => void ((focusFrom = undefined), term.setRenderingPaused(true), mirror.disconnect(), detach()),
     onEnterRaw: (focus) => {
+      if (focus) focusFrom = document.activeElement;
       void (term.setRenderingPaused(false), mirror.disconnect(), (captureRawReader = true));
-      if (opened) net.send({ t: 'worker.attach', workerId });
-      if (focus) setTimeout(() => alive && term.focus(), 0);
+      if (opened) attach();
+      else void openRaw();
     },
     onAfterSwitch: () => void (el.classList.toggle('thread-open', deskThread.isThreadView()), paintZoom(), refresh()),
   });
@@ -256,28 +284,12 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
     onPaste: (text) => void (term.paste(text), term.focus()),
   });
   refresh();
-  void loadFonts()
-    .then(async () => {
-      if (!alive) return;
-      await openTerminalRenderer(term, host, () => alive, !readOnly);
-      if (!alive) return;
-      void ((opened = true), sizer.setAdoptShared(store.worker(workerId)?.open === true));
-      if (!deskThread.isThreadView() && (!inline || !document.hidden)) net.send({ t: 'worker.attach', workerId });
-      setTimeout(() => {
-        if (alive && inline?.focus !== false && !deskThread.isThreadView() && !findOpen) term.focus();
-      }, 50);
-    })
-    .catch((error: unknown) => {
-      if (alive) void (toast(`Could not open terminal: ${error}`, 'error'), modal.close());
-    });
+  if (!canThread) void openRaw();
   if (!inline) return;
   return {
     workerId,
     close: () => modal.close(),
     focus: () => term.focus(),
     toggleFind: () => features.toggleSearch(),
-    attach: () => {
-      if (alive && opened && !document.hidden) net.send({ t: 'worker.attach', workerId });
-    },
   };
 }

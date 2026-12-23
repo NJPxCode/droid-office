@@ -5,7 +5,7 @@ import { FINISH_HIRES } from '../../shared/prompts.js';
 import type { WorkerInfo } from '../../shared/protocol.js';
 import { isBuildingAgent, MISSION_CONTROL_DOOR } from '../building-agent.js';
 import { analyzeCheckoutSafety } from '../floor-watch.js';
-import { modelList } from '../model-policy.js';
+import { modelList, outsideModelList, outsideModelListMessage } from '../model-policy.js';
 import { workerDiff } from '../team-inspect.js';
 import { canonicalPath, currentBranch, handoffStart, integrateWorker, verifyPushed, workerBranch, workerCwd } from '../team-integrate.js';
 import { parseAttachImages } from './delivery.js';
@@ -105,12 +105,13 @@ export async function handleHire(ctx: TeamRuntimeContext, lead: WorkerInfo, b: R
   const refused = await refuseModel(ctx, choice.model, !!asked, list, catalogue);
   if (refused) return no(409, refused);
   const building = isBuildingAgent(lead);
-  const full = () => {
+  const pending = () => ctx.hiring.get(lead.id) ?? 0;
+  const limit = (reserved: number) => {
     if (building) return undefined;
-    const n = ctx.teamOf(lead.id).length;
-    return n >= s.maxPerLead ? `You have ${n} subagents, the most one lead has at once in this office. ${FINISH_HIRES}` : undefined;
+    const n = ctx.teamOf(lead.id).length + reserved;
+    return n >= ctx.opts.settings().maxPerLead ? `You have ${n} subagents, the most one lead has at once in this office. ${FINISH_HIRES}` : undefined;
   };
-  const tooMany = full();
+  const tooMany = limit(pending());
   if (tooMany) return no(409, tooMany);
   if (b.worktree === true && !ctx.opts.git) return no(400, "This floor's project isn't a git checkout, so subagents can't have worktrees: set worktree: false in team_hire");
   const worktree = (typeof b.worktree === 'boolean' ? b.worktree : b.structured === true ? true : s.worktree) && ctx.opts.git;
@@ -133,7 +134,15 @@ export async function handleHire(ctx: TeamRuntimeContext, lead: WorkerInfo, b: R
   if (worktree) await ctx.workers.fetchStart?.(lead.id, from);
   const still = ctx.workers.get(lead.id);
   if (!still) return no(410, "You've left the floor");
-  const after = full();
+  const model = choice.model ?? ctx.workers.officeDefault?.model;
+  const check = (reserved = 0) => {
+    const boss = ctx.workers.get(lead.id);
+    if (!boss) return 'Its lead has left';
+    const allowed = modelList(ctx.opts.settings());
+    if (allowed && outsideModelList(allowed, model)) return outsideModelListMessage(model, allowed, !!asked);
+    return ctx.cannotHire(boss) ?? limit(reserved);
+  };
+  const after = check(pending());
   if (after) return no(409, after);
   const at = DESK_BY_ID.get(still.deskId) ?? (building ? MISSION_CONTROL_DOOR : undefined);
   const nearest = (taken: (id: string) => boolean) => (at ? nearestFreeSeat(at.x, at.z, taken) : undefined);
@@ -142,13 +151,28 @@ export async function handleHire(ctx: TeamRuntimeContext, lead: WorkerInfo, b: R
   const brief = handoff
     ? `${task}\n\nHandoff: continue from ${handoff.name}'s branch ${handoff.branch} at ${handoff.commit}. Your fresh worktree includes committed work only; the original worker and its uncommitted files stay where they are.`
     : task;
-  let info: WorkerInfo | string;
-  if (images?.length) info = ctx.workers.hire(seat.id, still.name, brief, worktree, choice, still.id, from, branch, images);
-  else if (branch === undefined) info = ctx.workers.hire(seat.id, still.name, brief, worktree, choice, still.id, from);
-  else info = ctx.workers.hire(seat.id, still.name, brief, worktree, choice, still.id, from, branch);
-  if (typeof info === 'string') return no(409, info);
   const title = str(b.title, TITLE_MAX).trim();
-  if (title) ctx.workers.setTask(info.id, { name: title, summary: clip(task, 120) });
+  const label = title ? { name: title.slice(0, 60), summary: clip(task, 120).trim() } : undefined;
+  let info: WorkerInfo | string;
+  let reserved = worktree && !building;
+  if (reserved) ctx.hiring.set(lead.id, pending() + 1);
+  const release = () => {
+    if (!reserved) return;
+    reserved = false;
+    const remaining = pending() - 1;
+    if (remaining) ctx.hiring.set(lead.id, remaining);
+    else ctx.hiring.delete(lead.id);
+  };
+  const beforeSeat = () => {
+    release();
+    return check();
+  };
+  try {
+    info = await ctx.workers.hire(seat.id, still.name, brief, worktree, choice, still.id, { from, branch, images, task: label, check: beforeSeat });
+  } finally {
+    release();
+  }
+  if (typeof info === 'string') return no(409, info);
   void (ctx.known.set(info.id, { name: info.name, lead: still.id, status: info.status }), ctx.rememberSubagent(ctx.workers.get(info.id) ?? info));
   ctx.opts.toast(`🧭 ${still.name} hired ${info.name} at ${seat.label}${title ? `: ${title}` : ''}`, 'info', info.id, [still]);
   return ok({ worker: ctx.member(ctx.workers.get(info.id) ?? info), worktree: info.worktree ? path.resolve(ctx.opts.dir, info.worktree.path) : ctx.opts.dir, branch: info.worktree?.branch ?? null, ...(handoff ? { handoff } : {}) });

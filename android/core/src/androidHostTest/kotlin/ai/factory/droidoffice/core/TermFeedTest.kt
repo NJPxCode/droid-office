@@ -6,6 +6,44 @@ import org.junit.Test
 class TermFeedTest {
     private val snap = TermEvent.Snapshot("history", 120, 40)
     @Test
+    fun onlyRawViewsRequireAStreamIncludingOnReconnect() {
+        val thread = TermViews().update("detail", false)!!
+        assertEquals("""{"t":"worker.attach","workerId":"w","stream":false}""", thread.attach("w"))
+        val raw = thread.update("detail", true)!!.update("other", true)!!
+        assertEquals(ClientMsg.attach("w"), raw.attach("w"))
+        val mixed = raw.update("detail", false)!!
+        assertEquals(ClientMsg.attach("w"), mixed.attach("w"))
+        val back = mixed.update("other", null)!!
+        assertEquals(thread.attach("w"), back.attach("w"))
+        assertTrue(back.update("detail", false) === back)
+        assertEquals(null, back.update("detail", null))
+    }
+    @Test
+    fun readyCanWaitForTheCurrentRequestButNotAnEarlierPageOrConnection() {
+        val feed = TermFeed()
+        val events = mutableListOf<TermEvent>()
+        val page: (TermEvent) -> Unit = { events += it }
+        feed.requested(true)
+        assertFalse(feed.listen(page))
+        val first = requireNotNull(feed.pendingRequest(page))
+        feed.requested(true)
+        assertTrue(feed.waitingListener === page)
+        assertTrue(first !== feed.pendingRequest(page))
+        feed.unlisten(page)
+        assertEquals(null, feed.waitingListener)
+        assertEquals(null, feed.pendingRequest(page))
+        assertFalse(feed.listen(page))
+        feed.push(TermEvent.Data("old connection"))
+        feed.push(snap)
+        assertEquals(null, feed.pendingRequest(page))
+        feed.requested(true)
+        assertEquals(null, feed.waitingListener)
+        feed.push(TermEvent.Data("live"))
+        assertEquals(listOf(snap, TermEvent.Data("live")), events)
+        feed.requested(false)
+        assertEquals(null, feed.pendingRequest(page))
+    }
+    @Test
     fun whatArrivesBeforeThePageIsReadyIsReplayedInOrder() {
         val feed = TermFeed()
         feed.push(TermEvent.Data("before any snapshot"))

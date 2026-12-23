@@ -385,7 +385,6 @@ test('team messages carry on as before beside visits: a lead reaches its subagen
     resume: () => undefined,
     kill: async () => ({}),
     tail: (id) => r.fake.tail(id, 10),
-    setTask: () => undefined,
   };
   const team = new Team(teamWorkers, { dataDir: dir, dir: '/proj', git: true, settings: () => SUBAGENT_DEFAULTS, toast: () => undefined });
   t.after(() => team.stop());

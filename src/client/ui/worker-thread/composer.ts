@@ -50,6 +50,12 @@ export function mountThreadComposer(deps: ComposerDeps): ComposerController {
   input.value = ctx.opts.draft;
   let recallAt = -1;
   let recallDraft = '';
+  const draftChanged = (draft: string) => {
+    recallAt = -1;
+    ctx.opts.onDraft(draft);
+    if (ctx.told()) void (ctx.setTold(''), deps.updateControls());
+    else updateDraft();
+  };
   const assist = attachComposerAssist({
     input,
     scope: () => {
@@ -57,11 +63,11 @@ export function mountThreadComposer(deps: ComposerDeps): ComposerController {
       return { floor: ctx.opts.floor, workerId: worker.id, slash: !ctx.cloud && worker.kind === 'agent', mentions: !ctx.cloud && worker.kind === 'agent' && !worker.lost };
     },
     factoryConnected: () => store.factory.connection.connected && !store.factory.connection.rejected,
-    onChange: (draft) => void ((recallAt = -1), ctx.opts.onDraft(draft), ctx.setTold(''), deps.updateControls()),
+    onChange: draftChanged,
   });
   const { mentionMenu, slashMenu, pasteChips } = assist;
   const draftText = () => assist.expand();
-  const edited = () => void ((recallAt = -1), ctx.setTold(''), assist.onInput(), ctx.opts.onDraft(draftText()), deps.updateControls());
+  const edited = () => void (assist.onInput(), draftChanged(draftText()));
   input.addEventListener('input', edited);
   const recall = (event: KeyboardEvent): boolean => {
     if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return false;
@@ -193,6 +199,15 @@ export function mountThreadComposer(deps: ComposerDeps): ComposerController {
   });
   let wasThinking = false;
   let readyTimer: ReturnType<typeof setTimeout> | undefined;
+  const updateDraft = () => {
+    const status = ctx.worker().status;
+    const busy = isBusy(status);
+    const hasDraft = Boolean(input.value.trim() || images.ids().length);
+    form.dataset.hasDraft = String(hasDraft);
+    send.hidden = (busy || status === 'needs_input') && !hasDraft;
+    queue.hidden = !busy || ctx.cloud || !hasDraft;
+    queue.disabled = input.disabled || sending || !canQueueSlash(draftText()) || queuePanel.busy();
+  };
   const updateControls = () => {
     const worker = ctx.worker();
     const broken = worker.cloud?.error;
@@ -204,8 +219,7 @@ export function mountThreadComposer(deps: ComposerDeps): ComposerController {
     attach.disabled = input.disabled || sending;
     const busy = isBusy(worker.status);
     const thinking = busy || sending;
-    const hasDraft = Boolean(input.value.trim() || images.ids().length);
-    form.dataset.hasDraft = String(hasDraft);
+    updateDraft();
     if (thinking) {
       if (readyTimer) void (clearTimeout(readyTimer), (readyTimer = undefined));
       form.dataset.lumenState = 'thinking';
@@ -217,8 +231,7 @@ export function mountThreadComposer(deps: ComposerDeps): ComposerController {
         if (form.dataset.lumenState === 'ready') form.dataset.lumenState = 'idle';
       }, 320);
     } else if (!readyTimer) form.dataset.lumenState = 'idle';
-    void ((wasThinking = thinking), (send.disabled = input.disabled || sending), (send.hidden = (busy || waiting) && !hasDraft), (queue.hidden = !busy || ctx.cloud || !hasDraft));
-    void ((queue.disabled = input.disabled || sending || !canQueueSlash(draftText()) || queuePanel.busy()), (queue.title = 'Queue for after this turn  Ctrl+Enter'), (stop.hidden = !busy && !waiting));
+    void ((wasThinking = thinking), (send.disabled = input.disabled || sending), (queue.title = 'Queue for after this turn  Ctrl+Enter'), (stop.hidden = !busy && !waiting));
     stop.disabled = !allowed || sending || stopping;
     const label = sending ? 'Sending…' : busy ? (ctx.cloud ? 'Queue' : 'Steer') : 'Send';
     void ((sendLabel.textContent = label), send.classList.toggle('icon', !sending && !busy), send.setAttribute('aria-label', busy || sending ? label : 'Send message'));

@@ -77,18 +77,11 @@ export function createThreadSync(deps: SyncDeps): SyncController {
     if (watchedWorkerId !== worker.id && net.send({ t: 'thread.watch', workerId: worker.id, on: true, ...(have ? { have } : {}) })) watchedWorkerId = worker.id;
   };
   const syncAttach = () => {
-    if (!ctx.connected() && !net.up) {
-      attachedWorkerId = '';
-      return;
-    }
-    const worker = ctx.worker();
-    const wantAttach = ctx.active() && !ctx.disposed() && !document.hidden;
-    if (!wantAttach) {
-      if (attachedWorkerId) void (net.send({ t: 'worker.detach', workerId: attachedWorkerId }), (attachedWorkerId = ''));
-      return;
-    }
-    if (attachedWorkerId && attachedWorkerId !== worker.id) void (net.send({ t: 'worker.detach', workerId: attachedWorkerId }), (attachedWorkerId = ''));
-    if (attachedWorkerId !== worker.id && net.send({ t: 'worker.attach', workerId: worker.id, stream: false })) attachedWorkerId = worker.id;
+    const next = ctx.active() && !ctx.disposed() && !document.hidden ? ctx.worker().id : '';
+    if (next === attachedWorkerId) return;
+    if (attachedWorkerId) net.workerView(attachedWorkerId, ctx, null);
+    if (next) net.workerView(next, ctx, false);
+    attachedWorkerId = next;
   };
   const receive = (msg: ServerMsg) => {
     if (ctx.disposed()) return;
@@ -121,7 +114,6 @@ export function createThreadSync(deps: SyncDeps): SyncController {
     if ((msg.t === 'thread.snapshot' || msg.t === 'thread.delta') && msg.child) return;
     if (msg.t === 'floor.enter' || msg.t === 'welcome') {
       if (msg.t === 'welcome' || watchedWorkerId !== ORCHESTRATOR_ID) void ((watchedWorkerId = ''), (hasPushed = false));
-      if (msg.t === 'welcome' || attachedWorkerId !== ORCHESTRATOR_ID) attachedWorkerId = '';
       void (syncAttach(), syncWatch());
       return;
     }
@@ -206,10 +198,14 @@ export function createThreadSync(deps: SyncDeps): SyncController {
     syncTimer,
     onVisibility,
     onSessionChanged: (prev, next) => {
+      if (prev.id === next.id && prev.createdAt !== next.createdAt) {
+        if (attachedWorkerId) net.workerView(attachedWorkerId, ctx, null);
+        void ((attachedWorkerId = ''), (watchedWorkerId = ''));
+      }
       void ((startupReadUntil = threadStarting(prev) || threadStarting(next) ? Infinity : 0), ctx.history.clear(next.sessionId), deps.setReceived(false), (hasPushed = false), deps.setPending(undefined), (lastReadAt = 0));
       void (ctx.setError(''), deps.setLiveView(undefined), ctx.liveTools.clear());
     },
-    onDisconnected: () => void ((watchedWorkerId = ''), (attachedWorkerId = ''), (hasPushed = false), deps.setPending(undefined), deps.setLiveView(undefined), ctx.liveTools.clear(), ctx.setError('')),
+    onDisconnected: () => void ((watchedWorkerId = ''), (hasPushed = false), deps.setPending(undefined), deps.setLiveView(undefined), ctx.liveTools.clear(), ctx.setError('')),
     onBackToLatest: () => void (ctx.history.clear(ctx.worker().sessionId), (lastReadAt = 0), read(undefined, 0)),
     hasPushed: () => hasPushed,
   };

@@ -21,7 +21,9 @@ export function mountQueuePanel(deps: QueuePanelDeps): QueuePanelController {
     if (queued.pending.length) localQueues.set(ctx.opts.queueKey, queued);
     else localQueues.delete(ctx.opts.queueKey);
     try {
-      if (queued.pending.length) sessionStorage.setItem(ctx.opts.queueKey, JSON.stringify(queued));
+      const value = queued.pending.length ? JSON.stringify(queued) : null;
+      if (sessionStorage.getItem(ctx.opts.queueKey) === value) return;
+      if (value !== null) sessionStorage.setItem(ctx.opts.queueKey, value);
       else sessionStorage.removeItem(ctx.opts.queueKey);
     } catch {}
   };

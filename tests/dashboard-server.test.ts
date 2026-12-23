@@ -17,6 +17,8 @@ import { Store } from '../src/client/state.js';
 import { leaveFloorTerminals, startServer } from '../src/server/server.js';
 import { readTelemetry, type TelemetryEvent } from '../src/server/telemetry/store.js';
 import { HOOK_VERSION } from '../src/server/workers.js';
+import { WorkerThreadReader } from '../src/server/worker-thread.js';
+import { Worktrees } from '../src/server/worktrees.js';
 import { DevicesStore } from '../src/server/devices.js';
 import { OFFICE_MCP_PATH, OFFICE_MCP_WORKER_HEADER } from '../src/server/office-mcp/index.js';
 import { ORCHESTRATOR_ID } from '../src/shared/mission-control.js';
@@ -100,6 +102,74 @@ test('worktree setup arrives with the floor, confirms edits across owners and re
   assert.equal((await dashboard.wait('action.result', (m) => m.requestId === 'reset')).ok, true);
   assert.equal(existsSync(path.join(first.dir, '.droid-office/worktree-setup.json')), false);
 });
+test('shutdown drains an unfinished companion hire without leaving a checkout or starting a worker', async (t) => {
+  const { dir, base, server, stop } = await office(t);
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: dir, encoding: 'utf8' });
+  git('commit', '--allow-empty', '-qm', 'start');
+  const before = git('worktree', 'list', '--porcelain');
+  const original = Worktrees.prototype.addForHire;
+  let ready!: () => void;
+  const checkout = new Promise<void>((resolve) => (ready = resolve));
+  let resume!: () => void;
+  const finish = new Promise<void>((resolve) => (resume = resolve));
+  t.mock.method(Worktrees.prototype, 'addForHire', async function (this: Worktrees, ...args: Parameters<typeof original>) {
+    const result = await original.apply(this, args);
+    ready();
+    await finish;
+    return result;
+  });
+  const owner = socket(t, base, 'client=dashboard');
+  const { floor } = await owner.wait('welcome');
+  owner.send({ t: 'worker.spawn', deskId: 'auto', kind: 'shell', worktree: true, requestFloor: floor, requestId: 'pending' });
+  await checkout;
+  const closing = stop(true);
+  resume();
+  await closing;
+  assert.equal(git('worktree', 'list', '--porcelain'), before);
+  assert.equal(git('branch', '--list', 'office/*'), '');
+  assert.equal(server.floors()[0].workers.list().length, 0);
+});
+test('a workspace hire holds secondary branches and refuses a replacement floor at the same path', async (t) => {
+  const { dir, base, server } = await office(t);
+  const owner = socket(t, base, 'client=dashboard');
+  const { floor } = await owner.wait('welcome');
+  const project = path.join(dir, 'other');
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd, encoding: 'utf8' });
+  git(dir, 'init', '-q', project);
+  for (const root of [dir, project]) git(root, 'commit', '--allow-empty', '-qm', 'start');
+  owner.send({ t: 'floor.add', dir: project });
+  const { floor: id } = await owner.wait('floor.added');
+  assert.ok(id);
+  const other = server.floors().find((f) => f.id === id)!;
+  await other.ready;
+  const original = Worktrees.prototype.addForHire;
+  let ready!: () => void;
+  const checkout = new Promise<void>((resolve) => (ready = resolve));
+  let resume!: () => void;
+  const finish = new Promise<void>((resolve) => (resume = resolve));
+  t.mock.method(Worktrees.prototype, 'addForHire', async function (this: Worktrees, ...args: Parameters<typeof original>) {
+    const result = await original.apply(this, args);
+    if (args[2] === 'other') ready();
+    await finish;
+    return result;
+  });
+  owner.send({ t: 'worker.spawn', deskId: 'auto', kind: 'agent', worktree: true, requestFloor: floor, requestId: 'pending', repos: [id] });
+  const result = owner.wait('action.result', (m) => m.requestId === 'pending');
+  try {
+    await Promise.race([checkout, result.then((m) => assert.fail(m.error ?? 'hire finished early'))]);
+    assert.equal(other.workers.reservedDesks.size, 0);
+    assert.match((await other.workers.selectBranch(null)) ?? '', /checkout to finish/);
+    owner.send({ t: 'floor.remove', floor: id, addedAt: other.def.addedAt, requestId: 'remove' });
+    assert.ok((await owner.wait('action.result', (m) => m.requestId === 'remove')).ok);
+    owner.send({ t: 'floor.add', dir: project, requestId: 'again' });
+    assert.ok((await owner.wait('action.result', (m) => m.requestId === 'again')).ok);
+  } finally {
+    resume();
+  }
+  assert.match((await result).error!, /workspace project changed/);
+  assert.doesNotMatch((await other.workers.selectBranch('missing')) ?? '', /checkout to finish/);
+  for (const root of [dir, project]) assert.equal(git(root, 'branch', '--list', 'office/*'), '');
+});
 test('a passive dashboard gets the exact terminal checkpoint and ordered output across another window’s resize', async (t) => {
   const { base } = await office(t);
   const owner = socket(t, base, 'client=dashboard');
@@ -109,9 +179,13 @@ test('a passive dashboard gets the exact terminal checkpoint and ordered output 
   owner.send({ t: 'term.input', workerId, data: "stty -echo; printf '\\033[?1049hBEF%s\\033[38;2;' 'ORE'; IFS= read -r _; stty size; stty echo\r" });
   await owner.wait('term.data', (msg) => msg.workerId === workerId && msg.data.includes('\x1b[38;2;'));
   const passive = socket(t, base, 'client=dashboard');
-  void (await passive.wait('welcome'), passive.send({ t: 'worker.attach', workerId }));
+  void (await passive.wait('welcome'), passive.send({ t: 'worker.attach', workerId, additional: true }));
   const checkpoint = await passive.wait('term.snapshot', (msg) => msg.workerId === workerId);
   void (assert.equal(checkpoint.format, 'ghostty-v1'), assert.equal(checkpoint.shared, true), assert.equal(checkpoint.continuation?.sequence, '\x1b[38;2;'));
+  assert.equal(checkpoint.additional, undefined, 'a new socket must restore every view');
+  passive.send({ t: 'worker.attach', workerId, additional: true });
+  const log = await passive.wait('term.snapshot', (msg) => msg.workerId === workerId && msg.additional === true);
+  assert.deepEqual(log, { ...checkpoint, additional: true });
   owner.send({ t: 'term.resize', workerId, cols: 69, rows: 17 });
   const size = await passive.wait('term.geometry', (msg) => msg.workerId === workerId && msg.cols === 69 && msg.rows === 17);
   owner.send({ t: 'term.input', workerId, data: '\r' });
@@ -302,6 +376,120 @@ async function ownerWindow(t: TestContext, base: string) {
   if (welcome.missionControl?.orchestrator.blocked) void (owner.send({ t: 'setup.check' }), await owner.wait('missionControl', (m) => !m.state.orchestrator.blocked));
   return owner;
 }
+test('team hires honor the requested base and branch and cancel if the lead leaves during checkout', async (t) => {
+  const o = await missionOffice(t);
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: o.dir, encoding: 'utf8' }).trim();
+  git('commit', '--allow-empty', '-qm', 'base');
+  git('branch', 'review-base');
+  git('commit', '--allow-empty', '-qm', 'later');
+  const owner = await ownerWindow(t, o.base);
+  owner.send({ t: 'worker.spawn', deskId: 'auto', requestId: 'lead' });
+  const id = (await owner.wait('action.result', (m) => m.requestId === 'lead')).workerId!;
+  const lead = await o.mcp(await o.launched(id));
+  const hire = (branch: string) => lead('team_hire', { task: { title: 'Review', brief: 'Check the base', baseBranch: 'review-base', branch } });
+  const first = await hire('review-one');
+  assert.equal(first.error, false, first.text);
+  assert.equal(git('rev-parse', 'review-one'), git('rev-parse', 'review-base'));
+  const workers = o.server.floors()[0].workers;
+  assert.equal(workers.get((first.data.worker as { id: string }).id)?.lead, id);
+  const update = await owner.wait('worker.update', (m) => m.worker.lead === id);
+  assert.equal(update.worker.task?.name, 'Review');
+  assert.match(update.worker.task!.summary, /^Check the base Repository:/);
+  const original = Worktrees.prototype.addForHire;
+  const checkout = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  t.mock.method(Worktrees.prototype, 'addForHire', async function (this: Worktrees, ...args: Parameters<typeof original>) {
+    const result = await original.apply(this, args);
+    checkout.resolve();
+    await finish.promise;
+    return result;
+  });
+  const pending = hire('review-two');
+  try {
+    await Promise.race([checkout.promise, pending.then((r) => assert.fail(r.text))]);
+    assert.equal(workers.reservedDesks.size, 1);
+    assert.equal((await workers.kill(id)).error, undefined);
+  } finally {
+    finish.resolve();
+  }
+  assert.equal((await pending).error, true);
+  assert.equal(workers.reservedDesks.size, 0);
+  assert.equal(git('branch', '--list', 'review-two'), '');
+});
+test('pending team checkouts reserve the last slot and recheck explicit and default models before launch', async (t) => {
+  const o = await missionOffice(t);
+  execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '--allow-empty', '-qm', 'base'], { cwd: o.dir });
+  const owner = await ownerWindow(t, o.base);
+  const { subagents } = await owner.wait('welcome');
+  const settings = async (model: string) => {
+    owner.send({ t: 'subagents.set', settings: { ...subagents, maxPerLead: 1, agent: { model: 'glm-5.3-flash' }, models: [{ id: model }] } });
+    await owner.wait('subagents', (m) => m.state.models?.[0].id === model && m.state.maxPerLead === 1);
+    owner.messages.splice(0);
+  };
+  owner.send({ t: 'worker.spawn', deskId: 'auto', requestId: 'lead' });
+  const id = (await owner.wait('action.result', (m) => m.requestId === 'lead')).workerId!;
+  const lead = await o.mcp(await o.launched(id));
+  const workers = o.server.floors()[0].workers;
+  const hire = (model?: string) => lead('team_hire', { title: 'Review', brief: 'Check this', worktree: true, model });
+  const original = Worktrees.prototype.addForHire;
+  for (const model of ['glm-5.3-flash', undefined]) {
+    await settings('glm-5.3-flash');
+    const checkout = Promise.withResolvers<void>();
+    const finish = Promise.withResolvers<void>();
+    const gate = t.mock.method(Worktrees.prototype, 'addForHire', async function (this: Worktrees, ...args: Parameters<typeof original>) {
+      const result = await original.apply(this, args);
+      if (gate.mock.callCount() === 1) {
+        checkout.resolve();
+        await finish.promise;
+      }
+      return result;
+    });
+    const pending = hire(model);
+    try {
+      await Promise.race([checkout.promise, pending.then((r) => assert.fail(r.text))]);
+      assert.match((await hire(model)).text, /most one lead/);
+      assert.equal(gate.mock.callCount(), 1);
+      await settings('other-model');
+    } finally {
+      finish.resolve();
+      gate.mock.restore();
+    }
+    const refused = await pending;
+    assert.equal(refused.error, true, refused.text);
+    assert.match(refused.text, /other-model/);
+    assert.equal(workers.reservedDesks.size, 0);
+    assert.equal(workers.list().length, 1);
+  }
+  await settings('glm-5.3-flash');
+  assert.equal((await hire()).error, false);
+});
+test('the building roster can fork an idle worker without visiting the source floor', async (t) => {
+  const o = await missionOffice(t);
+  execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '--allow-empty', '-qm', 'initial'], { cwd: o.dir });
+  const owner = await ownerWindow(t, o.base);
+  owner.send({ t: 'worker.spawn', deskId: 'auto', requestId: 'source' });
+  const workerId = (await owner.wait('action.result', (m) => m.requestId === 'source')).workerId!;
+  await o.hook(await o.launched(workerId), 'SessionStart');
+  const dash = socket(t, o.base, 'client=dashboard');
+  const { floor: requestFloor } = await dash.wait('welcome');
+  const other = path.join(o.dir, 'notes');
+  mkdirSync(other);
+  dash.send({ t: 'floor.add', dir: other });
+  const { floor } = await dash.wait('floor.added');
+  assert.ok(floor && floor !== requestFloor);
+  dash.send({ t: 'floor.go', floor });
+  await dash.wait('floor.enter', (m) => m.arrival.floor === floor);
+  dash.send({ t: 'worker.fork', requestFloor, workerId, requestId: 'fork' });
+  const result = await dash.wait('action.result', (m) => m.requestId === 'fork');
+  assert.ok(result.ok && result.workerId, result.error);
+  assert.equal(
+    o.server
+      .floors()
+      .find((f) => f.id === requestFloor)
+      ?.workers.get(result.workerId)?.forkedFrom?.workerId,
+    workerId,
+  );
+});
 test('local telemetry follows the owner switch across boots and joins Droid actions and MCP without copying session content', async (t) => {
   const o = await missionOffice(t);
   const owner = await ownerWindow(t, o.base);
@@ -503,6 +691,23 @@ test('a read of the Orchestrator’s conversation and a resize of its terminal e
   assert.deepEqual([worker.cols, worker.rows], [100, 30]);
   const thread = await call('office_worker_thread', { workerId: ORCHESTRATOR_ID });
   void (assert.equal(thread.data.pending, undefined, thread.text), assert.match(thread.text, /no conversation yet/));
+  const reader = new WorkerThreadReader(o.dir);
+  const read = reader.read.bind(reader);
+  t.mock.method(WorkerThreadReader.prototype, 'read', read);
+  owner.send({ t: 'worker.spawn', deskId: 'auto', requestId: 'local' });
+  const local = (await owner.wait('action.result', (m) => m.requestId === 'local')).workerId!;
+  for (const workerId of [ORCHESTRATOR_ID, local]) {
+    const sessionId = `session-${workerId}`;
+    const transcript = path.join(o.dir, `${sessionId}.jsonl`);
+    const row = { type: 'message', id: 'reply', message: { role: 'assistant', content: `Visible response from ${workerId}` } };
+    writeFileSync(transcript, `${JSON.stringify({ type: 'session_start', id: sessionId })}\n${JSON.stringify(row)}\n`);
+    await o.hook(await o.launched(workerId), 'SessionStart', { source: 'startup', transcript_path: transcript });
+    for (const before of [undefined, 100]) {
+      const page = await call('office_worker_thread', { workerId, before });
+      assert.equal(page.data.pending, undefined, page.text);
+      assert.ok(page.text.includes(`Visible response from ${workerId}`), page.text);
+    }
+  }
 });
 test('a prompt from a floor injects that floor once via UserPromptSubmit, keeping the typed prompt and Thread clean', async (t) => {
   const o = await missionOffice(t);
@@ -561,6 +766,24 @@ test('office_worker_spawn gives the Orchestrator the model list team_hire gives 
   void (assert.equal((await spawn('glm-5.3-flash')).error, false, 'a listed model'), owner.send({ t: 'prompts.agent', choice: { model: 'glm-5.3-flash' } }));
   void (await owner.wait('prompts', (m) => m.state.agent?.model === 'glm-5.3-flash'), assert.equal((await spawn()).error, false, 'omitting model succeeds when the configured office default is on the allowlist'));
   assert.equal(hires(), before + 2, 'the refused hires started nobody');
+  execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '--allow-empty', '-qm', 'base'], { cwd: o.dir });
+  const original = Worktrees.prototype.addForHire;
+  for (const model of ['glm-5.3-flash', undefined]) {
+    const gate = t.mock.method(Worktrees.prototype, 'addForHire', async function (this: Worktrees, ...args: Parameters<typeof original>) {
+      const result = await original.apply(this, args);
+      owner.messages.splice(0);
+      await models([{ id: 'other-model' }]);
+      return result;
+    });
+    const result = await lead('office_worker_spawn', { floor, model, worktree: true });
+    assert.equal(gate.mock.callCount(), 1);
+    gate.mock.restore();
+    assert.equal(result.error, true, result.text);
+    assert.match(result.text, /other-model/);
+    assert.equal(hires(), before + 2);
+    owner.messages.splice(0);
+    await models([{ id: 'glm-5.3-flash', note: 'tests and docs' }], { model: 'default-model' });
+  }
   const cloud = await lead('office_worker_spawn', { floor, kind: 'cloud', model: 'other-model', cloud: { computerId: 'c-1' } });
   void (assert.equal(cloud.error, true), assert.match(cloud.text, /isn't one of the models[\s\S]*\(glm-5\.3-flash\)/, 'a cloud worker is held to the list too'));
   const shown = await lead('team_models');

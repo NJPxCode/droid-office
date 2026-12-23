@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { OfficeShell } from '../src/server/office-shell.js';
@@ -61,7 +61,7 @@ class FakeLocalPty implements Pty {
   }
 }
 const fakeHost = (pty: Pty): PtyHost => ({ ready: async () => {}, spawn: () => pty, attach: async () => undefined, close: () => {} }) as unknown as PtyHost;
-test('PTY_PROTOCOL is bumped to 7 for binary ghostty-v1 checkpoints and ordered resized framing', () => void assert.equal(PTY_PROTOCOL, 7));
+test('PTY_PROTOCOL refreshes detached hosts for the graphics anchor handlers', () => void assert.equal(PTY_PROTOCOL, 9));
 test('WorkerManager orders hosted mirror resize and events.resize at the host resized boundary, while local PTYs stay synchronous', async (t) => {
   const hostedDir = tmpDir(t);
   const hostedPty = new FakeHostedPty();
@@ -183,6 +183,105 @@ test('real PtyHost delivers binary ghostty-v1 checkpoints on adopt and streams o
   adopted.pty.write('PING\n'),
   await echoP);
   void (assert.equal(suffix.includes('READY'), false, 'suffix contains only post-checkpoint bytes with zero duplicate gap'), adopted.pty.write('EXIT\n'));
+});
+test('an off-floor preview taken between broadcasts receives a row that changes back', (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const dir = tmpDir(t);
+  const pty = new FakeHostedPty();
+  const lines: string[] = [];
+  const manager = new WorkerManager(
+    dir,
+    path.join(dir, '.droid-office'),
+    'droid',
+    [],
+    { url: 'http://127.0.0.1:0', token: 'tok' },
+    {
+      update() {},
+      remove() {},
+      data() {},
+      toast() {},
+      screen: (_id, frame) => lines.push(JSON.stringify(frame.lines)),
+    },
+  );
+  t.after(() => manager.shutdown());
+  t.mock.method(manager.terminals, 'spawn', () => pty);
+  const worker = manager.spawn('desk-1', 'owner', undefined, false, 'shell');
+  assert.ok(typeof worker !== 'string');
+  pty.pushData('menu A');
+  t.mock.timers.tick(250);
+  assert.match(lines[0], /menu A/);
+  pty.pushData('\rmenu B');
+  assert.match(JSON.stringify(manager.fullScreen(worker.id)?.lines), /menu B/);
+  pty.pushData('\rmenu A');
+  t.mock.timers.tick(250);
+  assert.match(lines[1], /menu A/);
+});
+test('Boss Shell skips unwatched previews without interrupting output or reusing a stale delta', async (t) => {
+  const dir = tmpDir(t);
+  const pty = new FakeHostedPty();
+  let watching = true;
+  const frames: boolean[] = [];
+  const stream: string[] = [];
+  const shell = new OfficeShell(dir, path.join(dir, '.droid-office'), fakeHost(pty), {
+    previewNeeded: () => watching,
+    screen: (frame) => frames.push(frame.full),
+    data: (chunk) => stream.push(chunk),
+  });
+  t.after(() => shell.shutdown(false));
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await shell.start();
+  shell.attach('reader');
+  const write = (text: string) => {
+    pty.pushData(text);
+    t.mock.timers.tick(250);
+  };
+  write('first');
+  watching = false;
+  write('\rsecond');
+  write(' line');
+  assert.deepEqual(frames, [true]);
+  assert.equal(stream.join(''), 'first\rsecond line');
+  watching = true;
+  assert.match(JSON.stringify(shell.fullScreen()?.lines), /second line/);
+  write('\rfirst\x1b[K');
+  write(' again');
+  assert.deepEqual(frames, [true, true, false]);
+  pty.pushData('\rintermediate');
+  assert.match(JSON.stringify(shell.fullScreen()?.lines), /intermediate/);
+  write('\rfirst again\x1b[K');
+  assert.deepEqual(frames, [true, true, false, true]);
+});
+test('Boss Shell shutdown flushes new output even while an older checkpoint is saving', async (t) => {
+  const dir = tmpDir(t);
+  const data = path.join(dir, '.droid-office');
+  const pty = new FakeHostedPty();
+  const shell = new OfficeShell(dir, data, fakeHost(pty), { screen() {}, data() {} });
+  t.after(() => shell.shutdown(false));
+  await shell.start();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  pty.pushData('history\r\n'.repeat(300));
+  t.mock.timers.tick(15_000);
+  pty.pushData('last command');
+  shell.shutdown(true);
+  const saved = () => readFileSync(path.join(data, 'shell.ansi'), 'utf8');
+  assert.match(saved(), /last command/);
+  for (let i = 0; i < 10; i++) await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.match(saved(), /last command/);
+});
+test('Boss Shell keeps the newest periodic save after clearing a large history', async (t) => {
+  const dir = tmpDir(t);
+  const data = path.join(dir, '.droid-office');
+  const pty = new FakeHostedPty();
+  const shell = new OfficeShell(dir, data, fakeHost(pty), { screen() {}, data() {} });
+  t.after(() => shell.shutdown(false));
+  await shell.start();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  pty.pushData('history\r\n'.repeat(300));
+  t.mock.timers.tick(15_000);
+  pty.pushData('\x1b[3J\x1b[2J\x1b[Hnew screen');
+  t.mock.timers.tick(15_000);
+  for (let i = 0; i < 10; i++) await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.match(readFileSync(path.join(data, 'shell.ansi'), 'utf8'), /new screen/);
 });
 test('OfficeShell orders hosted mirror resize and events.resize at the host resized boundary, while local PTYs stay synchronous', async (t) => {
   const hostedDir = tmpDir(t);

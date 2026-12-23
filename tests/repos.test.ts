@@ -11,6 +11,7 @@ import { excludeFromGit } from '../src/server/config.js';
 import { landedWorkers } from '../src/server/leave-on-merge.js';
 import { WorkerManager, relatedBlock, withRelated, workspaceNames, type RepoSource, type WorkerEvents } from '../src/server/workers.js';
 import { Worktrees } from '../src/server/worktrees.js';
+import { writeOverride } from '../src/server/worktree-setup.js';
 import type { ChangesState, GhPull, WorkerInfo } from '../src/shared/protocol.js';
 const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 function project(root: string, name: string): string {
@@ -117,7 +118,11 @@ async function waitFor<T>(read: () => T, ok: (v: T) => boolean, timeout = 5000):
 test('a worker across repositories gets a workspace with a worktree of each on one branch, and starts in it', async (t) => {
   const f = fixture(t);
   const workers = manager(f, t);
-  const w = workers.spawn('desk-1', 'Cody', undefined, true, 'agent', undefined, undefined, [source('floor-api', f.b), source('floor-admin', f.c)]);
+  writeFileSync(path.join(f.b, '.env.local'), 'API=local\n');
+  const pending = workers.spawnIsolated('desk-1', 'Cody', undefined, 'agent', undefined, undefined, [], () => undefined, undefined, undefined, [source('floor-api', f.b), source('floor-admin', f.c)]);
+  assert.equal(workers.ownDesk('desk-1'), true);
+  assert.equal(workers.list().length, 0);
+  const w = await pending;
   assert.equal(typeof w, 'object', String(w));
   if (typeof w === 'string') return;
   const slug = w.worktree!.branch.replace(/^office\//, '');
@@ -145,6 +150,8 @@ test('a worker across repositories gets a workspace with a worktree of each on o
     () => f.starts(),
     (s) => s.length === 1,
   );
+  assert.equal(readFileSync(path.join(ws, 'api', '.env.local'), 'utf8'), 'API=local\n');
+  assert.equal(existsSync(path.join(ws, 'web', '.env.local')), false);
   void (assert.equal(realpathSync(start.cwd), ws), assert.equal(start.top, null), assert.equal(start.ceiling, path.dirname(ws)));
   for (const dir of [f.a, f.b, f.c]) {
     const data = path.join(dir, '.droid-office');
@@ -167,6 +174,86 @@ test('a worker across repositories gets a workspace with a worktree of each on o
     again.get(w.id)?.repos?.map((r) => r.name),
     ['api', 'admin'],
   );
+});
+for (const mode of ['shot', 'all', 'automatic'] as const)
+  test(`${mode} dismissal preserves a branch created before the worker took its seat`, async (t) => {
+    const f = fixture(t);
+    const workers = manager(f, t);
+    const original = Worktrees.prototype.addForHire;
+    t.mock.method(Worktrees.prototype, 'addForHire', async function (this: Worktrees, ...args: Parameters<typeof original>) {
+      const result = await original.apply(this, args);
+      if (args[2] === 'web') git(f.a, 'branch', 'independent');
+      return result;
+    });
+    const w = await workers.spawnIsolated('desk-1', 'Cody', undefined, 'agent', undefined, undefined, [], () => undefined, undefined, undefined, [source('floor-api', f.b)]);
+    if (typeof w === 'string') throw new Error(w);
+    git(path.join(f.a, w.worktree!.path), 'switch', 'independent');
+    git(path.join(f.a, w.repos![0].path), 'switch', '-c', 'worker-change');
+    assert.equal((await workers.kill(w.id, mode === 'all' ? 'all' : undefined, undefined, undefined, mode === 'shot')).error, undefined);
+    assert.equal(git(f.a, 'branch', '--list', 'independent'), 'independent');
+    assert.equal(git(f.b, 'branch', '--list', 'worker-change'), '');
+    assert.equal(git(f.a, 'branch', '--list', 'office/*'), '');
+  });
+test('a failed branch inventory rolls back all checkouts before seating', async (t) => {
+  const f = fixture(t);
+  const workers = manager(f, t);
+  const original = Worktrees.prototype.ownership;
+  let reads = 0;
+  t.mock.method(Worktrees.prototype, 'ownership', function (this: Worktrees, branch: string) {
+    if (++reads === 2) throw new Error('cannot list branches');
+    return original.call(this, branch);
+  });
+  const result = await workers.spawnIsolated('desk-1', 'Cody', undefined, 'agent', undefined, undefined, [], () => undefined, undefined, undefined, [source('floor-api', f.b)]);
+  assert.match(String(result), /cannot list branches/);
+  for (const dir of [f.a, f.b]) assert.equal(git(dir, 'branch', '--list', 'office/*'), '');
+  assert.equal(workers.ownDesk('desk-1'), false);
+});
+test('an override disabled during setup preflight cannot run on the new worker', async (t) => {
+  const f = fixture(t);
+  const workers = manager(f, t);
+  const data = path.join(f.b, '.droid-office');
+  mkdirSync(data, { recursive: true });
+  writeOverride(data, { setup: 'echo obsolete', copy: [] });
+  const result = await workers.spawnIsolated(
+    'desk-1',
+    'Cody',
+    undefined,
+    'agent',
+    undefined,
+    undefined,
+    [],
+    () => {
+      writeOverride(data, { setup: '', copy: [] });
+      return undefined;
+    },
+    undefined,
+    undefined,
+    [source('floor-api', f.b)],
+  );
+  assert.match(String(result), /setup changed/i);
+  assert.equal(workers.list().length, 0);
+  for (const dir of [f.a, f.b]) assert.equal(git(dir, 'branch', '--list', 'office/*'), '');
+});
+test('cancelled workspace hires clean every unchanged checkout and preserve hook output', async (t) => {
+  const f = fixture(t);
+  const workers = manager(f, t);
+  const hire = () => workers.spawnIsolated('desk-1', 'Cody', undefined, 'agent', undefined, undefined, [], () => 'Floor changed', undefined, undefined, [source('floor-api', f.b), source('floor-admin', f.c)]);
+  assert.equal(await hire(), 'Floor changed');
+  for (const dir of [f.a, f.b, f.c]) assert.equal(git(dir, 'branch', '--list', 'office/*'), '');
+  for (const dir of [f.b, f.c]) {
+    const hook = path.join(dir, '.git/hooks/post-checkout');
+    git(dir, 'config', 'core.hooksPath', path.dirname(hook));
+    writeFileSync(hook, '#!/bin/sh\necho edited > README.md\nexit 1\n', { mode: 0o755 });
+  }
+  assert.match(String(await hire()), /api: Could not create.*Kept.*admin: Could not create.*Kept/s);
+  assert.equal(workers.ownDesk('desk-1'), false);
+  assert.equal(workers.list().length, 0);
+  assert.equal(git(f.a, 'branch', '--list', 'office/*'), '');
+  const kept = git(f.b, 'worktree', 'list', '--porcelain')
+    .split('\n')
+    .find((s) => s.startsWith('worktree ') && s.includes('.droid-office/worktrees/'));
+  assert.ok(kept);
+  assert.equal(readFileSync(path.join(kept.slice('worktree '.length), 'README.md'), 'utf8'), 'edited\n');
 });
 test('hiring across repositories needs its own worktree and different repositories, and leaves nothing behind when it fails', async (t) => {
   const f = fixture(t);

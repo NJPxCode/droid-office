@@ -6,6 +6,26 @@ export type OfficeOptions = { runtime: string; cli: string; args: string[]; port
 export type Office = { url: string; exited: Promise<number | null>; stop(keepWorkers: boolean): Promise<void> };
 export type OwnOfficeOptions = { port: number; runtime: string; cli: string; pollMs?: number };
 const STOP_GRACE_MS = 8000;
+const CHECKOUT_GRACE_MS = 90_000;
+// A second signal tells the daemon to exit immediately, even during checkout rollback.
+function stopOnce(stop: Office['stop']): Office['stop'] {
+  let pending: Promise<void> | undefined;
+  return (keepWorkers) => (pending ??= stop(keepWorkers));
+}
+export function officeRestarter(stop: Office['stop'], open: () => Promise<void>, blocked: () => boolean) {
+  let restarting = false;
+  return async (changeFolder?: () => Promise<boolean>) => {
+    if (restarting || blocked()) return;
+    restarting = true;
+    try {
+      if (changeFolder && (!(await changeFolder()) || blocked())) return;
+      await stop(!changeFolder);
+      if (!blocked()) await open();
+    } finally {
+      restarting = false;
+    }
+  };
+}
 // Windows can outlive an office restart. Send only to the current app-spawned daemon; it owns the opt-in.
 let errorTarget: ChildProcess | undefined;
 export function forwardDesktopErrors(child: ChildProcess) {
@@ -73,12 +93,13 @@ export async function ownOffice(o: OwnOfficeOptions): Promise<Office | undefined
   return {
     url: `http://localhost:${o.port}/`,
     exited,
-    async stop(keepWorkers) {
+    stop: stopOnce(async (keepWorkers) => {
       if (gone) return;
       signal(keepWorkers ? 'SIGTERM' : 'SIGINT');
-      const timer = setTimeout(() => signal('SIGKILL'), STOP_GRACE_MS);
+      // An orphan has no IPC channel to tell us it is draining hires.
+      const timer = setTimeout(() => signal('SIGKILL'), CHECKOUT_GRACE_MS);
       void (await exited, clearTimeout(timer));
-    },
+    }),
   };
 }
 export function logTail(file: string, lines = 12): string {
@@ -132,11 +153,22 @@ export async function startOffice(o: OfficeOptions): Promise<Office> {
   return {
     url: `http://localhost:${o.port}/`,
     exited,
-    async stop(keepWorkers) {
+    stop: stopOnce(async (keepWorkers) => {
       if (exitCode !== undefined) return;
+      const force = () => child.kill('SIGKILL');
+      let timer = setTimeout(force, STOP_GRACE_MS);
+      const draining = (msg: unknown) => {
+        if (!msg || typeof msg !== 'object' || !('t' in msg) || msg.t !== 'office.drainingHires') return;
+        // Allow Git's 60s checkout timeout plus rollback, without delaying an ordinary quit.
+        child.off('message', draining);
+        clearTimeout(timer);
+        timer = setTimeout(force, CHECKOUT_GRACE_MS);
+      };
+      child.on('message', draining);
       child.kill(keepWorkers ? 'SIGTERM' : 'SIGINT');
-      const timer = setTimeout(() => child.kill('SIGKILL'), STOP_GRACE_MS);
-      void (await exited, clearTimeout(timer));
-    },
+      await exited;
+      child.off('message', draining);
+      clearTimeout(timer);
+    }),
   };
 }

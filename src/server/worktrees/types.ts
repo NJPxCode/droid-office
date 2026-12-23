@@ -7,5 +7,5 @@ export type WorktreeStart =
   /** A commit someone picked (a lead's HEAD, say), and the branch it's on, which its pull request targets. */
   | { commit: string; branch?: string };
 export type Freshened = { switchedFrom?: string; kept?: string; branch?: string; main?: string };
-export type WorktreeOwnership = { branch: string; existing: string[]; createdAt: number };
+export type WorktreeOwnership = { branch: string; existing: string[]; createdAt: number; reflog?: string };
 export type ListedWorktree = { path: string; branch?: string; head: string };

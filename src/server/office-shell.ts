@@ -3,7 +3,7 @@ import path from 'node:path';
 import { OFFICE_SHELL_ID } from '../shared/office-shell.js';
 import type { TerminalCheckpoint, TerminalSnapshot } from '../shared/terminal-snapshot.js';
 import { DropStore } from './drops.js';
-import { plainTail, terminalTail } from './history.js';
+import { periodicTail, plainTail, terminalTail } from './history.js';
 import { type PtyHost, SCROLLBACK, type Pty } from './ptys.js';
 import { ServerTerminal, setTerminalResponder } from './screen.js';
 import { interactiveShell } from './shell-integration.js';
@@ -16,7 +16,7 @@ const KEYFRAME_MS = 8000;
 const SAVE_SCROLLBACK_MS = 15_000;
 const FAST_EXIT_MS = 1000;
 export type ShellFrame = ScreenFrame;
-export type ShellEvents = { screen(frame: ShellFrame): unknown; data(data: string, connectionIds: string[]): void; resize?(cols: number, rows: number, targets: string[]): void };
+export type ShellEvents = { previewNeeded?(): boolean; screen(frame: ShellFrame): unknown; data(data: string, connectionIds: string[]): void; resize?(cols: number, rows: number, targets: string[]): void };
 export class OfficeShell {
   terminalContext(): { cwd: string; pid?: number } {
     return { cwd: this.dir, pid: this.pty?.pid };
@@ -31,7 +31,6 @@ export class OfficeShell {
   private lastLines: string[] = [];
   private keyframeAt = 0;
   private needsKeyframe = false;
-  private unsaved = false;
   private closing = false;
   private started = false;
   private spawnedAt = 0;
@@ -40,6 +39,7 @@ export class OfficeShell {
   private screenTimer?: NodeJS.Timeout;
   private keyframeTimer?: NodeJS.Timeout;
   private saveTimer?: NodeJS.Timeout;
+  private saveGeneration = 0;
   private readonly statePath: string;
   private readonly scrollPath: string;
   private readonly drops: DropStore;
@@ -69,7 +69,7 @@ export class OfficeShell {
   shutdown(keep: boolean) {
     if (this.closing) return;
     void ((this.closing = true), clearTimeout(this.screenTimer), clearTimeout(this.keyframeTimer), clearTimeout(this.saveTimer), clearTimeout(this.restartTimer), (this.screenTimer = undefined), (this.keyframeTimer = undefined));
-    void ((this.saveTimer = undefined), this.saveScrollback());
+    void ((this.saveTimer = undefined), this.saveScrollback(true));
     if (keep && this.pty?.id) {
       void (this.saveState(), (this.pty = undefined), this.term?.dispose());
       return;
@@ -83,6 +83,7 @@ export class OfficeShell {
   }
   fullScreen(): ShellFrame | null {
     if (!this.term) return null;
+    if (this.screenDirty) this.lastLines = [];
     const frame = snapshotScreen(this.term, []);
     return frame ? { ...frame, full: true } : null;
   }
@@ -185,11 +186,10 @@ export class OfficeShell {
     this.screenTimer = setTimeout(() => void ((this.screenTimer = undefined), this.flush()), SCREEN_INTERVAL_MS);
   }
   private markUnsaved() {
-    this.unsaved = true;
     if (this.closing || this.saveTimer) return;
     this.saveTimer = setTimeout(() => {
       this.saveTimer = undefined;
-      if (this.unsaved) this.saveScrollback();
+      void this.saveScrollback(false);
     }, SAVE_SCROLLBACK_MS);
   }
   private flush() {
@@ -198,6 +198,10 @@ export class OfficeShell {
     if (this.needsKeyframe && now - this.keyframeAt > KEYFRAME_MS) void ((this.keyframeAt = now), (this.needsKeyframe = false), (this.lastLines = []), (this.screenDirty = true));
     if (!this.screenDirty) return;
     this.screenDirty = false;
+    if (this.events.previewNeeded?.() === false) {
+      if (this.lastLines.length) this.lastLines = [];
+      return;
+    }
     const frame = snapshotScreen(this.term, this.lastLines);
     if (frame) {
       if (frame.full) this.keyframeAt = now;
@@ -225,11 +229,13 @@ export class OfficeShell {
       return undefined;
     }
   }
-  private saveScrollback() {
-    if (!this.term) return;
-    this.unsaved = false;
+  private async saveScrollback(shutdown: boolean) {
+    const term = this.term;
+    if (!term) return;
+    const generation = ++this.saveGeneration;
     try {
-      const data = terminalTail(this.term, SCROLLBACK);
+      const data = shutdown ? terminalTail(term, SCROLLBACK) : await periodicTail(term, SCROLLBACK);
+      if (generation !== this.saveGeneration || term !== this.term) return;
       if (data) writeFileSync(this.scrollPath, data, { mode: 0o600 });
       else rmSync(this.scrollPath, { force: true });
     } catch {

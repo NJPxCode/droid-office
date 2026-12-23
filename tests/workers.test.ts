@@ -155,6 +155,21 @@ test('Droid workers launch with their own hook overlay and resume the correct se
   )[2];
   assert.deepEqual(third.args.slice(-2), ['--resume', 'droid-1']);
 });
+test('an in-flight checkout reserves its desk and rolls back a cancelled hire without starting a worker', async (t) => {
+  const f = carryOnFixture(t);
+  const git = forkRepository(f);
+  const workers = manager(f, []);
+  const before = git('worktree', 'list', '--porcelain');
+  const pending = workers.spawnIsolated('desk-1', 'owner', undefined, 'shell', undefined, undefined, [], () => 'Floor changed');
+  assert.equal(workers.ownDesk('desk-1'), true);
+  assert.match(workers.spawn('desk-1', 'owner', undefined, false, 'shell') as string, /taken/);
+  assert.match((await workers.selectBranch(null)) ?? '', /checkout/);
+  assert.equal(await pending, 'Floor changed');
+  assert.equal(workers.ownDesk('desk-1'), false);
+  assert.equal(workers.list().length, 0);
+  assert.equal(git('worktree', 'list', '--porcelain'), before);
+  assert.equal(git('branch', '--list', 'office/*'), '');
+});
 test('a saved-session hire runs fresh worktree setup once and sends its follow-up only to that conversation', async (t) => {
   const f = carryOnFixture(t);
   forkRepository(f);
@@ -165,7 +180,7 @@ test('a saved-session hire runs fresh worktree setup once and sends its follow-u
   const picture = workers.stageImage('screen.png', bytes);
   assert.ok(picture);
   const session = '8a36e758-b79a-41ed-91c2-5611017d3bfb';
-  const worker = workers.spawn('desk-1', 'owner', 'Check this', true, 'agent', 'claude-haiku-5-5', 'high', [], undefined, [picture], undefined, undefined, undefined, session);
+  const worker = await workers.spawnIsolated('desk-1', 'owner', 'Check this', 'agent', 'claude-haiku-5-5', 'high', [picture], () => undefined, session);
   assert.ok(typeof worker !== 'string', String(worker));
   assert.equal(worker.sessionId, session);
   const cwd = path.join(f.root, worker.worktree!.path);
@@ -263,8 +278,7 @@ test('a named desk ignores other floors while automatic seats avoid them', (t) =
   isolateAgentEnvironment(f, t);
   const workers = manager(f, []);
   t.after(() => workers.shutdown());
-  const elsewhere = { worker: { name: 'Pixel' } as WorkerInfo, floorName: 'sabre' };
-  workers.holds = { desk: () => false, names: () => [], liveDeskElsewhere: (id) => (id === 'desk-1' ? elsewhere : undefined), liveNamesElsewhere: () => ['Pixel'] };
+  workers.holds = { desk: () => false, names: () => [], liveDeskElsewhere: (id) => id === 'desk-1', liveNamesElsewhere: () => ['Pixel'] };
   void (assert.equal(workers.deskOccupied('desk-1'), true, 'automatic picks treat it as taken'), assert.equal(workers.pickSeat(nextFreeSeat)?.id, 'desk-2'));
   const picked = workers.spawn('desk-1', 'owner');
   assert.equal(typeof picked, 'object', String(picked));
@@ -839,6 +853,67 @@ test('a fork copies every repository in a workspace and leaves team relationship
   assert.match(String(await workers.fork(source.id, 'test')), /not a worktree/);
   assert.equal(execFileSync('git', ['branch', '--format=%(refname)'], { cwd: f.root, encoding: 'utf8' }), beforeBranches, 'a failure in the second repository removes the first new branch');
   assert.equal(workers.list().length, 3, 'a failed fork seats nobody');
+});
+test('a pending fork holds its seat and rolls back if the source switches sessions', async (t) => {
+  const f = carryOnFixture(t);
+  forkRepository(f);
+  const workers = manager(f, []);
+  t.after(() => workers.shutdown());
+  const source = await hireInState(f, workers, 'desk-1', 'original', 'done');
+  const pending = workers.fork(source.id, 'test');
+  const [desk] = workers.reservedDesks.keys();
+  assert.ok(desk && workers.deskOccupied(desk));
+  source.sessionId = 'different';
+  assert.match(String(await pending), /source worker changed/);
+  assert.equal(workers.deskOccupied(desk), false);
+  assert.equal(workers.list().length, 1);
+  assert.equal(execFileSync('git', ['branch', '--list', 'office/fork-*'], { cwd: f.root, encoding: 'utf8' }), '');
+});
+test('a complete new turn during a fork invalidates the copy even in the same session', async (t) => {
+  const f = carryOnFixture(t);
+  forkRepository(f);
+  const workers = manager(f, []);
+  t.after(() => workers.shutdown());
+  const source = await hireInState(f, workers, 'desk-1', 'original', 'done');
+  const token = launchesOf(f)[0].env.hookToken!;
+  const add = Worktrees.prototype.addForHire;
+  t.mock.method(Worktrees.prototype, 'addForHire', async function (this: Worktrees, ...args: Parameters<typeof add>) {
+    const made = await add.apply(this, args);
+    for (const event of ['UserPromptSubmit', 'Stop']) workers.hookReply(source.id, token, event, { hook_event_name: event, session_id: 'original', prompt: 'another task' });
+    await settleIdle(workers, source.id);
+    assert.equal(source.status, 'done');
+    return made;
+  });
+  assert.match(String(await workers.fork(source.id, 'test')), /source worker changed/);
+  assert.equal(workers.list().length, 1);
+});
+test('a workspace fork rechecks earlier source commits and preserves a colliding workspace brief', async (t) => {
+  const f = carryOnFixture(t);
+  forkRepository(f);
+  const other = path.join(f.root, 'other');
+  forkRepository(f, other);
+  const workers = manager(f, []);
+  t.after(() => workers.shutdown());
+  const source = workers.spawn('desk-1', 'test', undefined, true, 'agent', undefined, undefined, [{ floor: 'other', name: 'other', dir: other }]);
+  if (typeof source === 'string') throw new Error(source);
+  const launch = (await waitFor(() => launchesOf(f).find((r) => r.env.workerId === source.id), Boolean, setupLaunchTimeout))!;
+  await startedWith(f, workers, launch, 'workspace-source');
+  const add = Worktrees.prototype.addForHire;
+  let brief = '';
+  t.mock.method(Worktrees.prototype, 'addForHire', async function (this: Worktrees, ...args: Parameters<typeof add>) {
+    const result = await add.apply(this, args);
+    if (args[2] === 'other' && typeof result !== 'string') {
+      if (!brief) execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-qm', 'intervening commit'], { cwd: path.join(f.root, source.worktree!.path) });
+      brief = path.join(f.root, path.dirname(result.path), 'AGENTS.md');
+      writeFileSync(brief, 'written by hook');
+    }
+    return result;
+  });
+  assert.match(String(await workers.fork(source.id, 'test')), /source commit changed/);
+  assert.equal(readFileSync(brief, 'utf8'), 'written by hook');
+  assert.match(String(await workers.fork(source.id, 'test')), /EEXIST/);
+  assert.equal(readFileSync(brief, 'utf8'), 'written by hook');
+  assert.equal(workers.list().length, 1);
 });
 test('forks refuse busy workers, missing sessions, missing sources, full offices and occupied floors before making worktrees', async (t) => {
   const f = carryOnFixture(t);

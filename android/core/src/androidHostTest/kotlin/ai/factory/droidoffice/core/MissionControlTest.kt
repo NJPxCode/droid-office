@@ -96,6 +96,7 @@ class MissionControlTest {
         assertEquals(MissionControl.Session.Same, MissionControl.sessionChange(null, null))
         assertEquals(MissionControl.Session.Same, MissionControl.sessionChange(null, session))
         assertEquals(MissionControl.Session.Same, MissionControl.sessionChange(session, session.copy(status = "working")))
+        assertEquals(MissionControl.Session.Replaced, MissionControl.sessionChange(session, session.copy(createdAt = 1)))
         assertEquals(MissionControl.Session.Resized, MissionControl.sessionChange(session, session.copy(cols = 45)))
         assertEquals(MissionControl.Session.Resized, MissionControl.sessionChange(session, session.copy(rows = 24)))
         assertEquals(MissionControl.Session.Ended, MissionControl.sessionChange(session, null))

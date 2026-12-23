@@ -36,12 +36,7 @@ type LifecycleDependencies = {
   readonly briefed: (w: Worker, prompt: string | undefined) => string | undefined;
   readonly buildingIdentity: (id: string) => WorkerInfo | undefined;
   readonly checkLost: (w: Worker, recheck?: boolean) => boolean;
-  readonly clearRepos: (
-    info: WorkerInfo,
-    cleanup: WorktreeCleanup | undefined,
-    landed?: string | undefined,
-    landedRepos?: Record<string, string | undefined> | undefined,
-  ) => Promise<{ note?: string | undefined; error?: string | undefined }>;
+  readonly clearRepos: (w: Worker, cleanup: WorktreeCleanup | undefined, landed?: string | undefined, landedRepos?: Record<string, string | undefined> | undefined) => Promise<{ note?: string | undefined; error?: string | undefined }>;
   readonly closing: () => boolean;
   readonly cwd: (info: WorkerInfo) => string;
   readonly current: (wt: { path: string; branch: string; base: string; from?: string | undefined; made?: string | undefined }) => Promise<{ path: string; branch: string; base: string; from?: string | undefined; made?: string | undefined }>;
@@ -174,8 +169,7 @@ export function createLifecycle(ctx: LifecycleDependencies) {
     for (const t of trees) {
       const abs = t.ref.path && path.resolve(t.dir, t.ref.path);
       if (!abs || !ctx.trees.owns(abs)) return { error: 'Refusing to prune a worktree outside the owning office' };
-      const state = await t.trees.inspect(t.ref);
-      if (!state.exists || state.error || state.dirty) return { error: 'Refusing to prune an unavailable or dirty worktree; commit changes or keep it' };
+      if (!(await t.trees.canPrune(t.ref))) return { error: 'Refusing to prune an unavailable, detached or dirty worktree; commit changes on a branch or keep it' };
     }
     if (ctx.workers.get(id) !== w) return { error: 'Worker changed during cleanup checks; read status before retrying' };
     // A busy worker is stopped first; removeClean re-checks after it stops, and git refuses to remove a worktree it changed meanwhile.
@@ -215,16 +209,17 @@ export function createLifecycle(ctx: LifecycleDependencies) {
     ctx.persist();
     if (!w.info.worktree) return {};
     if (shot) return ctx.dismissWorktrees(w);
-    const wt = await ctx.current(w.info.worktree);
     const name = w.info.name;
-    if (w.info.repos?.length) return ctx.clearRepos(w.info, cleanup, landed, landedRepos);
+    if (w.info.repos?.length) return ctx.clearRepos(w, cleanup, landed, landedRepos);
+    // sendHome follows the live branch itself. Only inspection and keep need it here.
+    const wt = cleanup && cleanup !== 'keep' ? w.info.worktree : await ctx.current(w.info.worktree);
     if (!cleanup) {
       const work = describeWork(await ctx.trees.inspect(wt, landed));
       if (work) return { note: `Kept ${name}'s worktree and branch ${wt.branch} — it has ${work}` };
       cleanup = 'all';
     }
     if (cleanup === 'keep') return { note: `Kept ${name}'s worktree and branch ${wt.branch}` };
-    const sent = await ctx.trees.sendHome(wt, cleanup);
+    const sent = await ctx.trees.sendHome(wt, cleanup, w.worktreeOwnership?.[ctx.dir]);
     return sent.error ? { error: `Couldn't delete ${name}'s worktree: ${sent.error}` } : { note: `Deleted ${name}'s ${sent.note}` };
   }
   return { start, resume, halt, forget, wakeAll, shoot, dismissTeam, kill, stopRecoveryTimer: () => clearTimeout(spoolTimer) };
@@ -247,14 +242,12 @@ const SCREEN_INTERVAL_MS = 250;
 const WATCH_MS = 10_000;
 const SCREEN_CHECK_MS = 1000;
 const SAVE_SCROLLBACK_MS = 15_000;
-export function startWorkerTimers(workers: ReadonlyMap<string, Worker>, terminal: { flushScreens(): void; saveScrollback(w: Worker): void }, watchFolder: (w: Worker) => void, reconcile: () => void) {
+export function startWorkerTimers(workers: ReadonlyMap<string, Worker>, terminal: { flushScreens(): void; savePending(): Promise<void> }, watchFolder: (w: Worker) => void, reconcile: () => void) {
   const screen = setInterval(terminal.flushScreens, SCREEN_INTERVAL_MS);
   const watch = setInterval(() => {
     for (const w of workers.values()) watchFolder(w);
   }, WATCH_MS);
   const status = setInterval(reconcile, SCREEN_CHECK_MS);
-  const save = setInterval(() => {
-    for (const w of workers.values()) if (w.unsaved) terminal.saveScrollback(w);
-  }, SAVE_SCROLLBACK_MS);
+  const save = setInterval(() => void terminal.savePending(), SAVE_SCROLLBACK_MS);
   return () => void (clearInterval(screen), clearInterval(watch), clearInterval(status), clearInterval(save));
 }

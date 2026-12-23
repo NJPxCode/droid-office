@@ -95,6 +95,7 @@ export function createKittyOverlay(view: KittyOverlayView, opts: KittyTerminalOp
   const graphics = new KittyGraphicsStore();
   const directPlacements: DirectPlacement[] = [];
   const decoded = new Map<number, DecodedEntry>();
+  const decoding = new WeakSet<KittyImageRecord>();
   let canvas: HTMLCanvasElement | null = null;
   let ctx: CanvasRenderingContext2D | null = null;
   let underlay: HTMLCanvasElement | undefined;
@@ -107,8 +108,15 @@ export function createKittyOverlay(view: KittyOverlayView, opts: KittyTerminalOp
   let pointerClient: { x: number; y: number } | null = null;
   let [overExpandBtn, modHeld, expanding, disposed] = [false, false, false, false];
   let rafId = 0;
-  const schedulePaint = () => {
+  let layout: { top: number; extra: number; rows: number; cols: number; rects: CoalescedRect[] } | undefined;
+  const queuePaint = () => {
     if (!disposed && canvas && !rafId) rafId = requestAnimationFrame(() => ((rafId = 0), paintOverlay()));
+  };
+  const schedulePaint = () => {
+    // Output or a restore must invalidate placements even when an animation
+    // has already requested the next frame.
+    layout = undefined;
+    queuePaint();
   };
   const closeEntry = (e: DecodedEntry) => {
     if (e.timer !== undefined) clearTimeout(e.timer);
@@ -125,14 +133,19 @@ export function createKittyOverlay(view: KittyOverlayView, opts: KittyTerminalOp
     const step = () => {
       entry.timer = undefined;
       if (disposed || decoded.get(img.id) !== entry || 1 + entry.frames.length <= 1 || img.animState === 1) return;
-      void ((entry.frameIdx = (entry.frameIdx + 1) % (1 + entry.frames.length)), schedulePaint(), (entry.timer = setTimeout(step, delayFor(entry.frameIdx))));
+      entry.frameIdx = (entry.frameIdx + 1) % (1 + entry.frames.length);
+      if (drawnRects.some((rect) => rect.imageId === img.id)) queuePaint();
+      entry.timer = setTimeout(step, delayFor(entry.frameIdx));
     };
     entry.timer = setTimeout(step, delayFor(entry.frameIdx));
   };
   const decodeRecord = (img: KittyImageRecord) => {
+    // Placements and appended frames share a record. A new transmission under
+    // the same ID replaces it, so an old decode cannot block the new pixels.
+    if (decoding.has(img)) return;
     pruneDecoded();
-    const sig = kittyImageSignature(img);
-    if (decoded.get(img.id)?.sig === sig) return;
+    if (decoded.get(img.id)?.sig === kittyImageSignature(img)) return;
+    decoding.add(img);
     void (async () => {
       const root = await decodeKittyBitmap(img.format, img.compression, img.width, img.height, img.data);
       if (disposed || graphics.get(img.id) !== img) return root?.close?.();
@@ -144,8 +157,9 @@ export function createKittyOverlay(view: KittyOverlayView, opts: KittyTerminalOp
       }
       const prev = decoded.get(img.id);
       if (prev) closeEntry(prev);
-      const entry: DecodedEntry = { sig, root, frames, frameIdx: 0 };
+      const entry: DecodedEntry = { sig: kittyImageSignature(img), root, frames, frameIdx: 0 };
       decoded.set(img.id, entry);
+      decoding.delete(img);
       if (frames.length > 0 && img.animState !== 1) syncAnim(img, entry);
       schedulePaint();
     })();
@@ -281,16 +295,7 @@ export function createKittyOverlay(view: KittyOverlayView, opts: KittyTerminalOp
     ];
     void (bindings.forEach(([el, ev, fn, cap]) => el.addEventListener(ev, fn, cap)), (cleanupListeners = () => bindings.forEach(([el, ev, fn, cap]) => el.removeEventListener(ev, fn, cap))));
   };
-  const paintOverlay = () => {
-    if (disposed || !canvas || !ctx || !screenEl) return;
-    if (!view.hasPlaceholder() && graphics.size === 0 && directPlacements.length === 0 && drawnRects.length === 0) {
-      if (canvas.width || canvas.height) canvas.width = canvas.height = 0;
-      if (underlay?.width) underlay.width = underlay.height = 0;
-      return;
-    }
-    const geom = view.cellGeometry(screenEl);
-    if (!geom) return;
-    const [extra, top] = [view.extraRows(), view.viewportTop()];
+  const collectPlacements = (top: number, extra: number) => {
     const rects: CoalescedRect[] = [];
     const active = new Map<string, CoalescedRect>();
     let mutated = false;
@@ -332,7 +337,22 @@ export function createKittyOverlay(view: KittyOverlayView, opts: KittyTerminalOp
       }
     if (mutated) view.refresh();
     pruneDecoded();
-    const visible = graphics.size > 0 ? rects : [];
+    return graphics.size > 0 ? rects : [];
+  };
+  const paintOverlay = () => {
+    if (disposed || !canvas || !ctx || !screenEl) return;
+    if (!view.hasPlaceholder() && graphics.size === 0 && directPlacements.length === 0 && drawnRects.length === 0) {
+      if (canvas.width || canvas.height) canvas.width = canvas.height = 0;
+      if (underlay?.width) underlay.width = underlay.height = 0;
+      return;
+    }
+    const geom = view.cellGeometry(screenEl);
+    if (!geom) return;
+    const [extra, top] = [view.extraRows(), view.viewportTop()];
+    if (!layout || layout.top !== top || layout.extra !== extra || layout.rows !== view.rows || layout.cols !== view.cols) {
+      layout = { top, extra, rows: view.rows, cols: view.cols, rects: collectPlacements(top, extra) };
+    }
+    const visible = layout.rects;
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     const pad = extra * geom.cellH;
     const cssH = geom.cssH + 2 * pad;
@@ -405,7 +425,7 @@ export function createKittyOverlay(view: KittyOverlayView, opts: KittyTerminalOp
       void ((rafId = 0), unmountInteraction(), (hoveredHit = pointerClient = null), screenEl?.classList.remove('term-kitty-clickable'), pointerEl?.classList.remove('term-kitty-clickable'), clearPlacements(), clearDecoded());
       void ((drawnRects = []), canvas?.remove(), (canvas = ctx = screenEl = pointerEl = null));
     },
-    paintNow: () => (rafId && cancelAnimationFrame(rafId), (rafId = 0), paintOverlay()),
+    paintNow: () => (rafId && cancelAnimationFrame(rafId), (rafId = 0), (layout = undefined), paintOverlay()),
     schedulePaint,
     clearPlacements,
     clearDecoded,

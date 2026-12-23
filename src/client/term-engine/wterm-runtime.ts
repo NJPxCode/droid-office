@@ -294,7 +294,11 @@ function attachWtermLinks(adapter: WTermAdapter, paths?: TerminalPaths) {
         const size = `${adapter.cols}:${adapter.rows}:${hPx}`;
         if (prevSize !== size || !scrolled) {
           const top = Math.max(0, line.start - Math.floor(adapter.rows / 3)) * hPx;
-          void ((root.scrollTop = top), (scrolled = root.scrollTop >= Math.min(top, core.getScrollbackCount() * hPx) - 1), (prevSize = size));
+          adapter.positionSearchHit(top);
+          // A shared grid may have fewer rows than fit in this pane. Don't pull the
+          // reader back on each scroll when the requested position is beyond the end.
+          scrolled = !root.classList.contains('awaiting-grid') && root.scrollTop >= Math.min(top, root.scrollHeight - root.clientHeight) - 1;
+          prevSize = size;
         }
         grid.querySelectorAll<HTMLElement>(':scope > .term-row').forEach((el) => {
           const y = Math.round(el.offsetTop / hPx);

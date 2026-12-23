@@ -1,9 +1,9 @@
 import type { TerminalFind } from '../../term-engine/types';
 import type { ServerMsg } from '../../../shared/protocol';
 import { hintToast, type Modal } from '../dom';
-export type CurrentTerminal = { workerId: string; modal: Modal; find(f: TerminalFind): void; streams(): boolean };
+export type CurrentTerminal = { workerId: string; modal: Modal; find(f: TerminalFind): void };
 export type InlineTerminal = { mount: HTMLElement; onLeave?: () => void; focus?: boolean; hideTeam?: boolean; readOnly?: boolean; externalFind?: boolean; onFindChange?: (open: boolean) => void };
-export type InlineTerminalHandle = { workerId: string; close(): void; focus(): void; toggleFind(): void; attach(): void };
+export type InlineTerminalHandle = { workerId: string; close(): void; focus(): void; toggleFind(): void };
 let current: CurrentTerminal | null = null;
 export const threadDrafts = new Map<string, string>();
 export const THREAD_VIEW_KEY = 'droid-office.desk-thread-view.v2:';
@@ -27,7 +27,6 @@ export function clearCurrentTerminal(modal: Modal) {
   if (current?.modal === modal) current = null;
 }
 export const openTerminalFor = (): string | null => current?.workerId ?? null;
-export const openTerminalStreams = (): boolean => current?.streams() ?? false;
 export function terminalOnTop(): boolean {
   const backdrop = current?.modal.backdrop;
   return !!backdrop && backdrop.parentElement?.lastElementChild === backdrop;

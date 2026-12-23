@@ -10,7 +10,7 @@ import { DEFAULT_COPY, describeSetup, detectSetup, parsePatterns, parseSetupFile
 import { FloorSetup } from '../src/server/floor-setup.js';
 import { OfficePrompts } from '../src/server/prompts.js';
 import { Worktrees } from '../src/server/worktrees.js';
-import { inspectCheckout, planKey, readOverride, setupState, setupStep, writeOverride, writePlan, writeSetupScript } from '../src/server/worktree-setup.js';
+import { hireSetupStep, inspectCheckout, planKey, readOverride, setupState, setupStep, writeOverride, writePlan, writeSetupScript } from '../src/server/worktree-setup.js';
 import { setupFailedNote, setupLine } from '../src/server/workers.js';
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd, encoding: 'utf8' }).trim();
 function checkout(t: { after(fn: () => void): void }, files: Record<string, string> = {}): string {
@@ -58,7 +58,7 @@ function floorSetup(dir: string, gitFloor = true) {
   const setup = new FloorSetup('one', { name: 'One', dir, branch: gitFloor ? 'main' : undefined, forge: 'gitlab', agentCmd: 'droid' }, new OfficePrompts(data, () => {}), () => trees.startOf('main'));
   return { setup, trees, data };
 }
-test('the warning and automatic choice follow the fresh worker commit, not dirty files, and yield to a committed setup', (t) => {
+test('the warning and automatic choice follow the fresh worker commit, not dirty files, and yield to a committed setup', async (t) => {
   const dir = checkout(t, { 'cli/uv.lock': '', 'cli/pyproject.toml': '' });
   const { setup, trees, data } = floorSetup(dir);
   const file = path.join(dir, '.droid-office.json');
@@ -75,6 +75,7 @@ test('the warning and automatic choice follow the fresh worker commit, not dirty
   assert.equal(chosen.warning, undefined);
   assert.equal(chosen.override?.automatic, true);
   assert.equal(setupStep(dir, wt, data)?.setup, before.suggestion?.setup);
+  assert.equal((await hireSetupStep(dir, wt, data)).step?.setup, '(cd ./cli && uv sync)');
   assert.equal(floorSetup(dir).setup.read().warning, undefined);
   assert.throws(() => setup.save(null, 'owner', before.revision), /changed/);
   git(dir, 'checkout', '-qb', 'other');
@@ -115,10 +116,10 @@ test('plain floors, explicit no-ops, broken inputs, failed runs and stale or inv
   assert.equal(setup.read().revision, saved.revision);
   setup.completed(true, previousKey);
   assert.equal(setup.read().warning, undefined);
-  setup.completed(true, planKey(saved.resolved));
-  setup.completed(false, previousKey);
+  assert.equal(setup.completed(true, planKey(saved.resolved)).warning, 'failed');
+  assert.equal(setup.completed(false, previousKey).warning, 'failed');
   assert.equal(setup.read().warning, 'failed');
-  setup.completed(false, planKey(saved.resolved));
+  assert.equal(setup.completed(false, planKey(saved.resolved)).warning, undefined);
   assert.equal(setup.read().warning, undefined);
   writeFileSync(path.join(data, 'worktree-setup.json'), '{"setup":"oops","copy":[false]}');
   assert.match(setup.read().error!, /worktree-setup.json/);
@@ -220,6 +221,22 @@ test('the setup script copies the untracked files asked for, runs the command th
   void (assert.match(out, /Copied from the checkout: \.env\b/), assert.match(out, /Setting up this worktree:.*\(from \.droid-office\.json\)/), assert.match(out, /✓ Set up in/), assert.equal(reports.length, 2));
   void (assert.equal(reports[0].phase, 'start'), assert.equal(reports[0].hook_event_name, 'WorktreeSetup'), assert.equal((reports[0].commands as string[]).length, 1));
   void (assert.deepEqual(reports[1], { hook_event_name: 'WorktreeSetup', phase: 'done', failed: [], key: planKey(step) }), assert.ok(!existsSync(plan), 'the plan is used once'));
+});
+test('copy plans preserve matching descendants, exclusions and unanchored patterns', async (t) => {
+  const root = checkout(t, { 'android/tracked': 'tracked' });
+  const dir = path.join(root, '.droid-office/worktrees/copy');
+  git(root, 'worktree', 'add', '-q', '-b', 'office/copy', dir);
+  mkdirSync(path.join(root, 'android/local'), { recursive: true });
+  writeFileSync(path.join(root, 'android/local/settings'), 'nested');
+  writeFileSync(path.join(root, 'android/local.properties'), 'sdk');
+  writeFileSync(path.join(root, 'android/other'), 'other');
+  const { reports } = await runScript(t, [{ dir, root, copy: ['/android/local*'] }]);
+  assert.deepEqual(reports[1].failed, []);
+  assert.equal(readFileSync(path.join(dir, 'android/local/settings'), 'utf8'), 'nested');
+  assert.equal(readFileSync(path.join(dir, 'android/local.properties'), 'utf8'), 'sdk');
+  assert.equal(existsSync(path.join(dir, 'android/other')), false);
+  await runScript(t, [{ dir, root, copy: ['other', '/android/local*', '!/android/local.properties'] }]);
+  assert.equal(readFileSync(path.join(dir, 'android/other'), 'utf8'), 'other');
 });
 test('a corrupt plan reports the error and still starts the worker', async (t) => {
   for (const steps of [[], [{ dir: '.', root: '.' }]]) {

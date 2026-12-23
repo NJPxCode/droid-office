@@ -6,32 +6,54 @@ type Grain = 'wood' | 'fabric' | 'bronze' | 'brushed' | 'powder';
 const tiles = new Map<Grain, { map: THREE.DataTexture; normalMap: THREE.DataTexture; aoMap: THREE.DataTexture }>();
 const TAU = 2 * Math.PI;
 
-function relief(kind: Grain, u: number, v: number, noise: number) {
+function relief(kind: Grain, size: number): (x: number, y: number, noise: number) => number {
+  // Sample the original phases at integer texel coordinates. Keep doubles until
+  // the final height write so repeated rows and diagonals need no interpolation.
+  const table = (n: number, sample: (u: number) => number) => Float64Array.from({ length: size * n }, (_, x) => sample(x / size));
   if (kind === 'brushed') {
-    const streak = Math.sin(TAU * 117 * v + 0.6 * Math.cos(TAU * 3 * u));
-    return 0.68 + 0.11 * streak + 0.09 * Math.sin(TAU * (73 * v + u)) + 0.18 * noise;
+    const shift = table(1, (u) => 0.6 * Math.cos(TAU * 3 * u));
+    return (x, y, noise) => {
+      const streak = Math.sin(TAU * 117 * (y / size) + shift[x]);
+      return 0.68 + 0.11 * streak + 0.09 * Math.sin(TAU * ((73 * y + x) / size)) + 0.18 * noise;
+    };
   }
-  if (kind === 'powder') return 0.78 + 0.42 * noise;
+  if (kind === 'powder') return (_, __, noise) => 0.78 + 0.42 * noise;
   if (kind === 'fabric') {
-    const warp = Math.cos(TAU * 48 * u);
-    const weft = Math.cos(TAU * 48 * v);
-    const twill = Math.sin(TAU * 16 * (u + v));
-    return 0.63 + 0.19 * (warp + weft) + 0.14 * twill * (warp - weft) + 0.08 * twill + 0.24 * noise;
+    const weave = table(1, (u) => Math.cos(TAU * 48 * u));
+    const diagonal = table(2, (u) => Math.sin(TAU * 16 * u));
+    return (x, y, noise) => {
+      const warp = weave[x],
+        weft = weave[y],
+        twill = diagonal[x + y];
+      return 0.63 + 0.19 * (warp + weft) + 0.14 * twill * (warp - weft) + 0.08 * twill + 0.24 * noise;
+    };
   }
-  if (kind === 'bronze') {
-    const r = Math.hypot(u - 0.5, v - 0.5);
-    const theta = Math.atan2(v - 0.5, u - 0.5);
-    const strikes = Math.sin(theta * 65 + r * 40) * Math.sin(r * 176 + Math.cos(theta * 25));
-    const rim = r > 0.422 && r < 0.444;
-    return (rim ? 0.24 : 0.7) + (r > 0.14 ? 0.16 * strikes : 0) + 0.09 * Math.sin(r * 800) + 0.08 * noise;
-  }
-  const knot = Math.exp(-180 * (u - 0.72) ** 2 - 350 * (v - 0.34) ** 2);
-  const sweep = Math.sin(TAU * (u + 2 * v)) + 0.34 * Math.cos(TAU * (3 * u - 2 * v));
-  const grain = v + 0.019 * sweep + 0.043 * knot;
-  const ring = TAU * grain * 17 + 0.8 * Math.sin(TAU * (5 * grain + u));
-  const latewood = Math.max(0, Math.sin(ring)) ** 6;
-  const pores = Math.sin(9 * ring + 2 * Math.cos(TAU * 4 * u)) * Math.cos(TAU * 7 * u);
-  return 0.8 - 0.44 * latewood - 0.31 * knot + 0.14 * Math.cos(TAU * grain * 4) + 0.14 * pores + 0.19 * noise;
+  if (kind === 'bronze')
+    return (x, y, noise) => {
+      const u = x / size,
+        v = y / size;
+      const r = Math.hypot(u - 0.5, v - 0.5);
+      const theta = Math.atan2(v - 0.5, u - 0.5);
+      const strikes = Math.sin(theta * 65 + r * 40) * Math.sin(r * 176 + Math.cos(theta * 25));
+      const rim = r > 0.422 && r < 0.444;
+      return (rim ? 0.24 : 0.7) + (r > 0.14 ? 0.16 * strikes : 0) + 0.09 * Math.sin(r * 800) + 0.08 * noise;
+    };
+  const sin = table(3, (u) => Math.sin(TAU * u));
+  const cos = table(3, (u) => 0.34 * Math.cos(TAU * u));
+  const phase = table(1, (u) => 2 * Math.cos(TAU * 4 * u));
+  const amplitude = table(1, (u) => Math.cos(TAU * 7 * u));
+  return (x, y, noise) => {
+    const u = x / size,
+      v = y / size;
+    const knot = Math.exp(-180 * (u - 0.72) ** 2 - 350 * (v - 0.34) ** 2);
+    const sweep = sin[x + 2 * y] + cos[Math.abs(3 * x - 2 * y)];
+    const grain = v + 0.019 * sweep + 0.043 * knot;
+    const ring = TAU * grain * 17 + 0.8 * Math.sin(TAU * (5 * grain + u));
+    const band = Math.max(0, Math.sin(ring));
+    const cube = band * band * band;
+    const pores = Math.sin(9 * ring + phase[x]) * amplitude[x];
+    return 0.8 - 0.44 * (cube * cube) - 0.31 * knot + 0.14 * Math.cos(TAU * grain * 4) + 0.14 * pores + 0.19 * noise;
+  };
 }
 
 function tile(kind: Grain) {
@@ -39,10 +61,11 @@ function tile(kind: Grain) {
   if (cached) return cached;
   const size = kind === 'wood' ? 1024 : kind === 'powder' ? 256 : 512;
   const heights = new Float32Array(size * size);
+  const height = relief(kind, size);
   let seed = 273;
   for (let i = 0; i < heights.length; i++) {
     seed = (seed * 16807) % 2147483647;
-    heights[i] = relief(kind, (i % size) / size, Math.floor(i / size) / size, seed / 2147483647 - 0.5);
+    heights[i] = height(i % size, Math.floor(i / size), seed / 2147483647 - 0.5);
   }
   const color = new Uint8ClampedArray(heights.length * 4);
   const normal = new Uint8ClampedArray(color.length);

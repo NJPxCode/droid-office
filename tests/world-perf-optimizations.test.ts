@@ -1,11 +1,59 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
+import { buildDesk } from '../src/client/world/office/furniture.js';
+import { DESKS } from '../src/shared/layout.js';
 import { firstVisibleIntersection, preparePicking, visibleIntersections } from '../src/client/world/picking.js';
 import { axisProbeTexture, toHalfProbeAtlas } from '../src/client/world/probe-axis.js';
 import { cacheSlotUniforms, Slots } from '../src/client/world/sky/shaders.js';
 import { installTaskChairs, syncTaskChairs } from '../src/client/world/task-chair.js';
+import { mergeByMaterial } from '../src/client/world/toon.js';
 import { installWorkbenches } from '../src/client/world/workbench.js';
+
+test('desk copies keep their own seats, material colors, ray hits and replacement mounts', () => {
+  const a = buildDesk(DESKS[0], 0);
+  const b = buildDesk(DESKS[1], 1);
+  a.chair.rotation.y = 1;
+  a.group.getObjectByName('workbench')!.clear();
+  assert.equal(b.chair.rotation.y, 0);
+  assert.notEqual((a.chair.children[0] as THREE.Mesh).material, (b.chair.children[0] as THREE.Mesh).material);
+  b.group.updateMatrixWorld(true);
+  const ray = new THREE.Raycaster(new THREE.Vector3(b.def.x, 3, b.def.z), new THREE.Vector3(0, -1, 0));
+  assert.equal(firstVisibleIntersection(ray, [b.group])?.object.parent?.name, 'workbench');
+});
+
+test('merged solids above the 16-bit limit keep the last triangle pickable', () => {
+  const grid = new THREE.PlaneGeometry(256, 256, 256, 256);
+  const group = mergeByMaterial(new THREE.Mesh(grid, new THREE.MeshBasicMaterial()));
+  const merged = (group.children[0] as THREE.Mesh).geometry;
+  assert.ok(merged.index?.array instanceof Uint32Array);
+  const expected = grid.toNonIndexed().getAttribute('position').array;
+  const actual = merged.toNonIndexed().getAttribute('position').array;
+  assert.equal(actual.length, expected.length);
+  assert.equal(
+    actual.findIndex((value, i) => value !== expected[i]),
+    -1,
+  );
+  const ray = new THREE.Raycaster(new THREE.Vector3(127.9, -127.9, 1), new THREE.Vector3(0, 0, -1));
+  assert.equal(firstVisibleIntersection(ray, [group])?.faceIndex, 256 * 256 * 2 - 1);
+});
+
+test('merged solids keep triangle order and distinct normals at shared corners', () => {
+  const group = new THREE.Group();
+  const mat = new THREE.MeshBasicMaterial();
+  const box = new THREE.BoxGeometry(2, 3, 4);
+  const other = new THREE.Mesh(box, mat);
+  other.position.x = 2;
+  group.add(new THREE.Mesh(box, mat), other);
+  const merged = (mergeByMaterial(group).children[0] as THREE.Mesh).geometry;
+  const expanded = merged.toNonIndexed();
+  const original = box.toNonIndexed();
+  const moved = original.clone().translate(2, 0, 0);
+  for (const name of ['position', 'normal']) {
+    const expected = [...original.getAttribute(name).array, ...moved.getAttribute(name).array];
+    assert.deepEqual([...expanded.getAttribute(name).array], expected);
+  }
+});
 
 test('toHalfProbeAtlas and axisProbeTexture pack HalfFloat 3D textures accurately and clamp out-of-range values', () => {
   const width = 2;

@@ -58,7 +58,7 @@ export function createPullRequests(ctx: PullRequestsDependencies) {
       const open = await ctx.pulls.findOpenPull(branch, cwd);
       if (open) return (info.pr = open), ctx.persist(), { prs: [{ ...open, existed: true, dirty }], failed: [] };
       await pushBranch(cwd, branch, 90_000);
-      const base = await choosePullBase(ctx.trees, branch, { from: wt.from, configured: ctx.trees.selectedBranch() ?? ctx.configuredBase, current: ctx.trees.currentBranch(), defaultBranch: ctx.trees.defaultBranch() });
+      const base = await choosePullBase(ctx.trees, branch, { from: wt.from, configured: ctx.trees.selectedBranch() ?? ctx.configuredBase, current: ctx.trees.currentBranch() });
       const { title, body } = draftPr(info, commits, by);
       const { number, url } = await ctx.pulls.createPull(cwd, branch, base, title, body);
       return (info.pr = { number, url }), ctx.persist(), { prs: [{ number, url, existed: false, dirty }], failed: [] };
@@ -100,7 +100,7 @@ export function createPullRequests(ctx: PullRequestsDependencies) {
           }
           await pushBranch(cwd, p.branch, 90_000);
           const repo = new Worktrees(p.dir);
-          const base = await choosePullBase(repo, p.branch, { from: p.from, configured: repo.selectedBranch() ?? (p.own ? ctx.configuredBase : undefined), current: repo.currentBranch(), defaultBranch: repo.defaultBranch() });
+          const base = await choosePullBase(repo, p.branch, { from: p.from, configured: repo.selectedBranch() ?? (p.own ? ctx.configuredBase : undefined), current: repo.currentBranch() });
           const { title, body } = draftPr(info, commits, by, p.own ? undefined : { home });
           const pr = await ctx.pulls.createPull(cwd, p.branch, base, title, body);
           void (p.set(pr), ctx.persist(), prs.push({ repo: p.name, ...pr, existed: false, dirty, cwd }));

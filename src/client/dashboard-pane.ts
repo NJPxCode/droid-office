@@ -165,7 +165,6 @@ export function createPane(host: PaneHost, index: number): Pane {
     paintQuestion: questions.paint,
     answerQuestion: questions.answer,
     paintPreview: content.paintPreview,
-    reattach: content.reattach,
     focusContent: content.focusContent,
     showBoardGrid: content.showBoardGrid,
     boardCard: content.boardCard,

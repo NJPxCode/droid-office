@@ -32,6 +32,7 @@ export class WTermAdapter {
   private proposal?: { cols: number; rows: number };
   private replay?: 'waiting' | 'parsing' | 'parsed' | 'painted';
   private revealFrame = 0;
+  private snapshotReaderRevision = 0;
   private afterSnapshotPaint?: () => void;
   private redrawReader?: SavedReader;
   private root?: HTMLDivElement;
@@ -120,6 +121,11 @@ export class WTermAdapter {
     if (revealed) this.holdReaderAfterPaint = false;
     this.readerRevision++;
   }
+  positionSearchHit(top: number) {
+    // The first virtual grid has no scroll range yet. Render the target rows instead of the tail.
+    if (this.replay === 'parsed' && this.root?.classList.contains('awaiting-grid') && this.scheduleViewport(top)) return;
+    if (this.root) this.root.scrollTop = top;
+  }
   get buffer() {
     const [baseY, discarded] = [this.core?.getScrollbackCount() ?? 0, this.core?.getScrollbackDiscardedCount() ?? 0];
     return this.sampleReader(), { active: { baseY, viewportY: this.readerRow === undefined ? baseY : Math.min(baseY, Math.max(0, Math.floor(this.readerRow - discarded))) } };
@@ -128,10 +134,13 @@ export class WTermAdapter {
     const { baseY, viewportY } = this.buffer.active;
     if (pending?.revision === this.readerRevision) return pending;
     const [c, el] = [this.core, this.root];
-    if (!c || !el || (redraw ? this.isAtTail() : !this.paintPending && viewportY >= baseY)) return;
+    if (!c || !el || (redraw && this.isAtTail())) return;
     const savedRevision = this.readerRevision;
+    // A tall live grid can scroll even though viewportY stops at baseY. Its
+    // visible rows may have moved into history by the next checkpoint.
+    if (viewportY >= baseY && (!el.clientHeight || this.isAtTail())) return;
     const inset = redraw ? parseFloat(getComputedStyle(el).paddingTop) / this.rowHeight : 0;
-    const position = (this.paintPending || redraw ? el.scrollTop / this.rowHeight : viewportY + ((this.readerRow ?? 0) % 1)) - inset;
+    const position = (this.paintPending || redraw || viewportY >= baseY ? el.scrollTop / this.rowHeight : viewportY + ((this.readerRow ?? 0) % 1)) - inset;
     const [startRow, fraction] = [Math.max(0, Math.floor(position)), position - Math.max(0, Math.floor(position))];
     const rowText = (row: number, base: number, expected?: string) => {
       const offset = base - 1 - row;
@@ -151,14 +160,14 @@ export class WTermAdapter {
     if (this.paintPending) {
       const origin = el.querySelector<HTMLElement>('.term-scrollback-spacer')?.offsetTop;
       if (origin === undefined || !el.clientHeight || this.isAtTail()) return;
-      const mounted = Array.from(el.querySelectorAll<HTMLElement>(redraw ? '.term-row' : '.term-scrollback-row'));
+      const mounted = Array.from(el.querySelectorAll<HTMLElement>('.term-row'));
       const index = mounted.findIndex((row) => Math.round((row.offsetTop - origin) / this.rowHeight) === startRow);
       const painted = mounted[index];
       if (!painted) return;
       label = painted.textContent.trimEnd();
       if (painted.nextElementSibling?.classList.contains('term-scrollback-row')) next = painted.nextElementSibling.textContent.trimEnd();
-      if (redraw) context = mounted.slice(index, index + 6).map((p) => p.textContent);
-    } else if (redraw) {
+      if (redraw || !painted.classList.contains('term-scrollback-row')) context = mounted.slice(index, index + 6).map((p) => p.textContent);
+    } else if (redraw || startRow >= baseY) {
       const rows = retainedRows(c);
       context = Array.from({ length: Math.min(6, rows.length - startRow) }, (_, i) => rows.getLine(startRow + i)?.translateToString(true) ?? '');
     } else {
@@ -170,9 +179,10 @@ export class WTermAdapter {
       if (!root || this.core !== c || revision !== this.readerRevision) return;
       const [base, start] = [c.getScrollbackCount(), Math.min(startRow, c.getScrollbackCount() - 1)];
       let row: number | undefined;
-      if (redraw) {
+      if (redraw || context.length) {
         row = this.findRedrawnRow(c, context, startRow);
-        if (row === undefined) return;
+        if (row === undefined && redraw) return;
+        row ??= Math.min(startRow, base + c.getRows() - 1);
       } else
         search: for (let d = 0; d < base; d++)
           for (const cand of d ? [start - d, start + d] : [start]) {
@@ -322,6 +332,8 @@ export class WTermAdapter {
     void (root.classList.toggle('replaying', !!this.replay), (this.root = root), host.append(root), this.refreshMetrics());
     let lastScrollTop: number | undefined;
     let restoredSameTop = false;
+    let fittedWidth = 0;
+    let fittedHeight = 0;
     try {
       const { native, core, attachFeatures } = await loadWterm(
         this,
@@ -346,7 +358,11 @@ export class WTermAdapter {
                 this.pendingRestore = this.redrawReader && this.core?.synchronizedOutput() ? { appliedTop: root.scrollTop } : undefined;
                 if (this.reflowCell) this.reflowCell.top = root.scrollTop;
               }
-              if (this.replay === 'parsed') void ((this.replay = 'painted'), this.revealPaintedGrid());
+              if (this.replay === 'parsed') {
+                this.replay = 'painted';
+                // A search jump or a new scrollbar needs another frame to position the visible rows.
+                this.revealPaintedGrid(!reader && this.readerRevision === this.snapshotReaderRevision && root.clientWidth === fittedWidth && root.clientHeight === fittedHeight);
+              }
               if (!this.fitting && reader && reader === this.afterSnapshotPaint) void ((this.afterSnapshotPaint = undefined), reader());
             });
         },
@@ -388,6 +404,8 @@ export class WTermAdapter {
         const geometry = `${box.width},${box.height},${cell.width},${cell.height}`;
         if (this.proposal && geometry === lastGeometry) return;
         this.proposal = this.proposeDimensions(box.width, cell.width);
+        fittedWidth = root.clientWidth;
+        fittedHeight = root.clientHeight;
         const changed = lastGeometry !== undefined && lastGeometry !== geometry;
         void ((lastGeometry = geometry), this.fit.fire(changed), this.revealPaintedGrid());
       });
@@ -423,13 +441,15 @@ export class WTermAdapter {
     return () => ((this.replay = this.root?.classList.contains('replaying') ? 'waiting' : undefined), this.syncRendering());
   }
   endSnapshot(afterPaint?: () => void) {
+    this.snapshotReaderRevision = this.readerRevision;
     this.afterSnapshotPaint = afterPaint;
     if (afterPaint && this.root) this.pendingRestore = { appliedTop: this.root.scrollTop };
     void ((this.replay = this.root?.classList.contains('replaying') ? 'parsed' : undefined), this.syncRendering());
   }
-  private revealPaintedGrid() {
+  private revealPaintedGrid(stable = false) {
     if (!this.proposal || this.replay !== 'painted' || this.fitting || this.revealFrame) return;
-    this.revealFrame = requestAnimationFrame(() => ((this.revealFrame = 0), this.replay === 'painted' && this.proposal && !this.fitting && ((this.replay = undefined), this.root?.classList.remove('replaying'))));
+    if (stable) return void ((this.replay = undefined), this.root?.classList.remove('replaying'));
+    this.revealFrame = requestAnimationFrame(() => ((this.revealFrame = 0), this.revealPaintedGrid(true)));
   }
   attachCustomKeyEventHandler(fn: (e: KeyboardEvent) => boolean) {
     this.keyHandler = fn;

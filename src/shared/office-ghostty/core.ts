@@ -8,7 +8,7 @@ const SCRATCH = 2048;
 const enc = new TextEncoder();
 const dec = new TextDecoder('utf-8', { ignoreBOM: true });
 const fatalDec = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-const CANCEL_TO_PRIMARY = enc.encode('\x18\x1b\\\x18\x1b[?47l');
+export const CANCEL_TO_PRIMARY = enc.encode('\x18\x1b\\\x18\x1b[?47l');
 const pageHeadroom = (cols: number) => Math.min(8192, Math.ceil(50000 / Math.max(1, cols)) + 128);
 const clampGrid = (n: number) => Math.max(1, Math.min(0xffff, Math.trunc(n)));
 const assertSb = (n: number) => {
@@ -79,7 +79,13 @@ export class OfficeGhosttyCore implements W.TerminalCore {
     this._cbPairs = this._installCallbacks();
   }
   private _live = () => !this._disposed && this._term !== 0;
-  private _view = () => new DataView(this._ex.memory.buffer);
+  private _memoryView?: DataView;
+  private _view(): DataView {
+    // WASM growth replaces the buffer, including during a callback or a long grapheme read.
+    const buffer = this._ex.memory.buffer;
+    if (this._memoryView?.buffer !== buffer) this._memoryView = new DataView(buffer);
+    return this._memoryView;
+  }
   getCols = (): number => this._cols;
   getRows = (): number => this._rows;
   isDirtyRow = (row: number): boolean => this.isRowContentDirty(row);
@@ -110,6 +116,7 @@ export class OfficeGhosttyCore implements W.TerminalCore {
   getResponse = (): string | null => (this._disposed || !this._io.res.length ? null : (this._io.res.shift() ?? null));
   getScrollbackCount = (): number => (this._live() ? Math.min(this._physSb(), this._sbLines) : 0);
   getScrollbackDiscardedCount = (): number => (this._live() ? this._sb.logDisc : 0);
+  getScrollbackRow = (offset: number): readonly A.OfficeCellData[] | null => (this._live() ? this._ensureSbRow(offset) : null);
   getScrollbackLineLen = (offset: number): number => (this._live() ? (this._ensureSbRow(offset)?.length ?? 0) : 0);
   getCell = (row: number, col: number): A.OfficeCellData => (!this._live() || row < 0 || row >= this._rows || col < 0 || col >= this._cols ? A.BLANK_CELL : (this._ensureViewport(), this._vp.cells[row]?.[col] ?? A.BLANK_CELL));
   getRowMetadata = (row: number): W.TerminalRowMetadata | null => (!this._live() || !Number.isInteger(row) || row < 0 || row >= this._rows ? null : (this._ensureViewport(), this._vp.meta[row] ? { ...this._vp.meta[row]! } : null));
@@ -120,6 +127,33 @@ export class OfficeGhosttyCore implements W.TerminalCore {
     const row = this._live() ? this._ensureSbRow(offset) : null;
     return row && col >= 0 && col < row.length ? row[col] : A.BLANK_CELL;
   };
+  // Text search needs graphemes and spacing, not style, palette or link data.
+  getScrollbackText(offset: number, screen: OfficeGhosttyScreen = 'active'): string {
+    if (!this._live() || !Number.isInteger(offset) || offset < 0) return '';
+    const resolved = screen === 'active' ? 'active' : this._resolveScreen(screen);
+    if (resolved === 'none') return '';
+    const phys = resolved === 'active' ? this._physSb() : this._clone.sb;
+    if (offset >= Math.min(phys, this._sbLines)) return '';
+    const cols = resolved === 'active' ? this._cols : this._clone.cols;
+    const term = resolved === 'active' ? this._term : resolved;
+    const ref = this._scratch + 32;
+    const cell = this._scratch + 48;
+    this._writePoint(this._scratch, A.PT.HISTORY, 0, phys - 1 - offset);
+    if (this._ex.ghostty_terminal_grid_ref(term, this._scratch, ref) !== A.OK) return ' '.repeat(cols);
+    let text = '';
+    for (let col = 0; col < cols; col++) {
+      this._view().setUint16(ref + 4, col, true);
+      if (this._ex.ghostty_grid_ref_cell(ref, cell) !== A.OK) {
+        text += ' ';
+        continue;
+      }
+      const raw = A.decodeRawCell(this._view(), cell);
+      if (raw.wide === A.CELL.SPACER_TAIL || raw.wide === A.CELL.SPACER_HEAD) continue;
+      const cluster = raw.contentTag === A.CELL.GRAPHEME && this._readRefGrapheme(ref);
+      text += cluster || String.fromCodePoint(raw.codepoint || 32);
+    }
+    return text;
+  }
   getScrollbackRowMetadata = (offset: number): W.TerminalRowMetadata | null => {
     if (!this._live() || !Number.isInteger(offset) || offset < 0) return null;
     const phys = this._physSb();
@@ -628,6 +662,11 @@ export class OfficeGhosttyCore implements W.TerminalCore {
     const styles = new Map<number, A.DecodedStyle>();
     const out: A.OfficeCellData[] = new Array(len);
     for (let col = 0; col < len; col++) {
+      const plain = A.plainCell(this._view(), ptr + col * 8);
+      if (plain) {
+        out[col] = plain;
+        continue;
+      }
       const raw = A.decodeRawCell(this._view(), ptr + col * 8);
       let style = raw.styleId ? styles.get(raw.styleId) : undefined;
       if (raw.styleId && !style) {
@@ -686,6 +725,11 @@ export class OfficeGhosttyCore implements W.TerminalCore {
       this._view().setUint16(ref + 4, col, true);
       if (this._ex.ghostty_grid_ref_cell(ref, cellPtr) !== A.OK) {
         out[col] = A.BLANK_CELL;
+        continue;
+      }
+      const plain = A.plainCell(this._view(), cellPtr);
+      if (plain) {
+        out[col] = plain;
         continue;
       }
       const raw = A.decodeRawCell(this._view(), cellPtr);

@@ -35,6 +35,7 @@ export type TranscriptController = {
   isSticking: () => boolean;
   followSmooth: () => void;
   paintEntries: (older: boolean, revealAfter?: number) => void;
+  refreshWorker: () => void;
   paintLive: () => void;
   updateControls: () => void;
   clearRendered: () => void;
@@ -237,13 +238,24 @@ export function mountTranscript(deps: TranscriptDeps): TranscriptController {
     else empty.replaceChildren(h('span.wt-empty-mark', { 'aria-hidden': true }), h('b', {}, 'No messages yet. Start a conversation!'));
     if (enteringIntro) void (motion.cancel(), (inspecting = false), (followingLayout = true), (scroll.scrollTop = 0));
   };
-  const paintEntries = (older: boolean, revealAfter = Infinity) => {
+  const roster = () => (ctx.opts.team?.() ?? []).map((w) => `${w.id}:${w.name}:${w.lead ?? ''}`).join(',');
+  let lastWorkerPaint = '';
+  const paintLive = () => void (liveStream.paint(), tickTurnClocks(list, ctx.liveView()?.skew ?? 0));
+  const paintEntries = (older: boolean, revealAfter = Infinity, workerRefresh = false) => {
     const worker = ctx.worker();
+    const rosterKey = roster();
+    const viewKey = ctx.viewRowKey();
+    const clock = turnClock(ctx);
+    const workerPaint = JSON.stringify([worker.status, rosterKey, viewKey, clock.since]);
+    // Pages, deltas and preference changes always paint. A dashboard tick only needs changed row inputs.
+    if (workerRefresh && lastWorkerPaint === workerPaint) return paintLive();
+    lastWorkerPaint = workerPaint;
     const stick = !ctx.received() || (!older && (showingIntro() || (!inspecting && atBottom())));
     const top = scroll.scrollTop;
     const height = scroll.scrollHeight;
     const want: HTMLElement[] = [];
     const changedNodes: HTMLElement[] = [];
+    const replaced: HTMLElement[] = [];
     const keep = new Set<string>();
     const focused = document.activeElement;
     const focusedDisclosure = focused instanceof HTMLElement && focused.matches('summary') && list.contains(focused) ? focused.parentElement?.dataset.disclosure : undefined;
@@ -251,9 +263,6 @@ export function mountTranscript(deps: TranscriptDeps): TranscriptController {
     const lastRow = rows.at(-1);
     const loaded = new Map(ctx.history.entries.map((entry) => [entry.id, entry]));
     const asking = worker.status === 'needs_input';
-    const rosterKey = (ctx.opts.team?.() ?? []).map((w) => `${w.id}:${w.name}:${w.lead ?? ''}`).join(',');
-    const viewKey = ctx.viewRowKey();
-    const clock = turnClock(ctx);
     for (const [rowIndex, row] of rows.entries()) {
       const isLastRow = row === lastRow;
       const nextRow = rows[rowIndex + 1];
@@ -285,20 +294,18 @@ export function mountTranscript(deps: TranscriptDeps): TranscriptController {
           if (body) revealReplyBlocks(body, () => search.refresh());
         } else if (!had && paintedOnce && !older && !(row.kind === 'message' && row.role === 'user')) void (node.classList.add('wt-enter'), node.addEventListener('animationend', () => node.classList.remove('wt-enter'), { once: true }));
         [...node.querySelectorAll<HTMLElement>('pre, .wt-horizontal-content')].forEach((content, index) => void ((content.scrollTop = positions[index]?.[0] ?? 0), (content.scrollLeft = positions[index]?.[1] ?? 0)));
+        if (had) replaced.push(had.node);
         void ((had = { key, node, sourceIds: row.kind === 'activity' ? row.sourceIds : [] }), nodes.set(row.id, had), changedNodes.push(node));
       }
       void (keep.add(row.id), want.push(had.node));
     }
-    for (const id of nodes.keys()) if (!keep.has(id)) nodes.delete(id);
+    for (const node of replaced) node.remove();
+    for (const [id, item] of nodes) if (!keep.has(id)) void (item.node.remove(), nodes.delete(id));
     for (const id of expandedMessages) if (!keep.has(id)) expandedMessages.delete(id);
     let at = list.firstElementChild;
     for (const node of want)
       if (node === at) at = at.nextElementSibling;
       else list.insertBefore(node, at);
-    while (at) {
-      const next = at.nextElementSibling;
-      void (at.remove(), (at = next));
-    }
     for (const node of changedNodes) updateClamps(node);
     if (focusedDisclosure && focused && !focused.isConnected)
       [...list.querySelectorAll<HTMLDetailsElement>('details[data-disclosure]')]
@@ -328,7 +335,8 @@ export function mountTranscript(deps: TranscriptDeps): TranscriptController {
     isSticking: () => ctx.received() && !inspecting && atBottom(),
     followSmooth: () => motion.follow(),
     paintEntries,
-    paintLive: () => void (liveStream.paint(), tickTurnClocks(list, ctx.liveView()?.skew ?? 0)),
+    refreshWorker: () => paintEntries(false, Infinity, true),
+    paintLive,
     updateControls: () => {
       const pending = ctx.pending();
       void ((earlier.disabled = !!pending || !ctx.connected()), (earlier.textContent = pending?.before !== undefined ? 'Loading previous messages…' : 'Load previous messages'));

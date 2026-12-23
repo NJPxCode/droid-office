@@ -9,10 +9,9 @@ import { LABEL_TEXT_CHARS } from '../shared/worker-labels.js';
 import { hideOfficeText, OFFICE_SAYS } from '../shared/prompts.js';
 import { DROID_SESSIONS_DIR } from './droid-session.js';
 import { imageAddress, imageAt, imageRef, IMAGES_PER_ENTRY, promptPictures } from './thread-images.js';
+import { entryBytes, pageEntries } from './thread-page.js';
 import { WorkspaceTexts } from './thread-workspace.js';
-const PAGE_SIZE = 500;
 const FIELD_CHARS = 12_000;
-const RESPONSE_BYTES = 900_000;
 const LINE_BYTES = 4 * 1024 * 1024;
 const CHUNK_BYTES = 64 * 1024;
 const TRUNCATED = '\n[… truncated]';
@@ -25,11 +24,13 @@ export type ThreadNarrationRead = { file?: string; rebuilt: boolean; records: Th
 type Projection = { text: string; since: number; entries: ThreadEntry[]; tools: Map<string, ThreadEntry>; bytes: number; seq: number; dropped: boolean; before: number; drops?: string; blocked?: string; lastAt?: number };
 type CachedSession = {
   file?: string;
+  fileStamp?: string;
   stamp?: string;
   inode?: string;
   size: number;
   position: number;
   pending: Buffer;
+  pendingBytes: number;
   oversized: boolean;
   head: Buffer;
   tail: Buffer;
@@ -38,7 +39,7 @@ type CachedSession = {
   pages: Map<number, Promise<ThreadPage>>;
   rows?: { key: string; rows: ThreadRow[] };
   editedPaths?: { stamp: string; paths: string[] };
-  latestPage?: { key: string; page: ThreadPage };
+  latestPage?: { key: string; page: ThreadPage; checkedAt: number };
   linked?: { at: number; count: number };
 };
 const object = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
@@ -81,7 +82,6 @@ function stamp(row: Record<string, unknown>): { at?: number } {
 }
 const leaf = (name = '') => name.split(/[.:/]/).at(-1)?.toLowerCase() ?? '';
 const projection = (before = Infinity, since = 0, drops?: string): Projection => ({ text: '', since, entries: [], tools: new Map(), bytes: 0, seq: 0, dropped: false, before, drops });
-const entryBytes = (entry: ThreadEntry) => Buffer.byteLength(JSON.stringify(entry));
 function visibleMessage(row: Record<string, unknown>): { message: Record<string, unknown>; role: 'user' | 'assistant' } | undefined {
   if (row.type !== 'message') return;
   const message = object(row.message);
@@ -95,6 +95,9 @@ function visibleMessage(row: Record<string, unknown>): { message: Record<string,
 }
 export class WorkerThreadReader {
   private sessions = new Map<string, CachedSession>();
+  private discoveries = new Map<string, Promise<string | undefined>>();
+  private childScans = new Map<string, Promise<Map<string, string>>>();
+  private revision = 0;
   private files = new WorkspaceTexts();
   private heads = new Map<string, { calling?: string; tool?: string }>();
   constructor(
@@ -199,7 +202,7 @@ export class WorkerThreadReader {
       };
     };
   }
-  async read(source: ThreadSession, before?: number, busy = false): Promise<ThreadPage> {
+  async read(source: ThreadSession, before?: number, busy = false, deferWorkspace?: (delayMs: number) => void): Promise<ThreadPage> {
     const { sessionId, cwd } = source;
     if (!SESSION_ID.test(sessionId) || !path.isAbsolute(cwd)) return this.unavailable();
     if (before !== undefined && (!Number.isSafeInteger(before) || before < 0)) return this.unavailable('Invalid conversation page.');
@@ -225,16 +228,29 @@ export class WorkerThreadReader {
       const oldest = state.projection.entries[0]?.seq ?? Infinity;
       if (before === undefined || !state.projection.dropped || before > oldest) {
         if (!this.textOnly) await this.linkChildren(state, sessionId);
+        const revision = `${state.stamp}:${busy}:${state.linked?.count ?? 0}:`;
+        // PTY frames update the live phase much more often than diff anchors.
+        // Recheck the transcript on every frame, and workspace files at least
+        // once a second during a burst. Explicit reads always validate both.
+        const latest = state.latestPage;
+        if (deferWorkspace && before === undefined && latest?.key.startsWith(revision)) {
+          const remaining = latest.checkedAt + 1000 - performance.now();
+          if (remaining > 0) {
+            if (state.editedPaths?.paths.length) deferWorkspace(remaining);
+            return latest.page;
+          }
+        }
         let files: Awaited<ReturnType<WorkspaceTexts['read']>> | undefined;
         if (!this.textOnly) {
           const stampKey = state.stamp ?? '';
           if (state.editedPaths?.stamp !== stampKey) state.editedPaths = { stamp: stampKey, paths: editedFilePaths(state.projection.entries) };
           files = await this.files.read(cwd, state.editedPaths.paths);
         }
-        const key = `${state.stamp}:${busy}:${files?.key ?? ''}:${state.linked?.count ?? 0}`;
+        const key = revision + (files?.key ?? '');
         if (state.rows?.key !== key) state.rows = { key, rows: presentThread(state.projection.entries, busy, { fileText: files?.text }) };
         if (before === undefined) {
-          if (state.latestPage?.key !== key) state.latestPage = { key, page: { sessionId, ...this.page(state.projection, undefined, state.rows.rows) } };
+          if (state.latestPage?.key !== key) state.latestPage = { key, checkedAt: performance.now(), page: { sessionId, ...this.page(state.projection, undefined, state.rows.rows) } };
+          else state.latestPage.checkedAt = performance.now();
           return state.latestPage.page;
         }
         return { sessionId, ...this.page(state.projection, before, state.rows.rows) };
@@ -246,7 +262,8 @@ export class WorkerThreadReader {
       }
       return await page;
     } catch {
-      return Object.assign(state, this.empty(source.since, source.drops)), this.unavailable('The local conversation could not be read. Try again shortly.');
+      if (this.sessions.get(key) === state) this.sessions.delete(key);
+      return this.unavailable('The local conversation could not be read. Try again shortly.');
     }
   }
   private async linkChildren(state: CachedSession, sessionId: string, now = Date.now()): Promise<void> {
@@ -254,7 +271,15 @@ export class WorkerThreadReader {
     const open = state.projection.entries.filter((e) => e.kind === 'tool' && leaf(e.name) === 'task' && !e.child);
     const count = state.projection.entries.length - open.length;
     if (!open.length || (state.linked && now - state.linked.at < 1000 && state.linked.count === count)) return;
-    const found = await this.children(path.dirname(state.file), sessionId);
+    const file = state.file;
+    const projection = state.projection;
+    let scan = this.childScans.get(file);
+    if (!scan) {
+      scan = this.children(path.dirname(file), sessionId).finally(() => this.childScans.delete(file));
+      this.childScans.set(file, scan);
+    }
+    const found = await scan;
+    if (state.projection !== projection) return;
     let linked = 0;
     for (const entry of open) {
       const child = found.get(entry.id.slice('tool:'.length));
@@ -266,13 +291,19 @@ export class WorkerThreadReader {
   private async children(dir: string, sessionId: string): Promise<Map<string, string>> {
     const out = new Map<string, string>();
     const names = await readdir(dir).catch(() => [] as string[]);
-    if (this.heads.size > 4096) this.heads.clear();
-    for (const name of names) {
-      if (!name.endsWith('.jsonl')) continue;
-      const child = name.slice(0, -'.jsonl'.length);
-      if (child === sessionId || !SESSION_ID.test(child)) continue;
-      const head = await this.head(path.join(dir, name));
-      if (head?.calling === sessionId && head.tool) out.set(head.tool, child);
+    // Collect hits before admitting misses, or a directory larger than the cache evicts every hit in turn.
+    const files = names.filter((name) => name.endsWith('.jsonl') && name !== `${sessionId}.jsonl` && SESSION_ID.test(name.slice(0, -'.jsonl'.length))).map((name) => path.join(dir, name));
+    const heads = files.map((file) => this.heads.get(file));
+    const missing = heads.flatMap((head, i) => (head ? [] : [i]));
+    for (let i = 0; i < missing.length; i += 8) {
+      await Promise.all(
+        missing.slice(i, i + 8).map(async (index) => {
+          heads[index] = await this.head(files[index]);
+        }),
+      );
+    }
+    for (const [i, head] of heads.entries()) {
+      if (head?.calling === sessionId && head.tool) out.set(head.tool, path.basename(files[i], '.jsonl'));
     }
     return out;
   }
@@ -282,7 +313,8 @@ export class WorkerThreadReader {
     const handle = await open(file, 'r').catch(() => undefined);
     if (!handle) return undefined;
     try {
-      const chunk = await this.bytes(handle, 0, CHUNK_BYTES);
+      let chunk = await this.bytes(handle, 0, 4096);
+      if (chunk.length === 4096 && !chunk.includes(10)) chunk = await this.bytes(handle, 0, CHUNK_BYTES);
       const newline = chunk.indexOf(10);
       if (newline < 0) return undefined;
       let start: Record<string, unknown>;
@@ -292,6 +324,7 @@ export class WorkerThreadReader {
         start = {};
       }
       const head = start.type === 'session_start' ? { calling: clean(start.callingSessionId, 160) || undefined, tool: clean(start.callingToolUseId, 160) || undefined } : {};
+      if (this.heads.size >= 4096) this.heads.delete(this.heads.keys().next().value!);
       return this.heads.set(file, head), head;
     } finally {
       await handle.close();
@@ -346,6 +379,7 @@ export class WorkerThreadReader {
       size: 0,
       position: 0,
       pending: Buffer.alloc(0),
+      pendingBytes: 0,
       oversized: false,
       head: Buffer.alloc(0),
       tail: Buffer.alloc(0),
@@ -357,7 +391,15 @@ export class WorkerThreadReader {
       linked: undefined,
     };
   }
-  private async find({ sessionId, cwd, transcript }: ThreadSession): Promise<string | undefined> {
+  private find(source: ThreadSession): Promise<string | undefined> {
+    const key = JSON.stringify([source.cwd, source.sessionId, source.transcript]);
+    const pending = this.discoveries.get(key);
+    if (pending) return pending;
+    const lookup = this.locate(source).finally(() => this.discoveries.delete(key));
+    this.discoveries.set(key, lookup);
+    return lookup;
+  }
+  private async locate({ sessionId, cwd, transcript }: ThreadSession): Promise<string | undefined> {
     const name = `${sessionId}.jsonl`;
     if (transcript && path.basename(transcript) === name) {
       const rel = path.relative(this.root, transcript);
@@ -406,19 +448,30 @@ export class WorkerThreadReader {
     if (!state.file) return false;
     const handle = await open(state.file, 'r');
     try {
-      const info = await handle.stat();
+      const info = await handle.stat({ bigint: true });
+      const size = Number(info.size);
       const inode = `${info.dev}:${info.ino}`;
-      const stamp = `${inode}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`;
-      if (stamp === state.stamp) return false;
-      let reset = state.inode !== inode || info.size <= state.size;
-      if (!reset && state.position) {
-        const head = await this.bytes(handle, 0, state.head.length);
-        const tail = await this.bytes(handle, state.position - state.tail.length, state.tail.length);
+      const stamp = `${inode}:${size}:${info.mtimeNs}:${info.ctimeNs}`;
+      // Even nanosecond timestamps can coincide on a coarse filesystem.
+      let reset = state.inode !== inode || size < state.size || (size === state.size && stamp !== state.fileStamp);
+      if (!reset) {
+        const [head, tail] = await Promise.all([this.bytes(handle, 0, state.head.length), this.bytes(handle, state.position - state.tail.length, state.tail.length)]);
         reset = !head.equals(state.head) || !tail.equals(state.tail);
+        if (!reset && stamp === state.fileStamp) return false;
       }
-      if (reset) void ((state.position = 0), (state.pending = Buffer.alloc(0)), (state.oversized = false), (state.projection = projection(Infinity, state.projection.since, state.projection.drops)));
-      void (await this.consume(handle, state, info.size, record), (state.head = await this.bytes(handle, 0, Math.min(256, state.position))));
-      void ((state.tail = await this.bytes(handle, Math.max(0, state.position - 256), Math.min(256, state.position))), (state.inode = inode), (state.size = info.size), (state.stamp = stamp));
+      if (reset) {
+        state.position = state.pendingBytes = 0;
+        state.pending = Buffer.alloc(0);
+        state.oversized = false;
+        state.linked = undefined;
+        state.projection = projection(Infinity, state.projection.since, state.projection.drops);
+      }
+      void (await this.consume(handle, state, size, record), (state.head = await this.bytes(handle, 0, Math.min(256, state.position))));
+      state.tail = await this.bytes(handle, Math.max(0, state.position - 256), Math.min(256, state.position));
+      state.inode = inode;
+      state.size = size;
+      state.fileStamp = stamp;
+      state.stamp = `${stamp}:${++this.revision}`;
       return reset;
     } finally {
       await handle.close();
@@ -438,17 +491,29 @@ export class WorkerThreadReader {
       let start = 0;
       for (let at = chunk.indexOf(10); at >= 0; at = chunk.indexOf(10, start)) {
         const part = chunk.subarray(start, at);
-        if (!state.oversized && state.pending.length + part.length <= LINE_BYTES) {
-          const line = Buffer.concat([state.pending, part]).toString('utf8');
-          const offset = chunkStart + start - state.pending.length;
+        if (!state.oversized && state.pendingBytes + part.length <= LINE_BYTES) {
+          const line = state.pendingBytes ? Buffer.concat([state.pending.subarray(0, state.pendingBytes), part]).toString('utf8') : part.toString('utf8');
+          const offset = chunkStart + start - state.pendingBytes;
           if (record) record(line, offset);
           else await this.record(state.projection, line, offset);
         } else if (!record) this.add(state.projection, { id: `oversized:${state.projection.seq}`, role: 'system', kind: 'notice', text: 'A conversation record was too large to display.' });
-        void ((state.pending = Buffer.alloc(0)), (state.oversized = false), (start = at + 1));
+        if (state.pendingBytes) state.pending = Buffer.alloc(0);
+        void ((state.pendingBytes = 0), (state.oversized = false), (start = at + 1));
       }
-      if (start < chunk.length && !state.oversized)
-        if (state.pending.length + chunk.length - start > LINE_BYTES) void ((state.pending = Buffer.alloc(0)), (state.oversized = true));
-        else state.pending = Buffer.concat([state.pending, chunk.subarray(start)]);
+      if (start === chunk.length || state.oversized) continue;
+      const needed = state.pendingBytes + chunk.length - start;
+      if (needed > LINE_BYTES) {
+        void ((state.pending = Buffer.alloc(0)), (state.pendingBytes = 0), (state.oversized = true));
+        continue;
+      }
+      // Grow geometrically instead of recopying a multi-MiB image for each chunk.
+      if (needed > state.pending.length) {
+        const buffer = Buffer.alloc(Math.min(LINE_BYTES, Math.max(needed, state.pending.length * 2)));
+        state.pending.copy(buffer, 0, 0, state.pendingBytes);
+        state.pending = buffer;
+      }
+      chunk.copy(state.pending, state.pendingBytes, start);
+      state.pendingBytes = needed;
     }
     // The final unterminated record stays pending, and is never parsed until its newline arrives.
   }
@@ -666,13 +731,8 @@ export class WorkerThreadReader {
     }
   }
   private page(state: Projection, before = Infinity, rows?: readonly ThreadRow[], fileText?: ThreadFileText): Omit<ThreadPage, 'sessionId'> {
-    const candidates = state.entries.filter((entry) => entry.seq < before);
-    const entries = candidates.slice(-PAGE_SIZE).map((entry) => ({ ...entry }));
-    let bytes = Buffer.byteLength(JSON.stringify(entries));
-    while (bytes > RESPONSE_BYTES && entries.length > 1) {
-      const removed = entries.shift();
-      if (removed) bytes -= entryBytes(removed) + 1;
-    }
+    const candidates = before === Infinity ? state.entries : state.entries.filter((entry) => entry.seq < before);
+    const entries = pageEntries(candidates, state.bytes);
     const presentation: ThreadPresentation = { version: THREAD_MODEL_VERSION, rows: pageRows(rows ?? presentThread(state.entries, false, { fileText }), entries, before) };
     return { entries, hasMore: candidates.length > entries.length || (state.dropped && before > 0), presentation };
   }

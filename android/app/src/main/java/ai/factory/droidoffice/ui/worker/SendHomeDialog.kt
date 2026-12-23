@@ -45,7 +45,14 @@ private fun plural(n: Int, noun: String) = "$n $noun${if (n == 1) "" else "s"}"
     var deleteSession by remember(w.id) { mutableStateOf(false) }
     if (wt != null) {
         LaunchedEffect(w.id, wt) {
-            val state = coroutineScope { val answer = async(start = CoroutineStart.UNDISPATCHED) { graph.connection.worktrees.first { it.workerId == w.id } }; graph.connection.send(ClientMsg.worktree(w.id)); withTimeoutOrNull(8_000) { answer.await() }.also { answer.cancel() } }
+            val inspectionId = Uuid.random().toString()
+            val state = coroutineScope {
+                val answer = async(start = CoroutineStart.UNDISPATCHED) {
+                    graph.connection.worktrees.first { it.workerId == w.id && it.inspectionId == inspectionId }
+                }
+                graph.connection.send(ClientMsg.worktree(w.id, inspectionId))
+                withTimeoutOrNull(8_000) { answer.await() }.also { answer.cancel() }
+            }
             inspection = state?.state ?: WorktreeState(error = "the office did not answer")
         }
     }

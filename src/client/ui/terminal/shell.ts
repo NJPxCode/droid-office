@@ -15,7 +15,7 @@ import { followTerminalFit, openTerminalRenderer } from '../terminal-renderer';
 import { attachTerminalDrops, openKittyPicture } from './drops';
 import { createShellHeader } from './header';
 import { createTerminalSizer } from './size';
-import { addTerminalListener, clearCurrentTerminal, getCurrentTerminal, setCurrentTerminal, terminalEscCloses } from './state';
+import { addTerminalListener, clearCurrentTerminal, getCurrentTerminal, setCurrentTerminal, terminalEscCloses, terminalOnTop } from './state';
 export function openOfficeShell(net: Net) {
   if (getCurrentTerminal()?.workerId === OFFICE_SHELL_ID) return;
   getCurrentTerminal()?.modal.close();
@@ -42,6 +42,8 @@ export function openOfficeShell(net: Net) {
   );
   term.beginSnapshot();
   let shellAlive = true;
+  let initialFocus = true;
+  const opener = document.activeElement;
   const expanded = { modal: null as Modal | null };
   let opened = false;
   const sizer = createTerminalSizer({ term, canSend: () => mirror.ready && opened && net.up && !term.options.disableStdin, sendResize: (cols, rows) => net.send({ t: 'shell.resize', cols, rows }) });
@@ -51,6 +53,10 @@ export function openOfficeShell(net: Net) {
       const focusIn = snapshotFocusReport(document.hasFocus() && document.activeElement === term.textarea, term.modes.sendFocusMode);
       if (focusIn && !term.options.disableStdin) net.send({ t: 'shell.input', data: focusIn });
       void (requestFit(), term.scrollToBottom(), term.endSnapshot());
+      if (initialFocus) {
+        initialFocus = false;
+        if (terminalOnTop() && (document.activeElement === opener || document.activeElement === document.body)) term.focus();
+      }
     },
     () => net.send({ t: 'shell.attach' }),
     (ready) => (term.options.disableStdin = !ready || !net.up || guestTokenOn()),
@@ -87,7 +93,7 @@ export function openOfficeShell(net: Net) {
     doing: '💻 in the shell',
     onClose: () => void void ((shellAlive = false), offMsg(), unbind(), offFont(), offTheme(), net.send({ t: 'shell.detach' }), term.dispose(), clearCurrentTerminal(modal)),
   });
-  void ((modalRef = modal), setCurrentTerminal({ workerId: OFFICE_SHELL_ID, modal, find: () => {}, streams: () => true }), header.paintZoom(termFontSize()));
+  void ((modalRef = modal), setCurrentTerminal({ workerId: OFFICE_SHELL_ID, modal, find: () => {} }), header.paintZoom(termFontSize()));
   const offFont = onTermFontSize((px) => void (setFontSize(px), header.paintZoom(px)));
   const offTheme = onTermTheme(() => (term.options.theme = termTheme()));
   zoomBy = (dir) => void (setTermFontSize(stepTermFont(requestedFontSize() ?? termFontSize(), dir)), term.focus());
@@ -105,11 +111,7 @@ export function openOfficeShell(net: Net) {
       if (getCurrentTerminal()?.modal !== modal) return;
       await openTerminalRenderer(term, host, () => shellAlive, !guestTokenOn());
       if (!shellAlive) return;
-      void ((opened = true),
-      net.send({ t: 'shell.attach' }),
-      setTimeout(() => {
-        if (getCurrentTerminal()?.modal === modal) term.focus();
-      }, 50));
+      void ((opened = true), net.send({ t: 'shell.attach' }));
     })
     .catch((error: unknown) => {
       if (shellAlive) void (toast(`Could not open shell: ${error}`, 'error'), modal.close());

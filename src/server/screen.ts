@@ -93,7 +93,7 @@ function createGraphicsAnchors(core: ServerGhosttyCore, scanner: VtScanner): Gra
     void ((saved = undefined), (returning = false));
   };
   const dropLive = (start = 0) => {
-    if (saved) return false;
+    if (!anchors.size || saved) return false;
     const first = core.getScrollbackCount() + start;
     for (const a of [...anchors.keys()]) if (a.line < 0 || a.line >= first) a.dispose();
     return false;
@@ -126,9 +126,9 @@ function createGraphicsAnchors(core: ServerGhosttyCore, scanner: VtScanner): Gra
     return !handle ? undefined : makeAnchor(handle);
   };
   const hooks = [
-    ...['L', 'M'].map((final) => scanner.registerCsiHandler({ final }, () => dropLive(core.getCursor().row))),
+    ...['L', 'M'].map((final) => scanner.registerCsiHandler({ final }, () => anchors.size > 0 && !saved && dropLive(core.getCursor().row))),
     ...['S', 'T'].map((final) => scanner.registerCsiHandler({ final }, () => dropLive())),
-    scanner.registerEscHandler({ final: 'M' }, () => core.getCursor().row === 0 && dropLive()),
+    scanner.registerEscHandler({ final: 'M' }, () => anchors.size > 0 && !saved && core.getCursor().row === 0 && dropLive()),
     ...['', '?'].map((prefix) =>
       scanner.registerCsiHandler({ prefix, final: 'J' }, ([rawMode]) => {
         const mode = typeof rawMode === 'number' ? rawMode : 0;

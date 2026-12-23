@@ -1,12 +1,13 @@
 import { isDeepStrictEqual } from 'node:util';
+import { setImmediate } from 'node:timers/promises';
 import type { TerminalHit, WorkerAsk, WorkerInfo, WorkerStatus } from '../../shared/protocol.js';
 import type { TerminalSnapshot } from '../../shared/terminal-snapshot.js';
 import { readDroidQueue } from '../../shared/droid-queue.js';
 import type { WorkerRuntimeSnapshot } from '../worker-status.js';
 import { SCROLLBACK, type Adopted, type Pty } from '../ptys.js';
-import { type ScrollbackStore, searchTerminal, terminalTail } from '../history.js';
+import { type ScrollbackStore, periodicTail, searchTerminal, terminalTail } from '../history.js';
 import { ServerTerminal, setTerminalResponder } from '../screen.js';
-import { snapshotScreen, type ScreenFrame } from '../screen-frame.js';
+import { snapshotScreen, visibleRuns, type ScreenFrame } from '../screen-frame.js';
 import { readScreenMenu } from '../../shared/asks.js';
 import { midTurn, screenRows, type Worker } from './state.js';
 import { truncate } from './activity.js';
@@ -62,7 +63,7 @@ export function createTerminal(ctx: TerminalDependencies) {
     let more = false;
     for (const w of ctx.workers.values()) {
       if (!w.term) continue;
-      const found = searchTerminal(w.term, needle, perWorker);
+      const found = searchTerminal(w.term, needle, perWorker, w.termSeq);
       more ||= found.more;
       for (const hit of found.hits) hits.push({ workerId: w.info.id, ...hit });
     }
@@ -135,11 +136,23 @@ export function createTerminal(ctx: TerminalDependencies) {
       cols: w.info.cols,
       rows: w.info.rows,
       scrollback: SCROLLBACK,
-      onTitleChange: (title) => setTitle(w, title),
+      onTitleChange: (title) => void (w.termSeq++, setTitle(w, title)),
       onWriteParsed: () => void (w.termSeq++, (w.screenDirty = true)),
       onResize: () => void w.termSeq++,
     });
-    return w.term?.dispose(), (w.term = term), (w.snapshot = () => term.checkpoint()), w.termSeq++, (w.screenParse = undefined), (w.lastLines = []), (w.screenDirty = true), (w.needsKeyframe = false), (w.requestedSize = undefined), term;
+    return (
+      w.term?.dispose(),
+      (w.term = term),
+      (w.snapshot = () => term.checkpoint()),
+      w.termSeq++,
+      (w.screenText = undefined),
+      (w.screenParse = undefined),
+      (w.lastLines = []),
+      (w.screenDirty = true),
+      (w.needsKeyframe = false),
+      (w.requestedSize = undefined),
+      term
+    );
   }
   function setTitle(w: Worker, title: string) {
     const clean = title.replace(/^[^\p{L}\p{N}]+/u, '').trim();
@@ -154,7 +167,7 @@ export function createTerminal(ctx: TerminalDependencies) {
     const epoch = () => w.inputEpoch ?? 0;
     const steer = () => {
       if (w.rewind || w.bootBlocked || w.inFlight.size || w.queued || w.asking || info.status === 'needs_input' || steeredAt === epoch()) return;
-      const rows = screenRows(term);
+      const rows = screenRows(w);
       const status = readDroidScreen(rows);
       if (!emptyComposer(rows) || readSideChat(rows) || !status || status === 'asking' || readDroidQueue(rows)?.some((item) => item.text.startsWith('Droid Office notice:'))) return;
       // A reminder can elicit another blocked reply even while a tool is running.
@@ -236,7 +249,7 @@ export function createTerminal(ctx: TerminalDependencies) {
   function runtime(id: string): WorkerRuntimeSnapshot | undefined {
     const w = ctx.workers.get(id);
     if (!w) return undefined;
-    const rows = w.term ? screenRows(w.term) : undefined;
+    const rows = w.term ? screenRows(w) : undefined;
     const droidQueue = rows ? readDroidQueue(rows) : undefined;
     const queuedMessages = droidQueue?.length ? droidQueue.map((item) => `${item.text}${item.cut ? '…' : ''}${item.more > 0 ? ` (+${item.more} line${item.more === 1 ? '' : 's'})` : ''}`) : undefined;
     return {
@@ -250,26 +263,41 @@ export function createTerminal(ctx: TerminalDependencies) {
       ...(rows ? { screenRows: rows.slice(-20) } : {}),
     };
   }
+  type AnswerScreen = { seq: number; rows: ReturnType<typeof visibleRuns>; lines?: string[]; menu?: ReturnType<typeof readScreenMenu> };
+  const answerScreens = new WeakMap<ServerTerminal, AnswerScreen>();
+  function answerScreen(id: string): AnswerScreen | undefined {
+    const w = ctx.workers.get(id);
+    if (!w?.term) return undefined;
+    const cached = answerScreens.get(w.term);
+    if (cached?.seq === w.termSeq) return cached;
+    const screen = { seq: w.termSeq, rows: visibleRuns(w.term) };
+    answerScreens.set(w.term, screen);
+    return screen;
+  }
   function screenLines(id: string): string[] | undefined {
-    const term = ctx.workers.get(id)?.term;
-    const frame = term && snapshotScreen(term, []);
-    return frame ? Array.from({ length: frame.rows }, (_, row) => (frame.lines[row] ?? []).map((r) => r[0]).join('')) : undefined;
+    const screen = answerScreen(id);
+    if (!screen) return undefined;
+    screen.lines ??= screen.rows.map((runs) => runs.map((r) => r[0]).join(''));
+    return screen.lines.slice();
   }
   function screenMenu(id: string) {
-    const term = ctx.workers.get(id)?.term;
-    const frame = term && snapshotScreen(term, []);
-    return frame ? readScreenMenu(Array.from({ length: frame.rows }, (_, row) => frame.lines[row] ?? [])) : undefined;
+    const screen = answerScreen(id);
+    if (!screen) return undefined;
+    if (!('menu' in screen)) screen.menu = readScreenMenu(screen.rows);
+    return screen.menu;
   }
   function fullScreen(id: string): ScreenFrame | undefined {
-    const term = ctx.workers.get(id)?.term;
-    return (term && snapshotScreen(term, [])) || undefined;
+    const w = ctx.workers.get(id);
+    if (!w?.term) return;
+    // A new viewer may see an intermediate row that reverts before the next broadcast.
+    if (w.screenDirty) w.lastLines = [];
+    return snapshotScreen(w.term, []) ?? undefined;
   }
   function fullScreens() {
     const out: { workerId: string; frame: ScreenFrame }[] = [];
-    for (const w of ctx.workers.values()) {
-      if (!w.term) continue;
-      const frame = snapshotScreen(w.term, []);
-      if (frame) out.push({ workerId: w.info.id, frame });
+    for (const workerId of ctx.workers.keys()) {
+      const frame = fullScreen(workerId);
+      if (frame) out.push({ workerId, frame });
     }
     return out;
   }
@@ -280,6 +308,12 @@ export function createTerminal(ctx: TerminalDependencies) {
       if (w.needsKeyframe && now - w.keyframeAt > KEYFRAME_MS) void ((w.keyframeAt = now), (w.needsKeyframe = false), (w.lastLines = []), (w.screenDirty = true));
       if (!w.screenDirty) continue;
       w.screenDirty = false;
+      if (ctx.events.previewNeeded?.(w.info) === false) {
+        // A returning viewer gets a full screen on arrival. Its next delta must start there too.
+        if (w.lastLines.length) w.lastLines = [];
+        if (w.bootBlocked) bootAsk(w);
+        continue;
+      }
       const frame = snapshotScreen(w.term, w.lastLines);
       if (frame) {
         if (frame.full) w.keyframeAt = now;
@@ -292,5 +326,31 @@ export function createTerminal(ctx: TerminalDependencies) {
     if (!w.term) return;
     void ((w.unsaved = false), ctx.scrollback.save(w.info.id, terminalTail(w.term, SCROLLBACK)));
   }
-  return { open, attach, search, detach, detachAll, resize, adopt, newTerm, follow, startFailed, runtime, screenLines, screenMenu, fullScreen, fullScreens, flushScreens, saveScrollback };
+  let saving = false;
+  async function savePending() {
+    if (saving) return;
+    saving = true;
+    try {
+      for (const w of ctx.workers.values()) {
+        if (ctx.closing()) break;
+        const term = w.term;
+        if (!term || !w.unsaved) continue;
+        // Remain dirty for shutdown. Output arriving during this save sets the flag back to true.
+        w.unsaved = 'saving';
+        try {
+          const data = await periodicTail(term, SCROLLBACK);
+          if (!ctx.closing() && ctx.workers.get(w.info.id) === w && w.term === term) {
+            ctx.scrollback.save(w.info.id, data);
+            if (w.unsaved === 'saving') w.unsaved = false;
+          }
+        } catch {
+          if (!ctx.closing() && ctx.workers.get(w.info.id) === w && w.term === term) saveScrollback(w);
+        }
+        await setImmediate();
+      }
+    } finally {
+      saving = false;
+    }
+  }
+  return { open, attach, search, detach, detachAll, resize, adopt, newTerm, follow, startFailed, runtime, screenLines, screenMenu, fullScreen, fullScreens, flushScreens, saveScrollback, savePending };
 }

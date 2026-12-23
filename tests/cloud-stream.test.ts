@@ -45,6 +45,21 @@ const COMPUTER = {
   computerIdentity: { publicKey: 'GtSzvU7iBsjXE/Hi8VyK52xPMo2Z3DJ0SLzNwIkvDUc=', keyId: 'test-key-id', algorithm: 'X25519' },
 };
 const parsed = (raw: readonly unknown[]) => raw.map(messageOf).filter((m): m is FactoryMessage => !!m);
+test('interleaved text deltas keep earlier pages intact and canonical messages can reorder the stream', () => {
+  const stream = new CloudStreamMessages(parsed([USER]));
+  stream.event(DELTA);
+  const before = stream.event({ ...DELTA, messageId: 'other', type: 'thinking_text_delta' });
+  const after = stream.event({ ...DELTA, textDelta: '!' });
+  assert.deepEqual(before[1].blocks, [{ type: 'text', text: 'ok' }]);
+  assert.deepEqual(after[1].blocks, [{ type: 'text', text: 'ok!' }]);
+  assert.deepEqual(after[2].blocks, [{ type: 'thinking', text: 'ok' }]);
+  const final = stream.event({ type: 'create_message', message: ASSISTANT });
+  assert.deepEqual(
+    final.map((m) => m.id),
+    [USER.id, 'other', ASSISTANT.id],
+  );
+  assert.deepEqual(final[2].blocks, ASSISTANT.content);
+});
 class Client implements CloudStreamClient {
   message: (message: unknown) => void = () => {};
   closed: () => void = () => {};
@@ -153,6 +168,14 @@ test('live messages: text/thinking deltas, final upsert, seq adoption and late R
   const pending = new CloudStreamMessages();
   void (pending.event({ ...DELTA, textDelta: 'o' }), pending.snapshot([ASSISTANT]), pending.event({ ...DELTA, textDelta: '!' }), assert.equal(cloudEntries(pending.values()).at(-1)!.text, 'ok!'));
 });
+test('cloud history joins ordered pages without reviving retractions or replacing longer text', () => {
+  const stream = new CloudStreamMessages(parsed([ASSISTANT, CALL]));
+  const earlier = { ...USER, id: 'earlier', seq: 2 };
+  assert.deepEqual(stream.merge(parsed([USER, earlier]), true), parsed([earlier, USER, CALL, ASSISTANT]));
+  stream.event({ type: 'assistant_message_retracted', messageId: ASSISTANT.id });
+  stream.snapshot([ASSISTANT, { ...USER, content: [{ type: 'text', text: 'R' }] }]);
+  assert.deepEqual(stream.values(), parsed([earlier, USER, CALL]));
+});
 test('thread cache: sessions the stream fills are never evicted by others', () => {
   const reader = new CloudThreadReader(() => undefined);
   for (let i = 0; i < 9; i++) reader.streamSnapshot(`live-${i}`, [{ ...USER, id: `user-${i}` }]);
@@ -244,6 +267,45 @@ test('relay: invalid discovery cannot downgrade a published pin or send credenti
   for (const computer of [{ ...COMPUTER, relayClientUrl: 'wss://untrusted.example/client' }, { ...COMPUTER, computerIdentity: { keyId: 'broken' } }, {}]) {
     const r = rig(t);
     void (r.computer(computer), await r.stream.sync(), assert.equal(r.clients.length, 0), assert.equal(r.stream.healthy('session'), false), assert.equal(r.warnings.length, 1));
+  }
+});
+test('cloud pagination includes an exact byte boundary and moves one entry back for one extra byte', async () => {
+  const source = { sessionId: 'session', busy: false, createdAt: 0 };
+  const text = '漢\t"a'.repeat(3500);
+  const raw = Array.from({ length: 31 }, (_, seq) => ({ ...ASSISTANT, seq, id: `m${seq}`, content: [{ type: 'text', text }] }));
+  const size = () => Buffer.byteLength(JSON.stringify(cloudEntries(parsed(raw))));
+  raw[0].content[0].text += 'x'.repeat(900_000 - size());
+  assert.equal(size(), 900_000);
+  for (const extra of ['', 'y']) {
+    const reader = new CloudThreadReader(() => new FactoryApi(KEY), { now: () => 1000 });
+    raw[0].content[0].text += extra;
+    reader.streamSnapshot(source.sessionId, raw);
+    const page = await reader.read(source);
+    assert.equal(page.hasMore, !!extra);
+    assert.deepEqual(page.entries, cloudEntries(parsed(raw)).slice(extra.length));
+    if (extra) assert.deepEqual((await reader.read(source, page.entries[0].seq)).entries, cloudEntries(parsed(raw)).slice(0, 1));
+  }
+});
+test('cloud pages retain UTF-8 limits and refresh after busy transitions and retractions', async () => {
+  const reader = new CloudThreadReader(() => new FactoryApi(KEY), { now: () => 1000 });
+  const source = { sessionId: 'session', busy: true, createdAt: 0 };
+  const text = '漢'.repeat(4000);
+  reader.streamSnapshot(
+    'session',
+    Array.from({ length: 100 }, (_, seq) => ({ ...ASSISTANT, seq, id: `m${seq}`, content: [{ type: 'text', text }] })),
+  );
+  const first = await reader.read(source);
+  assert.ok(first.hasMore && first.entries.length < 100);
+  assert.ok(Buffer.byteLength(JSON.stringify(first.entries)) <= 900_000);
+  assert.ok(Buffer.byteLength(JSON.stringify(first.entries)) + Buffer.byteLength(text) > 900_000);
+  reader.streamEvent('session', IDLE);
+  assert.deepEqual(await reader.read(source), first);
+  reader.streamEvent('session', { type: 'assistant_message_retracted', messageId: 'm99' });
+  assert.equal((await reader.read(source)).entries.at(-1)?.seq, first.entries.at(-2)?.seq);
+  reader.streamSnapshot('session', [{ ...CALL, seq: 101 }]);
+  for (const busy of [true, false, true]) {
+    const row = (await reader.read({ ...source, busy })).presentation?.rows.at(-1);
+    assert.ok(row?.kind === 'activity' && row.live === busy);
   }
 });
 test('reader: healthy streams slow REST reads and stale pages never clobber deltas or canonical results', async () => {

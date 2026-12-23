@@ -178,6 +178,10 @@ function extractRow(cols: number, getCell: (col: number) => ServerCellData): { r
   }
   return { runs: row.finish(), spans: EMPTY_SPANS };
 }
+export function visibleRuns({ core }: ServerTerminal): Run[][] {
+  const cols = core.getCols();
+  return Array.from({ length: core.getRows() }, (_, y) => extractRow(cols, (x) => core.getCell(y, x)).runs);
+}
 type MergedSpan = RowSpan & { y: number; rows: number };
 type PreviewRow = { id: number | null | undefined; key: string; spans: readonly RowSpan[] };
 const previewRows = new WeakMap<ServerTerminal, PreviewRow[]>();
@@ -274,6 +278,11 @@ export function snapshotScreen(term: ServerTerminal, last: string[]): ScreenFram
   void ((last[rows + 1] = placementsKey), (last[rows + 2] = String(cols)), (last.length = rows + 3));
   let sent = deliveredImages.get(last);
   if (!sent || full) void ((sent = new Map()), deliveredImages.set(last, sent));
+  else if (placementsChanged && sent.size) {
+    // A viewer joining while an image is absent will need its pixels when it returns.
+    const visible = new Set(placements.map((p) => p.id));
+    for (const id of sent.keys()) if (!visible.has(id)) sent.delete(id);
+  }
   const images: Record<number, ScreenImage> = {};
   let imagesChanged = false;
   if (placements.length)

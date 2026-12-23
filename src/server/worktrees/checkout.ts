@@ -107,7 +107,7 @@ export abstract class FloorCheckout {
   private branchFor(start: 'main' | 'checkout'): string | undefined {
     return start === 'main' || this.selectedBranch() ? (this.baseBranch() ?? this.currentBranch()) : this.currentBranch();
   }
-  startOf(start: WorktreeStart): { base: string; from?: string; note?: string; existingHeads?: string[] } {
+  startOf(start: WorktreeStart): { base: string; from?: string; note?: string } {
     if (typeof start === 'object') return { base: start.commit, from: start.branch };
     const snap = this.readRefSnapshot();
     const selected = this.selectedBranch();
@@ -115,16 +115,15 @@ export abstract class FloorCheckout {
     const fallbackDefault = snap.originHead ?? ['main', 'master'].find((b) => snap.remotes.has(b) || snap.heads.has(b));
     const from = start === 'main' || selected ? (selected ?? fallbackDefault ?? cur) : cur;
     if (selected && from && !snap.heads.has(from) && !snap.remotes.has(from)) throw new Error(`The selected floor branch ${from} no longer exists`);
-    const existingHeads = [...snap.heads.keys()];
     const head = (cur ? snap.heads.get(cur) : undefined) ?? this.gitSync(['rev-parse', 'HEAD']);
-    if (!from) return { base: head, existingHeads };
+    if (!from) return { base: head };
     const local = from === cur ? head : snap.heads.get(from);
     const remote = snap.remotes.get(from);
-    if (!remote) return { from, base: local ?? head, existingHeads };
-    if (local === remote || !local || this.isAncestor(local, remote)) return { from, base: remote, existingHeads };
-    if (this.isAncestor(remote, local)) return { from, base: local, existingHeads };
+    if (!remote) return { from, base: local ?? head };
+    if (local === remote || !local || this.isAncestor(local, remote)) return { from, base: remote };
+    if (this.isAncestor(remote, local)) return { from, base: local };
     const n = Number(this.gitSync(['rev-list', '--count', local, '--not', remote]));
-    return { from, base: remote, note: `starts from origin/${from}, without the ${n} commit${n === 1 ? '' : 's'} on ${from} that origin doesn't have`, existingHeads };
+    return { from, base: remote, note: `starts from origin/${from}, without the ${n} commit${n === 1 ? '' : 's'} on ${from} that origin doesn't have` };
   }
   fetch(start: 'main' | 'checkout' = 'checkout'): Promise<void> | undefined {
     const from = this.branchFor(start);
@@ -209,7 +208,7 @@ export abstract class FloorCheckout {
     const current = this.currentBranch();
     const latest = this.commitOf(`refs/remotes/origin/${main}`);
     const head = this.commitOf('HEAD');
-    if (current === main && (!latest || (head && this.isAncestor(latest, head)))) return { branch: main, main };
+    if (current === main && (!latest || (head && (latest === head || this.isAncestor(latest, head))))) return { branch: main, main };
     const kept = (why: string, branch = current): Freshened => ({ kept: why, main, ...(branch ? { branch } : {}) });
     const working = (names: string[]) => `${names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`} ${names.length === 1 ? 'is' : 'are'} working in it`;
     if (busy.length) return kept(working(busy));
@@ -248,8 +247,9 @@ export abstract class FloorCheckout {
   }
   delivered(pulls: readonly { state: string; headRefName: string; headRefOid?: string }[]): boolean {
     const branch = this.currentBranch();
+    if (!branch || !pulls.some((p) => p.state === 'MERGED' && p.headRefName === branch && p.headRefOid)) return false;
     const head = this.commitOf('HEAD');
-    return !branch || !head || branch === this.baseBranch() ? false : pulls.some((p) => p.state === 'MERGED' && p.headRefName === branch && p.headRefOid === head);
+    return !!head && branch !== this.baseBranch() && pulls.some((p) => p.state === 'MERGED' && p.headRefName === branch && p.headRefOid === head);
   }
   caughtUp(at: { commit: string; branch?: string }): { commit: string; branch?: string } {
     const remote = at.branch ? this.commitOf(`refs/remotes/origin/${at.branch}`) : undefined;
@@ -259,13 +259,13 @@ export abstract class FloorCheckout {
     return this.commitOf(`refs/remotes/origin/${branch}`) ? this.fetchBranch(branch) : undefined;
   }
   private midOperation(): boolean {
-    return ['MERGE_HEAD', 'rebase-merge', 'rebase-apply', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG'].some((p) => {
-      try {
-        return existsSync(path.resolve(this.dir, this.gitSync(['rev-parse', '--git-path', p])));
-      } catch {
-        return false;
-      }
-    });
+    const paths = ['MERGE_HEAD', 'rebase-merge', 'rebase-apply', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG'];
+    try {
+      const files = this.gitSync(['rev-parse', ...paths.flatMap((p) => ['--git-path', p])]).split('\n');
+      return files.length !== paths.length || files.some((file) => existsSync(path.resolve(this.dir, file)));
+    } catch {
+      return true;
+    }
   }
   private commitOf(ref: string): string | undefined {
     try {
@@ -320,7 +320,7 @@ export abstract class FloorCheckout {
     }
   }
   async pushedBranch(candidates: (string | undefined)[], not: string): Promise<string | undefined> {
-    for (const c of candidates) {
+    for (const c of new Set(candidates)) {
       if (!c || c === not) continue;
       try {
         return await this.git(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${c}`]), c;
@@ -328,7 +328,21 @@ export abstract class FloorCheckout {
         // not on the remote (or never fetched)
       }
     }
-    return undefined;
+    // Match defaultBranch only when no preferred branch was pushed. A local-only main
+    // takes precedence over master, but cannot itself be a pull request base.
+    const remote = 'refs/remotes/origin/';
+    const head = await this.git(['symbolic-ref', '--quiet', `${remote}HEAD`]).catch(() => '');
+    if (head.startsWith(remote)) {
+      const branch = head.slice(remote.length);
+      if (branch === not || candidates.includes(branch)) return undefined;
+      return this.git(['rev-parse', '--verify', '--quiet', head]).then(
+        () => branch,
+        () => undefined,
+      );
+    }
+    const refs = (await this.git(['for-each-ref', '--format=%(refname)', 'refs/heads/main', `${remote}main`, `${remote}master`]).catch(() => '')).split('\n');
+    const base = refs.includes('refs/heads/main') || refs.includes(`${remote}main`) ? 'main' : 'master';
+    return base !== not && refs.includes(remote + base) ? base : undefined;
   }
   protected gitSync(args: string[], cwd = this.dir): string {
     return execFileSync('git', args, { cwd, env: this.env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 20_000 }).trim();

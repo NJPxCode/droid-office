@@ -4,6 +4,12 @@ import type { WorktreeState } from '../../shared/protocol.js';
 export const WORKTREES_DIR = path.join('.droid-office', 'worktrees');
 export const BRANCH_PREFIX = 'office/';
 export const WORKSPACE_FILES = new Set(['AGENTS.md']);
+// Git moves the branch log on rename, but recreates it on delete and reuse, even at the same tip.
+export function branchLogIdentity(commonDir: string | undefined, branch: string): string | undefined {
+  if (!commonDir) return;
+  const log = statSync(path.join(commonDir, 'logs/refs/heads', branch), { bigint: true, throwIfNoEntry: false });
+  if (log?.isFile() && log.birthtimeNs > 0n) return `${log.dev}:${log.ino}:${log.birthtimeNs}`;
+}
 export const workspaceOf = (info: { worktree?: { path: string }; repos?: unknown[] }): string | undefined => (!info.worktree ? undefined : info.repos?.length ? path.dirname(info.worktree.path) : info.worktree.path);
 export function describeWork(s: WorktreeState): string {
   if (s.error) return `could not check it (${s.error})`;
@@ -47,6 +53,18 @@ export function within(root: string, p: string): boolean {
 export function isDir(p: string): boolean {
   try {
     return statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+// Check both directions. With a missing .git pointer Git can silently walk up
+// to the floor checkout; a copied pointer may identify a different worker.
+export function linkedCheckout(dir: string, common: string | undefined): boolean {
+  const dirs = resolveGitDirs(dir);
+  if (!dirs || real(dirs.commonDir) !== common) return false;
+  try {
+    const target = readFileSync(path.join(dirs.gitDir, 'gitdir'), 'utf8').trim();
+    return real(path.resolve(dirs.gitDir, target)) === path.join(real(dir), '.git');
   } catch {
     return false;
   }

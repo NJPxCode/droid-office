@@ -514,9 +514,10 @@ export class LimitAutoContinueCoordinator {
     const factory = this.opts.factory();
     const now = this.now();
     for (const [key, entry] of this.managers) {
-      const snaps = new Map(entry.manager.listSnapshots().map((s) => [s.info.id, s]));
+      let snaps: Map<string, LimitManagedWorker> | undefined;
       for (const t of this.trackers.values()) {
         if (t.managerKey !== key || !t.paused) continue;
+        snaps ??= new Map(entry.manager.listSnapshots().map((s) => [s.info.id, s]));
         const snap = snaps.get(t.workerId);
         if (!snap) continue;
         if (this.clearDisabledPause(entry.manager, t, snap.info.id)) continue;

@@ -96,6 +96,51 @@ test('one socket per connection; request receipts confirm actions, and disconnec
   void (again.open(), assert.deepEqual(again.sent, []), ws.message({ t: 'toast', text: 'late data' }), assert.equal(messages, 1), unsubscribe(), off(), again.message({ t: 'toast', text: 'ignored' }));
   void (assert.equal(messages, 1), assert.deepEqual(statuses, [true, false, true]));
 });
+test('closing Log preserves a terminal, then downgrades to preview until Thread closes', async (t) => {
+  const net = network(t);
+  await net.connect();
+  const ws = FakeSocket.created[0]!;
+  ws.open();
+  const terminal = {},
+    log = {},
+    thread = {};
+  net.workerView('w', terminal, true);
+  net.workerView('w', log, true);
+  net.workerView('w', log, null);
+  net.workerView('w', thread, false);
+  assert.deepEqual(
+    ws.sent.map((s) => JSON.parse(s)),
+    [
+      { t: 'worker.attach', workerId: 'w' },
+      { t: 'worker.attach', workerId: 'w', additional: true },
+    ],
+  );
+  net.workerView('w', terminal, null);
+  net.workerView('w', log, true);
+  net.workerView('w', log, null);
+  net.workerView('w', thread, null);
+  assert.deepEqual(
+    ws.sent.slice(2).map((s) => JSON.parse(s)),
+    [
+      { t: 'worker.attach', workerId: 'w', stream: false },
+      { t: 'worker.attach', workerId: 'w' },
+      { t: 'worker.attach', workerId: 'w', stream: false },
+      { t: 'worker.detach', workerId: 'w' },
+    ],
+  );
+});
+test('worktree hire confirmation covers fetch plus checkout without replaying', async (t) => {
+  const net = network(t);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await net.connect();
+  const ws = FakeSocket.created[0]!;
+  ws.open();
+  const pending = net.request({ t: 'worker.spawn', deskId: 'auto', worktree: true });
+  t.mock.timers.tick(75_000);
+  ws.message({ t: 'action.result', requestId: JSON.parse(ws.sent[0]!).requestId, ok: true, workerId: 'new' });
+  assert.equal((await pending).workerId, 'new');
+  assert.equal(ws.sent.length, 1);
+});
 test('401 and 4401 stop retries; delayed authorization cannot resurrect a closed socket', async (t) => {
   void (network(t), t.mock.timers.enable({ apis: ['setTimeout'] }));
   let rejected = 0;

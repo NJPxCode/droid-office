@@ -150,7 +150,7 @@ export function createWorkerActions(host: WorkerActionsHost) {
         where,
         worktree: w.worktree,
         repos: w.repos?.length ? [w.worktree.path.split(/[\\/]/).pop() ?? 'its own', ...w.repos.map((r) => r.name)] : undefined,
-        ask: () => net.send({ t: 'worker.worktree', workerId: id }),
+        ask: (inspectionId) => net.send({ t: 'worker.worktree', workerId: id, inspectionId }),
         onConfirm: (cleanup) => net.send({ t: 'worker.kill', workerId: id, cleanup }),
       });
       return;

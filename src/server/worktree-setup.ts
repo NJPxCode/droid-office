@@ -1,7 +1,8 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import {
   INCLUDE_FILE,
   PROJECT_FILES,
@@ -102,18 +103,25 @@ export function inspectCommit(dir: string, base: string): SetupInputs {
   inspectProjects(inputs, dir, base);
   return inputs;
 }
+const needsProjects = (inputs: SetupInputs) => !inputs.suggestion && !inputs.error && !inputs.repo?.error && !hasRepoSetup(inputs);
+const PROJECT_ERROR = 'Could not check the tracked projects for automatic setup. Recheck the floor or choose a custom command.';
+const EMPTY_TREE = ['hash-object', '-t', 'tree', '--stdin'];
+// ls-tree doesn't support glob pathspecs. Diff against Git's empty tree to filter by name and retain file modes.
+function projectArgs(empty: string, base: string) {
+  return ['diff-tree', '--no-renames', '--raw', '-r', '-z', empty.trim(), base, '--', ...PROJECT_FILES.map((name) => `:(glob)**/${name}`)];
+}
+function projectSuggestion(listing: string) {
+  const entries = listing.split('\0');
+  const files = new Set<string>();
+  for (let i = 0; i + 1 < entries.length; i += 2) if (entries[i].startsWith(':000000 100')) files.add(entries[i + 1]);
+  return suggestNestedSetup(files);
+}
 function inspectProjects(inputs: SetupInputs, dir: string, base: string) {
-  if (inputs.suggestion || inputs.error || inputs.repo?.error || hasRepoSetup(inputs)) return;
+  if (!needsProjects(inputs)) return;
   try {
-    // ls-tree doesn't support glob pathspecs. Diff against Git's empty tree to filter by name and retain file modes.
-    const empty = gitRead(dir, ['hash-object', '-t', 'tree', '--stdin']).trim();
-    const paths = PROJECT_FILES.map((name) => `:(glob)**/${name}`);
-    const entries = gitRead(dir, ['diff-tree', '--no-renames', '--raw', '-r', '-z', empty, base, '--', ...paths]).split('\0');
-    const files = new Set<string>();
-    for (let i = 0; i + 1 < entries.length; i += 2) if (entries[i].startsWith(':000000 100')) files.add(entries[i + 1]);
-    inputs.suggestion = suggestNestedSetup(files);
+    inputs.suggestion = projectSuggestion(gitRead(dir, projectArgs(gitRead(dir, EMPTY_TREE), base)));
   } catch {
-    inputs.error = 'Could not check the tracked projects for automatic setup. Recheck the floor or choose a custom command.';
+    inputs.error = PROJECT_ERROR;
   }
 }
 const hasRepoSetup = (inputs: SetupInputs) => inputs.repo?.setup !== undefined || inputs.repo?.copy !== undefined;
@@ -123,19 +131,21 @@ export function planKey(plan: Pick<SetupStep, 'setup' | 'copy'>) {
     .digest('hex')
     .slice(0, 20);
 }
+function settings(dataDir: string): { saved?: WorktreeSetupOverride; overrideError?: string } {
+  try {
+    return { saved: readOverride(dataDir) };
+  } catch (err) {
+    return { overrideError: (err as Error).message };
+  }
+}
 export function setupState(floor: string, checkout: string, dataDir: string, git: boolean, preview?: SetupInputs, branch?: string): WorktreeSetupState {
   const inputs = preview ?? (git ? inspectCheckout(checkout) : {});
-  let saved: WorktreeSetupOverride | undefined;
-  let overrideError: string | undefined;
-  if (git) {
-    try {
-      saved = readOverride(dataDir);
-    } catch (err) {
-      overrideError = (err as Error).message;
-    }
-  }
+  const config = git ? settings(dataDir) : undefined;
+  if (!preview && config?.saved?.automatic) inspectProjects(inputs, checkout, 'HEAD');
+  return resolveState(floor, git, inputs, config ?? {}, branch);
+}
+function resolveState(floor: string, git: boolean, inputs: SetupInputs, { saved, overrideError }: ReturnType<typeof settings>, branch?: string): WorktreeSetupState {
   const configured = hasRepoSetup(inputs);
-  if (!preview && saved?.automatic) inspectProjects(inputs, checkout, 'HEAD');
   const error = overrideError ?? (saved && !saved.automatic ? undefined : inputs.error);
   const fallback = resolveSetup(inputs);
   // A reviewed suggestion is not a permanent override. A committed setup takes over and a changed plan needs review.
@@ -149,31 +159,77 @@ export function setupState(floor: string, checkout: string, dataDir: string, git
     .slice(0, 20);
   return { floor, git, ...inputs, branch, override, resolved, warning, error, revision };
 }
-export function setupStep(root: string, dir: string, dataDir: string, label?: string): SetupStep | undefined {
-  const state = setupState('', dir, dataDir, true);
+function setupCandidate(root: string, dir: string, state: WorktreeSetupState, label?: string): SetupStep {
   const r = state.resolved;
-  let problem = state.error ?? (!state.override ? state.repo?.error : undefined);
-  if (!r.setup && !problem) {
-    try {
-      if (!listCopies(root, r.copy).length) return undefined;
-    } catch {
-      problem = 'Could not list the files to copy from the checkout.';
-    }
-  }
+  const problem = state.error ?? (!state.override ? state.repo?.error : undefined);
   const from = r.setupFrom === 'office' ? 'set for this floor in Settings' : r.setupFrom === 'repo' ? `from ${SETUP_FILE}` : r.setupFrom === 'detected' ? `from ${r.detectedFrom?.join(' and ')}` : undefined;
   return { dir, root, ...(label ? { label } : {}), ...(r.setup ? { setup: r.setup, from } : {}), copy: r.copy, ...(problem ? { problem } : {}) };
 }
-function listCopies(root: string, patterns: string[]): string[] {
-  if (!patterns.length) return [];
-  return gitRead(root, ['ls-files', '-z', '--others', '--ignored', ...patterns.map((p) => `--exclude=${p}`), '--', '.', ':(exclude).droid-office'], 64 * 1024 * 1024)
-    .split('\0')
-    .filter((e) => e && !e.endsWith('/') && !e.split('/').some((p) => p === '.droid-office' || p === '.git'));
+// Limit Git's walk to possible top-level names. The original ignore patterns still decide every match.
+function copyPaths(patterns: string[]): string[] {
+  const prefixes = new Set<string>();
+  for (const pattern of patterns) {
+    const prefix = /^\/([\w.-]+)/.exec(pattern)?.[1];
+    if (!prefix || prefix === '.' || prefix === '..') return ['.'];
+    prefixes.add(`:(icase)${prefix}*`);
+  }
+  return [...prefixes];
+}
+function copyArgs(patterns: string[]) {
+  return ['ls-files', '-z', '--others', '--ignored', ...patterns.map((p) => `--exclude=${p}`), '--', ...copyPaths(patterns), ':(exclude).droid-office'];
+}
+const COPY_LIMIT = 64 * 1024 * 1024;
+const COPY_ERROR = 'Could not list the files to copy from the checkout.';
+const hasCopies = (listed: string) => listed.split('\0').some((e) => e && !e.endsWith('/') && !e.split('/').some((p) => p === '.droid-office' || p === '.git'));
+export function setupStep(root: string, dir: string, dataDir: string, label?: string): SetupStep | undefined {
+  const step = setupCandidate(root, dir, setupState('', dir, dataDir, true), label);
+  if (step.setup || step.problem) return step;
+  try {
+    return step.copy.length && hasCopies(gitRead(step.root, copyArgs(step.copy), COPY_LIMIT)) ? step : undefined;
+  } catch {
+    return { ...step, problem: COPY_ERROR };
+  }
+}
+const execFileAsync = promisify(execFile);
+async function gitReadAsync(cwd: string, args: string[], maxBuffer = 16 * 1024 * 1024) {
+  const read = execFileAsync('git', args, { cwd, encoding: 'utf8', timeout: 5000, maxBuffer, env: { ...process.env, GIT_NO_LAZY_FETCH: '1' } });
+  read.child.stdin?.end();
+  return (await read).stdout;
+}
+export async function hireSetupStep(root: string, dir: string, dataDir: string, label?: string) {
+  const config = settings(dataDir);
+  const inputs = inspectCheckout(dir);
+  if (config.saved?.automatic && needsProjects(inputs)) {
+    try {
+      const empty = await gitReadAsync(dir, EMPTY_TREE);
+      inputs.suggestion = projectSuggestion(await gitReadAsync(dir, projectArgs(empty, 'HEAD')));
+    } catch {
+      inputs.error = PROJECT_ERROR;
+    }
+  }
+  const step = await checkCopies(setupCandidate(root, dir, resolveState('', true, inputs, config), label));
+  return {
+    step,
+    validate() {
+      if (JSON.stringify(config) !== JSON.stringify(settings(dataDir))) throw new Error('Worktree setup changed during checkout. Hire again to use the new settings.');
+    },
+  };
+}
+async function checkCopies(step: SetupStep): Promise<SetupStep | undefined> {
+  if (step.setup || step.problem) return step;
+  if (!step.copy.length) return undefined;
+  try {
+    return hasCopies(await gitReadAsync(step.root, copyArgs(step.copy), COPY_LIMIT)) ? step : undefined;
+  } catch {
+    return { ...step, problem: COPY_ERROR };
+  }
 }
 export const planFile = (dataDir: string, workerId: string) => path.join(dataDir, PLANS_DIR, `${workerId}.json`);
 export function writePlan(dataDir: string, workerId: string, steps: SetupStep[]): string {
   const file = planFile(dataDir, workerId);
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  return writeFileSync(file, JSON.stringify({ steps, key: steps.length === 1 ? planKey(steps[0]) : undefined }), { mode: 0o600 }), file;
+  const planned = steps.map((step) => (step.copy?.length ? { ...step, paths: copyPaths(step.copy) } : step));
+  return writeFileSync(file, JSON.stringify({ steps: planned, key: steps.length === 1 ? planKey(steps[0]) : undefined }), { mode: 0o600 }), file;
 }
 export function writeSetupScript(dataDir: string): string {
   const file = path.join(dataDir, SCRIPT_FILE);
@@ -207,7 +263,7 @@ function report(body) {
 
 function copy(step) {
   if (!step.copy.length) return;
-  const args = ['ls-files', '-z', '--others', '--ignored', ...step.copy.map(p => '--exclude=' + p), '--', '.', ':(exclude).droid-office'];
+  const args = ['ls-files', '-z', '--others', '--ignored', ...step.copy.map(p => '--exclude=' + p), '--', ...(step.paths ?? ['.']), ':(exclude).droid-office'];
   const listed = execFileSync('git', args, { cwd: step.root, encoding: 'utf8', timeout: 10000, maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }).split('\\0');
   const copied = [];
   const errors = [];

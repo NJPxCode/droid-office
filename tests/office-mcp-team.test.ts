@@ -52,7 +52,7 @@ async function rig(t: { after(fn: () => void | Promise<void>): void }, options: 
     hire: (...args) => {
       if (refusal) return refusal;
       hired.push(args);
-      const [deskId, , , worktree, choice, lead, from] = args;
+      const [deskId, , , worktree, choice, lead, { from, task }] = args;
       const id = `sub${hired.length}`;
       const sub = worker(id, {
         name: ['Pixel', 'Byte'][hired.length - 1] ?? id,
@@ -60,6 +60,7 @@ async function rig(t: { after(fn: () => void | Promise<void>): void }, options: 
         lead,
         status: 'working',
         createdAt: hired.length + 1,
+        task,
         model: choice.model ?? 'claude-opus-5-5',
         effort: choice.effort,
         ...(worktree ? { worktree: { path: `.droid-office/worktrees/${id}`, branch: `office/${id}`, base: 'abc', from } } : {}),
@@ -70,10 +71,6 @@ async function rig(t: { after(fn: () => void | Promise<void>): void }, options: 
     resume: (id, message) => (resumed.push([id, message]), undefined),
     kill: async (id) => (people.delete(id), team.onWorkerGone(id), { note: 'Kept its worktree' }),
     tail: (id, lines) => (tails.push([id, lines]), people.get(id)?.status === 'starting' ? undefined : Array.from({ length: lines }, (_, i) => `line ${i + 1}`).join('\n')),
-    setTask: (id, task) => {
-      const w = people.get(id);
-      if (w) w.task = task;
-    },
     fetchStart: async (id, from) => void fetched.push([id, from]),
   };
   const team = new Team(workers, {
@@ -323,7 +320,8 @@ test('hiring preserves the literal brief, uses nearest desk and a worktree, and 
   const brief = "Don't expand $HOME or `this`.\nRun tests.";
   const result = await r.hire({ brief, model: 'glm-5.3-flash', effort: 'high', from: 'origin/main' });
   assert.equal(result.isError, undefined);
-  assert.deepEqual(r.hired[0], ['desk-3', 'Nibble', brief, true, { model: 'glm-5.3-flash', effort: 'high' }, 'lead', 'origin/main']);
+  assert.deepEqual(r.hired[0].slice(0, 6), ['desk-3', 'Nibble', brief, true, { model: 'glm-5.3-flash', effort: 'high' }, 'lead']);
+  assert.equal(r.hired[0][6].from, 'origin/main');
   assert.deepEqual(r.fetched, [['lead', 'origin/main']]);
   assert.equal(result.body.worker.task, 'Fix login');
   assert.equal(result.body.worker.worktree.path, path.join(r.dir, '.droid-office/worktrees/sub1'));

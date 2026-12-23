@@ -451,7 +451,7 @@ export class CloudFeature extends SliceFeature<'cloud'> {
     return { computerId: host.id, computerName: host.name, provider: host.providerType, ...where, ...(host.remoteUser ? { remoteUser: host.remoteUser } : {}), ...envPart };
   }
   releaseSsh = async (api: FactoryApi, target: fc.SshWorker): Promise<boolean> => !target.instance || this.deleteInstance(api, target.computerId);
-  async hire(api: FactoryApi, body: Record<string, unknown>, by: string): Promise<WorkerInfo> {
+  async hire(api: FactoryApi, body: Record<string, unknown>, by: string, checkModel?: () => string | undefined): Promise<WorkerInfo> {
     const h = this.validateHire(body, false);
     const deskId = str(body.deskId, 32);
     const effort = isAgentEffort(body.effort) ? body.effort : undefined;
@@ -467,6 +467,8 @@ export class CloudFeature extends SliceFeature<'cloud'> {
     try {
       const r = await this.resolveHost(api, h);
       ({ host, where, instance: inst, catchUp } = r);
+      const denied = checkModel?.();
+      if (denied) throw badRequest(denied);
       const ss = { interactionMode: 'auto', autonomyLevel: autonomy, ...(h.model ? { model: h.model } : {}), ...(effort ? { reasoningEffort: effort } : {}) };
       made = await api.post('/sessions', { computerId: host.id, ...where, sessionSettings: ss });
       if (typeof made?.sessionId !== 'string' || !made.sessionId) throw new HttpError(502, "Factory made no session (it didn't say which)");
@@ -764,7 +766,7 @@ export function mountCloud(registry: FactoryRegistry, opts: Omit<CloudOptions, '
   return {
     feature,
     message,
-    hire: (body: Record<string, unknown>, by: string) => withApi((api) => feature.hire(api, body, by)),
+    hire: (body: Record<string, unknown>, by: string, checkModel?: () => string | undefined) => withApi((api) => feature.hire(api, body, by, checkModel)),
     prepareSsh: (body: Record<string, unknown>) => withApi((api) => feature.prepareSsh(api, body)),
     releaseSsh: async (t: fc.SshWorker): Promise<string | undefined> =>
       !t.instance

@@ -370,7 +370,7 @@ test('End-to-end Tailnet image exchange: upload -> team_hire / team_message / of
     },
     officeDefault: undefined,
     deskOccupied: (id) => [...people.values()].some((w) => w.deskId === id),
-    hire: (deskId, _by, prompt, _worktree, _choice, lead, _from, _branch, images) => {
+    hire: (deskId, _by, prompt, _worktree, _choice, lead, { images }) => {
       const id = `sub-${++seq}`;
       const relWt = path.join('.droid-office', 'worktrees', id);
       mkdirSync(path.join(alphaDir, relWt), { recursive: true });
@@ -420,7 +420,6 @@ test('End-to-end Tailnet image exchange: upload -> team_hire / team_message / of
     screenLines: () => screenRows,
     screenMenu: () => readMenu(screenRows),
     write: () => true,
-    setTask() {},
   };
   const renderedImages = new Map<string, RenderImage>();
   const fakeRenderer: WhiteboardRenderer = {

@@ -44,7 +44,7 @@ function fixture(t: { after(fn: () => void): void }) {
     get: (id) => people.get(id),
     officeDefault: undefined,
     deskOccupied: () => false,
-    hire: (deskId, _by, prompt, _worktree, _choice, boss, from) => {
+    hire: (deskId, _by, prompt, _worktree, _choice, boss, { from }) => {
       hired = { from, prompt };
       const next = { ...worker, id: 'next', name: 'Fixer', deskId, lead: boss };
       return people.set(next.id, next), next;
@@ -53,7 +53,6 @@ function fixture(t: { after(fn: () => void): void }) {
     resume: () => undefined,
     kill: async () => ({}),
     tail: () => '',
-    setTask() {},
   };
   const team = (opts: Partial<TeamOptions> = {}) => {
     const dataDir = path.join(dir, '.droid-office');

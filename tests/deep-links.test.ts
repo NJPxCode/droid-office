@@ -130,7 +130,6 @@ test('Office MCP tools and Grok Bot webhooks return clickable Tailscale deepLink
     resume: () => undefined,
     kill: async (wid) => (people.delete(wid), {}),
     tail: () => 'ready>',
-    setTask() {},
   };
   const team = new Team({ ...workers, get }, { dataDir: alphaDir, dir: alphaDir, git: false, settings: () => settings, toast() {} });
   const visits = new Visits({ ...workers, get, tell: workers.prompt, cancelTurn: () => false, turnScreen: () => undefined }, { on: () => settings.visits, emit() {} });

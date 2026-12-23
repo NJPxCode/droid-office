@@ -7,12 +7,14 @@ import java.io.File
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.serialization.json.*
 import org.junit.*
 import org.junit.Assert.*
 import org.junit.rules.TemporaryFolder
 class PhoneSessionTest {
     @get:Rule val folder = TemporaryFolder()
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test fun enrollmentWelcomeCrossFloorAnswerReceiptAndRevocationUseOneSession() = runBlocking {
         val base = "https://office.example"
         val job = SupervisorJob()
@@ -96,8 +98,35 @@ class PhoneSessionTest {
                 assertFalse(answer.isCompleted)
                 peer.text("""{"t":"action.result","ok":true,"requestId":${wire.getValue("requestId")}}""")
                 assertEquals(Answered.Sent, answer.await())
+                val clock = UnconfinedTestDispatcher()
+                val fork = async(clock) { connection.forkConfirmed("w", null, "upstairs") }
+                val request = sent.receive()
+                assertEquals("worker.fork", request.getValue("t").jsonPrimitive.content)
+                assertEquals("upstairs", request.getValue("requestFloor").jsonPrimitive.content)
+                clock.scheduler.advanceTimeBy(65_000L)
+                assertFalse(fork.isCompleted)
+                peer.text("""{"t":"action.result","ok":true,"workerId":"twin","requestId":${request.getValue("requestId")}}""")
+                assertEquals("twin", fork.await()?.workerId)
+                assertTrue(sent.tryReceive().isFailure)
                 val uncertain = async { answers.choose("w", menu, 2) }
                 sent.receive()
+                val view = Any()
+                val received = Channel<TermEvent>(Channel.UNLIMITED)
+                connection.workerView("w", view, true)
+                connection.listenTerminal("w") { received.trySend(it) }
+                assertTrue(sent.tryReceive().isFailure)
+                assertTrue(connection.goFloor("upstairs"))
+                assertEquals("floor.go", sent.receive().getValue("t").jsonPrimitive.content)
+                peer.text("""{"t":"floor.enter","floor":"upstairs","workers":[{"id":"w","status":"needs_input"}]}""")
+                assertEquals("worker.attach", sent.receive().getValue("t").jsonPrimitive.content)
+                peer.text("""{"t":"term.snapshot","workerId":"w","data":"YWJj","format":"ghostty-v1"}""")
+                assertTrue(received.receive() is TermEvent.Snapshot)
+                assertTrue(connection.send(ClientMsg.termInput("w", "x")))
+                assertEquals("term.input", sent.receive().getValue("t").jsonPrimitive.content)
+                peer.text("""{"t":"term.data","workerId":"w","data":"x"}""")
+                assertEquals(TermEvent.Data("x"), received.receive())
+                connection.workerView("w", view, null)
+                assertEquals("worker.detach", sent.receive().getValue("t").jsonPrimitive.content)
                 peer.closed(4401, "Unpaired")
                 assertEquals(Answered.Unconfirmed, uncertain.await())
                 connection.link.first { it.phase == Phase.Unauthorized }

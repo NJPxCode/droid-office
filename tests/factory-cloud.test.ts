@@ -377,6 +377,25 @@ test('hire on an Environment: a computer of its own, waited for, the session in 
   assert.ok(!f.calls.some((c) => c.path === '/sessions/s1/interrupt'), 'deleting the computer stops the session anyway');
   void (assert.ok(f.calls.some((c) => c.method === 'DELETE' && c.path === `/computers/${INSTANCE.id}`)), assert.deepEqual(r.deleted, [INSTANCE.id]));
 });
+test('a changed model policy releases the Environment computer and desk before creating a session', async (t) => {
+  let allowed = true;
+  const f = factory({
+    'POST /computers': () => json(201, INSTANCE),
+    [`GET /computers/${INSTANCE.id}`]: () => {
+      allowed = false;
+      return json(200, { ...INSTANCE, status: 'active' });
+    },
+    [`DELETE /computers/${INSTANCE.id}`]: () => new Response(null, { status: 204 }),
+  });
+  const r = rig(t, f, { environments: () => envs() });
+  await assert.rejects(
+    r.feature.hire(f.api, envHire(), 'Bot', () => (allowed ? undefined : 'Model no longer allowed')),
+    /Model no longer allowed/,
+  );
+  assert.ok(!f.calls.some((c) => c.path === '/sessions'));
+  assert.ok(f.calls.some((c) => c.method === 'DELETE' && c.path === `/computers/${INSTANCE.id}`));
+  assert.equal(r.cloud.deskTaken(DESK[0].id), false);
+});
 test('hire on an Environment: a typed folder wins, a failure deletes the computer, and one not built yet is refused', async (t) => {
   let session = json(201, { sessionId: 's2' });
   let deletes = 0;

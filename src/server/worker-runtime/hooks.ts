@@ -90,6 +90,7 @@ export class WorkerHooks {
       void ((w.rewindFork = undefined), (w.info.sessionId = session), (w.pendingFork = undefined), w.subSessions.clear(), w.lastTool.clear(), (w.currentTool = undefined), (w.completedTool = undefined), w.activeTool.clear());
       void ((w.bootBlocked = false), (w.settingUp = false), (w.queued = 0), (w.sentQueue = []), (w.info.activity = undefined), this.context.setStatus(w, 'idle'), this.context.delivery.sendLaunchPrompt(w));
     } else if (event === 'UserPromptSubmit') {
+      w.turnEpoch++;
       void ((w.bootBlocked = false), (w.currentTool = undefined), (w.info.action = undefined), delete w.info.limitPause, delete w.limitPauseHitAt, delete w.limitPauseRestoreEffort);
       if (typeof report.prompt === 'string') {
         // A team hire's first submission wraps the assignment in Office instructions.
@@ -143,7 +144,7 @@ export class WorkerHooks {
     return !notes.length ? undefined : JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: officeSays(notes.join('\n\n')) } });
   }
   private stopped(w: Worker, report: Record<string, unknown>, replies: boolean): string | undefined {
-    if (w.queued > 0 && w.term && readDroidQueue(screenRows(w.term))?.length === 0) void ((w.queued = 0), (w.sentQueue = w.sentQueue.filter((s) => s.group !== 'queued')));
+    if (w.queued > 0 && w.term && readDroidQueue(screenRows(w))?.length === 0) void ((w.queued = 0), (w.sentQueue = w.sentQueue.filter((s) => s.group !== 'queued')));
     if (w.queued > 0) {
       w.queued--;
       const qi = w.sentQueue.findIndex((s) => s.group === 'queued');
@@ -163,7 +164,7 @@ export class WorkerHooks {
   settleStop(w: Worker, at: number, now = Date.now()) {
     if (w.stopAt !== at || this.context.closing() || this.context.get(w.info.id) !== w || !w.term) return;
     if (w.info.status !== 'working' && w.info.status !== 'needs_input') return;
-    const screen = readDroidScreen(screenRows(w.term));
+    const screen = readDroidScreen(screenRows(w));
     if (screen === 'asking' || (screen === 'busy' && now - w.outputAt < STOP_GRACE_MS) || this.awaitingBackground(w, now, 'stop')) return;
     this.context.setStatus(w, 'done');
   }
