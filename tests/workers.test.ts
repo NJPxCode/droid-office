@@ -155,6 +155,21 @@ test('Droid workers launch with their own hook overlay and resume the correct se
   )[2];
   assert.deepEqual(third.args.slice(-2), ['--resume', 'droid-1']);
 });
+test('an in-flight checkout reserves its desk and rolls back a cancelled hire without starting a worker', async (t) => {
+  const f = carryOnFixture(t);
+  const git = forkRepository(f);
+  const workers = manager(f, []);
+  const before = git('worktree', 'list', '--porcelain');
+  const pending = workers.spawnIsolated('desk-1', 'owner', undefined, 'shell', undefined, undefined, [], () => 'Floor changed');
+  assert.equal(workers.ownDesk('desk-1'), true);
+  assert.match(workers.spawn('desk-1', 'owner', undefined, false, 'shell') as string, /taken/);
+  assert.match((await workers.selectBranch(null)) ?? '', /checkout/);
+  assert.equal(await pending, 'Floor changed');
+  assert.equal(workers.ownDesk('desk-1'), false);
+  assert.equal(workers.list().length, 0);
+  assert.equal(git('worktree', 'list', '--porcelain'), before);
+  assert.equal(git('branch', '--list', 'office/*'), '');
+});
 test('a saved-session hire runs fresh worktree setup once and sends its follow-up only to that conversation', async (t) => {
   const f = carryOnFixture(t);
   forkRepository(f);
@@ -165,7 +180,7 @@ test('a saved-session hire runs fresh worktree setup once and sends its follow-u
   const picture = workers.stageImage('screen.png', bytes);
   assert.ok(picture);
   const session = '8a36e758-b79a-41ed-91c2-5611017d3bfb';
-  const worker = workers.spawn('desk-1', 'owner', 'Check this', true, 'agent', 'claude-haiku-5-5', 'high', [], undefined, [picture], undefined, undefined, undefined, session);
+  const worker = await workers.spawnIsolated('desk-1', 'owner', 'Check this', 'agent', 'claude-haiku-5-5', 'high', [picture], () => undefined, session);
   assert.ok(typeof worker !== 'string', String(worker));
   assert.equal(worker.sessionId, session);
   const cwd = path.join(f.root, worker.worktree!.path);
@@ -263,8 +278,7 @@ test('a named desk ignores other floors while automatic seats avoid them', (t) =
   isolateAgentEnvironment(f, t);
   const workers = manager(f, []);
   t.after(() => workers.shutdown());
-  const elsewhere = { worker: { name: 'Pixel' } as WorkerInfo, floorName: 'sabre' };
-  workers.holds = { desk: () => false, names: () => [], liveDeskElsewhere: (id) => (id === 'desk-1' ? elsewhere : undefined), liveNamesElsewhere: () => ['Pixel'] };
+  workers.holds = { desk: () => false, names: () => [], liveDeskElsewhere: (id) => id === 'desk-1', liveNamesElsewhere: () => ['Pixel'] };
   void (assert.equal(workers.deskOccupied('desk-1'), true, 'automatic picks treat it as taken'), assert.equal(workers.pickSeat(nextFreeSeat)?.id, 'desk-2'));
   const picked = workers.spawn('desk-1', 'owner');
   assert.equal(typeof picked, 'object', String(picked));

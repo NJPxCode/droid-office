@@ -87,7 +87,7 @@ export type FloorContext = {
   recheckFactoryLimits?(): Promise<void>;
   workerLabelsOn?(): boolean;
   floor(id: string): Floor | undefined;
-  liveDeskElsewhere?(floor: Floor, deskId: string): { worker: WorkerInfo; floorName: string } | undefined;
+  liveDeskElsewhere?(floor: Floor, deskId: string): boolean;
   liveNamesElsewhere?(floor: Floor): Iterable<string>;
   allNamesElsewhere?(floor: Floor): Iterable<string>;
   pullsChanged(floor: Floor): void;
@@ -232,7 +232,11 @@ export class Floor {
     this.workers.onBackgroundHold = (info) => this.team.leadRested(info.id);
     this.worktreeSetup = new FloorSetup(this.id, this.project, ctx.prompts, () => this.workers.worktreeStart());
     const own = this.workers;
-    const ownNames = () => own.list().map((w) => w.name.replace(/ 🐚$/, ''));
+    const ownNames = () =>
+      own
+        .list()
+        .map((w) => w.name.replace(/ 🐚$/, ''))
+        .concat([...own.reservedDesks.values()]);
     this.cloud = new CloudWorkers(
       dataDir,
       { deskTaken: (id) => own.ownDesk(id), names: ownNames, liveNamesElsewhere: () => ctx.liveNamesElsewhere?.(this) ?? [], allNamesElsewhere: () => ctx.allNamesElsewhere?.(this) ?? [], pool: { names: NAMES, colors: COLORS } },
@@ -246,7 +250,7 @@ export class Floor {
     this.workers.holds = {
       desk: (id) => this.cloud.deskTaken(id),
       names: () => this.cloud.names(),
-      liveDeskElsewhere: (id) => ctx.liveDeskElsewhere?.(this, id),
+      liveDeskElsewhere: (id) => ctx.liveDeskElsewhere?.(this, id) ?? false,
       liveNamesElsewhere: () => ctx.liveNamesElsewhere?.(this) ?? [],
       allNamesElsewhere: () => ctx.allNamesElsewhere?.(this) ?? [],
     };
@@ -528,8 +532,8 @@ export class Floor {
   private active(): boolean {
     return this.ctx.connections(this) > 0 || this.ctx.lent(this) || this.workers.list().some((w) => isBusy(w.status));
   }
-  refreshSetup() {
-    if (!this.plain && this.ctx.connections(this)) this.ctx.emit(this, { t: 'worktreeSetup', state: this.worktreeSetup.read() });
+  refreshSetup(state?: ReturnType<FloorSetup['read']>) {
+    if (!this.plain && this.ctx.connections(this)) this.ctx.emit(this, { t: 'worktreeSetup', state: state ?? this.worktreeSetup.read() });
   }
   info(): FloorInfo {
     const ws = this.everyone();

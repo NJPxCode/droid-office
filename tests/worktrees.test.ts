@@ -31,6 +31,22 @@ function fixture(t: { after(fn: () => void): void }) {
   };
   return { root, dir, git: (...args: string[]) => run(dir, ...args), commit: (file: string) => commit(dir, file), merge };
 }
+test('cancelled checkouts remove an untouched fetched tip but preserve commits made in the worktree', async (t) => {
+  const f = fixture(t);
+  const trees = new Worktrees(f.dir);
+  const ahead = f.merge('ahead');
+  f.git('fetch', 'origin');
+  const made = await trees.addForHire('ahead', 'main');
+  if (typeof made === 'string') throw new Error(made);
+  assert.equal(made.base, ahead);
+  assert.equal(await trees.cancelHire(made), undefined);
+  assert.equal(f.git('branch', '--list', made.branch), '');
+  const next = await trees.addForHire('changed', 'main');
+  if (typeof next === 'string') throw new Error(next);
+  f.git('-C', next.path, 'commit', '--allow-empty', '-qm', 'keep this');
+  assert.match((await trees.cancelHire(next)) ?? '', /Kept/);
+  assert.equal(f.git('-C', next.path, 'log', '-1', '--format=%s'), 'keep this');
+});
 test('MCP worktree creation accepts a new named branch but refuses collisions and invalid names', (t) => {
   const f = fixture(t);
   const trees = new Worktrees(f.dir);

@@ -18,6 +18,9 @@ export class FloorSetup {
     this.dataDir = path.join(project.dir, '.droid-office');
   }
   read(recheck = false): WorktreeSetupState {
+    return this.state(recheck);
+  }
+  private state(recheck: boolean, completed?: { failed: boolean; key: string }): WorktreeSetupState {
     const { dir, forge } = this.project;
     if (!this.project.branch) return setupState(this.id, dir, this.dataDir, false);
     let branch: string | undefined;
@@ -31,6 +34,7 @@ export class FloorSetup {
       inputs = { error: 'Could not inspect the starting commit. Check the floor branch and try again.' };
     }
     const state = setupState(this.id, dir, this.dataDir, true, inputs, branch);
+    if (completed && planKey(state.resolved) === completed.key) this.failedRevision = completed.failed ? state.revision : undefined;
     if (this.failedRevision === state.revision && state.warning !== 'invalid') state.warning = 'failed';
     const now = describeSetup(state.resolved);
     state.task = officePrompt(this.prompts, 'worktree.setup', { file: SETUP_FILE, include: INCLUDE_FILE, now, ...forgeVars(forge) });
@@ -53,7 +57,6 @@ export class FloorSetup {
     return this.read();
   }
   completed(failed: boolean, key: string) {
-    const state = this.read();
-    if (planKey(state.resolved) === key) this.failedRevision = failed ? state.revision : undefined;
+    return this.state(false, { failed, key });
   }
 }

@@ -115,10 +115,10 @@ test('plain floors, explicit no-ops, broken inputs, failed runs and stale or inv
   assert.equal(setup.read().revision, saved.revision);
   setup.completed(true, previousKey);
   assert.equal(setup.read().warning, undefined);
-  setup.completed(true, planKey(saved.resolved));
-  setup.completed(false, previousKey);
+  assert.equal(setup.completed(true, planKey(saved.resolved)).warning, 'failed');
+  assert.equal(setup.completed(false, previousKey).warning, 'failed');
   assert.equal(setup.read().warning, 'failed');
-  setup.completed(false, planKey(saved.resolved));
+  assert.equal(setup.completed(false, planKey(saved.resolved)).warning, undefined);
   assert.equal(setup.read().warning, undefined);
   writeFileSync(path.join(data, 'worktree-setup.json'), '{"setup":"oops","copy":[false]}');
   assert.match(setup.read().error!, /worktree-setup.json/);

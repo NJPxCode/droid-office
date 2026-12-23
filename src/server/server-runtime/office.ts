@@ -609,6 +609,8 @@ export async function startServer(cfg: Config) {
   });
   attachLimitManager(ORCHESTRATOR_ID, null, orchestrator.workers);
   const holds = new Set<string>();
+  const resuming = new Set<string>();
+  const pendingHires = new Set<Promise<void>>();
   const computerInUse = (cid: string) => [...floors.values()].flatMap((f) => f.everyone()).find((w) => w.ssh?.computerId === cid || w.cloud?.computerId === cid);
   const computerConflict = (cid: string) => {
     const existing = computerInUse(cid);
@@ -722,7 +724,7 @@ export async function startServer(cfg: Config) {
   const machine = new Machine(
     cfg.dataDir,
     cfg.maxWorkers,
-    () => [...floors.values()].reduce((n, f) => n + f.workers.list().length, 0),
+    () => [...floors.values()].reduce((n, f) => n + f.workers.list().length + f.workers.reservedDesks.size, 0),
     (state) => broadcast({ t: 'machine', state }),
   );
   machine.start();
@@ -738,7 +740,8 @@ export async function startServer(cfg: Config) {
         o
           .everyone()
           .filter((w) => !liveOnly || !isAsleep(w.status))
-          .map((w) => w.name),
+          .map((w) => w.name)
+          .concat([...o.workers.reservedDesks.values()]),
       ),
     ...(orchestrator.rosterAgent()?.worker ? [orchestrator.rosterAgent()!.worker.name] : []),
     ...remoteWorkers.list().map((b) => b.name),
@@ -815,10 +818,9 @@ export async function startServer(cfg: Config) {
     liveDeskElsewhere: (floor, deskId) => {
       for (const other of floors.values()) {
         if (other === floor) continue;
-        const holder = other.everyone().find((w) => w.deskId === deskId && !w.remote && !isAsleep(w.status));
-        if (holder) return { worker: holder, floorName: other.def.name };
+        if (other.workers.reservedDesks.has(deskId) || other.everyone().some((w) => w.deskId === deskId && !w.remote && !isAsleep(w.status))) return true;
       }
-      return undefined;
+      return false;
     },
     liveNamesElsewhere: (floor) => namesElsewhere(floor, true),
     allNamesElsewhere: (floor) => namesElsewhere(floor, false),
@@ -856,8 +858,7 @@ export async function startServer(cfg: Config) {
       floor.workers.onSetup = (w, phase, failures, key) => {
         telemetry.record({ src: 'server', surface: 'agent', type: 'worker.lifecycle', worker: w.id, floor: floor.id, sessionId: w.sessionId, d: { event: 'setup', phase, failures } });
         if (phase === 'done' && key && !w.repos?.length && !w.lead && !w.forkedFrom) {
-          floor.worktreeSetup.completed(failures > 0, key);
-          floor.refreshSetup();
+          floor.refreshSetup(floor.worktreeSetup.completed(failures > 0, key));
         }
       };
       void (floors.set(def.id, floor), attachLimitManager(def.id, def.id, floor.workers), syncDroidSettings(), remoteOffice.syncWatches());
@@ -1649,18 +1650,36 @@ export async function startServer(cfg: Config) {
           if (other.plain) return floor.workers.unstage(images), refuse(`${other.def.name} is a plain folder, not a git checkout, so a worker can't have a worktree of it`);
           repos.push({ floor: other.id, name: other.def.name, repo: other.def.repo, dir: other.dir });
         }
-        const hire = () => {
-          if (c.floor !== floor.id) return floor.workers.unstage(images), done('The active floor changed before hiring. No worker was hired.');
+        const checkHire = () => {
+          if (c.floor !== floor.id || floors.get(floor.id) !== floor || c.ws.readyState !== WebSocket.OPEN) return 'The active floor changed before hiring. No worker was hired.';
           if (msg.setupRevision !== undefined && msg.setupRevision !== floor.worktreeSetup.read().revision) {
             floor.refreshSetup();
-            return rejectHire('The setup changed. Reopen worktree setup to review the current plan.');
+            return 'The setup changed. Reopen worktree setup to review the current plan.';
           }
-          // The check and seating must be synchronous: another floor may have hired it during lookup or fetch.
-          if (resumeSessionId && allWorkers().some((w) => w.sessionId === resumeSessionId)) return rejectHire('A worker in this office already uses that session');
+          if (resumeSessionId && allWorkers().some((w) => w.sessionId === resumeSessionId)) return 'A worker in this office already uses that session';
+        };
+        const hire = () => {
+          const why = checkHire();
+          if (why) return rejectHire(why);
+          if (resumeSessionId && resuming.has(resumeSessionId)) return rejectHire('A worker in this office already uses that session');
           const wanted = str(msg.deskId, 32);
           const deskId = wanted === AUTO_DESK ? floor.workers.pickSeat(nextFreeSeat)?.id : wanted;
           if (!deskId) return floor.workers.unstage(images), refuse('Every desk and bean bag on this floor is taken');
-          const r = floor.workers.spawn(deskId, who, str(msg.prompt, 20000) || undefined, msg.worktree === true, kind, model, effort, repos, undefined, images, undefined, undefined, undefined, resumeSessionId, forkSessionId);
+          const prompt = str(msg.prompt, 20000) || undefined;
+          if (msg.worktree === true && !repos.length) {
+            if (resumeSessionId) resuming.add(resumeSessionId);
+            const pending = floor.workers
+              .spawnIsolated(deskId, who, prompt, kind, model, effort, images, checkHire, resumeSessionId, forkSessionId)
+              .then(finishHire)
+              .catch(abortHire)
+              .finally(() => {
+                pendingHires.delete(pending);
+                if (resumeSessionId) resuming.delete(resumeSessionId);
+              });
+            pendingHires.add(pending);
+          } else finishHire(floor.workers.spawn(deskId, who, prompt, msg.worktree === true, kind, model, effort, repos, undefined, images, undefined, undefined, undefined, resumeSessionId, forkSessionId));
+        };
+        const finishHire = (r: WorkerInfo | string) => {
           floor.workers.unstage(images);
           if (typeof r === 'string') return refuse(r);
           const issue = kind === 'agent' ? issueNumber(msg.issue) : undefined;
@@ -2537,7 +2556,7 @@ export async function startServer(cfg: Config) {
     void (clearTimeout(missionTimer), clearTimeout(wakeTelemetryTimer), void renderer?.close());
     for (const c of clients.values()) c.ws.close();
     void (server.close(), hookServer.close(), remoteOffice.stop(), remoteMcp?.stop(), httpsGateway.stop(), clearTimeout(guestLinksTimer), guestLinks.stop(), guestAudit.stop());
-    return Promise.all([labelsStopped, guestFunnel.stop(), telemetry.stop()]).then(() => undefined);
+    return Promise.all([labelsStopped, guestFunnel.stop(), telemetry.stop(), ...pendingHires]).then(() => undefined);
   };
   return {
     server,

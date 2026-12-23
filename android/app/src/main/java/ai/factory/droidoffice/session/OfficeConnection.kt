@@ -157,18 +157,24 @@ private data class SessionEnd(val welcomed: Boolean, val reason: String, val unp
         if (next == null) send(ClientMsg.detach(workerId)) else resnapshot(workerId)
     }
     fun feed(workerId: String): TermFeed? = feeds[workerId]
-    fun resnapshot(workerId: String) {
+    fun resnapshot(workerId: String) = requestSnapshot(workerId, retry = true)
+    private fun requestSnapshot(workerId: String, retry: Boolean) {
         val views = holds.value[workerId] ?: return
         val sent = send(views.attach(workerId))
-        feeds[workerId]?.requested(sent)
+        val feed = feeds[workerId] ?: return
+        feed.requested(sent)
+        if (sent && retry) feed.waitingListener?.let { retrySnapshot(workerId, feed, it) }
     }
     fun listenTerminal(workerId: String, listener: (TermEvent) -> Unit) {
         val feed = feeds[workerId] ?: return resnapshot(workerId)
         if (feed.listen(listener)) return
-        val pending = feed.pendingRequest(listener) ?: return resnapshot(workerId)
+        if (feed.pendingRequest(listener) == null) resnapshot(workerId) else retrySnapshot(workerId, feed, listener)
+    }
+    private fun retrySnapshot(workerId: String, feed: TermFeed, listener: (TermEvent) -> Unit) {
+        val pending = feed.pendingRequest(listener) ?: return
         scope.launch {
             delay(3_000)
-            if (feeds[workerId] === feed && feed.pendingRequest(listener) === pending) resnapshot(workerId)
+            if (feeds[workerId] === feed && feed.pendingRequest(listener) === pending) requestSnapshot(workerId, retry = false)
         }
     }
     fun goFloor(floorId: String): Boolean { val sent = send(ClientMsg.floorGo(floorId)); if (sent) scope.launch { _data.value.officeId?.let { id -> store.update(id) { it.copy(lastFloor = floorId) } } }; return sent }

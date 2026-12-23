@@ -27,18 +27,49 @@ export class Worktrees extends FloorCheckout {
     const { ownership: _ownership, ...ref } = made;
     return ref;
   }
-  createOwned(slug: string, sub?: string, root = this.dir, start: WorktreeStart = 'checkout', requestedBranch?: string): (Required<Omit<WorktreeRef, 'made'>> & { from?: string; note?: string; ownership: WorktreeOwnership }) | string {
-    try {
-      const { base, from, note, existingHeads } = this.startOf(start);
-      const rel = path.join(WORKTREES_DIR, slug, sub ?? '');
-      const branch = requestedBranch ?? `${BRANCH_PREFIX}${slug}`;
-      const fastSafeBranch = !requestedBranch && /^[a-z0-9][a-z0-9._-]*$/i.test(slug) && !slug.includes('..') && !slug.endsWith('.lock') && !slug.endsWith('.');
-      if (!fastSafeBranch) this.gitSync(['check-ref-format', '--branch', branch]);
-      this.gitSync(this.addArgs('-b', branch, path.resolve(root, rel), base));
+  private planAdd(slug: string, sub: string | undefined, root: string, start: WorktreeStart, requestedBranch?: string) {
+    const { base, from, note, existingHeads } = this.startOf(start);
+    const rel = path.join(WORKTREES_DIR, slug, sub ?? '');
+    const branch = requestedBranch ?? `${BRANCH_PREFIX}${slug}`;
+    const fastSafeBranch = !requestedBranch && /^[a-z0-9][a-z0-9._-]*$/i.test(slug) && !slug.includes('..') && !slug.endsWith('.lock') && !slug.endsWith('.');
+    if (!fastSafeBranch) this.gitSync(['check-ref-format', '--branch', branch]);
+    const args = this.addArgs('-b', branch, path.resolve(root, rel), base);
+    const finish = () => {
       const ownership: WorktreeOwnership = existingHeads ? { branch, existing: existingHeads.filter((b) => b !== branch), createdAt: Math.floor(Date.now() / 1000) } : this.ownership(branch);
       return { path: rel, branch, base, from, note, ownership };
+    };
+    return { args, finish };
+  }
+  createOwned(slug: string, sub?: string, root = this.dir, start: WorktreeStart = 'checkout', requestedBranch?: string) {
+    try {
+      const { args, finish } = this.planAdd(slug, sub, root, start, requestedBranch);
+      this.gitSync(args);
+      return finish();
     } catch (err) {
       return `Could not create a git worktree: ${gitError(err)}`;
+    }
+  }
+  async addForHire(slug: string, start: WorktreeStart) {
+    try {
+      const { args, finish } = this.planAdd(slug, undefined, this.dir, start);
+      await this.git(args);
+      return finish();
+    } catch (err) {
+      return `Could not create a git worktree: ${gitError(err)}`;
+    }
+  }
+  async cancelHire(wt: { path: string; branch: string; base: string }): Promise<string | undefined> {
+    const dir = path.resolve(this.dir, wt.path);
+    try {
+      if (!this.owns(dir) || (await this.branchOf(wt)) !== wt.branch || (await this.git(['rev-parse', 'HEAD'], dir)) !== wt.base) return `Kept the changed worktree at ${wt.path}`;
+      // Never force-remove a checkout: post-checkout hooks may have written files or commits.
+      await this.git(['worktree', 'remove', dir]);
+      // A fetched base may be ahead of HEAD. Delete only the unused ref still at that exact commit.
+      const ref = `refs/heads/${wt.branch}`;
+      if (await this.git(['for-each-ref', '--format=%(worktreepath)%(symref)', ref])) return `Kept branch ${wt.branch} because it is in use`;
+      await this.git(['update-ref', '--no-deref', '-d', ref, wt.base]);
+    } catch (err) {
+      return `Could not finish cleanup of ${wt.branch}: ${gitError(err)}`;
     }
   }
   fork(slug: string, source: string, sub?: string, root = this.dir): ReturnType<Worktrees['create']> {

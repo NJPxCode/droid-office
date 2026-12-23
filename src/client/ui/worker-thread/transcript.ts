@@ -255,6 +255,7 @@ export function mountTranscript(deps: TranscriptDeps): TranscriptController {
     const height = scroll.scrollHeight;
     const want: HTMLElement[] = [];
     const changedNodes: HTMLElement[] = [];
+    const replaced: HTMLElement[] = [];
     const keep = new Set<string>();
     const focused = document.activeElement;
     const focusedDisclosure = focused instanceof HTMLElement && focused.matches('summary') && list.contains(focused) ? focused.parentElement?.dataset.disclosure : undefined;
@@ -293,11 +294,12 @@ export function mountTranscript(deps: TranscriptDeps): TranscriptController {
           if (body) revealReplyBlocks(body, () => search.refresh());
         } else if (!had && paintedOnce && !older && !(row.kind === 'message' && row.role === 'user')) void (node.classList.add('wt-enter'), node.addEventListener('animationend', () => node.classList.remove('wt-enter'), { once: true }));
         [...node.querySelectorAll<HTMLElement>('pre, .wt-horizontal-content')].forEach((content, index) => void ((content.scrollTop = positions[index]?.[0] ?? 0), (content.scrollLeft = positions[index]?.[1] ?? 0)));
-        had?.node.remove();
+        if (had) replaced.push(had.node);
         void ((had = { key, node, sourceIds: row.kind === 'activity' ? row.sourceIds : [] }), nodes.set(row.id, had), changedNodes.push(node));
       }
       void (keep.add(row.id), want.push(had.node));
     }
+    for (const node of replaced) node.remove();
     for (const [id, item] of nodes) if (!keep.has(id)) void (item.node.remove(), nodes.delete(id));
     for (const id of expandedMessages) if (!keep.has(id)) expandedMessages.delete(id);
     let at = list.firstElementChild;

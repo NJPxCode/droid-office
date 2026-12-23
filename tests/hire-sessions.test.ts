@@ -234,6 +234,18 @@ test('matches exact header cwd, searches across older pages and refreshes after 
   assert.equal((await sessions.list(page)).sessions.length, 2);
 });
 
+test('resolving a hire after opening the picker checks for newer copies of the same session', async (t) => {
+  const { sessions, root, add } = await history(t);
+  const first = await add([message('user', 'First request')], { at: 1000 });
+  await sessions.list(page);
+  const folder = path.join(root, 'second');
+  await mkdir(folder);
+  const next = await add([message('user', 'Second request')], { id: first.id, folder, at: 2000 });
+  assert.equal((await sessions.resolve(first.id))?.request, 'Second request');
+  await rm(next.file);
+  assert.equal((await sessions.resolve(first.id))?.request, 'First request');
+});
+
 test('rejects malformed or internal history, traversal and symlinks, including after caching', async (t) => {
   const { sessions, home, dir, root, add } = await history(t);
   const rows = [message('user', 'Local task')];

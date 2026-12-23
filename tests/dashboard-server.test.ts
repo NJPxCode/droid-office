@@ -17,6 +17,7 @@ import { Store } from '../src/client/state.js';
 import { leaveFloorTerminals, startServer } from '../src/server/server.js';
 import { readTelemetry, type TelemetryEvent } from '../src/server/telemetry/store.js';
 import { HOOK_VERSION } from '../src/server/workers.js';
+import { Worktrees } from '../src/server/worktrees.js';
 import { DevicesStore } from '../src/server/devices.js';
 import { OFFICE_MCP_PATH, OFFICE_MCP_WORKER_HEADER } from '../src/server/office-mcp/index.js';
 import { ORCHESTRATOR_ID } from '../src/shared/mission-control.js';
@@ -99,6 +100,33 @@ test('worktree setup arrives with the floor, confirms edits across owners and re
   dashboard.send({ t: 'worktreeSetup.set', setup: null, requestId: 'reset', revision: other.revision });
   assert.equal((await dashboard.wait('action.result', (m) => m.requestId === 'reset')).ok, true);
   assert.equal(existsSync(path.join(first.dir, '.droid-office/worktree-setup.json')), false);
+});
+test('shutdown drains an unfinished companion hire without leaving a checkout or starting a worker', async (t) => {
+  const { dir, base, server, stop } = await office(t);
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: dir, encoding: 'utf8' });
+  git('commit', '--allow-empty', '-qm', 'start');
+  const before = git('worktree', 'list', '--porcelain');
+  const original = Worktrees.prototype.addForHire;
+  let ready!: () => void;
+  const checkout = new Promise<void>((resolve) => (ready = resolve));
+  let resume!: () => void;
+  const finish = new Promise<void>((resolve) => (resume = resolve));
+  t.mock.method(Worktrees.prototype, 'addForHire', async function (this: Worktrees, ...args: Parameters<typeof original>) {
+    const result = await original.apply(this, args);
+    ready();
+    await finish;
+    return result;
+  });
+  const owner = socket(t, base, 'client=dashboard');
+  const { floor } = await owner.wait('welcome');
+  owner.send({ t: 'worker.spawn', deskId: 'auto', kind: 'shell', worktree: true, requestFloor: floor, requestId: 'pending' });
+  await checkout;
+  const closing = stop(true);
+  resume();
+  await closing;
+  assert.equal(git('worktree', 'list', '--porcelain'), before);
+  assert.equal(git('branch', '--list', 'office/*'), '');
+  assert.equal(server.floors()[0].workers.list().length, 0);
 });
 test('a passive dashboard gets the exact terminal checkpoint and ordered output across another window’s resize', async (t) => {
   const { base } = await office(t);

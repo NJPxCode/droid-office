@@ -165,6 +165,10 @@ export function createWorkspace(ctx: WorkspaceDependencies) {
   async function syncBranch(w: Worker): Promise<void> {
     const wt = w.info.worktree;
     if (!wt || w.info.repos?.length) return;
+    if (!wt.made) {
+      const head = readHeadBranch(path.join(ctx.dir, wt.path));
+      if (head.found && head.branch === wt.branch) return;
+    }
     const now = await current(wt);
     if (now === wt || ctx.workers.get(w.info.id) !== w || w.info.worktree !== wt) return;
     void ((w.info.worktree = now), ctx.emitUpdate(w), ctx.persist());

@@ -53,7 +53,7 @@ export type WorkerEvents = {
 export type WorkerHolds = {
   desk(deskId: string): boolean;
   names(): Iterable<string>;
-  liveDeskElsewhere?(deskId: string): { worker: WorkerInfo; floorName: string } | undefined;
+  liveDeskElsewhere?(deskId: string): boolean;
   liveNamesElsewhere?(): Iterable<string>;
   allNamesElsewhere?(): Iterable<string>;
 };

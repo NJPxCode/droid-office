@@ -383,6 +383,7 @@ export class WorkerManager {
     return this.trees.selectedBranch();
   }
   selectBranch(branch: string | null): Promise<string | undefined> {
+    if (this.reservedDesks.size) return Promise.resolve('Wait for the worktree checkout to finish before changing the floor branch');
     return this.checkout.selectBranch(branch);
   }
   fetchStart(lead: string, from?: string): Promise<void> | undefined {
@@ -472,8 +473,15 @@ export class WorkerManager {
     return pickUniqueSeat(choose, (id) => this.localDeskOccupied(id), this.holds?.liveDeskElsewhere ? (id) => !!this.holds?.liveDeskElsewhere?.(id) : undefined);
   }
   ownDesk(deskId: string): boolean {
+    if (this.seating.reservations.has(deskId)) return true;
     for (const w of this.workers.values()) if (w.info.deskId === deskId) return true;
     return false;
+  }
+  get reservedDesks(): ReadonlyMap<string, string> {
+    return this.seating.reservations;
+  }
+  spawnIsolated(...args: Parameters<typeof this.seating.spawnIsolated>) {
+    return this.seating.spawnIsolated(...args);
   }
   spawn(
     deskId: string,
