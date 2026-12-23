@@ -35,7 +35,9 @@ export class Worktrees extends FloorCheckout {
     const fastSafeBranch = !requestedBranch && /^[a-z0-9][a-z0-9._-]*$/i.test(slug) && !slug.includes('..') && !slug.endsWith('.lock') && !slug.endsWith('.');
     if (!fastSafeBranch) this.gitSync(['check-ref-format', '--branch', branch]);
     const dir = path.resolve(root, rel);
-    const args = this.addArgs(...(lock ? ['--lock', '--reason', lock] : []), '-b', branch, dir, base);
+    const options = [...(lock ? ['--lock', '--reason', lock] : []), '-b', branch, dir, base];
+    // Multi-project hires already run one checkout per repository concurrently.
+    const args = sub && lock ? ['worktree', 'add', ...options] : this.addArgs(...options);
     const finish = () => {
       const ownership: WorktreeOwnership = existingHeads ? { branch, existing: existingHeads.filter((b) => b !== branch), createdAt: Math.floor(Date.now() / 1000) } : this.ownership(branch);
       return { path: rel, branch, base, from, note, ownership };
@@ -51,11 +53,11 @@ export class Worktrees extends FloorCheckout {
       return `Could not create a git worktree: ${gitError(err)}`;
     }
   }
-  async addForHire(slug: string, start: WorktreeStart) {
+  async addForHire(slug: string, start: WorktreeStart, sub?: string, home = this.dir) {
     try {
       // A failing post-checkout hook leaves a registered worktree. Only roll back our own add.
       const lock = `Droid Office hire ${randomUUID()}`;
-      const { args, finish, dir } = this.planAdd(slug, undefined, this.dir, start, undefined, lock);
+      const { args, finish, dir } = this.planAdd(slug, sub, home, start, undefined, lock);
       if (existsSync(dir)) throw new Error(`The folder ${dir} already exists`);
       const failure = await this.git(args).then(() => undefined, gitError);
       const dirs = resolveGitDirs(dir);
@@ -65,7 +67,7 @@ export class Worktrees extends FloorCheckout {
       if (reason === lock) await this.git(['worktree', 'unlock', dir]);
       else if (failure || reason !== undefined) throw new Error(failure ?? `Kept the locked worktree at ${dir}`);
       if (failure) {
-        const kept = await this.cancelHire(finish());
+        const kept = await this.cancelHire(finish(), home);
         return `Could not create a git worktree: ${failure}${kept ? `. ${kept}` : ''}`;
       }
       return finish();
@@ -73,10 +75,12 @@ export class Worktrees extends FloorCheckout {
       return `Could not create a git worktree: ${gitError(err)}`;
     }
   }
-  async cancelHire(wt: { path: string; branch: string; base: string }): Promise<string | undefined> {
-    const dir = path.resolve(this.dir, wt.path);
+  async cancelHire(wt: { path: string; branch: string; base: string }, home = this.dir): Promise<string | undefined> {
+    const dir = path.resolve(home, wt.path);
     try {
-      if (!this.owns(dir) || (await this.branchOf(wt)) !== wt.branch || (await this.git(['rev-parse', 'HEAD'], dir)) !== wt.base) return `Kept the changed worktree at ${wt.path}`;
+      const dirs = resolveGitDirs(dir);
+      if (!within(path.join(real(home), WORKTREES_DIR), real(dir)) || !dirs || real(dirs.commonDir) !== this.commonDir()) return `Kept the changed worktree at ${wt.path}`;
+      if ((await this.branchOf({ ...wt, path: path.relative(this.dir, dir) })) !== wt.branch || (await this.git(['rev-parse', 'HEAD'], dir)) !== wt.base) return `Kept the changed worktree at ${wt.path}`;
       // Never force-remove a checkout: post-checkout hooks may have written files or commits.
       if (await this.git(['status', '--porcelain', '--ignored', '--untracked-files=all'], dir)) return `Kept the changed worktree at ${wt.path}`;
       await this.git(['worktree', 'remove', dir]);

@@ -7,7 +7,7 @@ import { createWebTerminal } from '../term-engine/web-terminal';
 import { wantsCsiEnter } from '../term-keys';
 import { isFocusReport, snapshotFocusReport, TerminalMirror } from '../term-mirror';
 import { onTermTheme, termTheme } from '../term-theme';
-import { h, openModal, toast, type Modal } from './dom';
+import { h, modalOpen, openModal, toast, type Modal } from './dom';
 import { onTermFontSize, setTermFontSize, stepTermFont, termFontSize } from './term-font';
 import { TerminalPaths } from './terminal-path-links';
 import { followTerminalPrefs, terminalOptions } from './terminal-prefs';
@@ -88,6 +88,8 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
   term.beginSnapshot();
   let opened = false;
   let alive = true;
+  let initialFocus = inline?.focus !== false;
+  const opener = document.activeElement;
   const expanded = { modal: null as Modal | null };
   const workspace = inline?.mount.closest('.dash-workspace');
   const sizer = createTerminalSizer({ term, readOnly, ignoreSameGridGeometry: true, canSend: () => mirror.ready && opened && net.up, sendResize: (cols, rows) => net.send({ t: 'term.resize', workerId, cols, rows }) });
@@ -103,7 +105,10 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
     // A restarted Orchestrator keeps its id but runs a new process the office no longer streams to this window.
     if (w.createdAt !== session) {
       session = w.createdAt;
-      if (opened && !deskThread.isThreadView() && (!inline || !document.hidden)) void (mirror.disconnect(), attach());
+      if (opened && !deskThread.isThreadView()) {
+        mirror.disconnect();
+        if (!inline || !document.hidden) attach();
+      }
     }
     void (header?.refresh(w), team.paint(w), deskThread.update(w, net.up), deskThread.refreshQuestion(w));
   };
@@ -133,6 +138,11 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
       refresh());
       if (pendingFind) jumpTo(pendingFind);
       pendingFind = undefined;
+      if (initialFocus) {
+        initialFocus = false;
+        const active = inline ? !modalOpen() && inline.mount.closest('.dash-pane.focused') : terminalOnTop();
+        if (active && !findOpen && (document.activeElement === opener || document.activeElement === document.body)) term.focus();
+      }
     },
     attach,
     (ready) => (term.options.disableStdin = !ready || readOnly || !net.up),
@@ -263,9 +273,6 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
       if (!alive) return;
       void ((opened = true), sizer.setAdoptShared(store.worker(workerId)?.open === true));
       if (!deskThread.isThreadView() && (!inline || !document.hidden)) attach();
-      setTimeout(() => {
-        if (alive && inline?.focus !== false && !deskThread.isThreadView() && !findOpen) term.focus();
-      }, 50);
     })
     .catch((error: unknown) => {
       if (alive) void (toast(`Could not open terminal: ${error}`, 'error'), modal.close());

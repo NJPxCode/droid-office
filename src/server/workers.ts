@@ -251,6 +251,7 @@ export class WorkerManager {
       list: (...args) => this.list(...args),
       localDeskOccupied: (...args) => this.localDeskOccupied(...args),
       makeWorkspace: (...args) => this.workspace.makeWorkspace(...args),
+      addWorkspace: (...args) => this.workspace.addWorkspace(...args),
       modelGate: (model) => this.modelGate?.(model),
       notePrompt: (...args) => this.turns.notePrompt(...args),
       officeDefault: () => this.officeDefault,

@@ -174,8 +174,8 @@ private const val USER_LINES = 8
         if (info.totalItemsCount == 0 || last.index != info.totalItemsCount - 1) return Float.MAX_VALUE
         return with(density) { (last.offset + last.size - info.viewportEndOffset).toDp().value }
     }
-    LaunchedEffect(list) { snapshotFlow { Triple(list.isScrollInProgress, list.canScrollForward, list.lastScrolledBackward) }.collect { (scrolling, _, back) -> if (scrolling && !autoScrolling) { follow = ThreadScroll.follows(follow, back, fromBottom()) && !inspecting } } }
-    LaunchedEffect(list, rows) {
+    LaunchedEffect(list, feed) { snapshotFlow { Triple(list.isScrollInProgress, list.canScrollForward, list.lastScrolledBackward) }.collect { (scrolling, _, back) -> if (scrolling && !autoScrolling) { follow = ThreadScroll.follows(follow, back, fromBottom()) && !inspecting } } }
+    LaunchedEffect(list, feed, rows) {
         snapshotFlow { list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset }.collect { (index, offset) -> if (place.pending || rows.isEmpty()) return@collect
             place.key = if (index == 0) null else rows.getOrNull(index - 1)?.id
             place.offset = offset

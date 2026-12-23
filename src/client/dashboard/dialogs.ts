@@ -3,6 +3,7 @@ import { sshSendHomeCopy } from '../../shared/factory-cloud';
 import type { SettingsCardTitle, SettingsPane } from '../../shared/settings-nav';
 import { loadFonts } from '../fonts';
 import { store } from '../state';
+import { compileWasm } from '../term-engine/wasm';
 import { modalOpen, toast } from '../ui/dom';
 import { bindSettingsNavigation } from '../ui/settings/navigation';
 import type { DashboardConnection } from './connection';
@@ -40,6 +41,7 @@ export function createDashboardDialogs({ connection, action, canDismiss, goFloor
   async function loadTerminal() {
     if (!terminal) {
       void loadFonts();
+      void compileWasm().catch(() => {});
       terminal = await import('../ui/terminal');
       terminal.onOpenTeammate((mate) => openBesideHere(mate));
     }

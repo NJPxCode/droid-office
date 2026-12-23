@@ -117,7 +117,10 @@ async function waitFor<T>(read: () => T, ok: (v: T) => boolean, timeout = 5000):
 test('a worker across repositories gets a workspace with a worktree of each on one branch, and starts in it', async (t) => {
   const f = fixture(t);
   const workers = manager(f, t);
-  const w = workers.spawn('desk-1', 'Cody', undefined, true, 'agent', undefined, undefined, [source('floor-api', f.b), source('floor-admin', f.c)]);
+  const pending = workers.spawnIsolated('desk-1', 'Cody', undefined, 'agent', undefined, undefined, [], () => undefined, undefined, undefined, [source('floor-api', f.b), source('floor-admin', f.c)]);
+  assert.equal(workers.ownDesk('desk-1'), true);
+  assert.equal(workers.list().length, 0);
+  const w = await pending;
   assert.equal(typeof w, 'object', String(w));
   if (typeof w === 'string') return;
   const slug = w.worktree!.branch.replace(/^office\//, '');
@@ -167,6 +170,23 @@ test('a worker across repositories gets a workspace with a worktree of each on o
     again.get(w.id)?.repos?.map((r) => r.name),
     ['api', 'admin'],
   );
+});
+test('cancelled workspace hires clean every unchanged checkout and preserve hook output', async (t) => {
+  const f = fixture(t);
+  const workers = manager(f, t);
+  const hire = () => workers.spawnIsolated('desk-1', 'Cody', undefined, 'agent', undefined, undefined, [], () => 'Floor changed', undefined, undefined, [source('floor-api', f.b), source('floor-admin', f.c)]);
+  assert.equal(await hire(), 'Floor changed');
+  for (const dir of [f.a, f.b, f.c]) assert.equal(git(dir, 'branch', '--list', 'office/*'), '');
+  writeFileSync(path.join(f.b, '.git/hooks/post-checkout'), '#!/bin/sh\necho edited > README.md\nexit 1\n', { mode: 0o755 });
+  assert.match(String(await hire()), /api: Could not create.*Kept/s);
+  assert.equal(workers.ownDesk('desk-1'), false);
+  assert.equal(workers.list().length, 0);
+  for (const dir of [f.a, f.c]) assert.equal(git(dir, 'branch', '--list', 'office/*'), '');
+  const kept = git(f.b, 'worktree', 'list', '--porcelain')
+    .split('\n')
+    .find((s) => s.startsWith('worktree ') && s.includes('.droid-office/worktrees/'));
+  assert.ok(kept);
+  assert.equal(readFileSync(path.join(kept.slice('worktree '.length), 'README.md'), 'utf8'), 'edited\n');
 });
 test('hiring across repositories needs its own worktree and different repositories, and leaves nothing behind when it fails', async (t) => {
   const f = fixture(t);

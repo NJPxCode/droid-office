@@ -1,4 +1,4 @@
-import { existsSync, writeFileSync, readdirSync, rmdirSync, unlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync, readdirSync, rmdirSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import type { WorkerInfo, WorkerRepo } from '../../shared/protocol.js';
 import { WORKSPACE_FILES, WORKTREES_DIR, Worktrees, describeWork, workspaceOf, type WorktreeCleanup, type WorktreeRef, type WorktreeStart, type WorktreeState } from '../worktrees.js';
@@ -39,19 +39,28 @@ export function createWorkspace(ctx: WorkspaceDependencies) {
       return undefined;
     }
   }
-  function makeWorkspace(slug: string, repos: RepoSource[], start: WorktreeStart = 'checkout'): { worktree: NonNullable<WorkerInfo['worktree']>; repos: WorkerRepo[]; notes: string[] } | string {
+  type Checkout = Exclude<ReturnType<Worktrees['create']>, string>;
+  function workspaceProjects(repos: RepoSource[], start: WorktreeStart) {
     const seen = new Map<string, string>();
     const own = ctx.trees.commonDir();
     if (!own) return "This floor's project isn't a git checkout";
     seen.set(own, "this floor's project");
+    const names = workspaceNames([ctx.dir, ...repos.map((r) => r.dir)]);
+    const projects = [{ trees: ctx.trees, name: names[0], dir: ctx.dir, start }];
     for (const r of repos) {
-      const common = new Worktrees(r.dir).commonDir();
+      const trees = new Worktrees(r.dir);
+      const common = trees.commonDir();
       if (!common) return `${r.name} isn't a git checkout`;
       const twin = seen.get(common);
       if (twin) return `${r.name} is the same repository as ${twin}`;
       seen.set(common, r.name);
+      projects.push({ trees, name: names[projects.length], dir: r.dir, start: typeof start === 'object' ? 'checkout' : start });
     }
-    const names = workspaceNames([ctx.dir, ...repos.map((r) => r.dir)]);
+    return projects;
+  }
+  function makeWorkspace(slug: string, repos: RepoSource[], start: WorktreeStart = 'checkout') {
+    const projects = workspaceProjects(repos, start);
+    if (typeof projects === 'string') return projects;
     const made: { trees: Worktrees; ref: WorktreeRef }[] = [];
     const fail = (why: string) => (
       void (async () => {
@@ -60,28 +69,62 @@ export function createWorkspace(ctx: WorkspaceDependencies) {
       })(),
       why
     );
-    const first = ctx.trees.create(slug, names[0], ctx.dir, start);
-    if (typeof first === 'string') return fail(first);
-    const { note, ...primary } = first;
-    const notes = note ? [`${names[0]} ${note}`] : [];
-    made.push({ trees: ctx.trees, ref: primary });
-    const others: WorkerRepo[] = [];
-    for (const [i, r] of repos.entries()) {
-      const trees = new Worktrees(r.dir);
-      const wt = trees.create(slug, names[i + 1], ctx.dir, typeof start === 'object' ? 'checkout' : start);
-      if (typeof wt === 'string') return fail(`${r.name}: ${wt}`);
-      if (wt.note) notes.push(`${names[i + 1]} ${wt.note}`);
-      made.push({ trees, ref: { ...wt, path: path.relative(r.dir, path.join(ctx.dir, wt.path)) } });
-      others.push({ floor: r.floor, name: names[i + 1], repo: r.repo, dir: r.dir, path: wt.path, branch: wt.branch, base: wt.base, from: wt.from });
+    const checkouts: Checkout[] = [];
+    for (const project of projects) {
+      const wt = project.trees.create(slug, project.name, ctx.dir, project.start);
+      if (typeof wt === 'string') return fail(`${project.name}: ${wt}`);
+      made.push({ trees: project.trees, ref: { ...wt, path: path.relative(project.dir, path.join(ctx.dir, wt.path)) } });
+      checkouts.push(wt);
     }
     try {
-      writeBrief(
-        primary,
-        repos.map((r, i) => ({ name: names[i + 1], project: r.repo ?? r.name, from: others[i].from })),
-      );
+      return finishWorkspace(repos, checkouts);
     } catch (err) {
       return fail(`Could not write the workspace's brief: ${(err as Error).message}`);
     }
+  }
+  async function addWorkspace(slug: string, repos: RepoSource[], start: WorktreeStart) {
+    const projects = workspaceProjects(repos, start);
+    if (typeof projects === 'string') return projects;
+    const dir = path.join(ctx.dir, WORKTREES_DIR, slug);
+    try {
+      mkdirSync(path.dirname(dir), { recursive: true });
+      mkdirSync(dir);
+    } catch (err) {
+      return `Could not create the workspace: ${(err as Error).message}`;
+    }
+    const results = await Promise.all(projects.map((p) => p.trees.addForHire(slug, p.start, p.name, ctx.dir)));
+    const cancel = async () => {
+      const kept = await Promise.all(results.map((wt, i) => (typeof wt === 'string' ? undefined : projects[i].trees.cancelHire(wt, ctx.dir))));
+      try {
+        rmdirSync(dir);
+      } catch {
+        // A hook or another process may have left files here.
+      }
+      return kept.filter(Boolean).join('. ');
+    };
+    const checkouts: Checkout[] = [];
+    const ownership: NonNullable<Worker['worktreeOwnership']> = {};
+    for (const [i, wt] of results.entries()) {
+      if (typeof wt === 'string') return [`${projects[i].name}: ${wt}`, await cancel()].filter(Boolean).join('. ');
+      const { ownership: owned, ...ref } = wt;
+      ownership[projects[i].dir] = owned;
+      checkouts.push(ref);
+    }
+    return { cancel, ownership, finish: () => finishWorkspace(repos, checkouts) };
+  }
+  function finishWorkspace(repos: RepoSource[], [first, ...rest]: Checkout[]) {
+    const { note, ...primary } = first;
+    const notes = note ? [`${path.basename(primary.path)} ${note}`] : [];
+    const others: WorkerRepo[] = rest.map((wt, i) => {
+      const r = repos[i];
+      const name = path.basename(wt.path);
+      if (wt.note) notes.push(`${name} ${wt.note}`);
+      return { floor: r.floor, name, repo: r.repo, dir: r.dir, path: wt.path, branch: wt.branch, base: wt.base, from: wt.from };
+    });
+    writeBrief(
+      primary,
+      repos.map((r, i) => ({ name: others[i].name, project: r.repo ?? r.name, from: others[i].from })),
+    );
     return { worktree: primary, repos: others, notes };
   }
   function writeBrief(primary: { path: string; branch: string; from?: string }, others: { name: string; project: string; from?: string }[]) {
@@ -251,7 +294,7 @@ export function createWorkspace(ctx: WorkspaceDependencies) {
     }
     ctx.resume(w.info.id);
   }
-  return { planSetup, makeWorkspace, writeBrief, dismissWorktrees, clearRepos, treesOf, holdsWork, inspectWorktree, syncBranches, syncBranch, current, checkLost, watchFolder, rebuild };
+  return { planSetup, makeWorkspace, addWorkspace, writeBrief, dismissWorktrees, clearRepos, treesOf, holdsWork, inspectWorktree, syncBranches, syncBranch, current, checkLost, watchFolder, rebuild };
 }
 export function reposHomeNote(name: string, branch: string, where: string, sent: { name: string; note?: string }[]): string {
   const notes = sent.map((t) => t.note);

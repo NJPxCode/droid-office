@@ -63,8 +63,8 @@ export function createDeskThreadController(canThread: boolean): DeskThreadContro
         try {
           localStorage.setItem(`${THREAD_VIEW_KEY}${workerId}`, next);
         } catch {}
-        if (threadView) void (onEnterThread(), thread.activate(true));
-        else void (thread.activate(false), onEnterRaw(focus));
+        if (threadView) void (thread.activate(true), onEnterThread());
+        else void (onEnterRaw(focus), thread.activate(false));
         onAfterSwitch();
       };
       switchFn(saved === 'raw' || saved === 'thread' ? saved : fallback, false);

@@ -1652,6 +1652,7 @@ export async function startServer(cfg: Config) {
         }
         const checkHire = () => {
           if (c.floor !== floor.id || floors.get(floor.id) !== floor || c.ws.readyState !== WebSocket.OPEN) return 'The active floor changed before hiring. No worker was hired.';
+          if (repos.some((r) => floors.get(r.floor)?.dir !== r.dir)) return 'A workspace project changed before hiring. No worker was hired.';
           if (msg.setupRevision !== undefined && msg.setupRevision !== floor.worktreeSetup.read().revision) {
             floor.refreshSetup();
             return 'The setup changed. Reopen worktree setup to review the current plan.';
@@ -1666,10 +1667,10 @@ export async function startServer(cfg: Config) {
           const deskId = wanted === AUTO_DESK ? floor.workers.pickSeat(nextFreeSeat)?.id : wanted;
           if (!deskId) return floor.workers.unstage(images), refuse('Every desk and bean bag on this floor is taken');
           const prompt = str(msg.prompt, 20000) || undefined;
-          if (msg.worktree === true && !repos.length) {
+          if (msg.worktree === true) {
             if (resumeSessionId) resuming.add(resumeSessionId);
             const pending = floor.workers
-              .spawnIsolated(deskId, who, prompt, kind, model, effort, images, checkHire, resumeSessionId, forkSessionId)
+              .spawnIsolated(deskId, who, prompt, kind, model, effort, images, checkHire, resumeSessionId, forkSessionId, repos)
               .then(finishHire)
               .catch(abortHire)
               .finally(() => {
@@ -1677,7 +1678,7 @@ export async function startServer(cfg: Config) {
                 if (resumeSessionId) resuming.delete(resumeSessionId);
               });
             pendingHires.add(pending);
-          } else finishHire(floor.workers.spawn(deskId, who, prompt, msg.worktree === true, kind, model, effort, repos, undefined, images, undefined, undefined, undefined, resumeSessionId, forkSessionId));
+          } else finishHire(floor.workers.spawn(deskId, who, prompt, false, kind, model, effort, repos, undefined, images, undefined, undefined, undefined, resumeSessionId, forkSessionId));
         };
         const finishHire = (r: WorkerInfo | string) => {
           floor.workers.unstage(images);
