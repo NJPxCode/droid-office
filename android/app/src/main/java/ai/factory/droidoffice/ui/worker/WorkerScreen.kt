@@ -146,7 +146,7 @@ internal val themedPhoneWorker: Boolean
         var rewindError by remember(workerId) { mutableStateOf<String?>(null) }
         var threadEntries by remember(workerId) { mutableStateOf<List<ThreadEntry>>(emptyList()) }
         var copying by remember(workerId) { mutableStateOf(false) }
-        val liveState = remember(workerId, link.phase) { ThreadLiveState() }
+        val liveState = remember(workerId, worker.createdAt, link.phase) { ThreadLiveState() }
         var threadLive by remember(liveState) { mutableStateOf<ThreadLive?>(null) }
         LaunchedEffect(liveState) { connection.threadLives.collect { msg -> val session = connection.data.value.worker(workerId)?.sessionId; if (msg.workerId == workerId && liveState.receive(msg.sessionId, msg.live, session)) threadLive = liveState.live } }
         val currentThreadLive = threadLive?.takeIf { liveState.session == worker.sessionId }
@@ -184,7 +184,7 @@ internal val themedPhoneWorker: Boolean
         }
         val tty = resolveWorkerTty(worker.isShell, worker.isSsh, cloud, ttyChoice)
         SideEffect { connection.workerView(workerId, view, tty) }
-        val terminalNav = remember(workerId, tty) { TerminalNavigation() }
+        val terminalNav = remember(workerId, worker.createdAt, tty) { TerminalNavigation() }
         val pickView: (Boolean) -> Unit = { ttyChoice = it; directInput = false }
         val viewSwitch: (@Composable () -> Unit)? = when {
             threadable && !cloud -> { -> Row(verticalAlignment = Alignment.CenterVertically) {
@@ -261,7 +261,7 @@ internal val themedPhoneWorker: Boolean
                 } } }
             }
         } else Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = if (themedPhoneWorker) 4.dp else 10.dp)) {
-            Terminal(
+            key(worker.createdAt) { Terminal(
                 workerId, screen, if (phone) TermView.Phone else TermView.Desktop, live && link.phase == Phase.Connected,
                 Modifier.fillMaxSize().onSizeChanged { pane = it },
                 navigation = terminalNav,
@@ -269,7 +269,7 @@ internal val themedPhoneWorker: Boolean
                 directInput = directInput && !worker.isCloud && !terminalNav.finding,
                 csiEnter = !worker.isShell && !worker.isCloud,
                 onKittyFlags = { kittyFlags = it },
-            )
+            ) }
             if (worker.state.asleep && !mission) Asleep(worker)
         }
         val cloudError = worker.cloud?.error?.ifBlank { null }

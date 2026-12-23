@@ -7,8 +7,8 @@ import type { PlayerController } from '../player';
 import type { OfficeSound } from '../sound';
 import { $, toast } from '../ui/dom';
 import { runCommand } from '../automation';
-import { openTerminalFor, openTerminalStreams, routeTerminalMessage } from '../ui/terminal';
-import { changesLogFor, openChangesFor, routeChangesMessage } from '../ui/changes';
+import { openTerminalFor, routeTerminalMessage } from '../ui/terminal';
+import { openChangesFor, routeChangesMessage } from '../ui/changes';
 import { routeWorktreeMessage } from '../ui/prompt';
 import { routePullMessage } from '../ui/pull';
 import { routePipelinesMessage } from '../ui/pipelines';
@@ -124,16 +124,9 @@ export function mountOfficeConnection(host: OfficeConnectionHost) {
           const notice = removedFloorNotice(msg.arrival, wasOn, lastSpot(), store.floor);
           if (notice) toast(notice, 'warn');
         } else if (!store.floor) arrive();
-        const openId = openTerminalFor();
-        const following = changesLogFor();
-        if (openId === OFFICE_SHELL_ID) net.send({ t: 'shell.attach' });
-        else if (openId && store.worker(openId)) {
-          const stream = openTerminalStreams() || following === openId;
-          net.send({ t: 'worker.attach', workerId: openId, ...(stream ? {} : { stream: false }) });
-        }
+        if (openTerminalFor() === OFFICE_SHELL_ID) net.send({ t: 'shell.attach' });
         const watching = openChangesFor();
         if (watching && store.workers.has(watching.workerId)) net.send({ t: 'changes.watch', ...watching });
-        if (following && following !== openId && store.workers.has(following)) net.send({ t: 'worker.attach', workerId: following });
         void (host.hud.renderProject(), host.hud.refresh());
         if (!bootVersion) bootVersion = msg.version;
         else if (msg.version !== bootVersion || restarting()) showUpgraded(msg.upgrade);

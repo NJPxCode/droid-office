@@ -12,11 +12,10 @@ import { h, openModal, toast, type Modal } from './dom';
 import { colorDot, emptyState } from './kit';
 import { onTermFontSize, termFontSize } from './term-font';
 import { followTerminalPrefs, terminalOptions } from './terminal-prefs';
-let current: { workerId: string; repo(): string | undefined; show(repo?: string): void; logging(): boolean; modal: Modal } | null = null;
+let current: { workerId: string; repo(): string | undefined; show(repo?: string): void; modal: Modal } | null = null;
 const listeners = new Set<(msg: ServerMsg) => void>();
 export const routeChangesMessage = (msg: ServerMsg) => void listeners.forEach((fn) => fn(msg));
 export const openChangesFor = (): { workerId: string; repo?: string } | null => (current ? { workerId: current.workerId, repo: current.repo() } : null);
-export const changesLogFor = (): string | null => (current?.logging() ? current.workerId : null);
 const STATUS_WORD: Record<ChangedFile['status'], string> = { M: 'modified', A: 'added', D: 'deleted', R: 'renamed', T: 'type changed', '?': 'new file' };
 const plusMinus = (a: number, d: number, binary = false): HTMLElement => (binary ? h('span.pm', {}, h('span.bin', {}, 'binary')) : h('span.pm', {}, h('span.add', {}, `+${a}`), ' ', h('span.del', {}, `−${d}`)));
 function statusLetter(f: ChangedFile, title?: string): HTMLElement {
@@ -135,7 +134,7 @@ export function openChanges(net: Net, workerId: string, onTerminal?: () => void,
         const w = store.workers.get(workerId);
         if (w) t.resize(w.cols, w.rows);
         attached = true;
-        const attach = () => net.send({ t: 'worker.attach', workerId });
+        const attach = () => net.workerView(workerId, t, true);
         void ((logMirror = new TerminalMirror(
           t,
           () => void (t.scrollToBottom(), t.endSnapshot()),
@@ -330,12 +329,12 @@ export function openChanges(net: Net, workerId: string, onTerminal?: () => void,
     doing: `🌿 looking over ${info.name}'s changes`,
     onClose: () => {
       void (listeners.delete(onMsg), unsub(), net.send({ t: 'changes.unwatch', workerId, repo }));
-      if (attached) net.send({ t: 'worker.detach', workerId });
-      void (unfollow(), term?.dispose(), (term = null));
+      if (term) net.workerView(workerId, term, null);
+      void (logMirror?.disconnect(), unfollow(), term?.dispose(), (term = null));
       if (current?.modal === modal) current = null;
     },
   });
-  void ((current = { workerId, repo: () => repo, show, logging: () => attached, modal }), previous?.modal.close(), closeBtn.addEventListener('click', () => modal.close()));
+  void ((current = { workerId, repo: () => repo, show, modal }), previous?.modal.close(), closeBtn.addEventListener('click', () => modal.close()));
   if (repo && !info.repos?.some((r) => r.floor === repo)) repo = undefined;
   void (renderTabs(), renderHeader(), renderFooter(), renderEmpty(), net.send({ t: 'changes.watch', workerId, repo }), setTimeout(() => el.focus(), 30));
 }

@@ -53,7 +53,6 @@ export type Pane = {
   /** Opens the answer sheet for the worker's question, when the pane can answer it. */
   answerQuestion(): boolean;
   paintPreview(): void;
-  reattach(): void;
   focusContent(): void;
   showBoardGrid(): boolean;
   boardCard(includePending?: boolean): string | null;

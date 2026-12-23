@@ -44,7 +44,6 @@ export function bindDashboardMessages({ connection, workspace, chat, presenter, 
     routeDialogs(msg);
     if (entering) {
       if (workspace.floor !== status.floor) workspace.loadWorkspace(status.floor);
-      else for (const p of workspace.panes) p?.reattach();
       paint();
     }
     if (msg.t === 'toast') {

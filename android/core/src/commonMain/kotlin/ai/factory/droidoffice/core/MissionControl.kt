@@ -18,7 +18,7 @@ object MissionControl {
     const val MODEL_CHANGE = "A change takes over when its current turn ends, in the same conversation."
     const val READY = "Ready for a task anywhere in the building"
     const val OFFICE_DEFAULT = "Office default"
-    enum class Session { Same, Resized, Ended }
+    enum class Session { Same, Resized, Ended, Replaced }
     data class Example(val tag: String, val prompt: String)
     val examples = listOf(
         Example("Merge train", "Run a merge train and get all the open PRs merged across my floors, in order."),
@@ -46,6 +46,7 @@ object MissionControl {
     fun floorScope(floorId: String?, workerId: String): String? = if (workerId == ORCHESTRATOR_ID) "building" else floorId
     fun sessionChange(was: WorkerInfo?, now: WorkerInfo?): Session = when {
         was != null && now == null -> Session.Ended
+        was != null && now != null && was.createdAt != now.createdAt -> Session.Replaced
         was != null && now != null && (was.cols != now.cols || was.rows != now.rows) -> Session.Resized
         else -> Session.Same
     }

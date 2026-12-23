@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { readFile, realpath, stat } from 'node:fs/promises';
+import { open, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { ImageResult } from './decor.js';
 import { changedImageType, type ChangedFile, type ChangeStatus, type ChangesState } from '../shared/protocol.js';
@@ -117,16 +117,28 @@ function dirtyFiles(status: string): Map<string, ChangedFile> {
   }
   return files;
 }
-async function countLines(file: string): Promise<{ lines: number; binary: boolean }> {
+async function countLines(file: string, buf: Buffer): Promise<{ lines: number; binary: boolean }> {
   try {
     const s = await stat(file);
-    if (!s.isFile() || s.size > MAX_COUNT_BYTES) return { lines: 0, binary: false };
-    const buf = await readFile(file);
-    if (buf.subarray(0, 8000).includes(0)) return { lines: 0, binary: true };
-    let n = 0;
-    for (let i = 0; i < buf.length; i++) if (buf[i] === 10) n++;
-    if (buf.length && buf[buf.length - 1] !== 10) n++;
-    return { lines: n, binary: false };
+    if (!s.isFile() || !s.size || s.size > MAX_COUNT_BYTES) return { lines: 0, binary: false };
+    const handle = await open(file, 'r');
+    try {
+      let total = 0;
+      let lines = 0;
+      let last = 10;
+      while (total < s.size) {
+        const length = Math.min(s.size - total, total < 8000 ? 8000 - total : buf.length);
+        const { bytesRead } = await handle.read(buf, 0, length);
+        if (!bytesRead) break;
+        if (total < 8000 && buf.subarray(0, bytesRead).includes(0)) return { lines: 0, binary: true };
+        for (let i = 0; i < bytesRead; i++) if (buf[i] === 10) lines++;
+        last = buf[bytesRead - 1];
+        total += bytesRead;
+      }
+      return { lines: lines + Number(last !== 10), binary: false };
+    } finally {
+      await handle.close();
+    }
   } catch {
     return { lines: 0, binary: false };
   }
@@ -399,14 +411,18 @@ export class Changes {
       const named = (b: string | null | undefined) => (b && b !== 'HEAD' ? b : undefined);
       const configured = t.openPull ? undefined : this.baseBranch;
       const prBase = base.branch && base.branch !== base.baseBranch ? await choosePullBase(trees, base.branch, { from: named(t.baseBranch), configured, current: named(t.prBaseFallback), defaultBranch: trees.defaultBranch() }) : undefined;
+      const pending = list.values();
       await Promise.all(
-        list.map(async (f) => {
-          const abs = path.join(t.cwd, f.path);
-          if (f.status === '?') {
-            const { lines, binary } = await countLines(abs);
-            void ((f.additions = lines), (f.binary = binary));
+        Array.from({ length: Math.min(8, list.length) }, async () => {
+          let buffer: Buffer | undefined;
+          for (const f of pending) {
+            const abs = path.join(t.cwd, f.path);
+            if (f.status === '?') {
+              const { lines, binary } = await countLines(abs, (buffer ??= Buffer.allocUnsafe(64 * 1024)));
+              void ((f.additions = lines), (f.binary = binary));
+            }
+            f.sig = f.status === 'D' ? '' : await signature(abs);
           }
-          f.sig = f.status === 'D' ? '' : await signature(abs);
         }),
       );
       const ahead = Number(await gitMaybe(['rev-list', '--count', `${base.commit}..HEAD`], t.cwd)) || 0;

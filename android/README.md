@@ -18,6 +18,8 @@ Markdown cards keep their floating index in the visible portion of the card as y
 
 ## What it does
 
+The companion opens your new Shell or offers to open your new Droid, even if another worker appears first. A local worktree hire allows 90 seconds for Git fetch and checkout. Reconnecting does not repeat a hire.
+
 On a Git floor, tap **Set up worktrees** under the floor chips to see which files new workers copy and which command they run. Confirm the suggested setup, customize it for this floor, or review a task for a local Droid that tests the repository setup in its own worktree. After setup, the branch icon next to the connection badge reopens the plan. If setup fails, the worker still starts and the warning returns.
 
 On compact phones, the Thread / Raw TTY tabs sit beside the worker's name instead of taking a row of their own, and the tabs and the Phone / Direct quick keys use short, single-line controls, so more terminal rows fit at the same text size. With artwork selected, Raw TTY has no separate frame; the tabs, quick keys and reply field share the wallpaper's tint. Charts drawn with partial blocks and shades show the pane through them unless the program sets a background. Reverse video uses the theme’s opaque ground as glyph ink. Original keeps its framed terminal, and wider windows retain their roomier spacing.

@@ -23,7 +23,6 @@ import {
   getCurrentTerminal,
   onOpenTeammate,
   openTerminalFor,
-  openTerminalStreams,
   routeTerminalMessage,
   setCurrentTerminal,
   terminalEscCloses,
@@ -36,7 +35,7 @@ import { wireThreadWindow } from './terminal/thread-window';
 import { onThreadViewPrefs, setThreadViewPrefs, THREAD_TEXT_SIZES, threadViewPrefs } from './thread-view-prefs';
 export type { TerminalFind } from '../term-engine/types';
 export type { InlineTerminal, InlineTerminalHandle };
-export { closeTerminal, onOpenTeammate, openOfficeShell, openTerminalFor, openTerminalStreams, routeTerminalMessage, terminalOnTop };
+export { closeTerminal, onOpenTeammate, openOfficeShell, openTerminalFor, routeTerminalMessage, terminalOnTop };
 export function openTerminal(net: Net, workerId: string, onChanges?: () => void, find?: TerminalFind): void;
 export function openTerminal(net: Net, workerId: string, onChanges: (() => void) | undefined, find: TerminalFind | undefined, inline: InlineTerminal): InlineTerminalHandle | undefined;
 export function openTerminal(net: Net, workerId: string, onChanges?: () => void, find?: TerminalFind, inline?: InlineTerminal): InlineTerminalHandle | undefined {
@@ -93,6 +92,8 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
   const workspace = inline?.mount.closest('.dash-workspace');
   const sizer = createTerminalSizer({ term, readOnly, ignoreSameGridGeometry: true, canSend: () => mirror.ready && opened && net.up, sendResize: (cols, rows) => net.send({ t: 'term.resize', workerId, cols, rows }) });
   let session = info.createdAt;
+  const attach = () => net.workerView(workerId, term, true);
+  const detach = () => net.workerView(workerId, term, null);
   const refresh = () => {
     const w = store.worker(workerId);
     if (!w) {
@@ -102,7 +103,7 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
     // A restarted Orchestrator keeps its id but runs a new process the office no longer streams to this window.
     if (w.createdAt !== session) {
       session = w.createdAt;
-      if (opened && !deskThread.isThreadView()) void (mirror.disconnect(), net.send({ t: 'worker.attach', workerId }));
+      if (opened && !deskThread.isThreadView() && (!inline || !document.hidden)) void (mirror.disconnect(), attach());
     }
     void (header?.refresh(w), team.paint(w), deskThread.update(w, net.up), deskThread.refreshQuestion(w));
   };
@@ -133,7 +134,7 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
       if (pendingFind) jumpTo(pendingFind);
       pendingFind = undefined;
     },
-    () => net.send({ t: 'worker.attach', workerId }),
+    attach,
     (ready) => (term.options.disableStdin = !ready || readOnly || !net.up),
     () => toast('Could not restore the terminal. Reopen it to try again.', 'error'),
     (cols, rows) => sizer.onGeometry(cols, rows),
@@ -162,8 +163,8 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
     if (!inline) return;
     if (!document.hidden || term.buffer.active.viewportY >= term.buffer.active.baseY) {
       const changed = mirror.setVisible(!document.hidden);
-      if (document.hidden && changed) net.send({ t: 'worker.detach', workerId });
-      else if (!document.hidden && !changed && !mirror.ready) net.send({ t: 'worker.attach', workerId });
+      if (document.hidden && changed) detach();
+      else if (!document.hidden && !changed && !mirror.ready) attach();
     }
   };
   if (inline) document.addEventListener('visibilitychange', visibility);
@@ -198,7 +199,7 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
   });
   const onClose = () => {
     offThreadPrefs?.();
-    void (document.removeEventListener('visibilitychange', visibility), deskThread.dispose(), offMsg(), unsub(), unsubCredits(), offStatus(), unbind(), offFont(), offTheme(), net.send({ t: 'worker.detach', workerId }));
+    void (document.removeEventListener('visibilitychange', visibility), deskThread.dispose(), offMsg(), unsub(), unsubCredits(), offStatus(), unbind(), offFont(), offTheme(), detach());
     void (term.dispose(), (alive = false), clearCurrentTerminal(modal));
   };
   let modal: Modal;
@@ -220,7 +221,6 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
     setCurrentTerminal({
       workerId,
       modal,
-      streams: () => !deskThread.isThreadView(),
       find: (f) => {
         deskThread.setThreadView('raw', false);
         if (mirror.ready) jumpTo(f);
@@ -233,10 +233,10 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
     workerId,
     info,
     host,
-    onEnterThread: () => void (term.setRenderingPaused(true), mirror.disconnect()),
+    onEnterThread: () => void (term.setRenderingPaused(true), mirror.disconnect(), detach()),
     onEnterRaw: (focus) => {
       void (term.setRenderingPaused(false), mirror.disconnect(), (captureRawReader = true));
-      if (opened) net.send({ t: 'worker.attach', workerId });
+      if (opened) attach();
       if (focus) setTimeout(() => alive && term.focus(), 0);
     },
     onAfterSwitch: () => void (el.classList.toggle('thread-open', deskThread.isThreadView()), paintZoom(), refresh()),
@@ -262,7 +262,7 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
       await openTerminalRenderer(term, host, () => alive, !readOnly);
       if (!alive) return;
       void ((opened = true), sizer.setAdoptShared(store.worker(workerId)?.open === true));
-      if (!deskThread.isThreadView() && (!inline || !document.hidden)) net.send({ t: 'worker.attach', workerId });
+      if (!deskThread.isThreadView() && (!inline || !document.hidden)) attach();
       setTimeout(() => {
         if (alive && inline?.focus !== false && !deskThread.isThreadView() && !findOpen) term.focus();
       }, 50);
@@ -276,8 +276,5 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
     close: () => modal.close(),
     focus: () => term.focus(),
     toggleFind: () => features.toggleSearch(),
-    attach: () => {
-      if (alive && opened && !document.hidden) net.send({ t: 'worker.attach', workerId });
-    },
   };
 }

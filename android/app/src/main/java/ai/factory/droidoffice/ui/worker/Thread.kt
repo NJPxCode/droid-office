@@ -85,7 +85,7 @@ private const val USER_LINES = 8
     val store by graph.store.snapshot.collectAsStateWithLifecycle()
     val effectiveFloor = data.workerFloorId(w.id) ?: data.floorId
     val floorScope = MissionControl.floorScope(effectiveFloor, w.id)
-    val kept = "${data.officeId}/$floorScope/${w.id}"
+    val kept = "${data.officeId}/$floorScope/${w.id}/${w.createdAt}"
     val feed = remember(kept) { feeds.obtain(kept, w.id) }
     DisposableEffect(feed) { onDispose { feed.disconnected() } }
     var state by remember(feed) { mutableStateOf(feed.state) }

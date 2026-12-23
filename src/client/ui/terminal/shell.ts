@@ -87,7 +87,7 @@ export function openOfficeShell(net: Net) {
     doing: '💻 in the shell',
     onClose: () => void void ((shellAlive = false), offMsg(), unbind(), offFont(), offTheme(), net.send({ t: 'shell.detach' }), term.dispose(), clearCurrentTerminal(modal)),
   });
-  void ((modalRef = modal), setCurrentTerminal({ workerId: OFFICE_SHELL_ID, modal, find: () => {}, streams: () => true }), header.paintZoom(termFontSize()));
+  void ((modalRef = modal), setCurrentTerminal({ workerId: OFFICE_SHELL_ID, modal, find: () => {} }), header.paintZoom(termFontSize()));
   const offFont = onTermFontSize((px) => void (setFontSize(px), header.paintZoom(px)));
   const offTheme = onTermTheme(() => (term.options.theme = termTheme()));
   zoomBy = (dir) => void (setTermFontSize(stepTermFont(requestedFontSize() ?? termFontSize(), dir)), term.focus());

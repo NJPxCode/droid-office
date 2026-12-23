@@ -375,9 +375,6 @@ export function createPaneContent({ host, works, owns, pinned, tty, slot, worker
       if (term) term.toggleFind();
       else if (mode === 'terminal') pendingFind = !pendingFind;
     },
-    reattach() {
-      term?.attach();
-    },
     focusContent() {
       if (wb) wb.focus();
       else if (term) term.focus();

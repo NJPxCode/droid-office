@@ -52,6 +52,29 @@ test('Changes pairs raw statuses with line counts across renames, unusual names,
     'lines\tfile': ['A', undefined, 3, 0, false],
   });
 });
+test('Changes counts untracked text across chunks and checks only the binary prefix', async (t) => {
+  const { dir, target } = fixture(t);
+  const contents = { empty: '', single: 'text', multiple: 'a\nb\n', binary: `${'a'.repeat(7999)}\0\n`, long: `${'a'.repeat(7999)}\n\0${'b'.repeat(65535)}\nend`, large: 'x'.repeat(8 * 1024 * 1024 + 1) };
+  for (const [file, text] of Object.entries(contents)) writeFileSync(path.join(dir, file), text);
+  const state = await new Promise<ChangesState>((resolve) => {
+    const watch = new Changes(
+      'main',
+      () => target,
+      () => undefined,
+      { state: resolve, toast() {}, refreshGitHub() {} },
+    );
+    t.after(() => watch.stop());
+    watch.watch('w1', 'owner');
+  });
+  assert.deepEqual(Object.fromEntries(state.files.map((f) => [f.path, [f.additions, f.binary]])), {
+    empty: [0, false],
+    single: [1, false],
+    multiple: [2, false],
+    binary: [0, true],
+    long: [3, false],
+    large: [0, false],
+  });
+});
 test('a file outside the checkout, by .. or by a link, is refused', async (t) => {
   const { root, dir, changes } = fixture(t);
   const outside = path.join(root, 'outside');

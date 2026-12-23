@@ -99,7 +99,7 @@ data class FloorView(val floor: String?, val project: ProjectInfo?, val workers:
 @Serializable data class FloorRoster(val floor: String = "", val workers: List<WorkerInfo> = emptyList(), val pulls: List<GhPull> = emptyList())
 sealed interface ServerMsg {
     data class Welcome(val connection: String, val arrival: Arrival, val floors: List<FloorInfo>, val version: String, val view: FloorView, val availability: Map<String, ModelAvailability> = emptyMap(), val subscriptions: SubscriptionState? = null, val hiddenModels: Set<String> = emptySet(), val hideNativeModels: Boolean = false, val workerAnswerMultiSelect: Boolean = false, val threadActions: Boolean = false, val factory: FactoryState? = null, val missionControl: MissionControlState? = null, val building: List<FloorRoster>? = null, val labelsOn: Boolean = false, val limitAutoContinue: LimitAutoContinueState? = null) : ServerMsg
-    data class ActionResult(val requestId: String, val ok: Boolean, val error: String?) : ServerMsg
+    data class ActionResult(val requestId: String, val ok: Boolean, val error: String?, val workerId: String? = null) : ServerMsg
     data class WorkerLabels(val on: Boolean) : ServerMsg
     data class LimitAutoContinue(val state: LimitAutoContinueState) : ServerMsg
     data class HiddenModels(val ids: Set<String>, val hideNative: Boolean = false) : ServerMsg
@@ -193,7 +193,7 @@ object Protocol {
         "thread.delta" -> ThreadDeltaCodec.decodePageDelta(o) ?: ServerMsg.Ignored(t)
         "thread.live" -> ThreadLive.of(o["live"])?.let { ServerMsg.ThreadLiveUpdate(o.str("workerId").orEmpty(), o.str("sessionId"), it) } ?: ServerMsg.Ignored(t)
         "worker.rewound" -> ServerMsg.WorkerRewound(o.str("workerId").orEmpty(), o.str("entryId").orEmpty(), o.bool("ok") == true, o.str("sessionId"), o.str("text"), o.str("error"), o.str("note"))
-        "action.result" -> ServerMsg.ActionResult(o.str("requestId").orEmpty(), o.bool("ok") == true, o.str("error"))
+        "action.result" -> ServerMsg.ActionResult(o.str("requestId").orEmpty(), o.bool("ok") == true, o.str("error"), o.str("workerId"))
         else -> ServerMsg.Ignored(t)
     }
     private inline fun <reified T> decodeList(e: JsonElement?): List<T> = (e as? JsonArray)?.mapNotNull { runCatching { OfficeJson.decodeFromJsonElement<T>(it) }.getOrNull() }.orEmpty()

@@ -13,6 +13,13 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 class ProtocolTest {
     @Test
+    fun hireReceiptIdentifiesTheRequestedWorker() {
+        val spawn = ClientMsg.spawn("auto", null, true, "shell", null, null, requestId = "hire-2")
+        assertEquals("hire-2", Json.parseToJsonElement(spawn).jsonObject["requestId"]?.jsonPrimitive?.content)
+        val receipt = Protocol.decode("""{"t":"action.result","requestId":"hire-2","ok":true,"workerId":"w2"}""")
+        assertEquals(ServerMsg.ActionResult("hire-2", true, null, "w2"), receipt)
+    }
+    @Test
     fun orchestratorMessagesCarryTheirReceipts() {
         assertEquals("""{"t":"orchestrator.prompt","prompt":"Fix CI","requestId":"r1"}""", ClientMsg.orchestratorPrompt("Fix CI", requestId = "r1"))
         assertEquals("""{"t":"orchestrator.prompt","prompt":"Fix CI"}""", ClientMsg.orchestratorPrompt("Fix CI"))
