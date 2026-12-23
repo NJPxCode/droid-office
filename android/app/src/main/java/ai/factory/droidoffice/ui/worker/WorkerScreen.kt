@@ -76,8 +76,9 @@ internal val themedPhoneWorker: Boolean
     val ownerFloor = if (mission) null else data.workerFloorId(workerId) ?: resolvedHintFloor?.takeIf { worker != null }
     val awaitingFloorSwitch = !mission && officeSynced && !data.hasBuildingRoster && resolvedHintFloor != null && data.floorId != resolvedHintFloor
     val effectiveFloor = ownerFloor ?: data.floorId
-    var switchedFloor by remember(workerId) { mutableStateOf(false) }
-    LaunchedEffect(workerId, targetFloor, data.floorId, link.phase) { if (link.phase != Phase.Connected || mission || targetFloor == null) return@LaunchedEffect; if (data.floorId != targetFloor) { if (connection.goFloor(targetFloor)) switchedFloor = true } else if (switchedFloor) { switchedFloor = false; connection.resnapshot(workerId) } }
+    LaunchedEffect(workerId, targetFloor, data.floorId, link.phase) {
+        if (link.phase == Phase.Connected && targetFloor != null && data.floorId != targetFloor) connection.goFloor(targetFloor)
+    }
     val floorScope = MissionControl.floorScope(effectiveFloor, workerId)
     val queueKey = "${data.officeId}/$floorScope/$workerId"
     val keepable = !data.officeId.isNullOrBlank() && !floorScope.isNullOrBlank()

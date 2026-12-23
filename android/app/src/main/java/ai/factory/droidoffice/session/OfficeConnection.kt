@@ -171,6 +171,10 @@ private data class SessionEnd(val welcomed: Boolean, val reason: String, val unp
     fun resnapshot(workerId: String) = requestSnapshot(workerId, retry = true)
     private fun requestSnapshot(workerId: String, retry: Boolean) {
         val views = holds.value[workerId] ?: return
+        // A floor change drops desk attachments. Keep the listener, attach on arrival.
+        val data = _data.value
+        val floor = data.workerFloorId(workerId)
+        if (floor != null && floor != data.floorId) return
         val sent = send(views.attach(workerId))
         val feed = feeds[workerId] ?: return
         feed.requested(sent)
@@ -363,7 +367,9 @@ private data class SessionEnd(val welcomed: Boolean, val reason: String, val unp
                             _link.value = Link(Phase.Connected, office.id, base = base, kind = kind)
                         }
                         handle(office.id, msg)
-                        if (msg is ServerMsg.Welcome) for (id in holds.value.keys) resnapshot(id)
+                        if (msg is ServerMsg.Welcome || msg is ServerMsg.FloorEnter) {
+                            for (id in holds.value.keys) if (msg is ServerMsg.Welcome || id in _data.value.workers) resnapshot(id)
+                        }
                     }
                     is SocketEvent.Closed -> return SessionEnd(welcomed, e.reason, unpaired = e.code == CLOSE_UNPAIRED)
                     is SocketEvent.Failed -> return SessionEnd(welcomed, if (e.code == 401) "The office refused the connection" else e.reason, unpaired = e.code == 401 && auth is OfficeAuth.Device)

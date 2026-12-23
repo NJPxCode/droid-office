@@ -4,7 +4,7 @@ import { setImmediate } from 'node:timers/promises';
 import type { UnderlineStyle } from '@wterm/core';
 import { isKittyPlaceholderCell } from '../shared/kitty.js';
 import { CANCEL_TO_PRIMARY } from '../shared/office-ghostty/core.js';
-import { OfficeGhosttyCore } from '../shared/office-ghostty/index.js';
+import { BLANK_CELL, DEFAULT_COLOR, OfficeGhosttyCore } from '../shared/office-ghostty/index.js';
 import { newestLines, searchKey, snippet, type BufferLike } from '../shared/search.js';
 import { ServerTerminal, type GhosttyScreenView, type ServerCellData } from './screen.js';
 export class ScrollbackStore {
@@ -66,7 +66,7 @@ const RGB_BIT = 0x1000000;
 const cellChars = (cell: ServerCellData): string => (cell.chars ? cell.chars : cell.char ? String.fromCodePoint(cell.char) : ' ');
 const encodeColor = (index: number, rgb?: number): number => (index >= 0 && index < 256 ? index : rgb !== undefined ? RGB_BIT | (rgb & 0xffffff) : -1);
 function cellStyle(cell: ServerCellData): SgrStyle {
-  if (!cell.flags && !cell.overline && (!cell.underlineStyle || cell.underlineStyle === 'none') && cell.fg === -1 && cell.bg === -1 && cell.fgRgb === undefined && cell.bgRgb === undefined) return DEFAULT_STYLE;
+  if (!cell.flags && !cell.overline && (!cell.underlineStyle || cell.underlineStyle === 'none') && cell.fg === DEFAULT_COLOR && cell.bg === DEFAULT_COLOR && cell.fgRgb === undefined && cell.bgRgb === undefined) return DEFAULT_STYLE;
   const underline: UnderlineStyle = cell.underlineStyle && cell.underlineStyle !== 'none' ? cell.underlineStyle : cell.flags & WTERM_FLAG_UNDERLINE ? 'single' : 'none';
   let flags = cell.flags & (WTERM_FLAG_BOLD | WTERM_FLAG_DIM | WTERM_FLAG_ITALIC | WTERM_FLAG_BLINK | WTERM_FLAG_REVERSE | WTERM_FLAG_INVISIBLE | WTERM_FLAG_STRIKETHROUGH | WTERM_FLAG_OVERLINE);
   if (cell.overline) flags |= WTERM_FLAG_OVERLINE;
@@ -118,9 +118,15 @@ function sgrTransition(prev: SgrStyle, next: SgrStyle): string {
   return params.length ? `\x1b[${params.join(';')}m` : '';
 }
 const rowMeta = (view: GhosttyScreenView, row: number, history: number) => (row < history ? view.getScrollbackRowMetadata?.(history - 1 - row) : view.getRowMetadata?.(row - history));
-function rowCells(view: GhosttyScreenView, row: number, history: number): { len: number; get(col: number): ServerCellData } {
+function rowCells(view: GhosttyScreenView, row: number, history: number, trimPadding = false): { len: number; get(col: number): ServerCellData } {
   if (row < history) {
     const offset = history - 1 - row;
+    const cells = view instanceof OfficeGhosttyCore && view.getScrollbackRow(offset);
+    if (cells) {
+      let len = cells.length;
+      if (trimPadding) while (len && cells[len - 1] === BLANK_CELL) len--;
+      return { len, get: (col) => cells[col] };
+    }
     return { len: view.getScrollbackLineLen(offset), get: (col) => view.getScrollbackCell(offset, col) };
   }
   const liveRow = row - history;
@@ -163,6 +169,7 @@ export async function periodicTail(term: ServerTerminal, maxLines: number): Prom
     const frozen = term.core.checkpoint();
     await setImmediate();
     copy.core.restore(frozen);
+    await setImmediate();
     // Reading an inactive screen would clone the entire history again. Only switch the disposable copy.
     const alternate = alternateTail(copy);
     if (copy.usingAltScreen && copy.core instanceof OfficeGhosttyCore) copy.core.writeRaw(CANCEL_TO_PRIMARY);
@@ -202,7 +209,7 @@ function* tailChunks(term: ServerTerminal, maxLines: number, alternate = alterna
         chunks.length = 0;
       }
       const wrapsNext = y < last && rowMeta(normal, y + 1, history)?.continuesPrevious === true;
-      const { len, get } = rowCells(normal, y, history);
+      const { len, get } = rowCells(normal, y, history, !wrapsNext);
       let blanks = 0;
       for (let col = 0; col < len; col++) {
         const c = get(col);

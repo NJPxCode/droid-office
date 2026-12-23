@@ -410,7 +410,7 @@ export class Changes {
       const trees = new Worktrees(t.cwd);
       const named = (b: string | null | undefined) => (b && b !== 'HEAD' ? b : undefined);
       const configured = t.openPull ? undefined : this.baseBranch;
-      const prBase = base.branch && base.branch !== base.baseBranch ? await choosePullBase(trees, base.branch, { from: named(t.baseBranch), configured, current: named(t.prBaseFallback), defaultBranch: trees.defaultBranch() }) : undefined;
+      const prBase = base.branch && base.branch !== base.baseBranch ? await choosePullBase(trees, base.branch, { from: named(t.baseBranch), configured, current: named(t.prBaseFallback) }) : undefined;
       const pending = list.values();
       await Promise.all(
         Array.from({ length: Math.min(8, list.length) }, async () => {

@@ -2,8 +2,8 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { Worktrees } from './worktrees.js';
 const execFileP = promisify(execFile);
-export type PullBaseFacts = { from?: string; configured?: string; current?: string; defaultBranch?: string };
-export const choosePullBase = (trees: Worktrees, head: string, facts: PullBaseFacts): Promise<string | undefined> => trees.pushedBranch([facts.from, facts.configured, facts.current, facts.defaultBranch], head);
+export type PullBaseFacts = { from?: string; configured?: string; current?: string };
+export const choosePullBase = (trees: Worktrees, head: string, facts: PullBaseFacts): Promise<string | undefined> => trees.pushedBranch([facts.from, facts.configured, facts.current], head);
 export const checkoutDirty = async (cwd: string): Promise<boolean> => (await git(['status', '--porcelain=v1', '-z', '-uall'], cwd)) !== '';
 export async function pushBranch(cwd: string, head: string, timeoutMs: number): Promise<void> {
   const remotes = (await git(['remote'], cwd)).split('\n').filter(Boolean);

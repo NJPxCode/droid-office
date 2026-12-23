@@ -98,6 +98,23 @@ class PhoneSessionTest {
                 assertEquals(Answered.Sent, answer.await())
                 val uncertain = async { answers.choose("w", menu, 2) }
                 sent.receive()
+                val view = Any()
+                val received = Channel<TermEvent>(Channel.UNLIMITED)
+                connection.workerView("w", view, true)
+                connection.listenTerminal("w") { received.trySend(it) }
+                assertTrue(sent.tryReceive().isFailure)
+                assertTrue(connection.goFloor("upstairs"))
+                assertEquals("floor.go", sent.receive().getValue("t").jsonPrimitive.content)
+                peer.text("""{"t":"floor.enter","floor":"upstairs","workers":[{"id":"w","status":"needs_input"}]}""")
+                assertEquals("worker.attach", sent.receive().getValue("t").jsonPrimitive.content)
+                peer.text("""{"t":"term.snapshot","workerId":"w","data":"YWJj","format":"ghostty-v1"}""")
+                assertTrue(received.receive() is TermEvent.Snapshot)
+                assertTrue(connection.send(ClientMsg.termInput("w", "x")))
+                assertEquals("term.input", sent.receive().getValue("t").jsonPrimitive.content)
+                peer.text("""{"t":"term.data","workerId":"w","data":"x"}""")
+                assertEquals(TermEvent.Data("x"), received.receive())
+                connection.workerView("w", view, null)
+                assertEquals("worker.detach", sent.receive().getValue("t").jsonPrimitive.content)
                 peer.closed(4401, "Unpaired")
                 assertEquals(Answered.Unconfirmed, uncertain.await())
                 connection.link.first { it.phase == Phase.Unauthorized }

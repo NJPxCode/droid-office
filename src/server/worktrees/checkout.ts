@@ -320,7 +320,7 @@ export abstract class FloorCheckout {
     }
   }
   async pushedBranch(candidates: (string | undefined)[], not: string): Promise<string | undefined> {
-    for (const c of candidates) {
+    for (const c of new Set(candidates)) {
       if (!c || c === not) continue;
       try {
         return await this.git(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${c}`]), c;
@@ -328,7 +328,21 @@ export abstract class FloorCheckout {
         // not on the remote (or never fetched)
       }
     }
-    return undefined;
+    // Match defaultBranch only when no preferred branch was pushed. A local-only main
+    // takes precedence over master, but cannot itself be a pull request base.
+    const remote = 'refs/remotes/origin/';
+    const head = await this.git(['symbolic-ref', '--quiet', `${remote}HEAD`]).catch(() => '');
+    if (head.startsWith(remote)) {
+      const branch = head.slice(remote.length);
+      if (branch === not || candidates.includes(branch)) return undefined;
+      return this.git(['rev-parse', '--verify', '--quiet', head]).then(
+        () => branch,
+        () => undefined,
+      );
+    }
+    const refs = (await this.git(['for-each-ref', '--format=%(refname)', 'refs/heads/main', `${remote}main`, `${remote}master`]).catch(() => '')).split('\n');
+    const base = refs.includes('refs/heads/main') || refs.includes(`${remote}main`) ? 'main' : 'master';
+    return base !== not && refs.includes(remote + base) ? base : undefined;
   }
   protected gitSync(args: string[], cwd = this.dir): string {
     return execFileSync('git', args, { cwd, env: this.env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 20_000 }).trim();

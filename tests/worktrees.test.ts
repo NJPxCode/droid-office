@@ -375,11 +375,24 @@ test("with 'main', a worktree is cut from origin's latest main whatever branch t
   if (typeof own === 'string') return;
   void (assert.equal(own.base, wip), assert.equal(own.from, 'feature'));
 });
-test("the default branch is origin/HEAD's when it's set, else main or master", (t) => {
+test("the default branch is origin/HEAD's when it's set, else main or master", async (t) => {
   const f = fixture(t);
   void (f.git('branch', 'trunk'), f.git('push', '-q', 'origin', 'trunk'));
   const trees = new Worktrees(f.dir);
   void (assert.equal(trees.defaultBranch(), 'main'), f.git('remote', 'set-head', 'origin', 'trunk'), assert.equal(trees.defaultBranch(), 'trunk'));
+  assert.equal(await trees.pushedBranch(['main'], 'feature'), 'main');
+  assert.equal(await trees.pushedBranch(['unpublished'], 'feature'), 'trunk');
+  assert.equal(await trees.pushedBranch([], 'trunk'), undefined);
+  f.git('remote', 'set-head', 'origin', '--delete');
+  f.git('switch', '--detach', '-q');
+  assert.equal(await trees.pushedBranch([], 'feature'), 'main');
+  f.git('branch', '-r', '-d', 'origin/main');
+  f.git('push', '-q', 'origin', 'HEAD:refs/heads/master');
+  assert.equal(await trees.pushedBranch([], 'feature'), undefined);
+  f.git('branch', '-D', 'main');
+  assert.equal(await trees.pushedBranch([], 'feature'), 'master');
+  f.git('remote', 'remove', 'origin');
+  assert.equal(await trees.pushedBranch([], 'feature'), undefined);
   const bare = mkdtempSync(path.join(tmpdir(), 'office-no-main-'));
   void (t.after(() => rmSync(bare, { recursive: true, force: true })), execFileSync('git', ['init', '-q', '-b', 'dev', bare]), assert.equal(new Worktrees(bare).defaultBranch(), undefined));
 });

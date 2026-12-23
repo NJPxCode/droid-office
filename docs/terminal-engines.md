@@ -12,7 +12,7 @@ Reading a Thread marks the worker open and keeps compact screen updates for ques
 
 Opening a terminal search result at a desk starts in Raw TTY so the hit can load. It leaves the saved Thread or Raw TTY choice in place for the next ordinary visit.
 
-On Android and iOS, a newly ready terminal page waits for an in-flight checkpoint instead of requesting a second one, retrying after three seconds if the same request is still pending. The socket consumer decodes large messages off the UI thread in arrival order.
+On Android and iOS, a newly ready terminal page waits for an in-flight checkpoint instead of requesting a second one, retrying after three seconds if the same request is still pending. When opening a worker on another floor, the page can register its listener immediately. The connection waits for the floor change before requesting that worker's checkpoint, since leaving a floor drops desk attachments. The socket consumer decodes large messages off the UI thread in arrival order.
 
 A replacement snapshot closes Find on web and Mac. On Android, a replacement snapshot on an existing renderer closes Find, clears the query and keeps the reading position when the line is still in history. A fresh Android renderer can rerun a preserved query.
 
