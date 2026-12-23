@@ -135,11 +135,23 @@ export function createTerminal(ctx: TerminalDependencies) {
       cols: w.info.cols,
       rows: w.info.rows,
       scrollback: SCROLLBACK,
-      onTitleChange: (title) => setTitle(w, title),
+      onTitleChange: (title) => void (w.termSeq++, setTitle(w, title)),
       onWriteParsed: () => void (w.termSeq++, (w.screenDirty = true)),
       onResize: () => void w.termSeq++,
     });
-    return w.term?.dispose(), (w.term = term), (w.snapshot = () => term.checkpoint()), w.termSeq++, (w.screenParse = undefined), (w.lastLines = []), (w.screenDirty = true), (w.needsKeyframe = false), (w.requestedSize = undefined), term;
+    return (
+      w.term?.dispose(),
+      (w.term = term),
+      (w.snapshot = () => term.checkpoint()),
+      w.termSeq++,
+      (w.screenText = undefined),
+      (w.screenParse = undefined),
+      (w.lastLines = []),
+      (w.screenDirty = true),
+      (w.needsKeyframe = false),
+      (w.requestedSize = undefined),
+      term
+    );
   }
   function setTitle(w: Worker, title: string) {
     const clean = title.replace(/^[^\p{L}\p{N}]+/u, '').trim();
@@ -154,7 +166,7 @@ export function createTerminal(ctx: TerminalDependencies) {
     const epoch = () => w.inputEpoch ?? 0;
     const steer = () => {
       if (w.rewind || w.bootBlocked || w.inFlight.size || w.queued || w.asking || info.status === 'needs_input' || steeredAt === epoch()) return;
-      const rows = screenRows(term);
+      const rows = screenRows(w);
       const status = readDroidScreen(rows);
       if (!emptyComposer(rows) || readSideChat(rows) || !status || status === 'asking' || readDroidQueue(rows)?.some((item) => item.text.startsWith('Droid Office notice:'))) return;
       // A reminder can elicit another blocked reply even while a tool is running.
@@ -236,7 +248,7 @@ export function createTerminal(ctx: TerminalDependencies) {
   function runtime(id: string): WorkerRuntimeSnapshot | undefined {
     const w = ctx.workers.get(id);
     if (!w) return undefined;
-    const rows = w.term ? screenRows(w.term) : undefined;
+    const rows = w.term ? screenRows(w) : undefined;
     const droidQueue = rows ? readDroidQueue(rows) : undefined;
     const queuedMessages = droidQueue?.length ? droidQueue.map((item) => `${item.text}${item.cut ? '…' : ''}${item.more > 0 ? ` (+${item.more} line${item.more === 1 ? '' : 's'})` : ''}`) : undefined;
     return {

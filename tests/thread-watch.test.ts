@@ -89,7 +89,7 @@ test('local fs.watch pushes coalesced snapshots on JSONL appends, busy transitio
   void (await mkdir(slug2, { recursive: true }), await writeFile(path.join(slug2, `${src2.sessionId}.jsonl`), jsonl({ type: 'session_start', id: src2.sessionId, cwd: cwd2 }, message('b1', 'user', 'Seeded'))));
   void (targets.set('w2', { kind: 'local', floorId: 'f1', busy: false, local: src2 }), hub.watch('c1', 'w2', true));
   const hydrated = await reader.read(src2, undefined, false);
-  hub.seed('w2', hydrated, false);
+  hub.prepareReadReply('c1', 'w2', 'read', hydrated);
   const afterSeed = sent.length;
   void (hub.notifyWorker('w2'), await new Promise((r) => setTimeout(r, 80)), assert.equal(sent.length, afterSeed));
 });
@@ -154,7 +154,7 @@ test('cloud stream events notify ThreadWatchHub and push coalesced snapshots wit
   const firstCloud = sent.at(-1);
   void (assert.ok(firstCloud && (firstCloud.t === 'thread.snapshot' || firstCloud.t === 'thread.delta')), assert.equal(firstCloud.push, true), assert.equal(reconstruct(sent).entries.at(-1)?.text, 'Working on the fix.'));
 });
-test('flush re-runs cleanly when busy flips from true to false mid-read instead of poisoning lastDigest', async (t) => {
+test('flush re-runs cleanly when busy flips from true to false mid-read', async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'office-thread-watch-race-'));
   const sessionsDir = path.join(root, 'sessions');
   const cwd = path.join(root, 'proj');
@@ -196,7 +196,7 @@ test('flush re-runs cleanly when busy flips from true to false mid-read instead 
   const finalRow = sent[0].presentation?.rows.at(-1);
   void (assert.ok(finalRow?.kind === 'activity'), assert.equal(finalRow.live, false), assert.equal(finalRow.state, 'incomplete'));
 });
-test('a stale have still catches up after an idle digest, and a current have does not push again', async (t) => {
+test('a stale have still catches up after an idle snapshot, and a current have does not push again', async (t) => {
   const { root, sessionsDir, targets, sent, hub } = await setupHub(t, 16);
   const cwd = path.join(root, 'project-stale');
   await mkdir(cwd, { recursive: true });

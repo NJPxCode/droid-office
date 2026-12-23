@@ -448,7 +448,7 @@ export class WorkerManager {
       ...(w.asking ? { asking: w.asking } : {}),
       ...(w.backgroundAt !== undefined ? { background: true } : {}),
       activeTool: w.activeTool,
-      ...(w.term ? { screen: screenRows(w.term) } : {}),
+      ...(w.term ? { screen: screenRows(w).slice() } : {}),
       ...(w.rewind ? { rewind: w.rewind } : {}),
     };
   }
@@ -745,7 +745,7 @@ export class WorkerManager {
         [...this.workers.values()].map((w) => ({
           info: w.info,
           hasActiveTool: w.activeTool.size > 0 || !!w.currentTool,
-          ...(w.term ? { screenRows: screenRows(w.term) } : {}),
+          ...(w.term ? { screenRows: screenRows(w).slice() } : {}),
           ...(w.info.status === 'needs_input' ? { menu: this.screenMenu(w.info.id) } : {}),
           ...(w.limitPauseHitAt !== undefined ? { limitPauseHitAt: w.limitPauseHitAt } : {}),
           ...(w.limitPauseRestoreEffort !== undefined ? { limitPauseRestoreEffort: w.limitPauseRestoreEffort } : {}),

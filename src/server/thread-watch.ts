@@ -40,7 +40,7 @@ type WorkerWatch = {
   reading: boolean;
   again: boolean;
   closed: boolean;
-  lastDigest?: string;
+  hasSnapshot?: boolean;
 };
 const RECENT_KEYS_MAX = 64;
 const RECENT_REVS_PER_KEY = 6;
@@ -68,21 +68,11 @@ function sessionKeyOf(target: WatchedThreadTarget): string {
   const s = target.local;
   return !s ? 'local:none' : `local:${s.sessionId}\0${s.cwd}\0${s.since ?? 0}\0${s.transcript ?? ''}`;
 }
-export function threadPageDigest(page: ThreadPage, busy: boolean): string {
-  const parts = [page.sessionId ?? '', busy ? '1' : '0', page.hasMore ? '1' : '0', page.error ?? '', String(page.entries.length)];
-  for (const e of page.entries) {
-    const tail = (e.output ?? e.text ?? '').slice(-24);
-    parts.push(
-      `${e.id}:${e.seq}:${e.text?.length ?? -1}:${e.input?.length ?? -1}:${e.output?.length ?? -1}:${e.error ? 1 : 0}:${e.resultSeq ?? -1}:${e.images?.length ?? 0}:${e.at ?? -1}:${e.doneAt ?? -1}:${e.tookMs ?? -1}:${e.child ?? ''}:${tail}`,
-    );
-  }
-  return parts.push(threadPageRev(page)), parts.join('|');
-}
 export class ThreadWatchHub {
   private byWorker = new Map<string, WorkerWatch>();
   private byClient = new Map<string, Set<string>>();
   private readonly recentPages = new Map<string, Map<string, ThreadSnapshotState>>();
-  private readonly clientSeeds = new Map<string, Map<string, { page: ThreadSnapshotState & { rev: string }; digest: string }>>();
+  private readonly clientSeeds = new Map<string, Map<string, ThreadSnapshotState & { rev: string }>>();
   private readonly localCoalesceMs: number;
   private readonly cloudCoalesceMs: number;
   private readonly maxPerClient: number;
@@ -116,65 +106,47 @@ export class ThreadWatchHub {
     } else if (!sub.page) {
       const seed = this.clientSeeds.get(clientId)?.get(key);
       if (seed) {
-        sub.page = seed.page;
-        if (entry.clients.size <= 1) entry.lastDigest ??= seed.digest;
+        sub.page = seed;
+        if (entry.clients.size === 1) entry.hasSnapshot = true;
       }
     }
     if (!child) this.refreshBinding(entry, target, false);
     return this.schedule(entry, 0), true;
   }
-  seed(workerId: string, page: ThreadPage, busy: boolean, child?: string, clientId?: string): void {
-    if (page.error) return;
-    const key = watchKey(workerId, child);
-    const state = toSnapshotState(page);
-    const rev = threadPageRev(state);
-    const digest = threadPageDigest(page, busy);
+  private seed(clientId: string, key: string, state: ThreadSnapshotState, rev: string): void {
     this.rememberPage(key, rev, state);
-    const record = { page: { ...state, rev }, digest };
-    if (clientId) {
-      let map = this.clientSeeds.get(clientId);
-      if (!map) void ((map = new Map()), this.clientSeeds.set(clientId, map));
-      setBounded(map, key, record, CLIENT_SEEDS_MAX);
-    }
+    const page = { ...state, rev };
+    let map = this.clientSeeds.get(clientId);
+    if (!map) void ((map = new Map()), this.clientSeeds.set(clientId, map));
+    setBounded(map, key, page, CLIENT_SEEDS_MAX);
     const entry = this.byWorker.get(key);
-    if (!entry || entry.closed) return;
-    if (clientId && entry.clients.has(clientId)) {
-      const sub = entry.subs.get(clientId) ?? {};
-      void ((sub.page = record.page), entry.subs.set(clientId, sub));
-      if (entry.clients.size <= 1) entry.lastDigest ??= digest;
-      return;
-    }
-    if (entry.clients.size > 1 || (clientId && !entry.clients.has(clientId))) return;
-    entry.lastDigest ??= digest;
-    const soleId = entry.clients.values().next().value;
-    if (soleId) {
-      const sub = entry.subs.get(soleId) ?? {};
-      void ((sub.page ??= record.page), entry.subs.set(soleId, sub));
-    }
+    const sub = entry?.subs.get(clientId);
+    if (!entry || entry.closed || !sub) return;
+    sub.page = page;
+    if (entry.clients.size === 1) entry.hasSnapshot = true;
   }
-  prepareReadReply(clientId: string, workerId: string, request: string, page: ThreadPage, busy: boolean, opts?: { before?: number; child?: string; have?: string }): ThreadPushMsg | ThreadDeltaMsg {
+  prepareReadReply(clientId: string, workerId: string, request: string, page: ThreadPage, opts?: { before?: number; child?: string; have?: string }): ThreadPushMsg | ThreadDeltaMsg {
     const before = opts?.before;
     const child = opts?.child;
     const reply = { t: 'thread.snapshot' as const, workerId, request, ...(before !== undefined ? { before } : {}), ...(child ? { child } : {}) };
     if (before !== undefined || page.error) return { ...reply, ...page };
     const key = watchKey(workerId, child);
     const state = toSnapshotState(page);
-    const rev = threadPageRev(state);
     const have = opts?.have;
+    const prev = have ? this.findKnownPage(clientId, key, have) : undefined;
+    const same = prev && sameSnapshotState(prev, state);
+    const rev = have && same ? have : threadPageRev(state);
+    this.seed(clientId, key, state, rev);
     const fullMsg = (): ThreadPushMsg => ({ ...reply, ...page, rev });
-    if (have) {
-      const prev = this.findKnownPage(clientId, key, have);
-      if (have === rev && (!prev || sameSnapshotState(prev, state)))
-        return this.seed(workerId, page, busy, child, clientId), { ...reply, ...(page.sessionId ? { sessionId: page.sessionId } : {}), entries: [], hasMore: page.hasMore, rev, unchanged: true };
-      if (prev) {
-        const delta = diffThreadPage({ ...prev, rev: have }, state, rev);
-        if (delta) {
-          const deltaMsg: ThreadDeltaMsg = { t: 'thread.delta', workerId, request, ...(child ? { child } : {}), ...delta };
-          if (JSON.stringify(deltaMsg).length < JSON.stringify(fullMsg()).length) return this.seed(workerId, page, busy, child, clientId), deltaMsg;
-        }
+    if (have === rev && (!prev || same)) return { ...reply, ...(page.sessionId ? { sessionId: page.sessionId } : {}), entries: [], hasMore: page.hasMore, rev, unchanged: true };
+    if (have && prev) {
+      const delta = diffThreadPage({ ...prev, rev: have }, state, rev);
+      if (delta) {
+        const deltaMsg: ThreadDeltaMsg = { t: 'thread.delta', workerId, request, ...(child ? { child } : {}), ...delta };
+        if (JSON.stringify(deltaMsg).length < JSON.stringify(fullMsg()).length) return deltaMsg;
       }
     }
-    return this.seed(workerId, page, busy, child, clientId), fullMsg();
+    return fullMsg();
   }
   notifyWorker(workerId: string): void {
     if (this.stopped) return;
@@ -343,8 +315,8 @@ export class ThreadWatchHub {
           entry.again = true;
           return;
         }
-        if (page.error && entry.lastDigest === undefined) return;
-        void (await this.pushLive(entry, page, target.local), this.push(entry, page, busy));
+        if (page.error && !entry.hasSnapshot) return;
+        void (await this.pushLive(entry, page, target.local), this.push(entry, page));
         return;
       }
       const page = await this.opts.readCloud?.(entry.workerId);
@@ -358,15 +330,15 @@ export class ThreadWatchHub {
       if (target.cloudSessionId && !page.error && page.sessionId !== target.cloudSessionId) return;
       await this.pushLive(entry, page.error ? { ...page, sessionId: target.cloudSessionId } : page);
       if (entry.closed || entry.sessionKey !== key) return;
-      if (page.error && entry.lastDigest === undefined) return;
-      this.push(entry, page, busy);
+      if (page.error && !entry.hasSnapshot) return;
+      this.push(entry, page);
     } finally {
       entry.reading = false;
       if (entry.again && !this.stopped && !entry.closed && entry.clients.size) void ((entry.again = false), this.schedule(entry, nextDelay));
     }
   }
   private resetEntryState(entry: WorkerWatch): void {
-    entry.lastDigest = undefined;
+    entry.hasSnapshot = false;
     for (const sub of entry.subs.values()) void ((sub.page = undefined), (sub.liveRev = undefined));
     const key = watchKey(entry.workerId, entry.child);
     this.recentPages.delete(key);
@@ -379,7 +351,7 @@ export class ThreadWatchHub {
   private findKnownPage(clientId: string, key: string, rev: string): ThreadSnapshotState | undefined {
     const active = this.byWorker.get(key)?.subs.get(clientId)?.page;
     if (active && active.rev === rev) return active;
-    const seeded = this.clientSeeds.get(clientId)?.get(key)?.page;
+    const seeded = this.clientSeeds.get(clientId)?.get(key);
     return seeded && seeded.rev === rev ? seeded : this.recentPages.get(key)?.get(rev);
   }
   private async pushLive(entry: WorkerWatch, page: ThreadPage, session?: ThreadSession): Promise<void> {
@@ -396,13 +368,12 @@ export class ThreadWatchHub {
       this.opts.send(clientId, msg);
     }
   }
-  private push(entry: WorkerWatch, page: ThreadPage, busy: boolean): void {
+  private push(entry: WorkerWatch, page: ThreadPage): void {
     const state = toSnapshotState(page);
-    const rev = threadPageRev(state);
-    const digest = threadPageDigest(page, busy);
-    const key = watchKey(entry.workerId, entry.child);
-    if (!page.error) this.rememberPage(key, rev, state);
-    entry.lastDigest = digest;
+    entry.hasSnapshot = true;
+    // A screen repaint often changes only the live overlay. Don't hash the
+    // transcript until at least one subscriber needs a new revision.
+    let rev: string | undefined;
     let fullMsg: ThreadPushMsg | undefined;
     let fullLen: number | undefined;
     const getFull = () => (fullMsg ??= { t: 'thread.snapshot', workerId: entry.workerId, request: 'push', push: true, ...(entry.child ? { child: entry.child } : {}), ...page, ...(page.error ? {} : { rev }) });
@@ -411,9 +382,13 @@ export class ThreadWatchHub {
     for (const clientId of entry.clients) {
       const sub = entry.subs.get(clientId);
       const prev = sub?.page;
-      if (!page.error && prev && prev.rev === rev && sameSnapshotState(prev, state)) continue;
+      if (!page.error && prev && sameSnapshotState(prev, state)) continue;
+      if (!rev && !page.error) {
+        rev = threadPageRev(state);
+        this.rememberPage(watchKey(entry.workerId, entry.child), rev, state);
+      }
       let outgoing: ThreadPushMsg | ThreadDeltaMsg;
-      if (!page.error && prev) {
+      if (rev && prev) {
         let cached = byBaseRev.get(prev.rev);
         if (cached === undefined) {
           const delta = diffThreadPage(prev, state, rev);
@@ -425,7 +400,7 @@ export class ThreadWatchHub {
         }
         outgoing = cached ?? getFull();
       } else outgoing = getFull();
-      if (!page.error)
+      if (rev)
         if (sub) sub.page = { ...state, rev };
         else entry.subs.set(clientId, { page: { ...state, rev } });
       this.opts.send(clientId, outgoing);

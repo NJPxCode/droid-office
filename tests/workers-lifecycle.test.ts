@@ -28,10 +28,24 @@ import {
   pastedInto,
   settleIdle,
   setupLaunchTimeout,
+  show,
   showIdle,
   startedWith,
   waitFor,
 } from './helpers/workers-fixture.js';
+test('runtime screens track resizes and new output without sharing mutable rows with readers', async (t) => {
+  const { workers, worker } = await liveWorker(t, 'screen');
+  const read = () => workers.runtime(worker.id)!.screenRows!;
+  const initial = read();
+  workers.resize(worker.id, 87, 12);
+  await waitFor(read, (rows) => rows.length === 12);
+  assert.notEqual(initial.length, 12);
+  await show(workers, worker.id, 'fresh output');
+  const snapshot = read();
+  assert.match(snapshot.join('\n'), /fresh output/);
+  snapshot.fill('changed by reader');
+  assert.match(read().join('\n'), /fresh output/);
+});
 test("a new worktree is set up in the worker's terminal before its agent starts, and a failed setup is passed on to it", async (t) => {
   const f = carryOnFixture(t);
   const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd, encoding: 'utf8' }).trim();

@@ -31,7 +31,7 @@ export function createSessionSettings(ctx: SessionSettingsDependencies) {
     if (settingDrives.has(id)) return `${w.info.name} is already changing a setting`;
     settingDrives.add(id);
     try {
-      const error = await driveDroidSetting({ write: (data) => w.pty?.write(data), rows: () => (w.term ? screenRows(w.term) : undefined) }, want);
+      const error = await driveDroidSetting({ write: (data) => w.pty?.write(data), rows: () => (w.term ? screenRows(w) : undefined) }, want);
       if (!error && want.setting === 'model' && modelId) recordModel(w, modelId, isAgentEffort(want.effort) ? want.effort : undefined);
       return error;
     } finally {
@@ -54,7 +54,7 @@ export function createSessionSettings(ctx: SessionSettingsDependencies) {
   function closeSideChat(id: string): string | undefined {
     const w = ctx.workers.get(id);
     if (!w?.pty || !w.term) return 'Worker is not running';
-    return w.rewind || settingDrives.has(id) ? `${w.info.name} is busy in its terminal. Try again in a moment.` : !readLiveScreen(screenRows(w.term)).side ? undefined : (w.pty.write('\x1b'), undefined);
+    return w.rewind || settingDrives.has(id) ? `${w.info.name} is busy in its terminal. Try again in a moment.` : !readLiveScreen(screenRows(w)).side ? undefined : (w.pty.write('\x1b'), undefined);
   }
   return { setting, switchModel, closeSideChat, changing: (id: string) => settingDrives.has(id) };
 }
@@ -70,7 +70,7 @@ export async function rewindSession(w: Worker | undefined, entryId: string, sess
   let completed = false;
   try {
     update(w.info);
-    const result = await driveDroidRewind({ write: (data) => w.pty?.write(data), rows: () => (w.term ? screenRows(w.term) : undefined) }, target, restore);
+    const result = await driveDroidRewind({ write: (data) => w.pty?.write(data), rows: () => (w.term ? screenRows(w) : undefined) }, target, restore);
     return (completed = result.ok), result;
   } finally {
     if (!completed) w.rewindFork = undefined;

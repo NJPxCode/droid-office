@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { screenBuffer, ScrollbackStore, searchTerminal, terminalTail } from '../src/server/history.js';
 import { ServerTerminal } from '../src/server/screen.js';
-import { searchKey } from '../src/shared/search.js';
+import { findLine, searchKey } from '../src/shared/search.js';
 function dataDir(t: { after(fn: () => void): void }) {
   const dir = mkdtempSync(path.join(tmpdir(), 'droid-office-history-'));
   return t.after(() => rmSync(dir, { recursive: true, force: true })), dir;
@@ -15,6 +15,28 @@ function terminal(cols = 80, rows = 10) {
   const write = (data: string) => term.write(data);
   return { term, write };
 }
+test('search counts distinct logical lines and jumps to the nearest start after output shifts', (t) => {
+  const { term, write } = terminal(8, 4);
+  t.after(() => term.dispose());
+  write('hit old\r\nhit mid\r\nother\r\nhit new\r\nHIT  new\r\nwrapped hit');
+  const { hits, more } = searchTerminal(term, 'hit', 3);
+  assert.equal(more, true);
+  assert.deepEqual(
+    hits.map(({ text, row }) => [text, row]),
+    [
+      ['wrapped hit', 5],
+      ['HIT new', 4],
+      ['hit mid', 1],
+    ],
+  );
+  assert.equal(searchTerminal(term, 'hit', 4).more, false);
+  const buf = screenBuffer(term.screenView('active'));
+  assert.equal(findLine(buf, 'hit', buf.length - 2), 1, 'equal distances favor the older row');
+  assert.equal(findLine(buf, 'wrapped hit', 1), 5, 'a continuation is not a new match');
+  assert.equal(findLine(buf, 'missing', 2), undefined);
+  write('\r\nnext');
+  assert.equal(findLine(screenBuffer(term.screenView('active')), 'wrapped hit', hits[0].rows - hits[0].row), 5);
+});
 test('a terminal tail restores its lines, colors and wrapping into a new terminal of another width', (t) => {
   const a = terminal(120);
   t.after(() => a.term.dispose());

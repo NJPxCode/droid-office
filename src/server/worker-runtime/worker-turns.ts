@@ -3,7 +3,7 @@ import { countCtrlEnterInputs, isCancelInput, isClearQueueInput } from '../../sh
 import { fallbackTask } from '../tasks.js';
 import { todosFinished } from '../../shared/todos.js';
 import type { DroidSessionReader } from '../droid-session.js';
-import { SCREEN_SETTLE_MS, readDroidScreen, screenStatus, type DroidScreen } from '../droid-screen.js';
+import { SCREEN_SETTLE_MS, readDroidScreen, screenStatus } from '../droid-screen.js';
 import { readLiveScreen } from '../../shared/thread-live.js';
 import { screenRows, type Worker } from './state.js';
 import type { WorkerDelivery } from './delivery.js';
@@ -70,30 +70,26 @@ export function createWorkerTurns(ctx: WorkerTurnsDependencies) {
     } else return false;
     return ctx.emitUpdate(w), true;
   }
-  function droidScreen(w: Worker): DroidScreen | undefined {
-    const term = w.term;
-    if (!term) return undefined;
-    if (w.screenParse && w.screenParse.term === term && w.screenParse.seq === w.termSeq) return w.screenParse.state;
-    const state = readDroidScreen(screenRows(term));
-    return (w.screenParse = { term, seq: w.termSeq, state }), state;
+  function droidScreen(w: Worker) {
+    const rows = screenRows(w);
+    if (w.screenParse?.rows !== rows) w.screenParse = { rows, state: readDroidScreen(rows), model: readLiveScreen(rows).model };
+    return w.screenParse;
   }
   function reconcile(now = Date.now()) {
     for (const w of ctx.workers.values()) {
       const { info } = w;
       // An idle screen cannot confirm that Droid opened the selected conversation.
-      if (w.launchPrompt && !w.settingUp && !w.hiredSession && w.pty && w.term && now - w.launchPrompt.at >= LAUNCH_PROMPT_FALLBACK_MS && droidScreen(w) === 'idle') ctx.delivery.sendLaunchPrompt(w);
+      if (w.launchPrompt && !w.settingUp && !w.hiredSession && w.pty && w.term && now - w.launchPrompt.at >= LAUNCH_PROMPT_FALLBACK_MS && droidScreen(w).state === 'idle') ctx.delivery.sendLaunchPrompt(w);
       if (info.kind !== 'agent' || !w.pty || !w.term || w.bootBlocked || !info.sessionId || info.status === 'starting') {
         w.screenSeen = undefined;
         continue;
       }
       if (w.stopAt !== undefined && now - w.stopAt >= STOP_GRACE_MS) ctx.hooks.settleStop(w, w.stopAt, now);
-      const rows = screenRows(w.term);
-      const shownModel = readLiveScreen(rows).model;
+      const { state, model: shownModel } = droidScreen(w);
       if (shownModel !== w.screenModel) {
         w.screenModel = shownModel;
         refreshDroidModel(w);
       }
-      const state = droidScreen(w);
       if (state === 'busy' && w.backgroundAt !== undefined) void (ctx.hooks.endBackground(w, 'screen'), (w.stopAt = undefined));
       if (!state) {
         w.screenSeen = undefined;

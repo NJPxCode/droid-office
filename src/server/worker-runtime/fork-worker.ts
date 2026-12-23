@@ -36,7 +36,7 @@ export function createWorkerFork(ctx: WorkerForkDependencies) {
     if (modelError) return modelError;
     const why = forkRefusal(source.info);
     if (why) return why;
-    const screen = source.term && readDroidScreen(screenRows(source.term));
+    const screen = source.term && readDroidScreen(screenRows(source));
     if (screen === 'busy' || screen === 'asking') return 'Wait until its turn ends before forking';
     if (source.launchPrompt || source.settingUp) return 'Wait for its first prompt and worktree setup to finish';
     const full = ctx.capacity?.full();

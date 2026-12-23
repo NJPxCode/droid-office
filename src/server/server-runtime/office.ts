@@ -1542,7 +1542,7 @@ export async function startServer(cfg: Config) {
               if (!selected) return none('That subagent conversation does not belong to the Orchestrator.');
               const page = await workerThreads.read(selected, before, busy);
               if (orch.threadSession(ORCHESTRATOR_ID)?.sessionId !== source.sessionId) return none('The Orchestrator’s conversation changed. Read the thread again.');
-              sendTo(c, threadWatches.prepareReadReply(c.id, ORCHESTRATOR_ID, request, page, busy, { before, child, have }));
+              sendTo(c, threadWatches.prepareReadReply(c.id, ORCHESTRATOR_ID, request, page, { before, child, have }));
             })();
           return unanswered();
         }
@@ -1903,7 +1903,7 @@ export async function startServer(cfg: Config) {
           void remote.then((page) => {
             const still = cloud.find(workerId);
             if (floors.get(floor.id) !== floor || still?.info.sessionId !== sessionId) return none('The active floor or worker session changed. Read the thread again.');
-            sendTo(c, threadWatches.prepareReadReply(c.id, workerId, request, page, Boolean(still && (still.info.status === 'working' || still.info.status === 'starting')), { before, child, have }));
+            sendTo(c, threadWatches.prepareReadReply(c.id, workerId, request, page, { before, child, have }));
           });
           break;
         }
@@ -1918,7 +1918,7 @@ export async function startServer(cfg: Config) {
           const page = await workerThreads.read(selected, before, busy);
           const current = floor.workers.threadSession(workerId);
           if (floors.get(floor.id) !== floor || current?.sessionId !== source.sessionId || current.cwd !== source.cwd) return none('The active floor or worker session changed. Read the thread again.');
-          sendTo(c, threadWatches.prepareReadReply(c.id, workerId, request, page, busy, { before, child, have }));
+          sendTo(c, threadWatches.prepareReadReply(c.id, workerId, request, page, { before, child, have }));
         })();
         break;
       }

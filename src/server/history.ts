@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { UnderlineStyle } from '@wterm/core';
-import { isKittyPlaceholderCell, stripKittyPlaceholders } from '../shared/kitty.js';
-import { logicalLines, searchKey, snippet, type BufferLike } from '../shared/search.js';
+import { isKittyPlaceholderCell } from '../shared/kitty.js';
+import { newestLines, searchKey, snippet, type BufferLike } from '../shared/search.js';
 import type { GhosttyScreenView, ServerCellData, ServerTerminal } from './screen.js';
 export class ScrollbackStore {
   private dir: string;
@@ -179,7 +179,7 @@ export function terminalTail(term: ServerTerminal, maxLines: number): string {
     out = `${chunks.join('')}\x1b[0m`;
   }
   if (term.usingAltScreen) {
-    const screen = logicalLines(screenBuffer(term.screenView('alternate'))).map((l) => l.text.trimEnd());
+    const screen = Array.from(newestLines(screenBuffer(term.screenView('alternate'))), (l) => l.text.trimEnd()).reverse();
     while (screen.length && !screen[screen.length - 1]) screen.pop();
     if (screen.length) out += `${out ? '\r\n' : ''}${screen.join('\r\n')}`;
   }
@@ -190,19 +190,11 @@ export function plainTail(term: ServerTerminal, lines: number): string {
   const buf = screenBuffer(term.screenView('active'));
   const want = Math.max(1, lines);
   const out: string[] = [];
-  let run: string[] = [];
-  const flush = () => {
-    const text = run.reverse().join('').trimEnd();
-    run = [];
+  for (const line of newestLines(buf)) {
+    const text = line.text.trimEnd();
     if (out.length || text) out.push(text.length > TAIL_LINE_MAX ? `…${text.slice(-TAIL_LINE_MAX)}` : text);
-  };
-  for (let y = buf.length - 1; y >= 0 && out.length < want; y--) {
-    const line = buf.getLine(y);
-    if (!line) continue;
-    run.push(stripKittyPlaceholders(line.translateToString(buf.getLine(y + 1)?.isWrapped !== true)));
-    if (!line.isWrapped) flush();
+    if (out.length >= want) break;
   }
-  if (run.length && out.length < want) flush();
   return out.reverse().join('\n');
 }
 export function searchTerminal(term: ServerTerminal, needle: string, limit: number): { hits: { text: string; row: number; rows: number }[]; more: boolean } {
@@ -210,12 +202,11 @@ export function searchTerminal(term: ServerTerminal, needle: string, limit: numb
   const seen = new Set<string>();
   const hits: { text: string; row: number; rows: number }[] = [];
   for (const buf of buffers) {
-    const lines = logicalLines(buf);
-    for (let i = lines.length - 1; i >= 0; i--) {
-      const key = searchKey(lines[i].text);
+    for (const { row, text } of newestLines(buf)) {
+      const key = searchKey(text);
       if (!key.includes(needle) || seen.has(key)) continue;
       if (hits.length === limit) return { hits, more: true };
-      void (seen.add(key), hits.push({ text: snippet(lines[i].text, needle), row: lines[i].row, rows: buf.length }));
+      void (seen.add(key), hits.push({ text: snippet(text, needle), row, rows: buf.length }));
     }
   }
   return { hits, more: false };

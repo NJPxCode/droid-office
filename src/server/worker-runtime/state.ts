@@ -22,7 +22,8 @@ export type Worker = {
   keyframeAt: number;
   needsKeyframe: boolean;
   termSeq: number;
-  screenParse?: { term: ServerTerminal; seq: number; state: DroidScreen | undefined };
+  screenText?: { term: ServerTerminal; seq: number; rows: string[] };
+  screenParse?: { rows: string[]; state: DroidScreen | undefined; model?: string };
   screenModel?: string;
   hookToken: string;
   bootBlocked?: boolean;
@@ -83,7 +84,10 @@ export type Worker = {
 };
 export const midTurn = ({ info, bootBlocked, stopAt }: Pick<Worker, 'info' | 'bootBlocked' | 'stopAt'>): boolean =>
   info.kind === 'agent' && stopAt === undefined && (info.status === 'working' || (info.status === 'needs_input' && !bootBlocked));
-export function screenRows(term: ServerTerminal): string[] {
+export function screenRows(w: Worker): string[] {
+  const term = w.term;
+  if (!term) return [];
+  if (w.screenText?.term === term && w.screenText.seq === w.termSeq) return w.screenText.rows;
   const core = term.core;
   const cols = core.getCols();
   const rows: string[] = [];
@@ -96,6 +100,7 @@ export function screenRows(term: ServerTerminal): string[] {
     }
     rows.push(stripKittyPlaceholders(text).trimEnd());
   }
+  w.screenText = { term, seq: w.termSeq, rows };
   return rows;
 }
 export const newWorker = (info: WorkerInfo, hookToken = randomBytes(16).toString('hex')): Worker => ({

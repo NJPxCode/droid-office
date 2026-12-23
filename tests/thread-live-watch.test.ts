@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { threadPageDigest, ThreadWatchHub, type ThreadWatchMsg, type WatchedThreadTarget } from '../src/server/thread-watch.js';
+import { ThreadWatchHub, type ThreadWatchMsg, type WatchedThreadTarget } from '../src/server/thread-watch.js';
 import { WorkerThreadReader } from '../src/server/worker-thread.js';
 import type { ThreadLive } from '../src/shared/thread-live.js';
 const waitUntil = async (predicate: () => boolean) => {
@@ -14,14 +14,19 @@ const waitUntil = async (predicate: () => boolean) => {
   }
 };
 const liveState = (rev: number, label?: string): ThreadLive => ({ rev, at: 1000 + rev, status: 'idle', working: 'idle', ...(label ? { label } : {}), tools: [], settings: { model: 'claude-haiku-5-5' } });
-test('snapshot digests notice entry times and a Task child discovered after the call', () => {
+test('a cached read notices entry times, a late Task child and presentation-only changes', (t) => {
+  const hub = new ThreadWatchHub({ workerThreads: new WorkerThreadReader(), resolveWorker: () => undefined, send: () => {} });
+  t.after(() => hub.close());
   const base = { sessionId: 's1', entries: [{ id: 'tool:c1', role: 'assistant' as const, kind: 'tool' as const, name: 'Task', seq: 0 }], hasMore: false };
-  const initial = threadPageDigest(base, false);
-  void (assert.equal(threadPageDigest(base, false), initial), assert.notEqual(threadPageDigest(base, true), initial));
-  assert.notEqual(threadPageDigest({ ...base, entries: [{ ...base.entries[0], at: 100 }] }, false), initial);
-  assert.notEqual(threadPageDigest({ ...base, entries: [{ ...base.entries[0], doneAt: 200 }] }, false), initial);
-  assert.notEqual(threadPageDigest({ ...base, entries: [{ ...base.entries[0], tookMs: 20 }] }, false), initial);
-  assert.notEqual(threadPageDigest({ ...base, entries: [{ ...base.entries[0], child: 'child-session' }] }, false), initial);
+  const have = hub.prepareReadReply('web', 'w', 'read', base).rev;
+  assert.ok(have);
+  const cached = hub.prepareReadReply('web', 'w', 'read', base, { have });
+  assert.ok(cached.t === 'thread.snapshot' && cached.unchanged && cached.entries.length === 0);
+  for (const change of [{ at: 100 }, { doneAt: 200 }, { tookMs: 20 }, { child: 'child-session' }]) {
+    const next = { ...base, entries: [{ ...base.entries[0], ...change }] };
+    assert.notEqual(hub.prepareReadReply('web', 'w', 'read', next, { have }).rev, have);
+  }
+  assert.notEqual(hub.prepareReadReply('web', 'w', 'read', { ...base, presentation: { version: 1, rows: [] } }, { have }).rev, have);
 });
 test('watch starts with idle live settings and a repaint pushes a changed live state', async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), 'office-live-watch-'));
@@ -100,5 +105,5 @@ test('one client seeding after a session change never suppresses the push to oth
   void (t.after(() => hub.close()), hub.watch('web', 'worker', true), hub.watch('android', 'worker', true));
   void (await waitUntil(() => sent.filter((s) => s.client === 'android' && s.msg.t === 'thread.snapshot').length === 1), await write('s2', 'After rewind'), (sessionId = 's2'), hub.notifyWorker('worker'));
   const page = await reader.read({ sessionId: 's2', cwd }, undefined, false);
-  void (hub.seed('worker', page, false, undefined, 'web'), await waitUntil(() => sent.some((s) => s.client === 'android' && s.msg.t === 'thread.snapshot' && s.msg.sessionId === 's2')));
+  void (hub.prepareReadReply('web', 'worker', 'read', page), await waitUntil(() => sent.some((s) => s.client === 'android' && s.msg.t === 'thread.snapshot' && s.msg.sessionId === 's2')));
 });

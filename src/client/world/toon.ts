@@ -274,19 +274,35 @@ function indexSolid(geometry: THREE.BufferGeometry) {
   if (!(position.array instanceof Float32Array) || !(normal?.array instanceof Float32Array)) return;
   const positions = new Uint32Array(position.array.buffer, position.array.byteOffset, position.array.length);
   const normals = new Uint32Array(normal.array.buffer, normal.array.byteOffset, normal.array.length);
-  const unique = new Map<string, number>();
-  const points: number[] = [];
-  const directions: number[] = [];
-  const indices: number[] = [];
+  // Compact the newly merged buffers in place. Slots hold index + 1 (zero
+  // means empty); compare all six float bit patterns, including hard edges.
+  const slots = new Uint32Array(THREE.MathUtils.ceilPowerOfTwo(position.count * 2));
+  const mask = slots.length - 1;
+  const indices = new Uint32Array(position.count);
+  let count = 0;
   for (let i = 0; i < position.count; i++) {
     const o = i * 3;
-    const key = `${positions[o]},${positions[o + 1]},${positions[o + 2]},${normals[o]},${normals[o + 1]},${normals[o + 2]}`;
-    let index = unique.get(key);
-    if (index === undefined) void (unique.set(key, (index = unique.size)), points.push(position.getX(i), position.getY(i), position.getZ(i)), directions.push(normal.getX(i), normal.getY(i), normal.getZ(i)));
-    indices.push(index);
+    let hash = 0x811c9dc5;
+    for (let k = o; k < o + 3; k++) hash = Math.imul(Math.imul(hash ^ positions[k], 0x01000193) ^ normals[k], 0x01000193);
+    let slot = (hash ^ (hash >>> 16)) & mask;
+    while (slots[slot]) {
+      const p = (slots[slot] - 1) * 3;
+      if (positions[p] === positions[o] && positions[p + 1] === positions[o + 1] && positions[p + 2] === positions[o + 2] && normals[p] === normals[o] && normals[p + 1] === normals[o + 1] && normals[p + 2] === normals[o + 2]) break;
+      slot = (slot + 1) & mask;
+    }
+    if (!slots[slot]) {
+      if (count !== i) {
+        positions.copyWithin(count * 3, o, o + 3);
+        normals.copyWithin(count * 3, o, o + 3);
+      }
+      slots[slot] = ++count;
+    }
+    indices[i] = slots[slot] - 1;
   }
-  if (unique.size === position.count) return;
-  void (geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3)), geometry.setAttribute('normal', new THREE.Float32BufferAttribute(directions, 3)), geometry.setIndex(indices));
+  if (count === position.count) return;
+  geometry.setAttribute('position', new THREE.BufferAttribute(position.array.slice(0, count * 3), 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(normal.array.slice(0, count * 3), 3));
+  geometry.setIndex(new THREE.BufferAttribute(count <= 65535 ? new Uint16Array(indices) : indices, 1));
 }
 export function mergeByMaterial(root: THREE.Object3D): THREE.Group {
   root.updateMatrixWorld(true);

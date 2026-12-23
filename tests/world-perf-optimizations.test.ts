@@ -5,7 +5,25 @@ import { firstVisibleIntersection, preparePicking, visibleIntersections } from '
 import { axisProbeTexture, toHalfProbeAtlas } from '../src/client/world/probe-axis.js';
 import { cacheSlotUniforms, Slots } from '../src/client/world/sky/shaders.js';
 import { installTaskChairs, syncTaskChairs } from '../src/client/world/task-chair.js';
+import { mergeByMaterial } from '../src/client/world/toon.js';
 import { installWorkbenches } from '../src/client/world/workbench.js';
+
+test('merged solids keep triangle order and distinct normals at shared corners', () => {
+  const group = new THREE.Group();
+  const mat = new THREE.MeshBasicMaterial();
+  const box = new THREE.BoxGeometry(2, 3, 4);
+  const other = new THREE.Mesh(box, mat);
+  other.position.x = 2;
+  group.add(new THREE.Mesh(box, mat), other);
+  const merged = (mergeByMaterial(group).children[0] as THREE.Mesh).geometry;
+  const expanded = merged.toNonIndexed();
+  const original = box.toNonIndexed();
+  const moved = original.clone().translate(2, 0, 0);
+  for (const name of ['position', 'normal']) {
+    const expected = [...original.getAttribute(name).array, ...moved.getAttribute(name).array];
+    assert.deepEqual([...expanded.getAttribute(name).array], expected);
+  }
+});
 
 test('toHalfProbeAtlas and axisProbeTexture pack HalfFloat 3D textures accurately and clamp out-of-range values', () => {
   const width = 2;
