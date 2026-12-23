@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 import type { LostBranch, WorktreeState } from '../shared/protocol.js';
 import { FloorCheckout } from './worktrees/checkout.js';
 import { dismiss, inspect, list, removeClean, sendHome, wouldLose, type ExistingWorktrees } from './worktrees/existing.js';
-import { branchLogIdentity, BRANCH_PREFIX, WORKTREES_DIR, gitError, real, resolveGitDirs, within } from './worktrees/paths.js';
+import { branchLogIdentity, BRANCH_PREFIX, WORKTREES_DIR, gitError, linkedCheckout, real, resolveGitDirs, within } from './worktrees/paths.js';
 import type { ListedWorktree, SentHome, WorktreeOwnership, WorktreeRef, WorktreeStart } from './worktrees/types.js';
 export type { WorktreeCleanup, WorktreeState } from '../shared/protocol.js';
 export { WORKSPACE_FILES, WORKTREES_DIR, describeWork, gitError, workspaceOf } from './worktrees/paths.js';
@@ -162,8 +162,8 @@ export class Worktrees extends FloorCheckout {
   }
   private async creation(branch: string) {
     const log = await this.git(['log', '-g', '--date=unix', '--format=%H %gd %gs', `refs/heads/${branch}`, '--']).catch(() => '');
-    const first = /^([a-f0-9]+) \S+@\{(\d+)\} branch: Created from /.exec(log.slice(log.lastIndexOf('\n') + 1));
-    return first ? { tip: first[1], at: Number(first[2]) } : undefined;
+    const first = /^([a-f0-9]+) \S+@\{(\d+)\} branch: Created from (.+)$/.exec(log.slice(log.lastIndexOf('\n') + 1));
+    return first ? { tip: first[1], at: Number(first[2]), from: first[3], current: log.split(' ', 1)[0] } : undefined;
   }
   branchState(branch: string): LostBranch {
     const has = (ref: string) => {
@@ -235,16 +235,12 @@ export class Worktrees extends FloorCheckout {
   async canPrune(wt: WorktreeRef): Promise<boolean> {
     if (!wt.path) return false;
     const abs = path.resolve(this.dir, wt.path);
+    if (!linkedCheckout(abs, this.commonDir())) return false;
     try {
       // Team dismissal delegates branch safety to git branch -d. Walking every
       // local and remote commit here only delays stopping the worker.
-      const [head, known, dirty] = await Promise.all([
-        this.git(['rev-parse', '--git-common-dir', '--abbrev-ref', 'HEAD'], abs),
-        this.hasBranch(wt.branch),
-        this.git(['--no-optional-locks', 'status', '--porcelain', '--untracked-files=normal'], abs),
-      ]);
-      const [dir, branch] = head.split('\n');
-      return known && !dirty && !!branch && branch !== 'HEAD' && real(path.resolve(abs, dir)) === this.commonDir();
+      const [branch, known, dirty] = await Promise.all([this.branchOf(wt), this.hasBranch(wt.branch), this.git(['--no-optional-locks', 'status', '--porcelain', '--untracked-files=normal'], abs)]);
+      return !!branch && known && !dirty;
     } catch {
       return false;
     }

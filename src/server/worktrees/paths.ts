@@ -57,6 +57,18 @@ export function isDir(p: string): boolean {
     return false;
   }
 }
+// Check both directions. With a missing .git pointer Git can silently walk up
+// to the floor checkout; a copied pointer may identify a different worker.
+export function linkedCheckout(dir: string, common: string | undefined): boolean {
+  const dirs = resolveGitDirs(dir);
+  if (!dirs || real(dirs.commonDir) !== common) return false;
+  try {
+    const target = readFileSync(path.join(dirs.gitDir, 'gitdir'), 'utf8').trim();
+    return real(path.resolve(dirs.gitDir, target)) === path.join(real(dir), '.git');
+  } catch {
+    return false;
+  }
+}
 export function resolveGitDirs(dir: string): { gitDir: string; commonDir: string } | undefined {
   try {
     const dotGit = path.join(dir, '.git');

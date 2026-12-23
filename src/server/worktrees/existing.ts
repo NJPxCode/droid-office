@@ -3,7 +3,7 @@ import { rm } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import path from 'node:path';
 import type { WorktreeState } from '../../shared/protocol.js';
-import { branchLogIdentity, BRANCH_PREFIX, WORKTREES_DIR, describeWork, gitError, isDir, real, within } from './paths.js';
+import { branchLogIdentity, BRANCH_PREFIX, WORKTREES_DIR, describeWork, gitError, isDir, linkedCheckout, real, within } from './paths.js';
 import type { ListedWorktree, SentHome, WorktreeOwnership, WorktreeRef } from './types.js';
 export type ExistingWorktrees = {
   dir: string;
@@ -16,7 +16,7 @@ export type ExistingWorktrees = {
   followed(wt: WorktreeRef): Promise<WorktreeRef>;
   wouldLose(branch: string, besides?: string[]): Promise<string>;
   madeSince(branch: string, than: string): Promise<boolean>;
-  creation(branch: string): Promise<{ tip: string; at: number } | undefined>;
+  creation(branch: string): Promise<{ tip: string; at: number; from: string; current: string } | undefined>;
   inspect(wt: WorktreeRef): Promise<WorktreeState>;
   owns(abs: string): boolean;
 };
@@ -74,25 +74,28 @@ export async function inspect(ctx: ExistingWorktrees, wt: WorktreeRef, landed?: 
 }
 // A branch created after hire can still belong to a different worker. Match its
 // creation to this worktree's checkout, and stop trusting the name once left.
-async function ownsSecondary(ctx: ExistingWorktrees, wt: WorktreeRef, ownership: WorktreeOwnership, previous?: Set<string>) {
-  if (!wt.path || wt.branch === ownership.branch || (!previous && ownership.existing.includes(wt.branch))) return false;
-  const abs = path.resolve(ctx.dir, wt.path);
-  if (!existsSync(abs)) return false;
-  const [log, created] = await Promise.all([
-    ctx.git(['reflog', 'show', '--date=unix', '--format=%H %gd %gs', '--grep-reflog=^checkout: moving from ', '--grep-reflog=^Branch: renamed ', 'HEAD'], abs).catch(() => ''),
-    ctx.creation(wt.branch),
-  ]);
+async function checkoutHistory(ctx: ExistingWorktrees, wt: WorktreeRef, ownership: WorktreeOwnership, live: string | undefined) {
+  const previous = new Set<string>();
+  const abs = wt.path && path.resolve(ctx.dir, wt.path);
+  const originalName = live === ownership.branch;
+  if (!abs || !existsSync(abs) || (originalName && branchLogIdentity(ctx.commonDir(), live) === ownership.reflog)) return { previous, secondary: false };
+  const [log, created] = await Promise.all([ctx.git(['reflog', 'show', '--date=unix', '--format=%H %gd %gs', 'HEAD'], abs).catch(() => ''), live && !originalName && !ownership.existing.includes(live) ? ctx.creation(live) : undefined]);
   let matched = false;
-  for (const line of log.split('\n')) {
+  const lines = log.split('\n');
+  for (const [i, line] of lines.entries()) {
     const move = /^([a-f0-9]+) HEAD@\{(\d+)\} checkout: moving from (\S+) to (\S+)$/.exec(line);
     const from = move?.[3] ?? / Branch: renamed refs\/heads\/(\S+) to refs\/heads\//.exec(line)?.[1];
-    if (from && from !== move?.[4]) {
-      previous?.add(from);
-      if (from === wt.branch) return false;
-      if (move?.[4] === wt.branch && created && created.at >= ownership.createdAt && created.at === Number(move[2]) && created.tip === move[1]) matched = true;
-    }
+    if (!from || from === move?.[4]) continue;
+    previous.add(from);
+    if (!created || !move || from !== ownership.branch || move[4] !== live || created.at < ownership.createdAt || created.at !== Number(move[2]) || created.tip !== move[1]) continue;
+    // Only follow a fork directly from the hired branch. An explicit floor ref
+    // at the same tip is indistinguishable from switching to an external branch.
+    const prior = lines[i + 1]?.split(' ', 1)[0];
+    matched = created.from === 'HEAD' ? prior === created.tip : !!prior && prior !== created.tip && created.tip === wt.base && created.from === ctx.currentBranch();
   }
-  return matched && !ownership.existing.includes(wt.branch);
+  // A branch advanced outside this checkout need not appear in its HEAD log.
+  const secondary = matched && !!live && !previous.has(live) && !!created && log.startsWith(`${created.current} `) && ownership.reflog === branchLogIdentity(ctx.commonDir(), ownership.branch);
+  return { previous, secondary };
 }
 export async function sendHome(ctx: ExistingWorktrees, wt: WorktreeRef, cleanup: 'worktree' | 'all', ownership?: WorktreeOwnership): Promise<SentHome> {
   const cur = await ctx.followed(wt);
@@ -111,7 +114,7 @@ export async function sendHome(ctx: ExistingWorktrees, wt: WorktreeRef, cleanup:
     else {
       const work = await ctx.wouldLose(cur.made, [cur.branch]);
       if (work) void ((keptBranch = cur.made), (keptWhy = work));
-      if (ownership ? await ownsSecondary(ctx, cur, ownership) : await ctx.madeSince(cur.branch, cur.made)) {
+      if (ownership ? (await checkoutHistory(ctx, cur, ownership, cur.branch)).secondary : await ctx.madeSince(cur.branch, cur.made)) {
         if (work) gone = { ...cur, made: undefined };
       } else if (work) mode = 'worktree';
       else void ((gone = { ...cur, branch: cur.made, made: undefined }), (keptBranch = undefined), (keptWhy = undefined));
@@ -123,13 +126,15 @@ export async function sendHome(ctx: ExistingWorktrees, wt: WorktreeRef, cleanup:
   try {
     if (gone.path) {
       const abs = path.join(ctx.dir, gone.path);
-      if (existsSync(abs))
+      if (existsSync(abs)) {
+        if (!linkedCheckout(abs, ctx.commonDir())) throw new Error('could not verify the worktree belongs to this repository');
         try {
           await ctx.git(['worktree', 'remove', '--force', '--force', abs]);
         } catch (err) {
           if (!ctx.owns(abs)) throw err;
           await rm(abs, { recursive: true, force: true });
         }
+      }
     }
     await ctx.git(['worktree', 'prune']);
     if (mode === 'all') {
@@ -148,11 +153,11 @@ export async function removeClean(ctx: ExistingWorktrees, wt: WorktreeRef, keepB
     const cur = await ctx.followed(wt);
     if (!cur.path || !within(path.join(real(home), WORKTREES_DIR), real(path.resolve(ctx.dir, cur.path)))) throw new Error('refusing to remove the main checkout or a worktree outside the owning office');
     const abs = path.resolve(ctx.dir, cur.path);
-    if (real(path.resolve(abs, await ctx.git(['rev-parse', '--git-common-dir'], abs))) !== ctx.commonDir()) throw new Error('the worktree belongs to a different repository');
+    if (!linkedCheckout(abs, ctx.commonDir())) throw new Error('could not verify the worktree belongs to this repository');
     if (!(await ctx.branchOf(cur))) throw new Error('keep a detached worktree until its commits are on a local branch');
     if (await ctx.git(['status', '--porcelain', '--untracked-files=normal'], abs)) throw new Error('worktree has uncommitted changes; commit them or keep the worktree');
     let expected = ownership?.reflog;
-    if (ownership && !keepBranch && cur.made && (await ownsSecondary(ctx, cur, ownership))) expected = branchLogIdentity(ctx.commonDir(), cur.branch);
+    if (ownership && !keepBranch && cur.made && (await checkoutHistory(ctx, cur, ownership, cur.branch)).secondary) expected = branchLogIdentity(ctx.commonDir(), cur.branch);
     await ctx.git(['worktree', 'remove', abs]);
     if (!keepBranch) {
       if (ownership && (!expected || expected !== branchLogIdentity(ctx.commonDir(), cur.branch))) return { note: `Removed worktree; kept unverified branch ${cur.branch}` };
@@ -173,16 +178,16 @@ export async function dismiss(ctx: ExistingWorktrees, wt: WorktreeRef, home = ct
     if (!wt.path) throw new Error('the worker has no owned worktree folder');
     const abs = path.resolve(ctx.dir, wt.path);
     if (!within(path.join(real(home), WORKTREES_DIR), real(abs))) throw new Error('refusing to delete a worktree outside the owning office');
-    if (existsSync(abs) && real(path.resolve(abs, await ctx.git(['rev-parse', '--git-common-dir'], abs))) !== ctx.commonDir()) throw new Error('the worktree belongs to a different repository');
+    if (existsSync(abs) && !linkedCheckout(abs, ctx.commonDir())) throw new Error('could not verify the worktree belongs to this repository');
     const branches = new Map<string, string>();
     const common = ctx.commonDir();
     if (ownership?.reflog) {
       const live = existsSync(abs) ? await ctx.branchOf(wt) : undefined;
-      const candidates = new Set([ownership.branch, wt.branch]);
-      if (live) candidates.add(live);
       // A switch can leave the hired branch behind under a new name. Only inspect HEAD
       // history in that case, never scan every branch's reflog on the usual path.
-      const secondary = live && (await ownsSecondary(ctx, { ...wt, branch: live }, ownership, candidates));
+      const { previous, secondary } = await checkoutHistory(ctx, wt, ownership, live);
+      const candidates = previous.add(ownership.branch).add(wt.branch);
+      if (live) candidates.add(live);
       for (const branch of candidates) {
         if (ownership.existing.includes(branch)) continue;
         const identity = branchLogIdentity(common, branch);

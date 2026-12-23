@@ -145,6 +145,44 @@ for (const mode of ['all', 'shot'])
     assert.equal(f.git('branch', '--list', '--format=%(objectname)', other.branch), tip);
     assert.equal(f.git('branch', '--list', first.branch), '');
   });
+for (const mode of ['all', 'shot'])
+  for (const start of ['unpublished', 'main', 'detached'])
+    test(`${mode} cleanup keeps an external branch created from ${start} in the checkout second`, async (t) => {
+      const f = fixture(t);
+      const trees = new Worktrees(f.dir);
+      const wt = await trees.addForHire('first', 'main');
+      if (typeof wt === 'string') throw new Error(wt);
+      const ownership = trees.ownership(wt.branch);
+      const tip = start === 'main' ? f.git('rev-parse', 'main') : f.git('commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'unpublished');
+      if (start === 'detached') {
+        f.git('switch', '-q', '--detach', tip);
+        f.git('-C', wt.path, 'switch', '-q', '--detach', tip);
+      }
+      const env = { ...process.env, GIT_COMMITTER_DATE: `@${ownership.createdAt} +0000` };
+      execFileSync('git', ['branch', 'external', start === 'detached' ? 'HEAD' : start === 'main' ? 'main' : tip], { cwd: f.dir, env });
+      execFileSync('git', ['switch', '-q', 'external'], { cwd: path.join(f.dir, wt.path), env });
+      if (mode === 'shot') assert.equal(await trees.dismiss(wt, f.dir, ownership), undefined);
+      else assert.equal((await trees.sendHome(wt, 'all', ownership)).error, undefined);
+      assert.equal(f.git('branch', '--list', '--format=%(objectname)', 'external'), tip);
+    });
+for (const target of ['detached', 'revisited', 'replaced'])
+  test(`charged dismissal finds the renamed hired branch with a ${target} HEAD`, async (t) => {
+    const f = fixture(t);
+    const trees = new Worktrees(f.dir);
+    f.git('branch', 'x');
+    f.git('branch', 'y');
+    const wt = await trees.addForHire('first', 'main');
+    if (typeof wt === 'string') throw new Error(wt);
+    const ownership = trees.ownership(wt.branch);
+    f.git('-C', wt.path, 'branch', '-m', 'renamed');
+    if (target === 'replaced') {
+      f.git('branch', wt.branch, 'main');
+      f.git('-C', wt.path, 'switch', '-q', wt.branch);
+    } else for (const branch of target === 'detached' ? ['--detach'] : ['x', 'y', 'x']) f.git('-C', wt.path, 'switch', '-q', branch);
+    assert.equal(await trees.dismiss(wt, f.dir, ownership), undefined);
+    if (target === 'replaced') assert.equal(f.git('rev-parse', wt.branch), wt.base);
+    assert.equal(f.git('branch', '--list', '--format=%(refname:short)', 'renamed', 'x', 'y'), 'x\ny');
+  });
 for (const name of ['review-one', 'review-two'])
   for (const switchBack of [false, true])
     test(`a rename outside the worktree releases ${name} when the worker switches away${switchBack ? ' and back' : ''}`, async (t) => {
@@ -242,6 +280,21 @@ test('MCP cleanup refuses the checkout, dirty/untracked and detached worktrees, 
   const remove = trees.create('delete-branch');
   if (typeof remove === 'string') throw new Error(remove);
   void (assert.equal((await trees.removeClean(remove, false)).error, undefined), assert.equal(f.git('branch', '--list', remove.branch), ''));
+});
+test('dismissal refuses a .git pointer linked to a different worker', async (t) => {
+  const f = fixture(t);
+  const trees = new Worktrees(f.dir);
+  const first = trees.create('first');
+  const second = trees.create('second');
+  if (typeof first === 'string') throw new Error(first);
+  if (typeof second === 'string') throw new Error(second);
+  const pointer = path.join(f.dir, first.path, '.git');
+  unlinkSync(pointer);
+  symlinkSync(path.join(f.dir, second.path, '.git'), pointer);
+  assert.equal(await trees.canPrune(first), false);
+  assert.match((await trees.sendHome(first, 'all')).error!, /could not verify/);
+  assert.ok(existsSync(pointer));
+  assert.equal(f.git('-C', second.path, 'branch', '--show-current'), second.branch);
 });
 test('worker diffs distinguish working changes and last commits, bound output and refuse option injection', async (t) => {
   const f = fixture(t);

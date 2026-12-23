@@ -141,6 +141,16 @@ test('a worktree worker that makes its own branch is followed there: O finds the
   assert.ok((await workers.dismissTeam(named.id, true, true)).error);
   assert.ok(workers.get(named.id), 'a detached checkout stays seated when pruning is refused');
   git(namedCwd, 'switch', '-q', named.worktree!.branch);
+  const pointer = path.join(namedCwd, '.git');
+  const savedPointer = readFileSync(pointer);
+  writeFileSync(path.join(f.root, '.git', 'info', 'exclude'), '*\n');
+  rmSync(pointer);
+  writeFileSync(path.join(namedCwd, 'a.txt'), 'invisible to the parent');
+  assert.equal(git(namedCwd, 'status', '--porcelain'), '');
+  assert.ok((await workers.dismissTeam(named.id, true, true)).error);
+  assert.ok(workers.get(named.id), 'a missing worktree pointer must not fall through to the clean parent');
+  writeFileSync(pointer, savedPointer);
+  writeFileSync(path.join(namedCwd, 'a.txt'), 'a');
   const removed = await workers.dismissTeam(named.id, true, true);
   void (assert.equal(removed.error, undefined),
   assert.equal(workers.get(named.id), undefined, 'a busy worker is sent home'),
