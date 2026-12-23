@@ -744,6 +744,24 @@ test('office_worker_spawn gives the Orchestrator the model list team_hire gives 
   void (assert.equal((await spawn('glm-5.3-flash')).error, false, 'a listed model'), owner.send({ t: 'prompts.agent', choice: { model: 'glm-5.3-flash' } }));
   void (await owner.wait('prompts', (m) => m.state.agent?.model === 'glm-5.3-flash'), assert.equal((await spawn()).error, false, 'omitting model succeeds when the configured office default is on the allowlist'));
   assert.equal(hires(), before + 2, 'the refused hires started nobody');
+  execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '--allow-empty', '-qm', 'base'], { cwd: o.dir });
+  const original = Worktrees.prototype.addForHire;
+  for (const model of ['glm-5.3-flash', undefined]) {
+    const gate = t.mock.method(Worktrees.prototype, 'addForHire', async function (this: Worktrees, ...args: Parameters<typeof original>) {
+      const result = await original.apply(this, args);
+      owner.messages.splice(0);
+      await models([{ id: 'other-model' }]);
+      return result;
+    });
+    const result = await lead('office_worker_spawn', { floor, model, worktree: true });
+    assert.equal(gate.mock.callCount(), 1);
+    gate.mock.restore();
+    assert.equal(result.error, true, result.text);
+    assert.match(result.text, /other-model/);
+    assert.equal(hires(), before + 2);
+    owner.messages.splice(0);
+    await models([{ id: 'glm-5.3-flash', note: 'tests and docs' }], { model: 'default-model' });
+  }
   const cloud = await lead('office_worker_spawn', { floor, kind: 'cloud', model: 'other-model', cloud: { computerId: 'c-1' } });
   void (assert.equal(cloud.error, true), assert.match(cloud.text, /isn't one of the models[\s\S]*\(glm-5\.3-flash\)/, 'a cloud worker is held to the list too'));
   const shown = await lead('team_models');

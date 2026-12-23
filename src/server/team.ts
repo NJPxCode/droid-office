@@ -8,7 +8,7 @@ import { officePrompt } from './prompts.js';
 import { finishCheck, flushHolds, gateEvent, gateOn, handleNote, handleReport, handleSend, localTeammates, recheckHolds, releaseHolds, scheduleNudge, unnudged, wakeContext, wakeLead, wakePacket } from './team-runtime/delivery.js';
 import { clip, formatBoardMember, formatSiblingSnapshot, formatStatusEvent, newsWords, no, ok, teamBoardText, teamDeliveryReply } from './team-runtime/formatting.js';
 import { buildFormerMember, buildLiveMember, formerMatches, handleStatus, inspectWorker, recheckIfRetrying, rememberSubagent, resolveWithFormer, resolveWorker } from './team-runtime/members.js';
-import { handleModels, handleSwitchModel, refuseSpawnModel } from './team-runtime/models.js';
+import { handleModels, handleSwitchModel, resolveSpawnModel } from './team-runtime/models.js';
 import { persistTeamState, restoreTeamState, type TeamPersistedState } from './team-runtime/persistence.js';
 import { cloneTeamEvent, cloneWorkerResult, settled } from './team-runtime/results.js';
 import { handleDiff, handleDismiss, handleHire, handleLog, handleMerge, handleOpenPull, handleWatch } from './team-runtime/review-merge.js';
@@ -432,8 +432,8 @@ export class Team {
       ...(modelList(s) ? { models: modelList(s)!.length } : {}),
     };
   }
-  async refuseSpawnModel(caller: WorkerInfo, model?: string, cloud = false): Promise<string | undefined> {
-    return refuseSpawnModel(this.runtimeCtx, caller, model, cloud);
+  resolveSpawnModel(caller: WorkerInfo, model?: string, cloud = false) {
+    return resolveSpawnModel(this.runtimeCtx, caller, model, cloud);
   }
   private teamOf(leadId: string): WorkerInfo[] {
     return this.workers

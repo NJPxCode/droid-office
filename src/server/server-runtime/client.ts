@@ -24,6 +24,6 @@ export type Client = {
   boards: Map<string, string>;
   guest?: GuestGrant;
   lastWarning?: string;
-  owner?: { refused?: string; unconfirmed?: boolean };
+  owner?: { refused?: string; unconfirmed?: boolean; checkModel?(): string | undefined };
 };
 export type SendTo = (c: Client, msg: ServerMsg) => void;

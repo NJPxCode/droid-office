@@ -355,7 +355,7 @@ test('models_list includes Droid-disabled, disabled subscription and disallowed 
   assert.equal(selectable.defaultModel, undefined));
   for (const model of ['off-model', undefined]) {
     const refused = await r.call('lead', { action: 'hire', task: 'Review', model });
-    void (assert.equal(refused.status, 409), assert.match(refused.body.error, /Disabled by admin/), assert.match((await r.team.refuseSpawnModel(r.fake.get('lead')!, model))!, /Disabled by admin/));
+    void (assert.equal(refused.status, 409), assert.match(refused.body.error, /Disabled by admin/), assert.match((await r.team.resolveSpawnModel(r.fake.get('lead')!, model)).error!, /Disabled by admin/));
   }
   assert.equal(r.fake.hired.length, 0);
 });
@@ -503,7 +503,7 @@ test('a spawn through office_worker_spawn is held to the same list for leads, th
   const r = rig(t, { models: () => Promise.resolve(CATALOGUE), availability: (m) => availability[m] });
   const orchestrator = r.fake.add(worker({ id: 'orchestrator', deskId: '', name: 'Orchestrator' }));
   const bot = r.fake.add(worker({ id: 'remote-bot', deskId: '', name: 'Bot', remote: true }));
-  const spawn = (caller: WorkerInfo, model?: string, cloud = false) => r.team.refuseSpawnModel(caller, model, cloud);
+  const spawn = async (caller: WorkerInfo, model?: string, cloud = false) => (await r.team.resolveSpawnModel(caller, model, cloud)).error;
   void (assert.equal(await spawn(orchestrator, 'old'), undefined, 'an empty list allows any model'), assert.equal(await spawn(bot, 'old'), undefined, 'an empty list allows any model for an external bot'));
   void (assert.equal(await spawn(bot), undefined, 'an empty list allows omitting model'), (r.settings.models = [{ id: 'glm-5.3-flash' }, { id: OPUS }]));
   for (const caller of [orchestrator, bot]) {
@@ -519,6 +519,9 @@ test('a spawn through office_worker_spawn is held to the same list for leads, th
   void (assert.equal(await spawn(bot, undefined, true), undefined, 'cloud spawn omitting model succeeds when non-custom officeDefault is on the allowlist'), (r.fake.officeDefault = { model: OPUS }));
   assert.match((await spawn(bot, undefined, true))!, /No default model is on this office's allowed list/, 'cloud spawn ignores custom: officeDefault');
   assert.match((await spawn(bot))!, /no Claude account is connected/, 'local spawn checks availability of the resolved default');
+  r.fake.officeDefault = undefined;
+  r.settings.models = [{ id: 'claude-opus-5-5' }];
+  assert.equal((await r.team.resolveSpawnModel(bot)).model, 'claude-opus-5-5');
 });
 test('concurrent hires in the shared checkout occupy only one slot each', async (t) => {
   const r = rig(t, {}, { maxPerLead: 2 });

@@ -145,20 +145,29 @@ export async function dismiss(ctx: ExistingWorktrees, wt: WorktreeRef, home = ct
     const original = ownership?.branch ?? wt.made ?? wt.branch;
     const branches = new Set<string>();
     if (ownership ? !ownership.existing.includes(original) : original.startsWith(BRANCH_PREFIX)) branches.add(original);
+    const renamed = new Set<string>();
     const candidates = new Set([wt.branch]);
     if (existsSync(abs)) {
       const live = await ctx.branchOf(wt);
       if (live) candidates.add(live);
       const log = await ctx.git(['reflog', 'show', '--format=%gs', 'HEAD'], abs);
-      for (const line of log.split('\n')) {
+      for (const line of log.split('\n').reverse()) {
+        const rename = /^Branch: renamed refs\/heads\/(\S+) to refs\/heads\/(\S+)$/.exec(line);
+        if (rename) {
+          renamed.add(rename[1]);
+          if (branches.delete(rename[1]) && !ownership?.existing.includes(rename[2])) branches.add(rename[2]);
+        }
         const checkout = /^checkout: moving from (\S+) to (\S+)$/.exec(line);
         if (checkout) void (candidates.add(checkout[1]), candidates.add(checkout[2]));
       }
     }
     for (const branch of candidates) {
-      if (branches.has(branch) || branch === ctx.currentBranch() || ownership?.existing.includes(branch) || !(await ctx.hasBranch(branch))) continue;
-      if (await ctx.renamedTo(original, branch)) branches.add(branch);
-      else if (ownership) {
+      if (branches.has(branch) || renamed.has(branch) || branch === ctx.currentBranch() || ownership?.existing.includes(branch) || !(await ctx.hasBranch(branch))) continue;
+      if (await ctx.renamedTo(original, branch)) {
+        branches.delete(original);
+        renamed.add(original);
+        branches.add(branch);
+      } else if (ownership) {
         const createdAt = await ctx.createdAt(branch);
         if (createdAt !== undefined && createdAt >= ownership.createdAt) branches.add(branch);
       } else if (branch !== original && (await ctx.madeSince(branch, original))) {

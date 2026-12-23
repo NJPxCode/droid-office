@@ -796,6 +796,10 @@ export async function startServer(cfg: Config) {
     },
     offFloorScreen: broadcastOffFloorScreen,
     screenChanged: (id) => threadWatches.screenChanged(id),
+    hasScreenViewer: (floor) => {
+      for (const c of clients.values()) if (c.floor === floor.id && c.ws.readyState === WebSocket.OPEN) return true;
+      return false;
+    },
     connections: (floor) => [...clients.values()].filter((c) => c.floor === floor.id && !c.guest).length,
     watches: (clientId) => !clients.get(clientId)?.guest,
     leaveOnMerge: () => leaveOnMerge.on,
@@ -1613,6 +1617,8 @@ export async function startServer(cfg: Config) {
                 if (err) toastFloor(floor, err, 'warn');
               };
               if (c.floor !== floor.id) return await cleanup(), done('The active floor changed before hiring. No worker was hired.');
+              const denied = c.owner?.checkModel?.();
+              if (denied) return await cleanup(), refuse(denied);
               const deskId = wanted === AUTO_DESK ? floor.workers.pickSeat(nextFreeSeat)?.id : wanted;
               if (!deskId) return await cleanup(), refuse('Every desk and bean bag on this floor is taken');
               const clash = computerConflict(target.computerId);
@@ -1660,6 +1666,7 @@ export async function startServer(cfg: Config) {
             return 'The setup changed. Reopen worktree setup to review the current plan.';
           }
           if (resumeSessionId && allWorkers().some((w) => w.sessionId === resumeSessionId)) return 'A worker in this office already uses that session';
+          return c.owner?.checkModel?.();
         };
         const hire = () => {
           const why = checkHire();

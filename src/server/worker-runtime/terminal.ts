@@ -306,6 +306,12 @@ export function createTerminal(ctx: TerminalDependencies) {
       if (w.needsKeyframe && now - w.keyframeAt > KEYFRAME_MS) void ((w.keyframeAt = now), (w.needsKeyframe = false), (w.lastLines = []), (w.screenDirty = true));
       if (!w.screenDirty) continue;
       w.screenDirty = false;
+      if (ctx.events.previewNeeded?.(w.info) === false) {
+        // A returning viewer gets a full screen on arrival. Its next delta must start there too.
+        if (w.lastLines.length) w.lastLines = [];
+        if (w.bootBlocked) bootAsk(w);
+        continue;
+      }
       const frame = snapshotScreen(w.term, w.lastLines);
       if (frame) {
         if (frame.full) w.keyframeAt = now;

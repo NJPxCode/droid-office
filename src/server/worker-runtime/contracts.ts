@@ -45,6 +45,7 @@ export type WorkerEvents = {
   remove(workerId: string, shot?: boolean, repos?: WorkerInfo['repos'], kind?: WorkerInfo['kind']): void;
   data(workerId: string, data: string, connectionIds: string[]): void;
   resize?(workerId: string, cols: number, rows: number, targets: string[]): void;
+  previewNeeded?(worker: WorkerInfo): boolean;
   screen(workerId: string, frame: ScreenFrame): unknown;
   toast(text: string, level: 'info' | 'warn' | 'error', workerId?: string, about?: readonly GuestNamed[]): void;
   checkout?(branch: string): void;

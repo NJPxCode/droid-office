@@ -71,6 +71,21 @@ test('charged dismissal removes the named branch created before seating but keep
   assert.equal(f.git('branch', '--list', 'review-one'), '');
   assert.equal(f.git('rev-parse', 'preserve'), f.git('rev-parse', 'main'));
 });
+test('charged dismissal follows a renamed branch without deleting a replacement at its old name', async (t) => {
+  const f = fixture(t);
+  const trees = new Worktrees(f.dir);
+  const wt = await trees.addForHire('named', 'main', undefined, f.dir, 'review-one');
+  if (typeof wt === 'string') throw new Error(wt);
+  const ownership = trees.ownership(wt.branch);
+  f.git('-C', wt.path, 'branch', '-m', 'review-two');
+  const followed = await trees.followed(wt);
+  assert.equal(followed.branch, 'review-two');
+  const unrelated = f.git('commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'unpublished');
+  f.git('branch', 'review-one', unrelated);
+  assert.equal(await trees.dismiss(followed, f.dir, ownership), undefined);
+  assert.equal(f.git('branch', '--list', 'review-two'), '');
+  assert.equal(f.git('rev-parse', 'review-one'), unrelated);
+});
 test('cancelled checkouts remove an untouched fetched tip but preserve commits made in the worktree', async (t) => {
   const f = fixture(t);
   const trees = new Worktrees(f.dir);
