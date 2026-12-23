@@ -214,13 +214,25 @@ export function workerForPull(workers: Iterable<WorkerInfo>, pr: { number: numbe
 let whiteboardSend: (msg: ClientMsg) => boolean = () => false;
 export const connectWhiteboard = (send: (msg: ClientMsg) => boolean) => void (whiteboardSend = send);
 const EMPTY_RUNS: Run[] = [];
+type TrackedScreen = ScreenState & { pending?: Map<number, { sig: string }> };
+function releaseBitmap(bitmaps: Map<number, ScreenBitmap>, id: number) {
+  const source = bitmaps.get(id)?.source;
+  if (source && 'close' in source) source.close();
+  bitmaps.delete(id);
+}
+function trimScreen(s: TrackedScreen, placements?: ScreenPlacement[]) {
+  if (!s.bitmaps?.size && !s.pending?.size) return;
+  const kept = placements && new Set(placements.map((p) => p.id));
+  if (s.pending) for (const id of s.pending.keys()) if (!kept?.has(id)) s.pending.delete(id);
+  if (s.bitmaps) for (const id of s.bitmaps.keys()) if (!kept?.has(id)) releaseBitmap(s.bitmaps, id);
+}
 export class Store {
   connection = '';
   localOwner = false;
   arrival: Arrival | null = null;
   profile: Profile = { name: 'Guest', color: '#161616', look: randomLook() };
   workers = new Map<string, WorkerInfo>();
-  screens = new Map<string, ScreenState>();
+  screens = new Map<string, TrackedScreen>();
   project: ProjectInfo | null = null;
   floors: FloorInfo[] = [];
   building = new Map<string, FloorRoster>();
@@ -289,23 +301,13 @@ export class Store {
   private enter(v: FloorView) {
     void ((this.floor = v.floor), rememberFloor(v.floor), (this.project = v.project), (this.workers = new Map(v.workers.map((w) => [w.id, w]))));
     if (v.floor) this.building.set(v.floor, { floor: v.floor, workers: [...v.workers], pulls: [...v.pulls.items] });
-    for (const prev of this.screens.values()) this.closeScreenBitmaps(prev);
-    void (this.screens.clear(), this.pendingImageSigs.clear(), (this.issues = v.issues), (this.pulls = v.pulls), (this.pipelines = v.pipelines ?? NO_PIPELINES), (this.jira = v.jira ?? {}), (this.jiraBoard = v.jiraBoard ?? null));
+    for (const prev of this.screens.values()) trimScreen(prev);
+    void (this.screens.clear(), (this.issues = v.issues), (this.pulls = v.pulls), (this.pipelines = v.pipelines ?? NO_PIPELINES), (this.jira = v.jira ?? {}), (this.jiraBoard = v.jiraBoard ?? null));
     void ((this.decor = v.decor), (this.worktreeSetup = null), (this.visits = []));
     for (const t of ['floor', 'project', 'workers', 'issues', 'pulls', 'pipelines', 'decor', 'jira', 'jiraBoard', 'worktreeSetup', 'visits'] as Topic[]) this.emit(t);
   }
   private setJukebox(j: JukeboxState) {
     this.jukebox = { ...j, since: this.clock ? j.startedAt - this.clock.offset : performance.now() - j.elapsed };
-  }
-  private pendingImageSigs = new Map<string, string>();
-  private closeScreenBitmaps(s: ScreenState, workerId?: string) {
-    if (workerId) {
-      const prefix = `${workerId}:`;
-      for (const k of this.pendingImageSigs.keys()) if (k.startsWith(prefix)) this.pendingImageSigs.delete(k);
-    }
-    if (!s.bitmaps) return;
-    for (const b of s.bitmaps.values()) if (b.source && 'close' in b.source && typeof b.source.close === 'function') b.source.close();
-    s.bitmaps.clear();
   }
   constructor() {
     this.whiteboard.subscribe((floor) => {
@@ -401,7 +403,7 @@ export class Store {
         if (r) r.workers = r.workers.filter((w) => w.id !== msg.workerId);
         if (msg.floor !== this.floor) {
           const old = this.screens.get(msg.workerId);
-          if (old) this.closeScreenBitmaps(old, msg.workerId);
+          if (old) trimScreen(old);
           if (this.screens.delete(msg.workerId)) this.emit('screens');
         }
         this.emit('building');
@@ -429,7 +431,7 @@ export class Store {
       case 'worker.remove': {
         this.workers.delete(msg.workerId);
         const old = this.screens.get(msg.workerId);
-        if (old) this.closeScreenBitmaps(old, msg.workerId);
+        if (old) trimScreen(old);
         if (this.screens.delete(msg.workerId)) this.emit('screens');
         this.emit('workers');
         break;
@@ -439,7 +441,16 @@ export class Store {
         let changed = false;
         let fresh = false;
         if (!s || s.cols !== msg.cols || s.rows !== msg.rows) {
-          s = { cols: msg.cols, rows: msg.rows, lines: Array.from({ length: msg.rows }, () => EMPTY_RUNS), placements: msg.full ? msg.placements : s?.placements, bitmaps: s?.bitmaps, cursor: msg.cursor, version: s?.version ?? 0 };
+          s = {
+            cols: msg.cols,
+            rows: msg.rows,
+            lines: Array.from({ length: msg.rows }, () => EMPTY_RUNS),
+            placements: msg.full ? msg.placements : s?.placements,
+            bitmaps: s?.bitmaps,
+            pending: s?.pending,
+            cursor: msg.cursor,
+            version: s?.version ?? 0,
+          };
           void (this.screens.set(msg.workerId, s), (changed = true), (fresh = true));
         } else if (msg.full) {
           for (let y = 0; y < msg.rows; y++) {
@@ -456,31 +467,33 @@ export class Store {
           }
         if (msg.above !== undefined && !sameAbove(s.above, msg.above)) void ((s.above = msg.above), (changed = true));
         if (!msg.full && msg.placements !== undefined && !samePlacements(s.placements, msg.placements)) void ((s.placements = msg.placements), (changed = true));
+        if (msg.full || msg.placements !== undefined) trimScreen(s, msg.placements);
         if (msg.images && this.decodeBitmaps) {
           const bitmaps = s.bitmaps ?? (s.bitmaps = new Map<number, ScreenBitmap>());
+          const pending = s.pending ?? (s.pending = new Map<number, { sig: string }>());
+          const wid = msg.workerId;
           for (const [rawId, img] of Object.entries(msg.images)) {
             const id = Number(rawId);
             const sig = kittyImageSignature(img);
-            if (bitmaps.get(id)?.sig === sig) continue;
-            const wid = msg.workerId;
-            const pendingKey = `${wid}:${id}`;
-            this.pendingImageSigs.set(pendingKey, sig);
+            if (bitmaps.get(id)?.sig === sig) {
+              pending.delete(id);
+              continue;
+            }
+            if (pending.get(id)?.sig === sig) continue;
+            const request = { sig };
+            pending.set(id, request);
             import('./term-kitty-overlay')
-              .then(({ decodeScreenBitmap }) => decodeScreenBitmap(img))
+              .then(({ decodeScreenBitmap }) => (pending.get(id) === request ? decodeScreenBitmap(img) : null))
+              .catch(() => null)
               .then((bmp) => {
+                if (pending.get(id) !== request) return bmp?.close();
+                pending.delete(id);
                 if (!bmp) return;
-                const cur = this.screens.get(wid);
-                if (!cur || this.pendingImageSigs.get(pendingKey) !== sig) {
-                  bmp.close?.();
-                  return;
-                }
-                this.pendingImageSigs.delete(pendingKey);
-                const map = cur.bitmaps ?? (cur.bitmaps = new Map<number, ScreenBitmap>());
-                const prev = map.get(id);
-                if (prev?.source && 'close' in prev.source && typeof prev.source.close === 'function') prev.source.close();
-                void (map.set(id, { source: bmp, width: bmp.width, height: bmp.height, sig }), cur.version++, this.emit('screens', wid));
-              })
-              .catch(() => undefined);
+                releaseBitmap(bitmaps, id);
+                bitmaps.set(id, { source: bmp, width: bmp.width, height: bmp.height, sig });
+                this.screens.get(wid)!.version++;
+                this.emit('screens', wid);
+              });
           }
         }
         s.cursor = msg.cursor;
