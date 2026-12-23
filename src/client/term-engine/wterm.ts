@@ -121,6 +121,11 @@ export class WTermAdapter {
     if (revealed) this.holdReaderAfterPaint = false;
     this.readerRevision++;
   }
+  positionSearchHit(top: number) {
+    // The first virtual grid has no scroll range yet. Render the target rows instead of the tail.
+    if (this.replay === 'parsed' && this.root?.classList.contains('awaiting-grid') && this.scheduleViewport(top)) return;
+    if (this.root) this.root.scrollTop = top;
+  }
   get buffer() {
     const [baseY, discarded] = [this.core?.getScrollbackCount() ?? 0, this.core?.getScrollbackDiscardedCount() ?? 0];
     return this.sampleReader(), { active: { baseY, viewportY: this.readerRow === undefined ? baseY : Math.min(baseY, Math.max(0, Math.floor(this.readerRow - discarded))) } };

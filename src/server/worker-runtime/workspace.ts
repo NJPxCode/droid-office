@@ -5,6 +5,7 @@ import { WORKSPACE_FILES, WORKTREES_DIR, Worktrees, describeWork, workspaceOf, t
 import { officePrompt, type PromptSource } from '../prompts.js';
 import { hireSetupStep, setupStep, writePlan, type SetupStep } from '../worktree-setup.js';
 import { readHeadBranch } from '../floor-watch.js';
+import { branchLogIdentity } from '../worktrees/paths.js';
 import { midTurn, type Worker } from './state.js';
 import type { RepoSource, WorkerEvents } from './contracts.js';
 import { originRepo } from './pr-workflow.js';
@@ -283,6 +284,11 @@ export function createWorkspace(ctx: WorkspaceDependencies) {
           const which = across ? `${t.name}'s ` : '';
           if ('error' in r) return { error: `Couldn't rebuild ${info.name}'s worktree${across ? ` of ${t.name}` : ''}: ${r.error}` };
           rebuilt.add(t.dir);
+          const ownership = w.worktreeOwnership?.[t.dir];
+          if (ownership && !t.ref.made && r.from !== 'here') {
+            ownership.reflog = branchLogIdentity(t.trees.commonDir(), t.ref.branch);
+            ctx.persist();
+          }
           if (r.from === 'origin') froms.push(`${which}${t.ref.branch} came back from origin`);
           if (r.from === 'gone') froms.push(`${which}${t.ref.branch} was deleted too, so it starts again from where it began`);
         }

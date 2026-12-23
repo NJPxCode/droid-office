@@ -314,6 +314,12 @@ test('a worker whose worktree was deleted outside the office waits, marked lost,
   const again = await after.rebuild(gone.id);
   void (assert.equal(again.rebuilt, true), assert.match(again.note ?? '', /was deleted too/), assert.equal(git(path.join(f.root, gone.worktree!.path), 'rev-parse', 'HEAD'), gone.worktree!.base));
   void (assert.equal(after.get(gone.id)?.lost, undefined), assert.deepEqual(toasts, []));
+  await waitFor(
+    () => launchesOf(f).slice(launched),
+    (x) => x.length === 2,
+  );
+  assert.equal((await after.kill(gone.id, 'all')).error, undefined);
+  assert.equal(git(f.root, 'branch', '--list', gone.worktree!.branch), '');
 });
 test('a share link guest streams a terminal or thread without opening or acknowledging it for the owner', async (t) => {
   const f = carryOnFixture(t);

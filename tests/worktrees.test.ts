@@ -107,6 +107,26 @@ for (const mode of ['shot', 'all', 'automatic'])
     else assert.equal((await trees.removeClean(wt, false, f.dir, ownership)).error, undefined);
     assert.equal(f.git('rev-parse', wt.branch), tip);
   });
+for (const mode of ['all', 'automatic'])
+  for (const reused of [false, true])
+    test(`${mode} cleanup ${reused ? 'keeps a replacement of' : 'removes'} a worker-created secondary branch`, async (t) => {
+      const f = fixture(t);
+      const trees = new Worktrees(f.dir);
+      const wt = await trees.addForHire('named', 'main');
+      if (typeof wt === 'string') throw new Error(wt);
+      const ownership = trees.ownership(wt.branch);
+      f.git('-C', wt.path, 'switch', '-qc', 'fix-x');
+      if (reused) {
+        f.git('-C', wt.path, 'switch', '-q', wt.branch);
+        f.git('branch', '-D', 'fix-x');
+        f.git('branch', 'fix-x', mode === 'all' ? f.git('commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'unpublished') : 'main');
+        f.git('-C', wt.path, 'switch', '-q', 'fix-x');
+      }
+      const tip = f.git('rev-parse', 'fix-x');
+      const result = mode === 'all' ? await trees.sendHome(wt, 'all', ownership) : await trees.removeClean(wt, false, f.dir, ownership);
+      assert.equal(result.error, undefined);
+      assert.equal(f.git('branch', '--list', '--format=%(objectname)', 'fix-x'), reused ? tip : '');
+    });
 for (const name of ['review-one', 'review-two'])
   for (const switchBack of [false, true])
     test(`a rename outside the worktree releases ${name} when the worker switches away${switchBack ? ' and back' : ''}`, async (t) => {
