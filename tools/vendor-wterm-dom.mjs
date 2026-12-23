@@ -5,9 +5,11 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../', import.meta.url));
 export const UPSTREAM_DIR = path.join(root, 'node_modules/@wterm/dom');
 export const VENDOR_DIR = path.join(root, 'vendor/wterm-dom');
-export const UPSTREAM_REPO = 'https://github.com/nikships/wterm';
-export const UPSTREAM_COMMIT = '779ae852016035dea45276b6247f6760964fc6e1';
-const BASE_COMMIT = '22ec25e74e2a3985864801df238f4033de572113';
+export const UPSTREAM_REPO = 'https://github.com/vercel-labs/wterm';
+export const UPSTREAM_COMMIT = 'ca7d75719ee4997240f6257f4cfed43e743ea08d';
+const GPU_COMMIT = '779ae852016035dea45276b6247f6760964fc6e1';
+const SCALE_COMMIT = '22053656d2708983942f35ec4b27ca9514df063b';
+const INPUT_COMMIT = '067781576d29a559e61b79bf532589675256bb35';
 const UPSTREAM_VERSION = '0.6.1';
 function replaceExact(source, label, find, replacement) {
   const first = source.indexOf(find);
@@ -607,33 +609,13 @@ export function patchWtermJs(source) {
   out = replaceExact(
     out,
     'wterm.js _renderFrame directional overscan',
-    `        this.renderer.render(this.bridge, {
-            scrollTop: frame.followOutput
-                ? Math.max(0, (frame.scrollbackCount + this.rows) * frame.rowHeight -
-                    frame.clientHeight)
-                : frame.scrollTop,
-            clientHeight: frame.clientHeight,
-            rowHeight: frame.rowHeight,
-            scrollbackDiscardedCount: frame.discardedCount,
-            charWidth: this._charWidth,
-            live: frame.followOutput,
-        });`,
+    `        this.renderer.render(this.bridge, {`,
     `        const overscan = this._scrollOverscan(frame.rowHeight, frame.scrollbackCount, frame.followOutput);
         this.renderer.render(this.bridge, {
-            scrollTop: frame.followOutput
-                ? Math.max(0, (frame.scrollbackCount + this.rows) * frame.rowHeight -
-                    frame.clientHeight)
-                : frame.scrollTop,
-            clientHeight: frame.clientHeight,
-            rowHeight: frame.rowHeight,
-            scrollbackDiscardedCount: frame.discardedCount,
-            charWidth: this._charWidth,
-            live: frame.followOutput,
             overscanBefore: overscan.before,
             overscanAfter: overscan.after,
             marginBefore: overscan.marginBefore,
-            marginAfter: overscan.marginAfter,
-        });`,
+            marginAfter: overscan.marginAfter,`,
   );
   out = replaceExact(
     out,
@@ -705,9 +687,9 @@ export function patchWtermJs(source) {
 }
 const PATCHES_MD = `# Vendored \`@wterm/dom\`
 
-- **Source**: \`${UPSTREAM_REPO}\` commit \`${UPSTREAM_COMMIT}\` (branch \`office/gpu-text\`), directory \`packages/@wterm/dom\`. It is \`https://github.com/vercel-labs/wterm\` \`main\` at \`${BASE_COMMIT}\` (2026-12-05, after \`v0.6.1\`) plus the commits listed below. Its \`package.json\` still reports \`0.6.1\` and it runs on the published \`@wterm/core@0.6.1\`, whose only later change is its source maps.
-- **Unreleased upstream fixes included**: #325 (macOS Ctrl+V reaches the program, the input textarea follows a shrinking buffer, touch keyboards stop doubling words), #326 (\`--term-block-bg\`, quadrant and box-drawing seams), #327 (copying across unmounted history), #328 (Find keeps its matches across writes, Firefox scroll jitter) and #329 (no redundant \`scrollTop\` writes, focus reports keep the scroll position, SGR wheel reports follow scrolled distance).
-- **Open upstream pull request included**: #346 (WebGL wide-cell UVs, glyph centering and weight, scrollback height kept in sync during GPU frames).
+- **Source**: \`${UPSTREAM_REPO}\` main at \`${UPSTREAM_COMMIT}\`, directory \`packages/@wterm/dom\`, plus the GPU branch of \`nikships/wterm\` at \`${GPU_COMMIT}\` and the two DOM fixes below. Office uses the published \`@wterm/core@0.6.1\` with its own Ghostty core, so #348's built-in Zig changes do not ship.
+- **Unreleased upstream fixes included**: #325 (macOS Ctrl+V, shrinking buffers and touch keyboards), #326 (\`--term-block-bg\`, quadrant and box-drawing seams), #327 (copying across unmounted history), #328 (Find and Firefox scroll jitter), #329 (scroll writes, focus and SGR wheel distance) and #342 (\`hasSelection()\` includes pending scans and native ranges).
+- **Open upstream pull requests included**: #332 at \`${SCALE_COMMIT}\` (unscaled layout metrics), #347 at \`${INPUT_COMMIT}\` (clamp stale input before measuring scroll height) and, via the GPU branch, #346 (WebGL wide-cell UVs, glyph centering and weight, scrollback height kept in sync during GPU frames).
 - **WebGL renderer fixes on the fork, each proposed upstream separately**:
   - The default background stays unpainted in GPU frames, so translucent themes and Kitty images below the text show through, and the stale DOM grid under the canvas is hidden.
   - Box-drawing lines (light, heavy and rounded, as DOM rows stroke them) are drawn by the shader instead of font glyphs.
@@ -723,6 +705,11 @@ The build is reproducible: upstream \`v0.6.1\` built this way matches the publis
 
 \`\`\`sh
 git clone ${UPSTREAM_REPO} /tmp/wterm && git -C /tmp/wterm checkout ${UPSTREAM_COMMIT}
+git -C /tmp/wterm fetch https://github.com/nikships/wterm ${GPU_COMMIT}
+git -C /tmp/wterm fetch origin ${SCALE_COMMIT} ${INPUT_COMMIT}
+git -C /tmp/wterm cherry-pick -n HEAD..${GPU_COMMIT}
+git -C /tmp/wterm cherry-pick -n HEAD..${SCALE_COMMIT}
+git -C /tmp/wterm cherry-pick -n HEAD..${INPUT_COMMIT}
 (cd /tmp/wterm && pnpm install --frozen-lockfile --filter "@wterm/dom..." && pnpm --filter "@wterm/dom..." run build)
 node tools/vendor-wterm-dom.mjs --upstream=/tmp/wterm/packages/@wterm/dom
 \`\`\`
@@ -846,6 +833,9 @@ export function checkVendorPackage(targetDir = VENDOR_DIR, upstreamDir = UPSTREA
   const wtermJs = readFileSync(path.join(targetDir, 'dist/wterm.js'), 'utf8');
   if (!rendererJs.includes('viewport?.overscanBefore')) diffs.push('dist/renderer.js missing overscanBefore patch');
   if (!wtermJs.includes('_scrollOverscan(')) diffs.push('dist/wterm.js missing _scrollOverscan patch');
+  if (!wtermJs.includes('hasSelection()')) diffs.push('dist/wterm.js predates wterm #342');
+  if (!wtermJs.includes('layoutPixels(')) diffs.push('dist/wterm.js predates wterm #332');
+  if (!wtermJs.includes('clampInputPosition(')) diffs.push('dist/wterm.js predates wterm #347');
   if (!rendererJs.includes('_syncGpuScrollbackHeight(')) diffs.push('dist/renderer.js predates wterm #346');
   if (!readFileSync(path.join(targetDir, 'dist/gpu-renderer.js'), 'utf8').includes('lineMetrics(')) diffs.push('dist/gpu-renderer.js predates the fork GPU fixes');
   if (!rendererJs.includes('--term-block-bg')) diffs.push(`dist/renderer.js predates upstream ${UPSTREAM_COMMIT.slice(0, 8)}`);

@@ -87,6 +87,7 @@ export declare class WTerm {
     private _pendingResizeScrollTop;
     private _rowHeight;
     private _charWidth;
+    private _clientCell;
     private _windowSizeQueryState;
     /** Theme color queries in the output, including ones cut by a write boundary. */
     private _themeQueries;
@@ -185,6 +186,12 @@ export declare class WTerm {
     readText(options?: {
         signal?: AbortSignal;
     }): Promise<string>;
+    /**
+     * Whether this terminal holds a selection, including a Select All that is
+     * still scanning or a browser selection wholly inside it. Copy would use the
+     * same state, so a host can route Escape by it before Select All resolves.
+     */
+    hasSelection(): boolean;
     /** Read the terminal selection with terminal line and cell semantics. */
     getSelectionText(): string | null;
     /** Select retained history and the active screen without mounting extra rows. */
@@ -218,6 +225,7 @@ export declare class WTerm {
     private _doRender;
     private _readRender;
     private _renderFrame;
+    private _inputContentBottom;
     private _measureRenderScroll;
     private _scrollRender;
     private _finishRender;

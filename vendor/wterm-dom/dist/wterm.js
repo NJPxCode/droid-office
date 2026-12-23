@@ -41,6 +41,25 @@ const THEME_PROPERTIES = [
     "--term-cursor",
     ...Array.from({ length: 16 }, (_, index) => `--term-color-${index}`),
 ];
+function layoutPixels(css, rendered) {
+    const size = parseFloat(css);
+    if (!Number.isFinite(size))
+        return rendered;
+    // Chromium serializes 1/64px layout units to six significant digits.
+    // Restore a unit only when it uniquely fits that rounding interval.
+    const step = 10 ** (Math.floor(Math.log10(size)) - 5);
+    if (step >= 1 / 64)
+        return size;
+    const subpixel = Math.round(size * 64) / 64;
+    return Math.abs(subpixel - size) <= step / 2 + Number.EPSILON * size
+        ? subpixel
+        : size;
+}
+function fitCells(size, cellSize) {
+    const count = size / cellSize;
+    // An exact decimal fit can divide to just below an integer (768.75 / 6.15).
+    return Math.max(1, Math.floor(count + Number.EPSILON * count));
+}
 function assertScrollbackLines(lines) {
     if (!Number.isInteger(lines) || lines < 0 || lines > 0xffffffff)
         throw new RangeError(`Invalid scrollback line count: ${lines}`);
@@ -139,6 +158,8 @@ export class WTerm {
         this._lastOutputAt = 0;
         this._rowHeight = 0;
         this._charWidth = 0;
+        // Hit tests use client coordinates, which include ancestor transforms.
+        this._clientCell = null;
         this._windowSizeQueryState = 0;
         /** Theme color queries in the output, including ones cut by a write boundary. */
         this._themeQueries = new ThemeQueryScanner();
@@ -255,7 +276,7 @@ export class WTerm {
                     !this.bridge ||
                     !this._canRender())
                     return null;
-                const point = this.renderer?.positionAt(event.target, event.clientX, this._charWidth);
+                const point = this.renderer?.positionAt(event.target, event.clientX, this._clientCell?.charWidth ?? 0);
                 if (!point ||
                     (!event.shiftKey &&
                         this.bridge.mouseTracking?.() &&
@@ -265,7 +286,7 @@ export class WTerm {
             },
             position: (event) => {
                 const bounds = this.element.getBoundingClientRect();
-                return (this.renderer?.dragPositionAt(event.clientX, Math.max(bounds.top + 1, Math.min(bounds.bottom - 1, event.clientY)), this._charWidth) ?? null);
+                return (this.renderer?.dragPositionAt(event.clientX, Math.max(bounds.top + 1, Math.min(bounds.bottom - 1, event.clientY)), this._clientCell?.charWidth ?? 0) ?? null);
             },
             select: (start, end) => this.selectRectangle(start, end),
             clear: () => this._historySelection.clear(),
@@ -310,7 +331,7 @@ export class WTerm {
                 event.metaKey ||
                 !(event.target instanceof Element))
                 return;
-            const position = this.renderer?.positionAt(event.target, event.clientX, this._charWidth);
+            const position = this.renderer?.positionAt(event.target, event.clientX, this._clientCell?.charWidth ?? 0);
             if (!position || !this.bridge)
                 return;
             if (!event.shiftKey &&
@@ -448,9 +469,7 @@ export class WTerm {
                 renderer: this._rendererOption,
             });
             this.renderer.setup(this.cols, this.rows);
-            this.input = new InputHandler(this.element, (data, preserveScroll = false) => this._deliverInput(data, preserveScroll), () => this.bridge, () => this._charWidth > 0 && this._rowHeight > 0
-                ? { charWidth: this._charWidth, rowHeight: this._rowHeight }
-                : null, () => {
+            this.input = new InputHandler(this.element, (data, preserveScroll = false) => this._deliverInput(data, preserveScroll), () => this.bridge, () => this._clientCell, () => {
                 this._rectangleDrag.cancel();
                 this._historySelection.clear();
                 this._scrollToBottom();
@@ -848,25 +867,28 @@ export class WTerm {
             return null;
         const style = getComputedStyle(this.element);
         const rect = this.element.getBoundingClientRect();
+        if (!rect.width || !rect.height)
+            return null;
         const pixels = (value) => parseFloat(value) || 0;
         const bordersX = pixels(style.borderLeftWidth) + pixels(style.borderRightWidth);
         const bordersY = pixels(style.borderTopWidth) + pixels(style.borderBottomWidth);
         const scrollbarWidth = Math.max(0, this.element.offsetWidth - this.element.clientWidth - bordersX);
         const scrollbarHeight = Math.max(0, this.element.offsetHeight - this.element.clientHeight - bordersY);
-        const width = rect.width -
-            pixels(style.paddingLeft) -
-            pixels(style.paddingRight) -
-            bordersX -
-            scrollbarWidth;
-        const height = rect.height -
-            pixels(style.paddingTop) -
-            pixels(style.paddingBottom) -
-            bordersY -
-            scrollbarHeight;
+        const contentSize = (css, rendered, inset) => style.boxSizing === "border-box"
+            ? layoutPixels(css, rendered) - inset
+            : layoutPixels(css, rendered - inset);
+        const width = contentSize(style.width, rect.width, pixels(style.paddingLeft) +
+            pixels(style.paddingRight) +
+            bordersX +
+            scrollbarWidth);
+        const height = contentSize(style.height, rect.height, pixels(style.paddingTop) +
+            pixels(style.paddingBottom) +
+            bordersY +
+            scrollbarHeight);
         if (width <= 0 || height <= 0)
             return null;
-        const cols = Math.max(1, Math.floor(width / measured.charWidth));
-        const rows = Math.max(1, Math.floor(height / measured.rowHeight));
+        const cols = fitCells(width, measured.charWidth);
+        const rows = fitCells(height, measured.rowHeight);
         return { cols, rows };
     }
     resize(cols, rows) {
@@ -931,7 +953,7 @@ export class WTerm {
         if (direction === 1 && this._isScrolledToBottom())
             return false;
         const bounds = this.element.getBoundingClientRect();
-        const origin = this.renderer.dragPositionAt(bounds.left, bounds.top + this.element.clientTop + 1, this._charWidth);
+        const origin = this.renderer.dragPositionAt(bounds.left, bounds.top + this.element.clientTop + 1, this._clientCell?.charWidth ?? 0);
         if (!origin)
             return false;
         const target = this.bridge.findPrompt(origin.row, direction);
@@ -1047,6 +1069,17 @@ export class WTerm {
         const captured = this._textCapture.read(options.signal);
         this._scheduleRender();
         return captured;
+    }
+    /**
+     * Whether this terminal holds a selection, including a Select All that is
+     * still scanning or a browser selection wholly inside it. Copy would use the
+     * same state, so a host can route Escape by it before Select All resolves.
+     */
+    hasSelection() {
+        if (this._destroyed)
+            return false;
+        return (this._historySelection.active ||
+            (this.renderer?.hasNativeSelection() ?? false));
     }
     /** Read the terminal selection with terminal line and cell semantics. */
     getSelectionText() {
@@ -1276,7 +1309,7 @@ export class WTerm {
                     else if (phase === "scroll")
                         terminal._scrollRender(frame);
                     else
-                        terminal._finishRender();
+                        terminal._finishRender(frame);
                 }
                 catch (error) {
                     frames.delete(terminal);
@@ -1375,7 +1408,7 @@ export class WTerm {
         this._renderFrame(frame);
         this._measureRenderScroll(frame);
         this._scrollRender(frame);
-        this._finishRender();
+        this._finishRender(frame);
     }
     _readRender() {
         if (!this._canRender() ||
@@ -1396,8 +1429,8 @@ export class WTerm {
         this._pinnedToBottom =
             this.element.scrollHeight - viewportScrollTop - clientHeight < 5;
         const style = getComputedStyle(this.element);
-        const padding = (parseFloat(style.paddingTop) || 0) +
-            (parseFloat(style.paddingBottom) || 0);
+        const paddingTop = parseFloat(style.paddingTop) || 0;
+        const padding = paddingTop + (parseFloat(style.paddingBottom) || 0);
         const scrollbackCount = this.bridge.getScrollbackCount();
         const discardedCount = this.bridge.getScrollbackDiscardedCount?.();
         const discardedDelta = discardedCount !== undefined &&
@@ -1421,6 +1454,7 @@ export class WTerm {
                 padding +
                 this._keyboardInset +
                 this._historySelection.statusHeight) - clientHeight),
+            paddingTop,
             rowHeight,
             scrollbackCount,
             discardedCount,
@@ -1436,19 +1470,21 @@ export class WTerm {
         const t0 = this.debug ? performance.now() : 0;
         const overscan = this._scrollOverscan(frame.rowHeight, frame.scrollbackCount, frame.followOutput);
         this.renderer.render(this.bridge, {
+            overscanBefore: overscan.before,
+            overscanAfter: overscan.after,
+            marginBefore: overscan.marginBefore,
+            marginAfter: overscan.marginAfter,
             scrollTop: frame.followOutput
                 ? Math.max(0, (frame.scrollbackCount + this.rows) * frame.rowHeight -
                     frame.clientHeight)
-                : frame.scrollTop,
+                : this.renderer.hasImageFlow
+                    ? frame.scrollTop
+                    : Math.min(frame.scrollTop, frame.maxScrollTop),
             clientHeight: frame.clientHeight,
             rowHeight: frame.rowHeight,
             scrollbackDiscardedCount: frame.discardedCount,
             charWidth: this._charWidth,
             live: frame.followOutput,
-            overscanBefore: overscan.before,
-            overscanAfter: overscan.after,
-            marginBefore: overscan.marginBefore,
-            marginAfter: overscan.marginAfter,
         });
         if (this.renderer.textStale)
             this._scheduleTextSync();
@@ -1457,6 +1493,12 @@ export class WTerm {
         }
         const hasScrollback = frame.scrollbackCount > 0 || this.renderer.hasImageFlow;
         this.element.classList.toggle("has-scrollback", hasScrollback);
+        this.input?.clampInputPosition(this._inputContentBottom(frame));
+    }
+    _inputContentBottom(frame) {
+        if (this.renderer?.hasImageFlow)
+            return undefined;
+        return (frame.paddingTop + (frame.scrollbackCount + this.rows) * frame.rowHeight);
     }
     _measureRenderScroll(frame) {
         if (this.renderer?.hasImageFlow) {
@@ -1476,13 +1518,13 @@ export class WTerm {
             this._setScrollTop(0, frame);
         }
     }
-    _finishRender() {
+    _finishRender(frame) {
         if (!this.bridge ||
             !this.renderer ||
             !this._canRender() ||
             this._synchronizedOutputState === "held")
             return;
-        this.input?.syncInputPosition();
+        this.input?.syncInputPosition(this._inputContentBottom(frame));
         if (this._searchReveal) {
             this._searchReveal = false;
             const match = this._search.matches[this.getSearchState().activeIndex];
@@ -1635,7 +1677,8 @@ export class WTerm {
         probe.style.position = "absolute";
         probe.textContent = "W";
         this._container.appendChild(probe);
-        const h = probe.getBoundingClientRect().height;
+        const rendered = probe.getBoundingClientRect().height;
+        const h = rendered && layoutPixels(getComputedStyle(probe).height, rendered);
         probe.remove();
         if (h > 0) {
             this._rowHeight = h;
@@ -1658,12 +1701,16 @@ export class WTerm {
         block.textContent = "\u2580";
         row.appendChild(block);
         this._container.appendChild(row);
-        const charWidth = probe.getBoundingClientRect().width;
-        const blockWidth = block.getBoundingClientRect().width;
-        const rowHeight = row.getBoundingClientRect().height;
+        const clientWidth = probe.getBoundingClientRect().width;
+        const clientHeight = row.getBoundingClientRect().height;
+        // Resolved CSS sizes retain fractional layout pixels before transforms.
+        const charWidth = layoutPixels(getComputedStyle(probe).width, clientWidth);
+        const blockWidth = layoutPixels(getComputedStyle(block).width, block.getBoundingClientRect().width);
+        const rowHeight = layoutPixels(getComputedStyle(row).height, clientHeight);
         row.remove();
-        if (charWidth === 0 || rowHeight === 0)
+        if (!clientWidth || !clientHeight || !charWidth || !rowHeight)
             return null;
+        this._clientCell = { charWidth: clientWidth, rowHeight: clientHeight };
         const changed = this._charWidth > 0 &&
             (charWidth !== this._charWidth || rowHeight !== this._rowHeight);
         this._charWidth = charWidth;
@@ -1752,8 +1799,8 @@ export class WTerm {
         const { charWidth, rowHeight } = measured;
         const contentHeight = containerRect.height;
         const height = this._visibleContentHeight(contentHeight);
-        const newCols = Math.max(1, Math.floor(containerRect.width / charWidth));
-        const newRows = Math.max(1, Math.floor(height / rowHeight));
+        const newCols = fitCells(containerRect.width, charWidth);
+        const newRows = fitCells(height, rowHeight);
         const atBottom = this._isScrolledToBottom();
         this._setKeyboardInset(contentHeight - height);
         if (newCols !== this.cols || newRows !== this.rows) {
