@@ -78,23 +78,24 @@ function fields(out: string): string[] {
 }
 async function diffFiles(cwd: string, ref?: string): Promise<Map<string, ChangedFile>> {
   const refs = ref ? [ref] : [];
-  const [names, numstat] = await Promise.all([git(['diff', '--name-status', '-M', '-z', ...refs], cwd), git(['diff', '--numstat', '-M', '-z', ...refs], cwd)]);
+  // Git writes the raw records first, then the line counts for that same diff.
+  const records = fields(await git(['diff', '--raw', '--numstat', '-M', '-z', ...refs], cwd));
   const files = new Map<string, ChangedFile>();
-  const ns = fields(names);
-  for (let i = 0; i < ns.length; ) {
-    const kind = ns[i++][0];
+  let i = 0;
+  while (records[i]?.startsWith(':')) {
+    const header = records[i++];
+    const kind = header[header.lastIndexOf(' ') + 1];
     const renamed = kind === 'R' || kind === 'C';
-    const from = renamed ? ns[i++] : undefined;
-    const p = ns[i++];
+    const from = renamed ? records[i++] : undefined;
+    const p = records[i++];
     if (p === undefined) break;
     const status: ChangeStatus = renamed ? 'R' : kind === 'A' || kind === 'D' || kind === 'T' ? kind : 'M';
     files.set(p, { path: p, from, status, additions: 0, deletions: 0, binary: false, uncommitted: false, sig: '' });
   }
-  const st = fields(numstat);
-  for (let i = 0; i < st.length; ) {
-    const [a, d, ...name] = st[i++].split('\t');
+  while (i < records.length) {
+    const [a, d, ...name] = records[i++].split('\t');
     const p0 = name.join('\t');
-    const p = p0 === '' ? st[(i += 2) - 1] : p0;
+    const p = p0 === '' ? records[(i += 2) - 1] : p0;
     const f = p === undefined ? undefined : files.get(p);
     if (!f) continue;
     if (a === '-') f.binary = true;

@@ -56,19 +56,18 @@ export class Worktrees extends FloorCheckout {
       // A failing post-checkout hook leaves a registered worktree. Only roll back our own add.
       const lock = `Droid Office hire ${randomUUID()}`;
       const { args, finish, dir } = this.planAdd(slug, undefined, this.dir, start, undefined, lock);
-      const existed = existsSync(dir);
-      try {
-        await this.git(args);
-      } catch (err) {
-        const dirs = resolveGitDirs(dir);
-        if (!dirs || real(dirs.commonDir) !== this.commonDir()) throw err;
-        const file = path.join(dirs.gitDir, 'locked');
-        if (!existsSync(file) || readFileSync(file, 'utf8').trim() !== lock) throw err;
-        await this.git(['worktree', 'unlock', dir]);
-        const kept = existed ? `Kept the pre-existing folder at ${dir}` : await this.cancelHire(finish());
-        return `Could not create a git worktree: ${gitError(err)}${kept ? `. ${kept}` : ''}`;
+      if (existsSync(dir)) throw new Error(`The folder ${dir} already exists`);
+      const failure = await this.git(args).then(() => undefined, gitError);
+      const dirs = resolveGitDirs(dir);
+      if (!dirs || real(dirs.commonDir) !== this.commonDir()) throw new Error(failure ?? `Could not verify the checkout at ${dir}`);
+      const file = path.join(dirs.gitDir, 'locked');
+      const reason = existsSync(file) ? readFileSync(file, 'utf8').trim() : undefined;
+      if (reason === lock) await this.git(['worktree', 'unlock', dir]);
+      else if (failure || reason !== undefined) throw new Error(failure ?? `Kept the locked worktree at ${dir}`);
+      if (failure) {
+        const kept = await this.cancelHire(finish());
+        return `Could not create a git worktree: ${failure}${kept ? `. ${kept}` : ''}`;
       }
-      await this.git(['worktree', 'unlock', dir]);
       return finish();
     } catch (err) {
       return `Could not create a git worktree: ${gitError(err)}`;

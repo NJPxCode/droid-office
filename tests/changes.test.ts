@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Changes, insideCheckout, type ChangesTarget } from '../src/server/changes.js';
+import type { ChangesState } from '../src/shared/protocol.js';
 function fixture(t: { after(fn: () => void): void }) {
   const root = mkdtempSync(path.join(tmpdir(), 'office-changes-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -20,8 +21,37 @@ function fixture(t: { after(fn: () => void): void }) {
     () => undefined,
     { state() {}, toast() {}, refreshGitHub() {} },
   );
-  return t.after(() => changes.stop()), { root, dir, changes };
+  return t.after(() => changes.stop()), { root, dir, changes, git, target };
 }
+test('Changes pairs raw statuses with line counts across renames, unusual names, binary and type changes', async (t) => {
+  const { dir, git, target } = fixture(t);
+  const renamed = 'a\tname\nwith spaces';
+  git('mv', 'README.md', renamed);
+  rmSync(path.join(dir, 'assets/gone.gif'));
+  rmSync(path.join(dir, 'assets/logo.png'));
+  symlinkSync(renamed, path.join(dir, 'assets/logo.png'));
+  writeFileSync(path.join(dir, 'bin'), Buffer.from([0, 1]));
+  writeFileSync(path.join(dir, 'lines\tfile'), 'one\ntwo\nthree\n');
+  git('add', '-A');
+  const state = await new Promise<ChangesState>((resolve) => {
+    const watch = new Changes(
+      'main',
+      () => target,
+      () => undefined,
+      { state: resolve, toast() {}, refreshGitHub() {} },
+    );
+    t.after(() => watch.stop());
+    watch.watch('w1', 'owner');
+  });
+  assert.equal(state.error, undefined);
+  assert.deepEqual(Object.fromEntries(state.files.map((f) => [f.path, [f.status, f.from, f.additions, f.deletions, f.binary]])), {
+    [renamed]: ['R', 'README.md', 0, 0, false],
+    'assets/gone.gif': ['D', undefined, 0, 1, false],
+    'assets/logo.png': ['T', undefined, 2, 1, false],
+    bin: ['A', undefined, 0, 0, true],
+    'lines\tfile': ['A', undefined, 3, 0, false],
+  });
+});
 test('a file outside the checkout, by .. or by a link, is refused', async (t) => {
   const { root, dir, changes } = fixture(t);
   const outside = path.join(root, 'outside');

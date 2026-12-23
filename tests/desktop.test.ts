@@ -139,6 +139,7 @@ test('desktop quit gives a pending Git checkout time to roll back before killing
   const draining = once(child, 'message', { signal: AbortSignal.timeout(5000) });
   const stop = office.stop(true);
   await draining;
+  assert.equal(office.stop(false), stop);
   t.mock.timers.tick(61_000);
   child.send('finished');
   await stop;
@@ -170,7 +171,10 @@ test('an office the app left running is found on its port and stopped with the s
   assert.equal(await ownOffice({ port: await freePort(), runtime: process.execPath, cli }), undefined));
   const own = await ownOffice({ port, runtime: process.execPath, cli, pollMs: 20 });
   if (!own) return assert.fail('the orphaned office was not recognised');
-  void (assert.equal(own.url, `http://localhost:${port}/`), await own.stop(true));
+  assert.equal(own.url, `http://localhost:${port}/`);
+  const stop = own.stop(true);
+  assert.equal(own.stop(false), stop);
+  await stop;
   void (assert.equal(await own.exited, null), assert.equal(await probePort(port), 'free'), assert.match(readFileSync(log, 'utf8'), /stopped by SIGTERM/));
 });
 test('commands written for workers run Electron as Node only under the Mac app', () => {

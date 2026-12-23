@@ -3,6 +3,7 @@ import path from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import type { UnderlineStyle } from '@wterm/core';
 import { isKittyPlaceholderCell } from '../shared/kitty.js';
+import { CANCEL_TO_PRIMARY } from '../shared/office-ghostty/core.js';
 import { OfficeGhosttyCore } from '../shared/office-ghostty/index.js';
 import { newestLines, searchKey, snippet, type BufferLike } from '../shared/search.js';
 import { ServerTerminal, type GhosttyScreenView, type ServerCellData } from './screen.js';
@@ -156,12 +157,17 @@ export function terminalTail(term: ServerTerminal, maxLines: number): string {
 // Periodic saves may yield between batches, so read an immutable point-in-time screen.
 // Shutdown still drains the live terminal synchronously.
 export async function periodicTail(term: ServerTerminal, maxLines: number): Promise<string> {
-  if (term.screenView('normal').getScrollbackCount() < 128) return terminalTail(term, maxLines);
+  if (!term.usingAltScreen && term.core.getScrollbackCount() < 128) return terminalTail(term, maxLines);
   const copy = new ServerTerminal({ cols: term.cols, rows: term.rows, scrollback: maxLines });
   try {
-    copy.core.restore(term.core.checkpoint());
+    const frozen = term.core.checkpoint();
+    await setImmediate();
+    copy.core.restore(frozen);
+    // Reading an inactive screen would clone the entire history again. Only switch the disposable copy.
+    const alternate = alternateTail(copy);
+    if (copy.usingAltScreen && copy.core instanceof OfficeGhosttyCore) copy.core.writeRaw(CANCEL_TO_PRIMARY);
     const parts: string[] = [];
-    for (const chunk of tailChunks(copy, maxLines)) {
+    for (const chunk of tailChunks(copy, maxLines, alternate)) {
       parts.push(chunk);
       await setImmediate();
     }
@@ -170,12 +176,21 @@ export async function periodicTail(term: ServerTerminal, maxLines: number): Prom
     copy.dispose();
   }
 }
-function* tailChunks(term: ServerTerminal, maxLines: number): Generator<string> {
+function alternateTail(term: ServerTerminal): string {
+  if (!term.usingAltScreen) return '';
+  const screen = Array.from(newestLines(screenBuffer(term.screenView('alternate'))), (l) => l.text.trimEnd()).reverse();
+  while (screen.length && !screen[screen.length - 1]) screen.pop();
+  return screen.join('\r\n');
+}
+function* tailChunks(term: ServerTerminal, maxLines: number, alternate = alternateTail(term)): Generator<string> {
   const normal = term.screenView('normal');
   const history = normal.getScrollbackCount();
   const total = history + normal.getRows();
   let last = total - 1;
-  while (last >= 0 && !rowText(normal, last, history, true)) last--;
+  while (last >= 0 && !rowText(normal, last, history, true)) {
+    last--;
+    if ((total - 1 - last) % 64 === 0) yield '';
+  }
   if (last >= 0) {
     let start = Math.max(0, last - maxLines + 1);
     while (start > 0 && rowMeta(normal, start, history)?.continuesPrevious) start--;
@@ -216,11 +231,7 @@ function* tailChunks(term: ServerTerminal, maxLines: number): Generator<string> 
     }
     yield `${chunks.join('')}\x1b[0m`;
   }
-  if (term.usingAltScreen) {
-    const screen = Array.from(newestLines(screenBuffer(term.screenView('alternate'))), (l) => l.text.trimEnd()).reverse();
-    while (screen.length && !screen[screen.length - 1]) screen.pop();
-    if (screen.length) yield `${last >= 0 ? '\r\n' : ''}${screen.join('\r\n')}`;
-  }
+  if (alternate) yield `${last >= 0 ? '\r\n' : ''}${alternate}`;
 }
 const TAIL_LINE_MAX = 4000;
 export function plainTail(term: ServerTerminal, lines: number): string {

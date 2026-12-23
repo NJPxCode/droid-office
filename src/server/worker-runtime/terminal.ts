@@ -268,10 +268,16 @@ export function createTerminal(ctx: TerminalDependencies) {
     const frame = term && snapshotScreen(term, []);
     return frame ? Array.from({ length: frame.rows }, (_, row) => (frame.lines[row] ?? []).map((r) => r[0]).join('')) : undefined;
   }
+  const menus = new WeakMap<ServerTerminal, { seq: number; menu: ReturnType<typeof readScreenMenu> }>();
   function screenMenu(id: string) {
-    const term = ctx.workers.get(id)?.term;
-    const frame = term && snapshotScreen(term, []);
-    return frame ? readScreenMenu(Array.from({ length: frame.rows }, (_, row) => frame.lines[row] ?? [])) : undefined;
+    const w = ctx.workers.get(id);
+    if (!w?.term) return undefined;
+    const cached = menus.get(w.term);
+    if (cached?.seq === w.termSeq) return cached.menu;
+    const frame = snapshotScreen(w.term, []);
+    const menu = frame ? readScreenMenu(Array.from({ length: frame.rows }, (_, row) => frame.lines[row] ?? [])) : undefined;
+    menus.set(w.term, { seq: w.termSeq, menu });
+    return menu;
   }
   function fullScreen(id: string): ScreenFrame | undefined {
     const term = ctx.workers.get(id)?.term;

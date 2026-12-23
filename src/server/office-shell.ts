@@ -3,7 +3,7 @@ import path from 'node:path';
 import { OFFICE_SHELL_ID } from '../shared/office-shell.js';
 import type { TerminalCheckpoint, TerminalSnapshot } from '../shared/terminal-snapshot.js';
 import { DropStore } from './drops.js';
-import { plainTail, terminalTail } from './history.js';
+import { periodicTail, plainTail, terminalTail } from './history.js';
 import { type PtyHost, SCROLLBACK, type Pty } from './ptys.js';
 import { ServerTerminal, setTerminalResponder } from './screen.js';
 import { interactiveShell } from './shell-integration.js';
@@ -31,7 +31,6 @@ export class OfficeShell {
   private lastLines: string[] = [];
   private keyframeAt = 0;
   private needsKeyframe = false;
-  private unsaved = false;
   private closing = false;
   private started = false;
   private spawnedAt = 0;
@@ -69,7 +68,7 @@ export class OfficeShell {
   shutdown(keep: boolean) {
     if (this.closing) return;
     void ((this.closing = true), clearTimeout(this.screenTimer), clearTimeout(this.keyframeTimer), clearTimeout(this.saveTimer), clearTimeout(this.restartTimer), (this.screenTimer = undefined), (this.keyframeTimer = undefined));
-    void ((this.saveTimer = undefined), this.saveScrollback());
+    void ((this.saveTimer = undefined), this.saveScrollback(true));
     if (keep && this.pty?.id) {
       void (this.saveState(), (this.pty = undefined), this.term?.dispose());
       return;
@@ -185,11 +184,10 @@ export class OfficeShell {
     this.screenTimer = setTimeout(() => void ((this.screenTimer = undefined), this.flush()), SCREEN_INTERVAL_MS);
   }
   private markUnsaved() {
-    this.unsaved = true;
     if (this.closing || this.saveTimer) return;
     this.saveTimer = setTimeout(() => {
       this.saveTimer = undefined;
-      if (this.unsaved) this.saveScrollback();
+      void this.saveScrollback(false);
     }, SAVE_SCROLLBACK_MS);
   }
   private flush() {
@@ -225,11 +223,12 @@ export class OfficeShell {
       return undefined;
     }
   }
-  private saveScrollback() {
-    if (!this.term) return;
-    this.unsaved = false;
+  private async saveScrollback(shutdown: boolean) {
+    const term = this.term;
+    if (!term) return;
     try {
-      const data = terminalTail(this.term, SCROLLBACK);
+      const data = shutdown ? terminalTail(term, SCROLLBACK) : await periodicTail(term, SCROLLBACK);
+      if (!shutdown && (this.closing || term !== this.term)) return;
       if (data) writeFileSync(this.scrollPath, data, { mode: 0o600 });
       else rmSync(this.scrollPath, { force: true });
     } catch {

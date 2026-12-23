@@ -51,6 +51,7 @@ test('a failed post-checkout hook only rolls back a clean worktree owned by the 
   const f = fixture(t);
   const trees = new Worktrees(f.dir);
   const hook = path.join(f.dir, '.git', 'hooks', 'post-checkout');
+  f.git('config', 'core.hooksPath', path.dirname(hook));
   const fail = (command: string) => writeFileSync(hook, `#!/bin/sh\n${command}\nexit 1\n`, { mode: 0o755 });
   const folder = (slug: string) => path.join(f.dir, '.droid-office/worktrees', slug);
   fail('');
@@ -68,6 +69,21 @@ test('a failed post-checkout hook only rolls back a clean worktree owned by the 
   f.git('worktree', 'add', '--lock', '--reason', 'owner', '-b', 'office/other', folder('other'));
   assert.match(String(await trees.addForHire('other', 'main')), /Could not create/);
   assert.match(f.git('worktree', 'list', '--porcelain'), /locked owner/);
+});
+test('a checkout hook can release the hire lock or replace it with its own', async (t) => {
+  const f = fixture(t);
+  const trees = new Worktrees(f.dir);
+  const hook = path.join(f.dir, '.git', 'hooks', 'post-checkout');
+  f.git('config', 'core.hooksPath', path.dirname(hook));
+  const unlock = '#!/bin/sh\ngit worktree unlock .\n';
+  writeFileSync(hook, unlock, { mode: 0o755 });
+  assert.equal(typeof (await trees.addForHire('released', 'main')), 'object');
+  writeFileSync(hook, `${unlock}git worktree lock --reason owner .\n`);
+  assert.match(String(await trees.addForHire('locked', 'main')), /Kept the locked worktree/);
+  assert.match(f.git('worktree', 'list', '--porcelain'), /locked owner/);
+  mkdirSync(path.join(f.dir, '.droid-office/worktrees/empty'));
+  assert.match(String(await trees.addForHire('empty', 'main')), /already exists/);
+  assert.equal(f.git('branch', '--list', 'office/empty'), '');
 });
 test('MCP worktree creation accepts a new named branch but refuses collisions and invalid names', (t) => {
   const f = fixture(t);

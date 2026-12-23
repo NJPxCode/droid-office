@@ -34,19 +34,22 @@ export async function inspect(ctx: ExistingWorktrees, wt: WorktreeRef, landed?: 
   const exists = !!abs && existsSync(abs);
   const state: WorktreeState = { exists, dirty: 0, ahead: 0, unpushed: 0 };
   try {
-    if (exists) state.dirty = (await ctx.git(['status', '--porcelain'], abs)).split('\n').filter(Boolean).length;
-    const known =
+    const [status, known, originalExists] = await Promise.all([
+      exists ? ctx.git(['status', '--porcelain'], abs) : '',
       landed &&
-      /^[0-9a-f]{40,64}$/.test(landed) &&
-      (await ctx.git(['cat-file', '-e', `${landed}^{commit}`]).then(
-        () => true,
-        () => false,
-      ));
-    const made = wt.made && wt.made !== wt.branch && (await ctx.hasBranch(wt.made)) ? [wt.made] : [];
+        /^[0-9a-f]{40,64}$/.test(landed) &&
+        ctx.git(['cat-file', '-e', `${landed}^{commit}`]).then(
+          () => true,
+          () => false,
+        ),
+      wt.made && wt.made !== wt.branch && ctx.hasBranch(wt.made),
+    ]);
+    state.dirty = status.split('\n').filter(Boolean).length;
+    const made = wt.made && originalExists ? [wt.made] : [];
     const head = exists ? await ctx.git(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], abs).catch(() => '') : '';
     const tips = [wt.branch, ...made, ...(head ? [head] : [])];
     const [unpushed, ahead] = await Promise.all([
-      ctx.git(['rev-list', '--count', ...tips, '--not', 'HEAD', '--remotes', ...(known ? [landed] : [])]),
+      ctx.git(['rev-list', '--count', ...tips, '--not', 'HEAD', '--remotes', ...(known && landed ? [landed] : [])]),
       ctx.git(['rev-list', '--count', ...tips, '--not', wt.base ?? 'HEAD']).catch(() => undefined),
     ]);
     state.unpushed = Number(unpushed);

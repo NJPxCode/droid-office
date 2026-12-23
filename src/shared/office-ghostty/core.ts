@@ -8,7 +8,7 @@ const SCRATCH = 2048;
 const enc = new TextEncoder();
 const dec = new TextDecoder('utf-8', { ignoreBOM: true });
 const fatalDec = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-const CANCEL_TO_PRIMARY = enc.encode('\x18\x1b\\\x18\x1b[?47l');
+export const CANCEL_TO_PRIMARY = enc.encode('\x18\x1b\\\x18\x1b[?47l');
 const pageHeadroom = (cols: number) => Math.min(8192, Math.ceil(50000 / Math.max(1, cols)) + 128);
 const clampGrid = (n: number) => Math.max(1, Math.min(0xffff, Math.trunc(n)));
 const assertSb = (n: number) => {

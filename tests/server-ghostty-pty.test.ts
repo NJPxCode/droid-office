@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { OfficeShell } from '../src/server/office-shell.js';
@@ -61,7 +61,7 @@ class FakeLocalPty implements Pty {
   }
 }
 const fakeHost = (pty: Pty): PtyHost => ({ ready: async () => {}, spawn: () => pty, attach: async () => undefined, close: () => {} }) as unknown as PtyHost;
-test('PTY_PROTOCOL refreshes detached hosts for the shared Ghostty decoder', () => void assert.equal(PTY_PROTOCOL, 8));
+test('PTY_PROTOCOL refreshes detached hosts for the graphics anchor handlers', () => void assert.equal(PTY_PROTOCOL, 9));
 test('WorkerManager orders hosted mirror resize and events.resize at the host resized boundary, while local PTYs stay synchronous', async (t) => {
   const hostedDir = tmpDir(t);
   const hostedPty = new FakeHostedPty();
@@ -183,6 +183,23 @@ test('real PtyHost delivers binary ghostty-v1 checkpoints on adopt and streams o
   adopted.pty.write('PING\n'),
   await echoP);
   void (assert.equal(suffix.includes('READY'), false, 'suffix contains only post-checkpoint bytes with zero duplicate gap'), adopted.pty.write('EXIT\n'));
+});
+test('Boss Shell shutdown flushes new output even while an older checkpoint is saving', async (t) => {
+  const dir = tmpDir(t);
+  const data = path.join(dir, '.droid-office');
+  const pty = new FakeHostedPty();
+  const shell = new OfficeShell(dir, data, fakeHost(pty), { screen() {}, data() {} });
+  t.after(() => shell.shutdown(false));
+  await shell.start();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  pty.pushData('history\r\n'.repeat(300));
+  t.mock.timers.tick(15_000);
+  pty.pushData('last command');
+  shell.shutdown(true);
+  const saved = () => readFileSync(path.join(data, 'shell.ansi'), 'utf8');
+  assert.match(saved(), /last command/);
+  for (let i = 0; i < 10; i++) await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.match(saved(), /last command/);
 });
 test('OfficeShell orders hosted mirror resize and events.resize at the host resized boundary, while local PTYs stay synchronous', async (t) => {
   const hostedDir = tmpDir(t);

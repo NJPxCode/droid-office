@@ -1,6 +1,7 @@
 import type { ClientMsg, ServerMsg, WorkerInfo } from '../../shared/protocol';
 import { sshSendHomeCopy } from '../../shared/factory-cloud';
 import type { SettingsCardTitle, SettingsPane } from '../../shared/settings-nav';
+import { loadFonts } from '../fonts';
 import { store } from '../state';
 import { modalOpen, toast } from '../ui/dom';
 import { bindSettingsNavigation } from '../ui/settings/navigation';
@@ -37,7 +38,11 @@ export function createDashboardDialogs({ connection, action, canDismiss, goFloor
     return whiteboard;
   }
   async function loadTerminal() {
-    if (!terminal) void ((terminal = await import('../ui/terminal')), terminal.onOpenTeammate((mate) => openBesideHere(mate)));
+    if (!terminal) {
+      void loadFonts();
+      terminal = await import('../ui/terminal');
+      terminal.onOpenTeammate((mate) => openBesideHere(mate));
+    }
     return terminal;
   }
   async function toBoard(workerId: string, path: string, intended: string) {
