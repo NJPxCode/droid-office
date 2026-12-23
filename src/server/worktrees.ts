@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import path from 'node:path';
 import type { LostBranch, WorktreeState } from '../shared/protocol.js';
 import { FloorCheckout } from './worktrees/checkout.js';
@@ -12,6 +13,13 @@ export type { Freshened, ListedWorktree, SentHome, WorktreeOwnership, WorktreeRe
 export class Worktrees extends FloorCheckout {
   constructor(dir: string, plain = false) {
     super(dir, plain);
+  }
+  private addArgs(...args: string[]): string[] {
+    // Git defaults to serial checkout. Leave explicit settings and the small-checkout threshold alone.
+    const workers = Math.min(4, availableParallelism());
+    const add = ['worktree', 'add', ...args];
+    if (workers === 1 || this.gitSync(['config', '--default', '', '--get', 'checkout.workers'])) return add;
+    return ['-c', `checkout.workers=${workers}`, ...add];
   }
   create(slug: string, sub?: string, root = this.dir, start: WorktreeStart = 'checkout', requestedBranch?: string): (Required<Omit<WorktreeRef, 'made'>> & { from?: string; note?: string }) | string {
     const made = this.createOwned(slug, sub, root, start, requestedBranch);
@@ -26,7 +34,7 @@ export class Worktrees extends FloorCheckout {
       const branch = requestedBranch ?? `${BRANCH_PREFIX}${slug}`;
       const fastSafeBranch = !requestedBranch && /^[a-z0-9][a-z0-9._-]*$/i.test(slug) && !slug.includes('..') && !slug.endsWith('.lock') && !slug.endsWith('.');
       if (!fastSafeBranch) this.gitSync(['check-ref-format', '--branch', branch]);
-      this.gitSync(['worktree', 'add', '-b', branch, path.resolve(root, rel), base]);
+      this.gitSync(this.addArgs('-b', branch, path.resolve(root, rel), base));
       const ownership: WorktreeOwnership = existingHeads ? { branch, existing: existingHeads.filter((b) => b !== branch), createdAt: Math.floor(Date.now() / 1000) } : this.ownership(branch);
       return { path: rel, branch, base, from, note, ownership };
     } catch (err) {
@@ -103,8 +111,8 @@ export class Worktrees extends FloorCheckout {
     try {
       await this.git(['worktree', 'prune']);
       const from = this.branchState(wt.branch);
-      if (from === 'here') await this.git(['worktree', 'add', abs, wt.branch]);
-      else if (from === 'origin') await this.git(['worktree', 'add', '-b', wt.branch, abs, `refs/remotes/origin/${wt.branch}`]);
+      if (from === 'here') await this.git(this.addArgs(abs, wt.branch));
+      else if (from === 'origin') await this.git(this.addArgs('-b', wt.branch, abs, `refs/remotes/origin/${wt.branch}`));
       else {
         const base =
           wt.base &&
@@ -114,7 +122,7 @@ export class Worktrees extends FloorCheckout {
           ))
             ? wt.base
             : 'HEAD';
-        await this.git(['worktree', 'add', '-b', wt.branch, abs, base]);
+        await this.git(this.addArgs('-b', wt.branch, abs, base));
       }
       return { from };
     } catch (err) {

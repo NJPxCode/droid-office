@@ -164,7 +164,11 @@ export function createSeating(ctx: SeatingDependencies) {
       w.worktreeOwnership =
         primaryOwnership && !others?.length ? { [ctx.dir]: primaryOwnership } : Object.fromEntries(ctx.treesOf(info).map((t) => [t.dir, t.dir === ctx.dir && primaryOwnership ? primaryOwnership : t.trees.ownership(t.ref.branch)]));
     if (wt) w.setupPlan = ctx.planSetup(id, wt, others);
-    return ctx.workers.set(id, w), ctx.launch(w, briefed(w, kind === 'shell' ? undefined : text || undefined), resumeSessionId), ctx.persist(), info;
+    ctx.workers.set(id, w);
+    ctx.launch(w, briefed(w, kind === 'shell' ? undefined : text || undefined), resumeSessionId);
+    // A local launch already saves the whole roster with the PTY or pending session.
+    if (!w.pty && !w.provisioning) ctx.persist();
+    return info;
   }
   function formTeam(leadId: string): TeamBadge | undefined {
     const lead = ctx.workers.get(leadId);
@@ -225,7 +229,10 @@ export function createSeating(ctx: SeatingDependencies) {
     };
     const w = newWorker(info);
     if (shown) ctx.notePrompt(w, shown);
-    return ctx.workers.set(id, w), ctx.launch(w, text || undefined, undefined), ctx.persist(), info;
+    ctx.workers.set(id, w);
+    ctx.launch(w, text || undefined, undefined);
+    if (!w.pty && !w.provisioning) ctx.persist();
+    return info;
   }
   return { spawn, briefed, spawnDeskless };
 }

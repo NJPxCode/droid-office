@@ -163,9 +163,19 @@ export function setupStep(root: string, dir: string, dataDir: string, label?: st
   const from = r.setupFrom === 'office' ? 'set for this floor in Settings' : r.setupFrom === 'repo' ? `from ${SETUP_FILE}` : r.setupFrom === 'detected' ? `from ${r.detectedFrom?.join(' and ')}` : undefined;
   return { dir, root, ...(label ? { label } : {}), ...(r.setup ? { setup: r.setup, from } : {}), copy: r.copy, ...(problem ? { problem } : {}) };
 }
+// Limit Git's walk to possible top-level names. The original ignore patterns still decide every match.
+function copyPaths(patterns: string[]): string[] {
+  const prefixes = new Set<string>();
+  for (const pattern of patterns) {
+    const prefix = /^\/([\w.-]+)/.exec(pattern)?.[1];
+    if (!prefix || prefix === '.' || prefix === '..') return ['.'];
+    prefixes.add(`:(icase)${prefix}*`);
+  }
+  return [...prefixes];
+}
 function listCopies(root: string, patterns: string[]): string[] {
   if (!patterns.length) return [];
-  return gitRead(root, ['ls-files', '-z', '--others', '--ignored', ...patterns.map((p) => `--exclude=${p}`), '--', '.', ':(exclude).droid-office'], 64 * 1024 * 1024)
+  return gitRead(root, ['ls-files', '-z', '--others', '--ignored', ...patterns.map((p) => `--exclude=${p}`), '--', ...copyPaths(patterns), ':(exclude).droid-office'], 64 * 1024 * 1024)
     .split('\0')
     .filter((e) => e && !e.endsWith('/') && !e.split('/').some((p) => p === '.droid-office' || p === '.git'));
 }
@@ -173,7 +183,8 @@ export const planFile = (dataDir: string, workerId: string) => path.join(dataDir
 export function writePlan(dataDir: string, workerId: string, steps: SetupStep[]): string {
   const file = planFile(dataDir, workerId);
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  return writeFileSync(file, JSON.stringify({ steps, key: steps.length === 1 ? planKey(steps[0]) : undefined }), { mode: 0o600 }), file;
+  const planned = steps.map((step) => (step.copy?.length ? { ...step, paths: copyPaths(step.copy) } : step));
+  return writeFileSync(file, JSON.stringify({ steps: planned, key: steps.length === 1 ? planKey(steps[0]) : undefined }), { mode: 0o600 }), file;
 }
 export function writeSetupScript(dataDir: string): string {
   const file = path.join(dataDir, SCRIPT_FILE);
@@ -207,7 +218,7 @@ function report(body) {
 
 function copy(step) {
   if (!step.copy.length) return;
-  const args = ['ls-files', '-z', '--others', '--ignored', ...step.copy.map(p => '--exclude=' + p), '--', '.', ':(exclude).droid-office'];
+  const args = ['ls-files', '-z', '--others', '--ignored', ...step.copy.map(p => '--exclude=' + p), '--', ...(step.paths ?? ['.']), ':(exclude).droid-office'];
   const listed = execFileSync('git', args, { cwd: step.root, encoding: 'utf8', timeout: 10000, maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }).split('\\0');
   const copied = [];
   const errors = [];

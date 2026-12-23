@@ -215,9 +215,10 @@ export function createLifecycle(ctx: LifecycleDependencies) {
     ctx.persist();
     if (!w.info.worktree) return {};
     if (shot) return ctx.dismissWorktrees(w);
-    const wt = await ctx.current(w.info.worktree);
     const name = w.info.name;
     if (w.info.repos?.length) return ctx.clearRepos(w.info, cleanup, landed, landedRepos);
+    // sendHome follows the live branch itself. Only inspection and keep need it here.
+    const wt = cleanup && cleanup !== 'keep' ? w.info.worktree : await ctx.current(w.info.worktree);
     if (!cleanup) {
       const work = describeWork(await ctx.trees.inspect(wt, landed));
       if (work) return { note: `Kept ${name}'s worktree and branch ${wt.branch} — it has ${work}` };

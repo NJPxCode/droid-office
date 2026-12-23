@@ -221,6 +221,22 @@ test('the setup script copies the untracked files asked for, runs the command th
   void (assert.equal(reports[0].phase, 'start'), assert.equal(reports[0].hook_event_name, 'WorktreeSetup'), assert.equal((reports[0].commands as string[]).length, 1));
   void (assert.deepEqual(reports[1], { hook_event_name: 'WorktreeSetup', phase: 'done', failed: [], key: planKey(step) }), assert.ok(!existsSync(plan), 'the plan is used once'));
 });
+test('copy plans preserve matching descendants, exclusions and unanchored patterns', async (t) => {
+  const root = checkout(t, { 'android/tracked': 'tracked' });
+  const dir = path.join(root, '.droid-office/worktrees/copy');
+  git(root, 'worktree', 'add', '-q', '-b', 'office/copy', dir);
+  mkdirSync(path.join(root, 'android/local'), { recursive: true });
+  writeFileSync(path.join(root, 'android/local/settings'), 'nested');
+  writeFileSync(path.join(root, 'android/local.properties'), 'sdk');
+  writeFileSync(path.join(root, 'android/other'), 'other');
+  const { reports } = await runScript(t, [{ dir, root, copy: ['/android/local*'] }]);
+  assert.deepEqual(reports[1].failed, []);
+  assert.equal(readFileSync(path.join(dir, 'android/local/settings'), 'utf8'), 'nested');
+  assert.equal(readFileSync(path.join(dir, 'android/local.properties'), 'utf8'), 'sdk');
+  assert.equal(existsSync(path.join(dir, 'android/other')), false);
+  await runScript(t, [{ dir, root, copy: ['other', '/android/local*', '!/android/local.properties'] }]);
+  assert.equal(readFileSync(path.join(dir, 'android/other'), 'utf8'), 'other');
+});
 test('a corrupt plan reports the error and still starts the worker', async (t) => {
   for (const steps of [[], [{ dir: '.', root: '.' }]]) {
     const { code, reports, out } = await runScript(t, steps);

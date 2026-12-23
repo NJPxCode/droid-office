@@ -209,7 +209,7 @@ export abstract class FloorCheckout {
     const current = this.currentBranch();
     const latest = this.commitOf(`refs/remotes/origin/${main}`);
     const head = this.commitOf('HEAD');
-    if (current === main && (!latest || (head && this.isAncestor(latest, head)))) return { branch: main, main };
+    if (current === main && (!latest || (head && (latest === head || this.isAncestor(latest, head))))) return { branch: main, main };
     const kept = (why: string, branch = current): Freshened => ({ kept: why, main, ...(branch ? { branch } : {}) });
     const working = (names: string[]) => `${names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`} ${names.length === 1 ? 'is' : 'are'} working in it`;
     if (busy.length) return kept(working(busy));
@@ -248,8 +248,9 @@ export abstract class FloorCheckout {
   }
   delivered(pulls: readonly { state: string; headRefName: string; headRefOid?: string }[]): boolean {
     const branch = this.currentBranch();
+    if (!branch || !pulls.some((p) => p.state === 'MERGED' && p.headRefName === branch && p.headRefOid)) return false;
     const head = this.commitOf('HEAD');
-    return !branch || !head || branch === this.baseBranch() ? false : pulls.some((p) => p.state === 'MERGED' && p.headRefName === branch && p.headRefOid === head);
+    return !!head && branch !== this.baseBranch() && pulls.some((p) => p.state === 'MERGED' && p.headRefName === branch && p.headRefOid === head);
   }
   caughtUp(at: { commit: string; branch?: string }): { commit: string; branch?: string } {
     const remote = at.branch ? this.commitOf(`refs/remotes/origin/${at.branch}`) : undefined;
@@ -259,13 +260,13 @@ export abstract class FloorCheckout {
     return this.commitOf(`refs/remotes/origin/${branch}`) ? this.fetchBranch(branch) : undefined;
   }
   private midOperation(): boolean {
-    return ['MERGE_HEAD', 'rebase-merge', 'rebase-apply', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG'].some((p) => {
-      try {
-        return existsSync(path.resolve(this.dir, this.gitSync(['rev-parse', '--git-path', p])));
-      } catch {
-        return false;
-      }
-    });
+    const paths = ['MERGE_HEAD', 'rebase-merge', 'rebase-apply', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'BISECT_LOG'];
+    try {
+      const files = this.gitSync(['rev-parse', ...paths.flatMap((p) => ['--git-path', p])]).split('\n');
+      return files.length !== paths.length || files.some((file) => existsSync(path.resolve(this.dir, file)));
+    } catch {
+      return true;
+    }
   }
   private commitOf(ref: string): string | undefined {
     try {

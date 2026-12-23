@@ -45,8 +45,12 @@ export async function inspect(ctx: ExistingWorktrees, wt: WorktreeRef, landed?: 
     const made = wt.made && wt.made !== wt.branch && (await ctx.hasBranch(wt.made)) ? [wt.made] : [];
     const head = exists ? await ctx.git(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], abs).catch(() => '') : '';
     const tips = [wt.branch, ...made, ...(head ? [head] : [])];
-    state.unpushed = Number(await ctx.git(['rev-list', '--count', ...tips, '--not', 'HEAD', '--remotes', ...(known ? [landed] : [])]));
-    state.ahead = Number(await ctx.git(['rev-list', '--count', ...tips, '--not', wt.base ?? 'HEAD']).catch(() => state.unpushed));
+    const [unpushed, ahead] = await Promise.all([
+      ctx.git(['rev-list', '--count', ...tips, '--not', 'HEAD', '--remotes', ...(known ? [landed] : [])]),
+      ctx.git(['rev-list', '--count', ...tips, '--not', wt.base ?? 'HEAD']).catch(() => undefined),
+    ]);
+    state.unpushed = Number(unpushed);
+    state.ahead = Number(ahead ?? unpushed);
   } catch (err) {
     state.error = gitError(err);
   }
@@ -100,7 +104,7 @@ export async function removeClean(ctx: ExistingWorktrees, wt: WorktreeRef, keepB
     const abs = path.resolve(ctx.dir, cur.path);
     if (real(path.resolve(abs, await ctx.git(['rev-parse', '--git-common-dir'], abs))) !== ctx.commonDir()) throw new Error('the worktree belongs to a different repository');
     if (!(await ctx.branchOf(cur))) throw new Error('keep a detached worktree until its commits are on a local branch');
-    if ((await ctx.inspect(cur)).dirty) throw new Error('worktree has uncommitted changes; commit them or keep the worktree');
+    if (await ctx.git(['status', '--porcelain'], abs)) throw new Error('worktree has uncommitted changes; commit them or keep the worktree');
     await ctx.git(['worktree', 'remove', abs]);
     if (!keepBranch) {
       if (cur.branch === ctx.currentBranch() || (ownership?.existing.includes(cur.branch) && cur.branch !== ownership.branch)) return { note: `Removed worktree; kept pre-existing branch ${cur.branch}` };
@@ -135,7 +139,7 @@ export async function dismiss(ctx: ExistingWorktrees, wt: WorktreeRef, home = ct
       }
     }
     for (const branch of candidates) {
-      if (branch === ctx.currentBranch() || ownership?.existing.includes(branch) || !(await ctx.hasBranch(branch))) continue;
+      if (branches.has(branch) || branch === ctx.currentBranch() || ownership?.existing.includes(branch) || !(await ctx.hasBranch(branch))) continue;
       if (await ctx.renamedTo(original, branch)) branches.add(branch);
       else if (ownership) {
         const createdAt = await ctx.createdAt(branch);
