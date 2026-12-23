@@ -129,7 +129,7 @@ function writeStepSummary(env, text) {
 }
 async function syncUpstreamIssue({ repo, ghHeaders, fetchImpl, summary, log }) {
   const issues = await fetchJson(fetchImpl, `https://api.github.com/repos/${repo}/issues?state=open&per_page=100`, ghHeaders);
-  const existing = (Array.isArray(issues) ? issues : []).find((i) => !i?.pull_request && (i?.title === TRACKING_TITLE || String(i?.body ?? '').includes(TRACKING_MARKER)));
+  const existing = issues.find((i) => !i.pull_request && i.body?.startsWith(TRACKING_MARKER));
   if (!summary) {
     if (!existing) return null;
     await fetchJson(fetchImpl, `https://api.github.com/repos/${repo}/issues/${existing.number}`, ghHeaders, {
@@ -141,7 +141,7 @@ async function syncUpstreamIssue({ repo, ghHeaders, fetchImpl, summary, log }) {
   }
   const body = formatUpstreamSummary(summary);
   if (existing) {
-    if (String(existing.body ?? '').includes(summary.latestShort)) return log(`Upstream wterm tracking issue #${existing.number} already covers ${summary.latestShort}.`), { action: 'unchanged', number: existing.number };
+    if (existing.body === body) return log(`Upstream wterm tracking issue #${existing.number} already covers ${summary.latestShort}.`), { action: 'unchanged', number: existing.number };
     await fetchJson(fetchImpl, `https://api.github.com/repos/${repo}/issues/${existing.number}`, ghHeaders, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },

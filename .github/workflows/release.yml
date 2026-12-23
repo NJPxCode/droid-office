@@ -12,17 +12,8 @@ name: Release
 # PRs compile and test, but never version, package, sign or upload release artifacts.
 # Test/docs-only changes publish nothing. Manual runs check everything, releasing only on main.
 #
-# Node checks run on the Mac Mini for same-repository PRs except Dependabot's.
-# Fork and Dependabot PRs use GitHub-hosted macos-26.
-# All PRs use hosted macos-26 for presenter and shared-core iOS checks, and ubuntu-latest for
-# changes, website and Android.
-# Actual merges to main, building the Mac app and Android app, signing, notarizing, and publishing
-# remain on the owner's Mac Mini self-hosted runner (`droid-office`).
-#
-# On the Mac Mini, three runner instances share that one machine so independent jobs run at once.
-# That machine runs the suite on Homebrew `node` (26 today), with `runner-toolchain.sh` checking
-# toolchains before builds on main. Artifacts between platform jobs and `publish` are handed over
-# through `~/ci-artifacts` on the machine's disk.
+# Temporary while the Mini is offline: revert the hosted-runner commit to restore local handoff.
+# Keep hosted main runs separate from the Mini's stalled release queue.
 
 on:
   push:
@@ -35,6 +26,7 @@ on:
       - 'bin/**'
       - 'skills/**'
       - 'templates/**'
+      - 'vendor/**'
       - 'tests/**'
       - 'README.md'
       - 'docs/guide/**'
@@ -79,6 +71,7 @@ on:
       - 'bin/**'
       - 'skills/**'
       - 'templates/**'
+      - 'vendor/**'
       - 'tests/**'
       - 'README.md'
       - 'docs/guide/**'
@@ -123,12 +116,12 @@ env:
   PUBLISHING: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: hosted-release-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   changes:
-    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || fromJSON('["self-hosted", "macOS", "ARM64", "droid-office"]') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       node: ${{ steps.paths.outputs.node }}
@@ -142,49 +135,33 @@ jobs:
         with:
           fetch-depth: 0
       - uses: actions/setup-node@v7
-        if: github.event_name == 'pull_request'
         with:
           node-version: 22
-      - name: Check the runner's toolchain
-        if: github.event_name != 'pull_request'
-        run: .github/scripts/runner-toolchain.sh node
+      - run: .github/scripts/runner-toolchain.sh node gh
       - name: Find the checks and platforms this change can affect
         id: paths
         env:
           GH_TOKEN: ${{ github.token }}
         run: node .github/scripts/release-changes.mjs
 
-      # A run that failed before `publish` leaves its artifacts behind, and nothing on a PR run
-      # collects them. This is the one job every run has, so it sweeps what is clearly stale.
-      - name: Drop artifacts left by older runs
-        if: github.event_name != 'pull_request'
-        run: find "$HOME/ci-artifacts" -maxdepth 1 -type d -name 'run-*' -mtime +2 -exec rm -rf {} + 2>/dev/null || true
-
   release:
     needs: changes
     if: needs.changes.outputs.node == 'true'
-    runs-on: ${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.event.pull_request.user.login == 'dependabot[bot]') && 'macos-26' || fromJSON('["self-hosted", "macOS", "ARM64", "droid-office"]') }}
+    runs-on: macos-26
     timeout-minutes: 20
     env:
       # Electron is only for the Mac app, which the mac job builds.
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-      # Main and manual runs reuse the Mac Mini's persistent browser installation.
-      DROID_OFFICE_BROWSERS_PATH: ~/Library/Caches/droid-office/ci-browsers
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v7
-        if: runner.environment == 'github-hosted'
         with:
-          node-version: 22
+          # Match the Mini's test runtime, including its per-test timeout behavior.
+          node-version: 26
           cache: npm
 
-      - name: Keep the Mac Mini PR browser separate from release builds
-        if: runner.environment == 'self-hosted' && github.event_name == 'pull_request'
-        run: echo "DROID_OFFICE_BROWSERS_PATH=$RUNNER_TEMP/browsers" >> "$GITHUB_ENV"
-
       - name: Check the runner's toolchain
-        if: runner.environment == 'self-hosted'
         run: .github/scripts/runner-toolchain.sh node
 
       - name: Install and build
@@ -277,20 +254,17 @@ jobs:
   website:
     needs: changes
     if: needs.changes.outputs.website == 'true'
-    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || fromJSON('["self-hosted", "macOS", "ARM64", "droid-office"]') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
-        if: github.event_name == 'pull_request'
         with:
           node-version: 22
           cache: npm
-      - name: Check the runner's toolchain
-        if: github.event_name != 'pull_request'
-        run: .github/scripts/runner-toolchain.sh node
+      - run: .github/scripts/runner-toolchain.sh node
       # No office build, Chromium or native dependencies are needed to check the website.
       - run: npm ci --ignore-scripts --prefer-offline --no-audit --no-fund
       # npm's locked Bun package needs its install script to replace the executable stub.
@@ -308,17 +282,17 @@ jobs:
   mac:
     needs: changes
     if: needs.changes.outputs.mac == 'true'
-    runs-on: ${{ github.event_name == 'pull_request' && 'macos-26' || fromJSON('["self-hosted", "macOS", "ARM64", "droid-office"]') }}
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v7
-        if: github.event_name == 'pull_request'
         with:
           node-version: 22
           cache: npm
 
+      - run: .github/scripts/runner-toolchain.sh node xcode
       # A run killed mid-signing can leave its temp keychain as the Mac's default. The runner's temp
       # folder is emptied between jobs, so that default would point at a file that no longer exists,
       # and every app asking for a password would fail. Put the login keychain back.
@@ -332,10 +306,6 @@ jobs:
             security default-keychain -s "$login"
           fi
           security default-keychain
-
-      - name: Check the runner's toolchain
-        if: github.event_name != 'pull_request'
-        run: .github/scripts/runner-toolchain.sh node xcode
 
       - name: Install and build
         env:
@@ -525,17 +495,20 @@ jobs:
           spctl --assess --type open --context context:primary-signature -vv "$dmg" 2>&1 | tee spctl-dmg.log
           grep -q 'source=Notarized Developer ID' spctl-dmg.log
 
-      # Straight onto the machine's disk for `publish`: uploading and then downloading the 400 MB
-      # app would cost about a minute of every release for nothing. The run's folder is named after
-      # the run, so two runs can never mix; `publish` deletes it once the release is up.
       - name: Hand the app to the publish job
         if: env.PUBLISHING == 'true'
-        run: |
-          out="$HOME/ci-artifacts/run-$GITHUB_RUN_ID"
-          mkdir -p "$out"
-          cp release/*.dmg release/*.zip release/*.blockmap release/latest-mac.yml "$out"/
-          for file in "$out"/*.dmg "$out"/*.zip "$out"/latest-mac.yml; do test -f "$file" || { echo "missing $file"; exit 1; }; done
-          ls -l "$out"
+        uses: actions/upload-artifact@v7
+        with:
+          name: signed-mac
+          overwrite: true
+          retention-days: 2
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            release/*.dmg
+            release/*.zip
+            release/*.blockmap
+            release/latest-mac.yml
 
       # Runs on a failure or a cancellation too, so the owner's Mac never keeps a signing keychain as
       # its default, or one lying in the runner's temp folder with the Developer ID inside it.
@@ -565,7 +538,7 @@ jobs:
   android:
     needs: changes
     if: needs.changes.outputs.android == 'true'
-    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || fromJSON('["self-hosted", "macOS", "ARM64", "droid-office"]') }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
       run:
@@ -574,19 +547,16 @@ jobs:
       - uses: actions/checkout@v7
 
       - uses: actions/setup-java@v6
-        if: github.event_name == 'pull_request'
         with:
           distribution: temurin
           java-version: 21
 
       - uses: gradle/actions/setup-gradle@v6
-        if: github.event_name == 'pull_request'
-
-      # JDK 21 (JAVA_HOME), the Android SDK (ANDROID_HOME) and Gradle's own cache are on the runner.
-      - name: Check the runner's toolchain
-        if: github.event_name != 'pull_request'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: .github/scripts/runner-toolchain.sh node java android
         working-directory: .
-        run: .github/scripts/runner-toolchain.sh node java android
 
       - name: Set the release version
         if: env.PUBLISHING == 'true'
@@ -644,20 +614,21 @@ jobs:
 
       - name: Hand the APK to the publish job
         if: env.PUBLISHING == 'true'
-        working-directory: .
-        run: |
-          out="$HOME/ci-artifacts/run-$GITHUB_RUN_ID"
-          mkdir -p "$out"
-          cp android/out/*.apk "$out"/
-          compgen -G "$out/*.apk" > /dev/null || { echo "no APK to hand over"; exit 1; }
-          printf '%s\n' "$out"/*.apk
+        uses: actions/upload-artifact@v7
+        with:
+          name: signed-android
+          overwrite: true
+          retention-days: 2
+          compression-level: 0
+          if-no-files-found: error
+          path: android/out/*.apk
 
   # The Android job runs commonTest on the JVM. Run those same contracts on the iOS simulator
   # and compile the device library here. No Apple artifact is published.
   android-core-ios:
     needs: changes
     if: needs.changes.outputs.ios == 'true'
-    runs-on: ${{ github.event_name == 'pull_request' && 'macos-26' || fromJSON('["self-hosted", "macOS", "ARM64", "droid-office"]') }}
+    runs-on: macos-26
     timeout-minutes: 30
     defaults:
       run:
@@ -666,25 +637,20 @@ jobs:
       - uses: actions/checkout@v7
 
       - uses: actions/setup-java@v6
-        if: github.event_name == 'pull_request'
         with:
           distribution: temurin
           java-version: 21
 
       - uses: gradle/actions/setup-gradle@v6
-        if: github.event_name == 'pull_request'
 
       # setup-gradle caches Gradle's files only; Kotlin/Native downloads its compiler to ~/.konan.
       - uses: actions/cache@v4
-        if: github.event_name == 'pull_request'
         with:
           path: ~/.konan
           key: konan-${{ runner.os }}-${{ hashFiles('android/gradle/libs.versions.toml') }}
 
-      - name: Check the runner's toolchain
-        if: github.event_name != 'pull_request'
+      - run: .github/scripts/runner-toolchain.sh java xcode android
         working-directory: .
-        run: .github/scripts/runner-toolchain.sh java xcode android
 
       - name: Install an iOS simulator runtime if missing
         run: |
@@ -705,7 +671,7 @@ jobs:
         run: xcodebuild build-for-testing -project DroidOffice.xcodeproj -scheme DroidOffice -destination 'generic/platform=iOS Simulator' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO
 
   publish:
-    needs: [changes, release, website, mac, android]
+    needs: [changes, release, website, mac, android, android-core-ios]
     # always() lets unaffected (skipped) jobs coexist with the platform that actually built.
     # Never publish after a failure/cancellation, or when no app changed.
     if: >-
@@ -716,33 +682,20 @@ jobs:
       (needs.website.result == 'success' || needs.website.result == 'skipped') &&
       (needs.mac.result == 'success' || needs.mac.result == 'skipped') &&
       (needs.android.result == 'success' || needs.android.result == 'skipped') &&
+      (needs['android-core-ios'].result == 'success' || needs['android-core-ios'].result == 'skipped') &&
       (needs.mac.result == 'success' || needs.android.result == 'success')
-    runs-on: [self-hosted, macOS, ARM64, droid-office]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
-      # Publish from the handover folder without checking out or running workspace code.
-      - name: Check the GitHub CLI
-        working-directory: ${{ runner.temp }}
-        run: |
-          gh --version || {
-            echo 'The Mac Mini runner needs the GitHub CLI (gh). See docs/guide/development.md, "CI on the Mac Mini".' >&2
-            exit 1
-          }
-
-      # Staged in the runner's temp folder, which is emptied between jobs. A workspace `assets/`
-      # would survive from an earlier run on this persistent runner, and an old APK next to the new
-      # one is an update the Android app can't install.
+      - run: gh --version
       - name: Take the artifacts the platform jobs built
-        working-directory: ${{ runner.temp }}
-        run: |
-          out="$HOME/ci-artifacts/run-$GITHUB_RUN_ID"
-          test -d "$out" || { echo "::error::No artifacts in $out; the platform jobs hand theirs over on this machine's disk"; exit 1; }
-          rm -rf assets
-          mkdir -p assets
-          cp -R "$out"/. assets/
-          printf '%s\n' assets/*
+        uses: actions/download-artifact@v8
+        with:
+          pattern: signed-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/assets
 
       - name: Publish
         working-directory: ${{ runner.temp }}
@@ -760,30 +713,15 @@ jobs:
             echo "A newer release is already published; not promoting this older run."
             exit 0
           fi
-          # The assets of the release being replaced are kept on this machine after every publish,
-          # so a run that rebuilt only one platform doesn't download the other one's 400 MB again.
-          # The tag in the folder is what makes the copy trustworthy; anything else falls back to
-          # downloading it from the release, which is always correct.
-          previous="$HOME/ci-artifacts/latest-release"
-          kept() { [ "$(cat "$previous/tag" 2>/dev/null)" = "$latest" ] && compgen -G "$previous/$1" > /dev/null; }
           if [ "$MAC_CHANGED" != true ]; then
-            if kept '*.dmg'; then
-              echo "Reusing the $latest Mac assets kept on this machine"
-              cp "$previous"/*.dmg "$previous"/*.zip "$previous"/*.blockmap "$previous"/latest-mac.yml assets/
-            else
-              gh release download "$latest" --dir assets \
-                --pattern '*.dmg' --pattern '*.zip' --pattern '*.blockmap' --pattern 'latest-mac.yml'
-            fi
+            gh release download "$latest" --dir assets \
+              --pattern '*.dmg' --pattern '*.zip' --pattern '*.blockmap' --pattern 'latest-mac.yml'
           else
             grep -qx "version: ${{ needs.changes.outputs.version }}" assets/latest-mac.yml
+            compgen -G 'assets/*.blockmap' > /dev/null
           fi
           if [ "$ANDROID_CHANGED" != true ]; then
-            if kept '*.apk'; then
-              echo "Reusing the $latest APK kept on this machine"
-              cp "$previous"/*.apk assets/
-            else
-              gh release download "$latest" --dir assets --pattern '*.apk'
-            fi
+            gh release download "$latest" --dir assets --pattern '*.apk'
           fi
           test -f assets/latest-mac.yml
           compgen -G 'assets/*.zip' > /dev/null
@@ -799,15 +737,3 @@ jobs:
               --target "$GITHUB_SHA" --title "$TAG" --notes "$notes" --generate-notes
           fi
           gh release edit "$TAG" --draft=false --latest
-          # Keep what was just published for the next run's unchanged platform.
-          rm -rf "$previous"
-          mkdir -p "$previous"
-          cp assets/* "$previous"/
-          echo "$TAG" > "$previous/tag"
-
-      # Runs on the early exit too (an older run that found a newer release already published), so
-      # nothing is left on the machine's disk waiting for the two-day sweep.
-      - name: Clear this run's handover folder
-        working-directory: ${{ runner.temp }}
-        if: always()
-        run: rm -rf "$HOME/ci-artifacts/run-$GITHUB_RUN_ID"

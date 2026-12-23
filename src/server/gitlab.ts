@@ -3,10 +3,11 @@ import { gitlabParts } from '../shared/floors.js';
 import type { GhCheck, GhCloseReason, GhComment, GhIssue, GhIssueDetail, GhLabel, GhMergeMethod, GhPull, GhPullDetail, GhRepoInfo, GhReviewComment } from '../shared/protocol.js';
 import { BoardList } from './board-list.js';
 import type { Board, BoardListener, PullRef } from './forge.js';
+const PROJECT_NOT_FOUND = "glab can't find this project on GitLab (check the remote and access)";
 function friendly(raw: string): string {
   if (/not a git repository/i.test(raw)) return "This folder isn't a git repository";
   if (/401|unauthorized|auth login|not logged in|no token/i.test(raw)) return "glab isn't logged in on the server — run `glab auth login`";
-  return /404|not found/i.test(raw) ? "glab can't find this project on GitLab (check the remote and access)" : raw;
+  return /404|not found/i.test(raw) ? PROJECT_NOT_FOUND : raw;
 }
 export const glab = (args: string[], cwd: string, timeout = 30_000): Promise<string> =>
   new Promise((resolve, reject) => {
@@ -214,7 +215,7 @@ export class GitLab implements Board {
     }
     const res = JSON.parse(await this.api('graphql', args, 60_000));
     if (res.errors?.length) throw new Error(res.errors.map((e: any) => e.message).join('; '));
-    if (!res.data?.project) throw new Error("glab can't find this project on GitLab (check the remote and access)");
+    if (!res.data?.project) throw new Error(PROJECT_NOT_FOUND);
     return res.data.project;
   }
   private async list(kind: 'issues' | 'mergeRequests', state: string, sort: string, limit: number): Promise<Node[]> {
@@ -225,7 +226,14 @@ export class GitLab implements Board {
     const out: Node[] = [];
     let after: string | undefined;
     while (out.length < limit) {
-      const page = (await this.gql(query, { path: this.path, state, sort, first: Math.min(100, limit - out.length), after }))[kind];
+      const project = await this.gql(query, { path: this.path, state, sort, first: Math.min(100, limit - out.length), after }).catch(async (err) => {
+        if (after || err.message !== PROJECT_NOT_FOUND) throw err;
+        const resource = kind === 'issues' ? 'issues' : 'merge_requests';
+        const rows = JSON.parse(await this.api(`projects/${this.id}/${resource}?state=${state}&per_page=1`));
+        if (Array.isArray(rows) && !rows.length) return null;
+        throw err;
+      });
+      const page = project?.[kind];
       out.push(...(page?.nodes ?? []));
       if (!page?.pageInfo?.hasNextPage) break;
       after = page.pageInfo.endCursor;

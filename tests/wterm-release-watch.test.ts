@@ -102,9 +102,13 @@ test('runWatch tracks upstream main commits via a single deduplicated issue and 
   const env = { GITHUB_REPOSITORY: 'nikships/droid-office', GITHUB_TOKEN: 'gh-tok' };
   const created = await run(compareAhead, [], env);
   void (assert.equal(created.res.reason, 'upstream-main-ahead'), assert.equal(created.res.issue?.action, 'created'), assert.equal(created.writes[0].method, 'POST'));
-  const unchanged = await run(compareAhead, [{ number: 777, title: 'Upstream wterm main updates', body: '<!-- wterm-upstream-watch -->\n`295bee55`' }], env);
+  const issue = { number: 777, ...JSON.parse(created.writes[0].body) };
+  const unchanged = await run(compareAhead, [issue], env);
   void (assert.equal(unchanged.res.issue?.action, 'unchanged'), assert.equal(unchanged.writes.length, 0));
-  const closed = await run(compareEqual, [{ number: 777, title: 'Upstream wterm main updates', body: '<!-- wterm-upstream-watch -->\n`295bee55`' }], env);
+  const updated = await run(compareAhead, [{ ...issue, body: issue.body.replace(base, 'older-base') }], env);
+  assert.equal(updated.res.issue?.action, 'updated');
+  const closed = await run(compareEqual, [{ number: 778, title: issue.title, body: 'Unrelated' }, issue], env);
+  assert.equal(closed.writes[0].url, 'https://api.github.com/repos/nikships/droid-office/issues/777');
   void (assert.equal(closed.res.reason, 'up-to-date'), assert.equal(closed.res.issue?.action, 'closed'), assert.equal(closed.writes[0].method, 'PATCH'));
   const dry = await run(compareAhead, [], { ...env, WTERM_WATCH_DRY_RUN: 'true' });
   void (assert.equal(dry.res.reason, 'upstream-main-ahead'), assert.equal(dry.writes.length, 0));

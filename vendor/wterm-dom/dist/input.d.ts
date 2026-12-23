@@ -20,6 +20,10 @@ export declare class InputHandler {
     private composing;
     private compositionWidth;
     private placedRow;
+    private placedCol;
+    private placedTop;
+    private placedRowHeight;
+    private needsPosition;
     private recentCompositionCommit;
     private suppressNextTouchDeleteInput;
     private pendingNativePaste;
@@ -59,12 +63,19 @@ export declare class InputHandler {
         clearSelection: () => void;
     } | undefined);
     focus(): void;
-    syncInputPosition(): void;
+    /**
+     * Release a stale textarea position before post-render scroll measurement so
+     * an absolutely positioned input cannot hold `.wterm`'s `scrollHeight` open
+     * past a shrunk grid. Reads no layout.
+     */
+    clampInputPosition(contentBottom?: number): void;
+    syncInputPosition(contentBottom?: number): void;
     /**
      * The textarea stays where it was placed while nothing is typed, but the
-     * buffer can shrink under it (a clear with `ESC[3J`, a TUI redrawing a
-     * shorter transcript, a reflow). Left below the new last row, it holds the
-     * scroll area open past the rows. Reads no layout.
+     * buffer can shrink under it (a clear with `ESC[3J`, entering an alternate
+     * screen, a reflow, or smaller row metrics), or `focus()` can run before a
+     * pending shrink paints. Left below the new last row, it holds the scroll
+     * area open past the rows. Reads no layout.
      */
     private placedPastEnd;
     destroy(): void;

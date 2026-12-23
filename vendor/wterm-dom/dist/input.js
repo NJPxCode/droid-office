@@ -115,8 +115,14 @@ export class InputHandler {
         this.selectionActions = selectionActions;
         this.composing = false;
         this.compositionWidth = 0;
-        // The buffer row (scrollback included) the textarea was last placed on.
+        // The buffer cell, pixel top, and row height where the textarea was last
+        // placed. Comparing these against the current buffer catches any shrink or
+        // stale-DOM placement without reading layout on ordinary frames.
         this.placedRow = null;
+        this.placedCol = null;
+        this.placedTop = 0;
+        this.placedRowHeight = 0;
+        this.needsPosition = false;
         this.recentCompositionCommit = null;
         // The first native deletion mirrors the Backspace already sent on keydown.
         this.suppressNextTouchDeleteInput = false;
@@ -273,21 +279,56 @@ export class InputHandler {
         this.positionTextarea();
         this.textarea.focus({ preventScroll: true });
     }
-    syncInputPosition() {
-        if (this.composing || this.touchPrimary || this.placedPastEnd())
+    /**
+     * Release a stale textarea position before post-render scroll measurement so
+     * an absolutely positioned input cannot hold `.wterm`'s `scrollHeight` open
+     * past a shrunk grid. Reads no layout.
+     */
+    clampInputPosition(contentBottom) {
+        if (!this.placedPastEnd(contentBottom))
+            return;
+        this.textarea.style.top = "0px";
+        this.textarea.style.left = "0px";
+        this.placedRow = null;
+        this.placedCol = null;
+        this.placedTop = 0;
+        this.placedRowHeight = 0;
+        this.needsPosition = true;
+    }
+    syncInputPosition(contentBottom) {
+        if (this.composing ||
+            this.touchPrimary ||
+            this.needsPosition ||
+            this.placedPastEnd(contentBottom))
             this.positionTextarea();
     }
     /**
      * The textarea stays where it was placed while nothing is typed, but the
-     * buffer can shrink under it (a clear with `ESC[3J`, a TUI redrawing a
-     * shorter transcript, a reflow). Left below the new last row, it holds the
-     * scroll area open past the rows. Reads no layout.
+     * buffer can shrink under it (a clear with `ESC[3J`, entering an alternate
+     * screen, a reflow, or smaller row metrics), or `focus()` can run before a
+     * pending shrink paints. Left below the new last row, it holds the scroll
+     * area open past the rows. Reads no layout.
      */
-    placedPastEnd() {
+    placedPastEnd(contentBottom) {
         const bridge = this.getBridge();
-        return (this.placedRow !== null &&
-            bridge !== null &&
-            this.placedRow >= (bridge.getScrollbackCount?.() ?? 0) + bridge.getRows());
+        if (!bridge)
+            return false;
+        const totalRows = (bridge.getScrollbackCount?.() ?? 0) + bridge.getRows();
+        if (this.placedRow !== null && this.placedRow >= totalRows)
+            return true;
+        const cols = bridge.getCols?.();
+        if (this.placedCol !== null && cols !== undefined && this.placedCol >= cols)
+            return true;
+        if (contentBottom !== undefined &&
+            this.placedTop > 0 &&
+            this.placedTop >= contentBottom)
+            return true;
+        const rowHeight = this.getCellSize()?.rowHeight ?? 0;
+        if (this.placedRowHeight > 0 &&
+            rowHeight > 0 &&
+            rowHeight < this.placedRowHeight)
+            return true;
+        return false;
     }
     destroy() {
         this.dropPlaceholderDelete();
@@ -605,30 +646,51 @@ export class InputHandler {
         s.caretColor = "transparent";
     }
     positionTextarea() {
+        this.needsPosition = false;
         const bridge = this.getBridge();
         const cellSize = this.getCellSize();
         const firstRow = this.element.querySelector(".term-row:not(.term-scrollback-row)");
-        if (!bridge || !cellSize || !firstRow || !bridge.getCursor) {
+        if (!bridge ||
+            !cellSize ||
+            cellSize.charWidth <= 0 ||
+            cellSize.rowHeight <= 0 ||
+            !firstRow ||
+            !bridge.getCursor) {
+            this.placedRow = null;
+            this.placedCol = null;
+            this.placedTop = 0;
+            this.placedRowHeight = 0;
             this.textarea.style.left = "0px";
             this.textarea.style.top = "0px";
             if (this.composing) {
                 this.textarea.style.width = `${Math.max(1, this.compositionWidth)}px`;
-                this.textarea.style.height = `${cellSize?.rowHeight ?? 17}px`;
+                this.textarea.style.height = `${cellSize?.rowHeight || 17}px`;
             }
             return;
         }
         const { charWidth, rowHeight } = cellSize;
-        if (charWidth <= 0 || rowHeight <= 0)
-            return;
         const cursor = bridge.getCursor();
         const col = Math.max(0, Math.min(cursor.col, bridge.getCols() - 1));
         const row = Math.max(0, Math.min(cursor.row, bridge.getRows() - 1));
-        this.placedRow = (bridge.getScrollbackCount?.() ?? 0) + row;
         const hostRect = this.element.getBoundingClientRect();
         const rowRect = firstRow.getBoundingClientRect();
+        const left = rowRect.left -
+            hostRect.left -
+            this.element.clientLeft +
+            this.element.scrollLeft +
+            col * charWidth;
+        const top = rowRect.top -
+            hostRect.top -
+            this.element.clientTop +
+            this.element.scrollTop +
+            row * rowHeight;
+        this.placedRow = (bridge.getScrollbackCount?.() ?? 0) + row;
+        this.placedCol = col;
+        this.placedTop = Number.isFinite(top) ? top : 0;
+        this.placedRowHeight = rowHeight;
         const s = this.textarea.style;
-        s.left = `${rowRect.left - hostRect.left - this.element.clientLeft + this.element.scrollLeft + col * charWidth}px`;
-        s.top = `${rowRect.top - hostRect.top - this.element.clientTop + this.element.scrollTop + row * rowHeight}px`;
+        s.left = `${left}px`;
+        s.top = `${top}px`;
         if (this.composing) {
             s.width = `${Math.min((bridge.getCols() - col) * charWidth, Math.max(charWidth, this.compositionWidth))}px`;
             s.height = `${rowHeight}px`;

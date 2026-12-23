@@ -35,6 +35,8 @@ tel trace --aid "$aid"
 tel around "$timestamp" --window 5m --worker "$worker"
 ```
 
+`errors` includes failed nudges and completed worktree setups with at least one failed step. It skips delivered or held nudges, intentional Stop reminders and the stateless MCP event stream probe (`GET`, HTTP 405, code `-32000`). Other HTTP failures, including authorization errors, remain visible. Use `tail` for all events or `mcp` for the full handshake.
+
 Join `ui.click` or `ui.key` to `ws.action` or `ws.input` by `boot`, `cid` and `aid`. Browser actions tag sends for two seconds, so check `d.t` and `worker`. Match `action.result` in `ws.out` by `cid` and `rid`. A worker transition can precede the action's completion. For MCP, `worker` identifies the caller, not the target of a tool.
 
 ### A worker or lead that never comes to rest

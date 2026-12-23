@@ -1,7 +1,47 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { writeFakeNode } from './helpers/fake-node.js';
 import { forgeOf, forgeWords, gitlabParts, normalizeRepo, repoPath, repoWebUrl } from '../src/shared/floors.js';
-import { closesOf, mergeState, splitDiscussions } from '../src/server/gitlab.js';
+import { closesOf, GitLab, mergeState, splitDiscussions } from '../src/server/gitlab.js';
+test('a missing GraphQL project only clears boards that REST confirms have no open items', { skip: process.platform === 'win32' }, async (t) => {
+  const bin = mkdtempSync(path.join(tmpdir(), 'gitlab-board-'));
+  const oldPath = process.env.PATH;
+  t.after(() => {
+    process.env.PATH = oldPath;
+    rmSync(bin, { recursive: true, force: true });
+  });
+  process.env.PATH = `${bin}:${oldPath}`;
+  writeFakeNode(
+    path.join(bin, 'glab'),
+    `
+    const endpoint = process.argv.at(-1);
+    if (endpoint === 'graphql' && !process.argv.includes('state=opened')) console.log('{"data":{"project":{"issues":{"nodes":[]},"mergeRequests":{"nodes":[]}}}}');
+    else if (endpoint === 'graphql') console.log('{"data":{"project":null}}');
+    else if (endpoint.startsWith('projects/g%2Fempty/')) console.log('[]');
+    else if (endpoint === 'projects/g%2Fbusy/merge_requests?state=opened&per_page=1') console.log('[{"iid":3}]');
+    else { console.error('glab: 404 Project Not Found (HTTP 404)'); process.exit(1); }
+  `,
+  );
+  const board = (repo: string) =>
+    new GitLab(
+      bin,
+      `gitlab.com/g/${repo}`,
+      () => {},
+      () => {},
+    );
+  const empty = board('empty');
+  const busy = board('busy');
+  await Promise.all([empty.refresh(), busy.refresh()]);
+  for (const state of [empty.issues, empty.pulls]) {
+    assert.equal(state.error, undefined);
+    assert.deepEqual(state.items, []);
+  }
+  assert.match(busy.issues.error!, /can't find this project/);
+  assert.match(busy.pulls.error!, /can't find this project/);
+});
 test('GitHub repositories stay owner/repo, however they are typed', () => {
   void (assert.equal(normalizeRepo('nikships/droidproxy'), 'nikships/droidproxy'), assert.equal(normalizeRepo('https://github.com/nikships/droidproxy.git'), 'nikships/droidproxy'));
   void (assert.equal(normalizeRepo('git@github.com:nikships/droidproxy.git'), 'nikships/droidproxy'), assert.equal(normalizeRepo('https://github.com/nikships/droidproxy/issues/12'), 'nikships/droidproxy'));

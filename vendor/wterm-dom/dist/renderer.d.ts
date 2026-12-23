@@ -31,6 +31,8 @@ export declare class Renderer {
     private _scrollbackRowEls;
     private _scrollbackKeys;
     private _scrollbackRowHeight;
+    private _scrollbackHeight;
+    private _scrollbackDirty;
     private _scrollbackGapSpacers;
     private _renderedScrollbackCount;
     private _renderedDiscardedCount;
@@ -100,6 +102,12 @@ export declare class Renderer {
     private updateRowParts;
     private _updateScrollbackRow;
     private syncScrollback;
+    /**
+     * Keeps the DOM scrollback height matched to the core during WebGL frames so
+     * scrollHeight, scrollTop bottom-pinning, and the GPU canvas offset stay in
+     * sync without building scrollback row HTML on every frame.
+     */
+    private _syncGpuScrollbackHeight;
     /** Applies application color overrides; true when any changed. */
     private syncColorOverrides;
     /** Reuses live row nodes and canvas bands by the core's content identity. */

@@ -318,7 +318,12 @@ export class OfficeImageStore {
       if (preStat.size <= 0) return { ok: false, error: `Image file is empty: ${item}` };
       if (preStat.size > DROP_MAX_BYTES) return { ok: false, error: `Image file exceeds ${DROP_MAX_BYTES / 1024 / 1024} MB: ${item}` };
       const real = safeRealpath(abs);
-      if (!real || !allowedRoots.some((root) => isWithinRoot(real, root))) return { ok: false, error: `Image path must stay inside your working folder, floor repository, or temp directory: ${item}` };
+      if (!real || !allowedRoots.some((root) => isWithinRoot(real, root))) {
+        return {
+          ok: false,
+          error: `Image path must stay inside your working folder, floor repository, or the Office daemon's temp directory: ${item}. On macOS, /tmp may be a different directory. Copy the image into a non-hidden folder such as artifacts/ in your working folder and retry with the new path.`,
+        };
+      }
       const forbidden = forbiddenWorkerFileReason(real, opts.workerId);
       if (forbidden) return { ok: false, error: `${forbidden} (${item})` };
       let body: Buffer;

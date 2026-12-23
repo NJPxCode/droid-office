@@ -17,7 +17,7 @@ function geminiKeySettings(net: Net): Card {
   const intro = h(
     'small.factory-intro',
     {},
-    'Runs the inter-agent noise gate and matches unfamiliar model names to Artificial Analysis benchmarks with ',
+    'Runs the inter-agent noise gate, optional memory reminders and Artificial Analysis benchmark matching with ',
     h('code', {}, GEMINI_DECISIONS_MODEL),
     ' (zero output tokens). Get a key at ',
     h('a', { href: GEMINI_AI_STUDIO_KEYS_URL, target: '_blank', rel: 'noopener noreferrer' }, 'aistudio.google.com/apikey'),
@@ -60,7 +60,7 @@ function geminiKeySettings(net: Net): Card {
   cancel.addEventListener('click', () => void ((replacing = false), (failure = ''), (keyInput.value = ''), paint()));
   void (replace.addEventListener('click', () => void ((replacing = true), (failure = ''), paint(), keyInput.focus())), check.addEventListener('click', () => void ((failure = ''), net.send({ t: 'gemini.check' }))));
   remove.addEventListener('click', () => {
-    if (confirm('Disconnect Gemini? The office forgets the key, and the smart wakeup filter and fallback benchmark matching turn off.')) net.send({ t: 'gemini.disconnect' });
+    if (confirm('Disconnect Gemini? The office forgets the key. Gemini memory reminders, the smart wakeup filter and fallback benchmark matching stop working.')) net.send({ t: 'gemini.disconnect' });
   });
   const offSetup = net.onMessage((msg) => {
     if (msg.t !== 'gemini.setup') return;

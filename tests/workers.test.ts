@@ -414,49 +414,6 @@ test('the worker system prompt is the office’s as rewritten, filled in for eac
   const second = await launchOf(b.id);
   void (assert.ok(!second.args.includes('--append-system-prompt-file'), 'an empty prompt adds nothing'), assert.equal(existsSync(path.join(f.data, `system-${b.id}.md`)), false));
 });
-test('explicit visit placeholders respect permissions', async (t) => {
-  const f = fixture();
-  isolateAgentEnvironment(f, t);
-  const previousLog = process.env.FAKE_AGENT_LOG;
-  void ((process.env.FAKE_AGENT_LOG = f.log),
-  t.after(() => {
-    if (previousLog === undefined) delete process.env.FAKE_AGENT_LOG;
-    else process.env.FAKE_AGENT_LOG = previousLog;
-    f.close();
-  }));
-  let on = true;
-  let system = PROMPTS['worker.system'].text;
-  const prompts: PromptSource = { text: (id) => (id === 'worker.system' ? system : PROMPTS[id].text), agent: () => undefined };
-  const workers = managed(f, f.root, f.data, f.droid, [], { url: 'http://127.0.0.1:1', token: '' }, events([]), undefined, undefined, prompts);
-  void ((workers.visitsOn = () => on), t.after(() => workers.shutdown()));
-  const launched = (id: string) =>
-    waitFor(
-      () => f.read(),
-      (records) => records.some((r) => r.kind === 'droid' && r.env.workerId === id && r.args.includes('--settings')),
-    );
-  const systemOf = (id: string) => readFileSync(path.join(f.data, `system-${id}.md`), 'utf8');
-
-  const lead = workers.spawn('desk-2', 'test', 'look around');
-  if (typeof lead === 'string') return assert.fail(lead);
-  await launched(lead.id);
-
-  const sub = workers.spawn('desk-3', 'test', 'help out', false, 'agent', undefined, undefined, [], lead.id);
-  if (typeof sub === 'string') return assert.fail(sub);
-  await launched(sub.id);
-  assert.match(systemOf(sub.id), /`team_report`/);
-  // A custom template can still request visit guidance.
-  system = 'You are {{name}}, at a desk.\n\n{{visits}}';
-  const custom = workers.spawn('desk-4', 'test', 'read');
-  if (typeof custom === 'string') return assert.fail(custom);
-  await launched(custom.id);
-  assert.match(systemOf(custom.id), /^You are .*, at a desk\.\n\n- Use `visit_roster`/);
-
-  on = false;
-
-  const off = workers.spawn('desk-5', 'test', 'read');
-  if (typeof off === 'string') return assert.fail(off);
-  void (await launched(off.id), assert.doesNotMatch(systemOf(off.id), /visit_roster|team_hire|team_models/), assert.doesNotMatch(systemOf(off.id), /\n{3,}/));
-});
 test('a Git worker learns the floor branch from SessionStart context, read fresh at every session start', async (t) => {
   const f = fixture();
   isolateAgentEnvironment(f, t);

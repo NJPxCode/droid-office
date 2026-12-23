@@ -149,7 +149,8 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
     return !inline && e.key === 'Escape' && e.shiftKey ? false : !features.keyException(e, csiEnter()) && !features.handleKey(e);
   });
   term.onData((data) => {
-    if (readOnly || !mirror.ready || !net.up) return;
+    // Removing a dismissed worker's pane can synchronously emit blur before the mirror disconnects.
+    if (readOnly || !mirror.ready || !net.up || !store.worker(workerId)) return;
     if (!isFocusReport(data)) {
       restoreReader = undefined;
       if (sizer.needsClaimOnInput()) requestFit(true);

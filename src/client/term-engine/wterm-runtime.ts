@@ -68,6 +68,8 @@ function deskKeyExceptions(adapter: WTermAdapter) {
       disarm();
       if (e.key === 'Tab' && !e.altKey && !e.ctrlKey && !e.metaKey && !e.repeat) return e.stopPropagation(), false;
     }
+    // Wterm restarts the history scan on every Select All repeat.
+    if (down && e.repeat && e.key.toLowerCase() === 'a' && !e.altKey && !e.getModifierState('AltGraph') && ((e.metaKey && !e.ctrlKey && !e.shiftKey) || (e.ctrlKey && e.shiftKey && !e.metaKey)) && adapter.native?.hasSelection()) return true;
     let key: string | undefined;
     if (e.key === 'Escape' && unmodified) {
       if (down && !e.repeat && adapter.native?.hasSelection()) return clearSel(), (heldEsc = keyId), (tabArmed = true), true;
@@ -278,6 +280,10 @@ function attachWtermLinks(adapter: WTermAdapter, paths?: TerminalPaths) {
       const marker = core.trackPosition({ row, col: 0 });
       if (!marker) return missingLine;
       void (adapter.cancelReaderRestore(), root.dispatchEvent(new Event(searchStarting)));
+      // The highlight lives on DOM rows, which a GPU frame would cover with stale text, so hold DOM text until it clears.
+      const host = native as unknown as { renderer?: { gpuWanted?: boolean }; _onTextNeeded?: () => void };
+      const gpu = host.renderer?.gpuWanted ? host.renderer : undefined;
+      if (gpu) void ((gpu.gpuWanted = false), host._onTextNeeded?.());
       const text = rows.logical(row)!.text;
       let [prevSize, scrolled] = ['', false];
       const paint = () => {
@@ -306,6 +312,7 @@ function attachWtermLinks(adapter: WTermAdapter, paths?: TerminalPaths) {
         observer.disconnect(),
         sub.dispose(),
         marker.dispose(),
+        gpu && (gpu.gpuWanted = true),
         grid.querySelectorAll('.wterm-find-line').forEach((el) => el.classList.remove('wterm-find-line')));
       return paint(), undefined;
     };

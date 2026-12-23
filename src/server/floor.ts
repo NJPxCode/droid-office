@@ -76,6 +76,7 @@ export type FloorContext = {
   freshMain(): boolean;
   shellIntegration(): boolean;
   subagents(): SubagentSettings;
+  memoryChecks?: import('./worker-runtime/memory.js').MemoryChecks;
   droidModels?(): Promise<DroidModelCatalogue>;
   modelGate?(model: string | undefined): string | undefined;
   modelAvailability?(model: string): ModelAvailability | undefined;
@@ -250,6 +251,7 @@ export class Floor {
       allNamesElsewhere: () => ctx.allNamesElsewhere?.(this) ?? [],
     };
     if (ctx.sharedImages) void (this.workers.setSharedImages(ctx.sharedImages), this.cloud.drops.setShared(ctx.sharedImages));
+    this.workers.memoryChecks = ctx.memoryChecks;
     void ((this.workers.freshMain = () => ctx.freshMain()), (this.workers.shellIntegration = ctx.shellIntegration), (this.workers.visitsOn = () => ctx.subagents().visits), (this.workers.pullList = () => this.board.pulls.items));
     void ((this.workers.modelGate = (model) => ctx.modelGate?.(model)),
     (this.workers.denyTask = () => {

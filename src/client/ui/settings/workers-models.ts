@@ -162,6 +162,22 @@ export function workersRows(net: Net) {
   });
   const sendLimitSettings = (patch: Partial<LimitAutoContinueSettings>) => net.send({ t: 'limitAutoContinue.set', settings: { ...limitSettings(), ...patch } });
   const autoContinueNote = desc();
+  const memoryChecks = radios<NonNullable<SubagentSettings['memoryChecks']>>(
+    'Memory reminders',
+    [
+      ['off', 'Off'],
+      ['messages', 'Messages'],
+      ['thoughts', 'Messages + thoughts'],
+    ] as const,
+    () => store.subagents.memoryChecks ?? 'off',
+    (mode) => net.send({ t: 'subagents.set', settings: { ...subagentSettings(), memoryChecks: mode } }),
+  );
+  const memoryNote = desc();
+  const paintMemory = () => {
+    memoryChecks.paint();
+    const missing = !store.gemini.connected || store.gemini.rejected;
+    memoryNote.textContent = `Remind local workers to check memory based on their replies and optionally visible thoughts. Uses Gemini Decisions 2 and sends full replies and any enabled visible thoughts to Google without redaction.${missing ? ' Connect a valid Gemini key in Connections to use it.' : ''}`;
+  };
   const autoContinueOn = toggle(
     'Auto-continue on usage limits',
     () => limitSettings().on,
@@ -212,6 +228,7 @@ export function workersRows(net: Net) {
           : 'Send “continue” as soon as either Standard or Droid Core resets. If Standard resets first for a worker that dropped down, it switches back to its Standard model first.';
   };
   paintLimits();
+  paintMemory();
   const offs = [
     store.on('leaveOnMerge', paintLeave),
     store.on('freshMain', paintFresh),
@@ -221,6 +238,8 @@ export function workersRows(net: Net) {
     store.on('subagents', paintReview),
     store.on('workerLabels', paintLabels),
     store.on('limitAutoContinue', paintLimits),
+    store.on('subagents', paintMemory),
+    store.on('gemini', paintMemory),
     store.on('factory', paintLimits),
   ];
   return {
@@ -234,6 +253,10 @@ export function workersRows(net: Net) {
       group('Usage limits', card('Auto-continue on usage limits', { desc: autoContinueNote, control: autoContinueOn.el }), card('Droid Core fallback', { desc: coreFallbackNote, control: coreFallback.row }), resumeOnRow),
       group(
         'Guidance',
+        card('Memory reminders', {
+          desc: memoryNote,
+          control: memoryChecks.row,
+        }),
         card('Prompts', { desc: promptsNote, control: promptsOpen }),
         card('Bundled skills', { desc: bundledSkillsNote, control: bundledSkillsOn.el, below: [bundledSkillsDisclosure] }),
         reviewRow,

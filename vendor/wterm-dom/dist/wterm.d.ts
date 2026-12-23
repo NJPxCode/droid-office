@@ -87,6 +87,7 @@ export declare class WTerm {
     private _pendingResizeScrollTop;
     private _rowHeight;
     private _charWidth;
+    private _clientCell;
     private _windowSizeQueryState;
     /** Theme color queries in the output, including ones cut by a write boundary. */
     private _themeQueries;
@@ -224,6 +225,7 @@ export declare class WTerm {
     private _doRender;
     private _readRender;
     private _renderFrame;
+    private _inputContentBottom;
     private _measureRenderScroll;
     private _scrollRender;
     private _finishRender;
