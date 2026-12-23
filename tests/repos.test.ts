@@ -240,7 +240,11 @@ test('cancelled workspace hires clean every unchanged checkout and preserve hook
   const hire = () => workers.spawnIsolated('desk-1', 'Cody', undefined, 'agent', undefined, undefined, [], () => 'Floor changed', undefined, undefined, [source('floor-api', f.b), source('floor-admin', f.c)]);
   assert.equal(await hire(), 'Floor changed');
   for (const dir of [f.a, f.b, f.c]) assert.equal(git(dir, 'branch', '--list', 'office/*'), '');
-  for (const dir of [f.b, f.c]) writeFileSync(path.join(dir, '.git/hooks/post-checkout'), '#!/bin/sh\necho edited > README.md\nexit 1\n', { mode: 0o755 });
+  for (const dir of [f.b, f.c]) {
+    const hook = path.join(dir, '.git/hooks/post-checkout');
+    git(dir, 'config', 'core.hooksPath', path.dirname(hook));
+    writeFileSync(hook, '#!/bin/sh\necho edited > README.md\nexit 1\n', { mode: 0o755 });
+  }
   assert.match(String(await hire()), /api: Could not create.*Kept.*admin: Could not create.*Kept/s);
   assert.equal(workers.ownDesk('desk-1'), false);
   assert.equal(workers.list().length, 0);

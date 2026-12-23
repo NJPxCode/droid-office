@@ -148,6 +148,7 @@ export async function dismiss(ctx: ExistingWorktrees, wt: WorktreeRef, home = ct
     const renamed = new Set<string>();
     const candidates = new Set([wt.branch]);
     let live: string | undefined;
+    const switchedAway = new Set<string>();
     if (existsSync(abs)) {
       live = await ctx.branchOf(wt);
       if (live) candidates.add(live);
@@ -159,7 +160,10 @@ export async function dismiss(ctx: ExistingWorktrees, wt: WorktreeRef, home = ct
           if (branches.delete(rename[1]) && !ownership?.existing.includes(rename[2])) branches.add(rename[2]);
         }
         const checkout = /^checkout: moving from (\S+) to (\S+)$/.exec(line);
-        if (checkout) void (candidates.add(checkout[1]), candidates.add(checkout[2]));
+        if (checkout) {
+          if (checkout[1] !== checkout[2]) switchedAway.add(checkout[1]);
+          candidates.add(checkout[1]).add(checkout[2]);
+        }
       }
     }
     for (const branch of candidates) {
@@ -176,12 +180,15 @@ export async function dismiss(ctx: ExistingWorktrees, wt: WorktreeRef, home = ct
         if (createdAt !== undefined && originalAt !== undefined && createdAt > originalAt) branches.add(branch);
       }
     }
-    // Once switched away, the branch can be renamed without a trace in this worktree's HEAD.
-    if (live !== original && branches.has(original) && (await ctx.hasBranch(original))) {
-      const moved = await ctx.git(['log', '-g', '--branches', '-1', '--fixed-strings', `--grep-reflog=Branch: renamed refs/heads/${original} to refs/heads/`, '--format=%gs', '--']);
-      if (moved) branches.delete(original);
-    }
     branches.delete(ctx.currentBranch() ?? '');
+    // A branch renamed elsewhere leaves no trace in this worktree's HEAD, even if the worker switches back.
+    if ([...branches].some((branch) => branch !== live || switchedAway.has(branch))) {
+      const moves = await ctx.git(['log', '-g', '--branches', '--fixed-strings', '--grep-reflog=Branch: renamed refs/heads/', '--format=%gs', '--']);
+      for (const line of moves.split('\n')) {
+        const from = /^Branch: renamed refs\/heads\/(\S+) to refs\/heads\//.exec(line)?.[1];
+        if (from && (from !== live || switchedAway.has(from))) branches.delete(from);
+      }
+    }
     if (existsSync(abs))
       try {
         await ctx.git(['worktree', 'remove', '--force', '--force', abs]);

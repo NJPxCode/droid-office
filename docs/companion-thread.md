@@ -6,6 +6,8 @@ Web dashboard updates refresh the live line without walking unchanged transcript
 
 When mobile opens a worker on a different floor, it keeps the loaded Thread and renews its live subscription on arrival. The Orchestrator's subscription spans the building. When a watch and an initial read look for the same local transcript at the same time, they share one lookup. The next read retries if the file was missing.
 
+Readers opening the same conversation share a search for unresolved Task calls. The server reads up to eight sibling session headers at a time, keeps at most 4,096 complete headers and retries incomplete ones. It links a child only when both the calling session and tool ID match.
+
 ## What to borrow, and why
 
 The [T3 product image](https://github.com/pingdotgg/t3code/blob/a154aa719262b714f65e043f020516cfb3764ef1/.github/readme/hero.webp) shows the distinction in one frame: on desktop, **Worked for 2m 14s** sits between the prompt and the answer, with changed files below; on the phone, **Read 1 file** is quiet but the pending command approval is unmistakable. Its renderer and [activity-log guide](https://github.com/pingdotgg/t3code/blob/a154aa719262b714f65e043f020516cfb3764ef1/docs/user/activity-log.md) explain what a still image cannot:

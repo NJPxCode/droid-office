@@ -738,9 +738,15 @@ test("a Task call names its subagent's session, which reads like the worker's ow
   const { reader, source, file, root } = await rig(t, [message('task', 'assistant', [{ type: 'tool_use', id: 'call-task', name: 'Task', input: { prompt: 'Look around' } }])]);
   const child = '0b3a5f1e-7c1d-4d55-9a9e-2f8c7a6b5c4d';
   const stranger = '1c4b6a2f-8d2e-4e66-8b0f-3a9d8b7c6d5e';
+  const childFile = path.join(path.dirname(file), `${child}.jsonl`);
+  const header = JSON.stringify({ type: 'session_start', id: child, title: 'x'.repeat(5000), callingSessionId: source.sessionId, callingToolUseId: 'call-task' });
+  await writeFile(childFile, header);
+  t.mock.timers.enable({ apis: ['Date'] });
   assert.equal((await reader.read(source)).entries[0].child, undefined);
   await writeFile(path.join(path.dirname(file), `${stranger}.jsonl`), lines({ type: 'session_start', id: stranger, callingSessionId: 'someone-else', callingToolUseId: 'call-task' }, text('x', 'PRIVATE_OTHER')));
-  await writeFile(path.join(path.dirname(file), `${child}.jsonl`), lines({ type: 'session_start', id: child, callingSessionId: source.sessionId, callingToolUseId: 'call-task' }, text('found', 'Found three files')));
+  await appendFile(childFile, `\n${lines(text('found', 'Found three files'))}`);
+  t.mock.timers.tick(1000);
+  for (const page of await Promise.all([reader.read(source), reader.read(source)])) assert.equal(page.entries[0].child, child);
   const fresh = new WorkerThreadReader(root);
   void (assert.equal((await fresh.read(source)).entries[0].child, child), assert.equal(await fresh.childSession(source, stranger), undefined));
   assert.equal(await fresh.childSession(source, '../test-session'), undefined);

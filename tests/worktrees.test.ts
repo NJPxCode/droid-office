@@ -86,21 +86,25 @@ test('charged dismissal follows a renamed branch without deleting a replacement 
   assert.equal(f.git('branch', '--list', 'review-two'), '');
   assert.equal(f.git('rev-parse', 'review-one'), unrelated);
 });
-test('a rename outside the worktree releases the original name even when the worker switched away', async (t) => {
-  const f = fixture(t);
-  const trees = new Worktrees(f.dir);
-  f.git('branch', 'existing');
-  const wt = await trees.addForHire('named', 'main', undefined, f.dir, 'review-one');
-  if (typeof wt === 'string') throw new Error(wt);
-  const ownership = trees.ownership(wt.branch);
-  f.git('-C', wt.path, 'switch', '-q', 'existing');
-  f.git('branch', '-m', 'review-one', 'review-two');
-  const unrelated = f.git('commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'unpublished');
-  f.git('branch', 'review-one', unrelated);
-  assert.equal(await trees.dismiss(wt, f.dir, ownership), undefined);
-  assert.equal(f.git('rev-parse', 'review-one'), unrelated);
-  assert.equal(f.git('rev-parse', 'existing'), f.git('rev-parse', 'main'));
-});
+for (const name of ['review-one', 'review-two'])
+  for (const switchBack of [false, true])
+    test(`a rename outside the worktree releases ${name} when the worker switches away${switchBack ? ' and back' : ''}`, async (t) => {
+      const f = fixture(t);
+      const trees = new Worktrees(f.dir);
+      f.git('branch', 'existing');
+      const wt = await trees.addForHire('named', 'main', undefined, f.dir, 'review-one');
+      if (typeof wt === 'string') throw new Error(wt);
+      const ownership = trees.ownership(wt.branch);
+      if (name !== wt.branch) f.git('-C', wt.path, 'branch', '-m', name);
+      f.git('-C', wt.path, 'switch', '-q', 'existing');
+      f.git('branch', '-m', name, 'review-three');
+      const unrelated = f.git('commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'unpublished');
+      f.git('branch', name, unrelated);
+      if (switchBack) f.git('-C', wt.path, 'switch', '-q', name);
+      assert.equal(await trees.dismiss(wt, f.dir, ownership), undefined);
+      assert.equal(f.git('rev-parse', name), unrelated);
+      assert.equal(f.git('rev-parse', 'existing'), f.git('rev-parse', 'main'));
+    });
 test('cancelled checkouts remove an untouched fetched tip but preserve commits made in the worktree', async (t) => {
   const f = fixture(t);
   const trees = new Worktrees(f.dir);
@@ -288,7 +292,9 @@ test('forking untracked files refuses a linked parent created by a checkout hook
   mkdirSync(outside);
   mkdirSync(path.join(f.dir, 'notes'));
   writeFileSync(path.join(f.dir, 'notes', 'draft'), 'local');
-  writeFileSync(path.join(f.dir, '.git', 'hooks', 'post-checkout'), `#!/bin/sh\nln -s '${outside}' notes\n`, { mode: 0o755 });
+  const hook = path.join(f.dir, '.git', 'hooks', 'post-checkout');
+  f.git('config', 'core.hooksPath', path.dirname(hook));
+  writeFileSync(hook, `#!/bin/sh\nln -s '${outside}' notes\n`, { mode: 0o755 });
   assert.match(String(await new Worktrees(f.dir).fork('link', f.dir)), /Could not fork.*Kept the changed worktree/s);
   assert.equal(existsSync(path.join(outside, 'draft')), false);
 });

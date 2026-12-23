@@ -32,6 +32,7 @@ export class WTermAdapter {
   private proposal?: { cols: number; rows: number };
   private replay?: 'waiting' | 'parsing' | 'parsed' | 'painted';
   private revealFrame = 0;
+  private snapshotReaderRevision = 0;
   private afterSnapshotPaint?: () => void;
   private redrawReader?: SavedReader;
   private root?: HTMLDivElement;
@@ -322,6 +323,8 @@ export class WTermAdapter {
     void (root.classList.toggle('replaying', !!this.replay), (this.root = root), host.append(root), this.refreshMetrics());
     let lastScrollTop: number | undefined;
     let restoredSameTop = false;
+    let fittedWidth = 0;
+    let fittedHeight = 0;
     try {
       const { native, core, attachFeatures } = await loadWterm(
         this,
@@ -346,7 +349,11 @@ export class WTermAdapter {
                 this.pendingRestore = this.redrawReader && this.core?.synchronizedOutput() ? { appliedTop: root.scrollTop } : undefined;
                 if (this.reflowCell) this.reflowCell.top = root.scrollTop;
               }
-              if (this.replay === 'parsed') void ((this.replay = 'painted'), this.revealPaintedGrid());
+              if (this.replay === 'parsed') {
+                this.replay = 'painted';
+                // A search jump or a new scrollbar needs another frame to position the visible rows.
+                this.revealPaintedGrid(!reader && this.readerRevision === this.snapshotReaderRevision && root.clientWidth === fittedWidth && root.clientHeight === fittedHeight);
+              }
               if (!this.fitting && reader && reader === this.afterSnapshotPaint) void ((this.afterSnapshotPaint = undefined), reader());
             });
         },
@@ -388,6 +395,8 @@ export class WTermAdapter {
         const geometry = `${box.width},${box.height},${cell.width},${cell.height}`;
         if (this.proposal && geometry === lastGeometry) return;
         this.proposal = this.proposeDimensions(box.width, cell.width);
+        fittedWidth = root.clientWidth;
+        fittedHeight = root.clientHeight;
         const changed = lastGeometry !== undefined && lastGeometry !== geometry;
         void ((lastGeometry = geometry), this.fit.fire(changed), this.revealPaintedGrid());
       });
@@ -423,13 +432,15 @@ export class WTermAdapter {
     return () => ((this.replay = this.root?.classList.contains('replaying') ? 'waiting' : undefined), this.syncRendering());
   }
   endSnapshot(afterPaint?: () => void) {
+    this.snapshotReaderRevision = this.readerRevision;
     this.afterSnapshotPaint = afterPaint;
     if (afterPaint && this.root) this.pendingRestore = { appliedTop: this.root.scrollTop };
     void ((this.replay = this.root?.classList.contains('replaying') ? 'parsed' : undefined), this.syncRendering());
   }
-  private revealPaintedGrid() {
+  private revealPaintedGrid(stable = false) {
     if (!this.proposal || this.replay !== 'painted' || this.fitting || this.revealFrame) return;
-    this.revealFrame = requestAnimationFrame(() => ((this.revealFrame = 0), this.replay === 'painted' && this.proposal && !this.fitting && ((this.replay = undefined), this.root?.classList.remove('replaying'))));
+    if (stable) return void ((this.replay = undefined), this.root?.classList.remove('replaying'));
+    this.revealFrame = requestAnimationFrame(() => ((this.revealFrame = 0), this.revealPaintedGrid(true)));
   }
   attachCustomKeyEventHandler(fn: (e: KeyboardEvent) => boolean) {
     this.keyHandler = fn;

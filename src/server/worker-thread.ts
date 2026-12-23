@@ -96,6 +96,7 @@ function visibleMessage(row: Record<string, unknown>): { message: Record<string,
 export class WorkerThreadReader {
   private sessions = new Map<string, CachedSession>();
   private discoveries = new Map<string, Promise<string | undefined>>();
+  private childScans = new Map<string, Promise<Map<string, string>>>();
   private revision = 0;
   private files = new WorkspaceTexts();
   private heads = new Map<string, { calling?: string; tool?: string }>();
@@ -270,7 +271,15 @@ export class WorkerThreadReader {
     const open = state.projection.entries.filter((e) => e.kind === 'tool' && leaf(e.name) === 'task' && !e.child);
     const count = state.projection.entries.length - open.length;
     if (!open.length || (state.linked && now - state.linked.at < 1000 && state.linked.count === count)) return;
-    const found = await this.children(path.dirname(state.file), sessionId);
+    const file = state.file;
+    const projection = state.projection;
+    let scan = this.childScans.get(file);
+    if (!scan) {
+      scan = this.children(path.dirname(file), sessionId).finally(() => this.childScans.delete(file));
+      this.childScans.set(file, scan);
+    }
+    const found = await scan;
+    if (state.projection !== projection) return;
     let linked = 0;
     for (const entry of open) {
       const child = found.get(entry.id.slice('tool:'.length));
@@ -282,13 +291,19 @@ export class WorkerThreadReader {
   private async children(dir: string, sessionId: string): Promise<Map<string, string>> {
     const out = new Map<string, string>();
     const names = await readdir(dir).catch(() => [] as string[]);
-    if (this.heads.size > 4096) this.heads.clear();
-    for (const name of names) {
-      if (!name.endsWith('.jsonl')) continue;
-      const child = name.slice(0, -'.jsonl'.length);
-      if (child === sessionId || !SESSION_ID.test(child)) continue;
-      const head = await this.head(path.join(dir, name));
-      if (head?.calling === sessionId && head.tool) out.set(head.tool, child);
+    // Collect hits before admitting misses, or a directory larger than the cache evicts every hit in turn.
+    const files = names.filter((name) => name.endsWith('.jsonl') && name !== `${sessionId}.jsonl` && SESSION_ID.test(name.slice(0, -'.jsonl'.length))).map((name) => path.join(dir, name));
+    const heads = files.map((file) => this.heads.get(file));
+    const missing = heads.flatMap((head, i) => (head ? [] : [i]));
+    for (let i = 0; i < missing.length; i += 8) {
+      await Promise.all(
+        missing.slice(i, i + 8).map(async (index) => {
+          heads[index] = await this.head(files[index]);
+        }),
+      );
+    }
+    for (const [i, head] of heads.entries()) {
+      if (head?.calling === sessionId && head.tool) out.set(head.tool, path.basename(files[i], '.jsonl'));
     }
     return out;
   }
@@ -298,7 +313,8 @@ export class WorkerThreadReader {
     const handle = await open(file, 'r').catch(() => undefined);
     if (!handle) return undefined;
     try {
-      const chunk = await this.bytes(handle, 0, CHUNK_BYTES);
+      let chunk = await this.bytes(handle, 0, 4096);
+      if (chunk.length === 4096 && !chunk.includes(10)) chunk = await this.bytes(handle, 0, CHUNK_BYTES);
       const newline = chunk.indexOf(10);
       if (newline < 0) return undefined;
       let start: Record<string, unknown>;
@@ -308,6 +324,7 @@ export class WorkerThreadReader {
         start = {};
       }
       const head = start.type === 'session_start' ? { calling: clean(start.callingSessionId, 160) || undefined, tool: clean(start.callingToolUseId, 160) || undefined } : {};
+      if (this.heads.size >= 4096) this.heads.delete(this.heads.keys().next().value!);
       return this.heads.set(file, head), head;
     } finally {
       await handle.close();
