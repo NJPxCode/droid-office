@@ -149,9 +149,9 @@ export class Net {
     const ws = this.ws;
     void ((this.ws = null), ws?.close(), (this.up = false), this.uncertain(), this.statusHandlers.forEach((h) => h(false)));
   }
-  private attach(workerId: string, stream: boolean) {
-    this.restoring?.delete(workerId);
-    this.send({ t: 'worker.attach', workerId, ...(stream ? {} : { stream: false }) });
+  private attach(workerId: string, stream: boolean, additional = false) {
+    const restoring = this.restoring?.delete(workerId);
+    this.send({ t: 'worker.attach', workerId, ...(stream ? {} : { stream: false }), ...(additional && !restoring ? { additional: true } : {}) });
   }
   // The server holds a single subscription per socket. Each new renderer needs a checkpoint,
   // but releasing one view must not interrupt any others sharing that worker.
@@ -160,12 +160,13 @@ export class Net {
     if (stream === null && !previous?.has(view)) return;
     const views = previous ?? new Map<object, boolean>();
     const wasStreaming = [...views.values()].includes(true);
+    const additional = stream === true && wasStreaming && !views.get(view);
     if (stream === null) views.delete(view);
     else views.set(view, stream);
     if (!views.size) return void (this.workerViews.delete(workerId), this.send({ t: 'worker.detach', workerId }));
     this.workerViews.set(workerId, views);
     const streaming = [...views.values()].includes(true);
-    if (stream || !previous || streaming !== wasStreaming) this.attach(workerId, streaming);
+    if (stream || !previous || streaming !== wasStreaming) this.attach(workerId, streaming, additional);
   }
   request(msg: ClientMsg, timeoutMs = msg.t === 'worker.fork' || (msg.t === 'worker.spawn' && msg.worktree) ? 90_000 : 60_000): Promise<Extract<ServerMsg, { t: 'action.result' }>> {
     const requestId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;

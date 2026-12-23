@@ -1138,6 +1138,15 @@ export async function startServer(cfg: Config) {
   };
   const takeIssue = (c: Client, floor: Floor, n: number) => void floor.board.claim(n).then((err) => warn(c, err && `Couldn't assign issue #${n} on ${forgeWords(floor.board.forge).site}: ${err}`));
   const attachTerminal = (wid: string, c: Client) => workersOf(wid)?.attach(wid, c.id, !c.guest);
+  const sendCheckpoint = (workerId: string, c: Client, additional?: boolean) => {
+    const snap = attachTerminal(workerId, c);
+    if (!snap) return false;
+    // A dropped update requires every renderer on this socket to recover.
+    const fresh = !c.stale.delete(workerId) && c.attached.has(workerId);
+    c.attached.add(workerId);
+    sendTo(c, { t: 'term.snapshot', workerId, ...snap, ...(additional === true && fresh ? { additional: true } : {}) });
+    return true;
+  };
   const withFreshBase = (c: Client, floor: Floor | Floor[], go: () => void, checkout = false, onAbort?: () => void) => {
     const all = Array.isArray(floor) ? floor : [floor];
     const fetching = all.map((f) => f.workers.fetchBase(checkout)).filter((p): p is Promise<void> => p !== undefined);
@@ -1508,8 +1517,7 @@ export async function startServer(cfg: Config) {
         case 'worker.attach': {
           if (msg.stream === false || c.guest)
             return !orch.open(ORCHESTRATOR_ID, c.id, !c.guest) ? done('The Orchestrator has no terminal yet. Send it a prompt first.') : (c.attached.add(ORCHESTRATOR_ID), c.stale.delete(ORCHESTRATOR_ID), done());
-          const snap = orch.attach(ORCHESTRATOR_ID, c.id, !c.guest);
-          return !snap ? done('The Orchestrator has no terminal yet. Send it a prompt first.') : (c.attached.add(ORCHESTRATOR_ID), sendTo(c, { t: 'term.snapshot', workerId: ORCHESTRATOR_ID, ...snap }), done());
+          return sendCheckpoint(ORCHESTRATOR_ID, c, msg.additional) ? done() : done('The Orchestrator has no terminal yet. Send it a prompt first.');
         }
         case 'worker.detach':
           c.attached.delete(ORCHESTRATOR_ID);
@@ -1841,8 +1849,7 @@ export async function startServer(cfg: Config) {
           if (workersOf(wid)?.open(wid, c.id, !c.guest)) void (c.attached.add(wid), c.stale.delete(wid));
           break;
         }
-        const snap = attachTerminal(wid, c);
-        if (snap) void (c.attached.add(wid), c.stale.delete(wid), sendTo(c, { t: 'term.snapshot', workerId: wid, ...snap }));
+        sendCheckpoint(wid, c, msg.additional);
         break;
       }
       case 'worker.detach': {

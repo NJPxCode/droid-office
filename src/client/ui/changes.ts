@@ -261,7 +261,7 @@ export function openChanges(net: Net, workerId: string, onTerminal?: () => void,
   };
   const onMsg = (msg: ServerMsg) => {
     if (msg.t === 'term.data' && msg.workerId === workerId) logMirror?.data(msg.data);
-    else if (msg.t === 'term.snapshot' && msg.workerId === workerId) logMirror?.snapshot(msg);
+    else if (msg.t === 'term.snapshot' && msg.workerId === workerId && !(msg.additional && logMirror?.ready)) logMirror?.snapshot(msg);
     else if (msg.t === 'term.geometry' && msg.workerId === workerId) logMirror?.geometry(msg.cols, msg.rows);
     else if (msg.t === 'changes' && msg.state.workerId === workerId && msg.state.repo === repo) onState(msg.state);
     else if (msg.t === 'changes.diff' && msg.workerId === workerId && msg.repo === repo && msg.path === selected) {

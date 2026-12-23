@@ -179,9 +179,13 @@ test('a passive dashboard gets the exact terminal checkpoint and ordered output 
   owner.send({ t: 'term.input', workerId, data: "stty -echo; printf '\\033[?1049hBEF%s\\033[38;2;' 'ORE'; IFS= read -r _; stty size; stty echo\r" });
   await owner.wait('term.data', (msg) => msg.workerId === workerId && msg.data.includes('\x1b[38;2;'));
   const passive = socket(t, base, 'client=dashboard');
-  void (await passive.wait('welcome'), passive.send({ t: 'worker.attach', workerId }));
+  void (await passive.wait('welcome'), passive.send({ t: 'worker.attach', workerId, additional: true }));
   const checkpoint = await passive.wait('term.snapshot', (msg) => msg.workerId === workerId);
   void (assert.equal(checkpoint.format, 'ghostty-v1'), assert.equal(checkpoint.shared, true), assert.equal(checkpoint.continuation?.sequence, '\x1b[38;2;'));
+  assert.equal(checkpoint.additional, undefined, 'a new socket must restore every view');
+  passive.send({ t: 'worker.attach', workerId, additional: true });
+  const log = await passive.wait('term.snapshot', (msg) => msg.workerId === workerId && msg.additional === true);
+  assert.deepEqual(log, { ...checkpoint, additional: true });
   owner.send({ t: 'term.resize', workerId, cols: 69, rows: 17 });
   const size = await passive.wait('term.geometry', (msg) => msg.workerId === workerId && msg.cols === 69 && msg.rows === 17);
   owner.send({ t: 'term.input', workerId, data: '\r' });

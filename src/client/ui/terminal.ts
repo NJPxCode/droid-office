@@ -184,7 +184,8 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
     if (msg.t === 'term.data' && msg.workerId === workerId) mirror.data(msg.data);
     else if (msg.t === 'term.geometry' && msg.workerId === workerId) mirror.geometry(msg.cols, msg.rows);
     else if (msg.t === 'term.snapshot' && msg.workerId === workerId) {
-      if (captureRawReader) void ((restoreReader = term.saveReader({ pending: restoreReader })), (captureRawReader = false));
+      if (msg.additional && mirror.ready) return;
+      if (captureRawReader || mirror.ready) void ((restoreReader = term.saveReader({ pending: restoreReader })), (captureRawReader = false));
       void (sizer.onSnapshot(msg.cols, msg.rows, msg.shared, true), mirror.snapshot(msg));
     }
   });
@@ -205,6 +206,7 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
   const offStatus = net.onStatus((up) => {
     void (header?.refresh(store.worker(workerId) ?? info), deskThread.update(store.worker(workerId) ?? info, up));
     if (up) return;
+    if (mirror.ready) captureRawReader = true;
     void (mirror.disconnect(), disconnected.classList.remove('hidden'));
   });
   const onClose = () => {

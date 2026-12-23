@@ -110,7 +110,10 @@ test('closing Log preserves a terminal, then downgrades to preview until Thread 
   net.workerView('w', thread, false);
   assert.deepEqual(
     ws.sent.map((s) => JSON.parse(s)),
-    Array(2).fill({ t: 'worker.attach', workerId: 'w' }),
+    [
+      { t: 'worker.attach', workerId: 'w' },
+      { t: 'worker.attach', workerId: 'w', additional: true },
+    ],
   );
   net.workerView('w', terminal, null);
   net.workerView('w', log, true);
