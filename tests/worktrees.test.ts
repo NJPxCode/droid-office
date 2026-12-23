@@ -62,6 +62,8 @@ test('charged dismissal removes the named branch created before seating but keep
   const f = fixture(t);
   const trees = new Worktrees(f.dir);
   f.git('branch', 'preserve');
+  f.git('branch', 'review-one');
+  f.git('branch', '-m', 'review-one', 'previous-review');
   const wt = await trees.addForHire('named', 'main', undefined, f.dir, 'review-one');
   if (typeof wt === 'string') throw new Error(wt);
   const ownership = trees.ownership(wt.branch);
@@ -86,6 +88,25 @@ test('charged dismissal follows a renamed branch without deleting a replacement 
   assert.equal(f.git('branch', '--list', 'review-two'), '');
   assert.equal(f.git('rev-parse', 'review-one'), unrelated);
 });
+for (const mode of ['shot', 'all', 'automatic'])
+  test(`${mode} cleanup keeps a deleted and recreated branch even when it starts at the same commit`, async (t) => {
+    const f = fixture(t);
+    const trees = new Worktrees(f.dir);
+    f.git('branch', 'existing');
+    const wt = await trees.addForHire('named', 'main', undefined, f.dir, 'review-one');
+    if (typeof wt === 'string') throw new Error(wt);
+    const ownership = trees.ownership(wt.branch);
+    f.git('-C', wt.path, 'switch', '-q', 'existing');
+    f.git('branch', '-D', wt.branch);
+    f.git('branch', wt.branch, wt.base);
+    f.git('-C', wt.path, 'switch', '-q', wt.branch);
+    if (mode !== 'automatic') f.git('-C', wt.path, 'commit', '--allow-empty', '-qm', 'unpublished');
+    const tip = f.git('rev-parse', wt.branch);
+    if (mode === 'shot') assert.equal(await trees.dismiss(wt, f.dir, ownership), undefined);
+    else if (mode === 'all') assert.equal((await trees.sendHome(wt, 'all', ownership)).error, undefined);
+    else assert.equal((await trees.removeClean(wt, false, f.dir, ownership)).error, undefined);
+    assert.equal(f.git('rev-parse', wt.branch), tip);
+  });
 for (const name of ['review-one', 'review-two'])
   for (const switchBack of [false, true])
     test(`a rename outside the worktree releases ${name} when the worker switches away${switchBack ? ' and back' : ''}`, async (t) => {

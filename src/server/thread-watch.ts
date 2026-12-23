@@ -47,6 +47,16 @@ type WorkerWatch = {
 const RECENT_KEYS_MAX = 64;
 const RECENT_REVS_PER_KEY = 6;
 const CLIENT_SEEDS_MAX = 16;
+function smallerDelta(delta: ThreadDeltaMsg, page: ThreadPage, fullLength: () => number): boolean {
+  const length = JSON.stringify(delta).length;
+  // JSON escaping can only increase these string lengths. Most appends are smaller than a few entries alone.
+  let minimum = 0;
+  for (const entry of page.entries) {
+    minimum += entry.id.length + (entry.text?.length ?? 0) + (entry.input?.length ?? 0) + (entry.output?.length ?? 0);
+    if (minimum > length) return true;
+  }
+  return length < fullLength();
+}
 function toSnapshotState(page: ThreadPage): ThreadSnapshotState {
   const state: ThreadSnapshotState = { entries: page.entries, hasMore: page.hasMore };
   if (page.sessionId !== undefined) state.sessionId = page.sessionId;
@@ -149,7 +159,7 @@ export class ThreadWatchHub {
       const delta = diffThreadPage({ ...prev, rev: have }, state, rev);
       if (delta) {
         const deltaMsg: ThreadDeltaMsg = { t: 'thread.delta', workerId, request, ...(child ? { child } : {}), ...delta };
-        if (JSON.stringify(deltaMsg).length < JSON.stringify(fullMsg()).length) return deltaMsg;
+        if (smallerDelta(deltaMsg, page, () => JSON.stringify(fullMsg()).length)) return deltaMsg;
       }
     }
     return fullMsg();
@@ -422,7 +432,7 @@ export class ThreadWatchHub {
           const delta = diffThreadPage(prev, state, rev);
           if (delta) {
             const candidate: ThreadDeltaMsg = { t: 'thread.delta', workerId: entry.workerId, request: 'push', push: true, ...(entry.child ? { child: entry.child } : {}), ...delta };
-            cached = JSON.stringify(candidate).length < getFullLen() ? candidate : null;
+            cached = smallerDelta(candidate, page, getFullLen) ? candidate : null;
           } else cached = null;
           byBaseRev.set(prev.rev, cached);
         }

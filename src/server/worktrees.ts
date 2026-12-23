@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 import type { LostBranch, WorktreeState } from '../shared/protocol.js';
 import { FloorCheckout } from './worktrees/checkout.js';
 import { dismiss, inspect, list, removeClean, sendHome, wouldLose, type ExistingWorktrees } from './worktrees/existing.js';
-import { BRANCH_PREFIX, WORKTREES_DIR, gitError, real, resolveGitDirs, within } from './worktrees/paths.js';
+import { branchLogIdentity, BRANCH_PREFIX, WORKTREES_DIR, gitError, real, resolveGitDirs, within } from './worktrees/paths.js';
 import type { ListedWorktree, SentHome, WorktreeOwnership, WorktreeRef, WorktreeStart } from './worktrees/types.js';
 export type { WorktreeCleanup, WorktreeState } from '../shared/protocol.js';
 export { WORKSPACE_FILES, WORKTREES_DIR, describeWork, gitError, workspaceOf } from './worktrees/paths.js';
@@ -208,6 +208,7 @@ export class Worktrees extends FloorCheckout {
   ownership(branch: string): WorktreeOwnership {
     return {
       branch,
+      reflog: branchLogIdentity(this.commonDir(), branch),
       existing: this.gitSync(['for-each-ref', '--format=%(refname:short)', 'refs/heads'])
         .split('\n')
         .filter((b) => b && b !== branch),
@@ -257,7 +258,6 @@ export class Worktrees extends FloorCheckout {
     followed: (wt) => this.followed(wt),
     wouldLose: (branch, besides) => this.wouldLose(branch, besides),
     madeSince: (branch, than) => this.madeSince(branch, than),
-    renamedTo: (from, branch) => this.renamedTo(from, branch),
     createdAt: (branch) => this.createdAt(branch),
     inspect: (wt) => this.inspect(wt),
     owns: (abs) => this.owns(abs),
