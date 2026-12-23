@@ -80,24 +80,32 @@ function myersOps<T>(a: readonly T[], b: readonly T[]): DiffOp[] {
     return out;
   }
   const max = n + m;
-  if (max > MAX_MYERS_LINES) {
-    for (let i = 0; i < n; i++) out.push('delete');
-    for (let i = 0; i < m; i++) out.push('insert');
-    for (let i = aEnd; i < a.length; i++) out.push('equal');
-    return out;
+  let withinBudget = max <= MAX_MYERS_LINES && Math.abs(n - m) <= MAX_MYERS_DISTANCE;
+  if (withinBudget && max > MAX_MYERS_DISTANCE) {
+    // Even ignoring order, each matched pair can save at most two edits.
+    const counts = new Map<T, number>();
+    for (let i = prefix; i < aEnd; i++) counts.set(a[i], (counts.get(a[i]) ?? 0) + 1);
+    let minimum = max;
+    for (let i = prefix; i < bEnd && minimum > MAX_MYERS_DISTANCE; i++) {
+      const count = counts.get(b[i]);
+      if (count) void (counts.set(b[i], count - 1), (minimum -= 2));
+    }
+    withinBudget = minimum <= MAX_MYERS_DISTANCE;
   }
-  const offset = max;
-  const v = new Int32Array(2 * max + 1);
-  const trace: Int32Array[] = [];
+  // The common prefix is already stripped. At distance d only the d + 1
+  // diagonals k = 2*i - d are reachable, from slots i and i - 1 at d - 1.
+  const trace = [new Int32Array(1)];
   let reached = -1;
-  for (let d = 0; d <= max; d++) {
-    if (d > MAX_MYERS_DISTANCE) break;
-    trace.push(v.slice());
-    for (let k = -d; k <= d; k += 2) {
-      let x = k === -d || (k !== d && v[offset + k - 1] < v[offset + k + 1]) ? v[offset + k + 1] : v[offset + k - 1] + 1;
+  for (let d = 1; withinBudget && d <= Math.min(max, MAX_MYERS_DISTANCE); d++) {
+    const prev = trace[d - 1];
+    const v = new Int32Array(d + 1);
+    trace.push(v);
+    for (let i = 0; i <= d; i++) {
+      const k = 2 * i - d;
+      let x = i === 0 || (i !== d && prev[i - 1] < prev[i]) ? prev[i] : prev[i - 1] + 1;
       let y = x - k;
       while (x < n && y < m && a[prefix + x] === b[prefix + y]) void (x++, y++);
-      v[offset + k] = x;
+      v[i] = x;
       if (x >= n && y >= m) {
         reached = d;
         break;
@@ -115,11 +123,12 @@ function myersOps<T>(a: readonly T[], b: readonly T[]): DiffOp[] {
   let x = n;
   let y = m;
   for (let d = reached; d > 0; d--) {
-    const prevV = trace[d];
+    const prevV = trace[d - 1];
     const k = x - y;
-    const down = k === -d || (k !== d && prevV[offset + k - 1] < prevV[offset + k + 1]);
+    const i = (k + d) / 2;
+    const down = i === 0 || (i !== d && prevV[i - 1] < prevV[i]);
     const prevK = down ? k + 1 : k - 1;
-    const prevX = prevV[offset + prevK];
+    const prevX = prevV[down ? i : i - 1];
     const prevY = prevX - prevK;
     while (x > prevX && y > prevY) void (mid.push('equal'), x--, y--);
     void (mid.push(down ? 'insert' : 'delete'), (x = prevX), (y = prevY));
@@ -403,10 +412,9 @@ export function editedFilePaths(entries: readonly ThreadEntry[]): string[] {
   }
   return [...out];
 }
-export function extractThreadChanges(entry: ThreadEntry, fileText?: ThreadFileText): ThreadFileChange[] | undefined {
+export function extractThreadChanges(entry: ThreadEntry, fileText?: ThreadFileText, args = parseObject(entry.input)): ThreadFileChange[] | undefined {
   if (entry.kind !== 'tool') return undefined;
   const name = toolLeaf(entry.name);
-  const args = parseObject(entry.input);
   if (name === 'edit') {
     const filePath = str(args.file_path ?? args.path)?.trim();
     const oldStr = str(args.old_str ?? args.old_string);

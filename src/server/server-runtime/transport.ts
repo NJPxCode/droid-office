@@ -39,12 +39,12 @@ export function createClientTransport({ clients, floors, sent }: { clients: Map<
   const broadcast = (msg: ServerMsg, except?: string, droppable = false, about?: readonly GuestNamed[]): boolean => fanout(msg, (c) => c.id !== except, { via: 'all', ...(about ? { about } : {}) }, droppable);
   const toFloor = (floor: Floor, msg: ServerMsg, droppable = false, about?: readonly GuestNamed[]): boolean => fanout(msg, (c) => c.floor === floor.id, { via: 'floor', floor: floor.id, ...(about ? { about } : {}) }, droppable);
   const termEvent = (event: Extract<ServerMsg, { t: 'term.data' | 'term.geometry' }>, connectionIds: string[]) => {
-    const json = JSON.stringify(event);
+    let json: string | undefined;
     for (const id of connectionIds) {
       const c = clients.get(id);
       if (!c || c.guest || c.ws.readyState !== WebSocket.OPEN) continue;
       if (c.stale.has(event.workerId) || c.ws.bufferedAmount > SLOW_CLIENT_BYTES) c.stale.add(event.workerId);
-      else sendFrame(c, json);
+      else sendFrame(c, (json ??= JSON.stringify(event)));
     }
   };
   const termData = (workerId: string, data: string, ids: string[]) => termEvent({ t: 'term.data', workerId, data }, ids);
@@ -53,13 +53,16 @@ export function createClientTransport({ clients, floors, sent }: { clients: Map<
   const clearOffFloorThrottle = (workerId: string) => void (clearTimeout(offFloorThrottle.get(workerId)?.timer), offFloorThrottle.delete(workerId));
   const flushOffFloorScreen = (floor: Floor, workerId: string) => {
     if (floors.get(floor.id) !== floor || floor.workers.get(workerId)?.status !== 'needs_input') return;
-    const frame = floor.workers.fullScreen(workerId);
-    if (!frame) return;
-    const msg = { t: 'screen', workerId, ...frame, full: true } satisfies ServerMsg;
+    let msg: Extract<ServerMsg, { t: 'screen' }> | undefined;
     let json: string | undefined;
     const shared = () => (json ??= JSON.stringify(msg));
     for (const c of clients.values()) {
       if (c.floor === floor.id || c.ws.readyState !== WebSocket.OPEN || c.ws.bufferedAmount > DROP_BYTES) continue;
+      if (!msg) {
+        const frame = floor.workers.fullScreen(workerId);
+        if (!frame) return;
+        msg = { t: 'screen', workerId, ...frame, full: true };
+      }
       const out = frameFor(c, msg, { via: 'floor', floor: floor.id }, shared);
       if (out) c.ws.send(out);
     }

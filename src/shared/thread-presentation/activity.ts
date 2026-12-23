@@ -1,7 +1,6 @@
 import { toolLeaf as leaf } from '../thread-diff.js';
-import type { ThreadEntry } from '../worker-thread.js';
-import { plural, sentence, str, threadList, threadToolName } from './format.js';
-import { argumentsOf, mcpParts } from './tool-entry.js';
+import { plural, sentence, threadList, threadToolName } from './format.js';
+import { mcpParts } from './tool-entry.js';
 import type { ActionKind, ActivityState, ThreadAction, ThreadBlock, ThreadModelAction, ThreadSegment } from './types.js';
 const counts: Record<ActionKind, [string, string]> = {
   read: ['Read a file', 'Read %d files'],
@@ -259,7 +258,7 @@ export function activityStepSegments(blocks: readonly ThreadBlock[], actionsOf: 
 function foldTools(segments: ThreadSegment[], models: ReadonlyMap<string, ThreadModelAction>, raws: ReadonlyMap<string, ThreadAction>, live: boolean): ThreadSegment[] {
   const out: ThreadSegment[] = [];
   const nameOf = (segment: ThreadSegment) => (segment.kind === 'tool' ? leaf(raws.get(segment.actionId)?.entry.name) : '');
-  const summaryOf = (segment: ThreadSegment) => (segment.kind === 'tool' ? str(argumentsOf(raws.get(segment.actionId)?.entry ?? ({} as ThreadEntry)).summary) : '');
+  const summaryOf = (segment: ThreadSegment) => (segment.kind === 'tool' ? (models.get(segment.actionId)?.command?.summary ?? '') : '');
   for (let at = 0; at < segments.length; ) {
     const segment = segments[at];
     if (nameOf(segment) === 'execute' && summaryOf(segment)) {
@@ -287,7 +286,7 @@ function foldTools(segments: ThreadSegment[], models: ReadonlyMap<string, Thread
       if (end - at >= TASK_GROUP_MIN) {
         const ids = segments.slice(at, end).map((item) => (item.kind === 'tool' ? item.actionId : ''));
         const tasks = ids.map((id) => models.get(id));
-        const types = [...new Set(ids.map((id) => str(argumentsOf(raws.get(id)?.entry ?? ({} as ThreadEntry)).subagent_type)).filter(Boolean))];
+        const types = [...new Set(tasks.map((task) => task?.delegation?.role).filter(Boolean))];
         const settled = tasks.filter((task) => task && task.state !== 'working' && task.state !== 'incomplete').length;
         const running = live && settled < ids.length;
         const label = `${running ? 'Running' : 'Ran'} ${types.length === 1 ? `${plural(ids.length, `${types[0]} subagent`)}` : plural(ids.length, 'subagent')}`;
