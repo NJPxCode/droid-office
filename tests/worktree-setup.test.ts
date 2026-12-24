@@ -58,6 +58,29 @@ function floorSetup(dir: string, gitFloor = true) {
   const setup = new FloorSetup('one', { name: 'One', dir, branch: gitFloor ? 'main' : undefined, forge: 'gitlab', agentCmd: 'droid' }, new OfficePrompts(data, () => {}), () => trees.startOf('main'));
   return { setup, trees, data };
 }
+test('an unborn branch needs a first commit before a setup hire, even with a saved floor override', async (t) => {
+  const dir = checkout(t);
+  const { setup, trees } = floorSetup(dir);
+  git(dir, 'branch', '-m', 'previous');
+  git(dir, 'switch', '-q', '--orphan', 'main');
+  const before = setup.read();
+  assert.equal(before.warning, 'invalid');
+  assert.match(before.error!, /first commit.*Recheck/);
+  assert.equal(before.task, undefined);
+  assert.match(String(await trees.addForHire('helper', 'checkout')), /first commit/);
+  const saved = setup.save({ setup: 'make setup', copy: [] }, 'owner', before.revision);
+  assert.equal(saved.error, before.error);
+  assert.equal(saved.warning, 'invalid');
+  assert.equal(saved.task, undefined);
+  assert.equal(trees.resolve('HEAD'), undefined);
+  git(dir, 'commit', '--allow-empty', '-qm', 'first commit');
+  const ready = setup.read(true);
+  assert.notEqual(ready.revision, saved.revision);
+  assert.equal(ready.warning, undefined);
+  assert.equal(ready.resolved.setup, 'make setup');
+  assert.ok(ready.task);
+  assert.equal(typeof (await trees.addForHire('helper', 'checkout')), 'object');
+});
 test('the warning and automatic choice follow the fresh worker commit, not dirty files, and yield to a committed setup', async (t) => {
   const dir = checkout(t, { 'cli/uv.lock': '', 'cli/pyproject.toml': '' });
   const { setup, trees, data } = floorSetup(dir);
@@ -100,6 +123,7 @@ test('plain floors, explicit no-ops, broken inputs, failed runs and stale or inv
   assert.equal(plain.read().warning, undefined);
   assert.throws(() => plain.save(null, 'owner', plain.read().revision), /Git/);
   assert.equal(setup.read().warning, 'invalid');
+  assert.ok(setup.read().task);
   assert.equal(setup.read().resolved.setup, 'npm ci');
   assert.throws(() => setup.save('automatic', 'owner', setup.read().revision), /configuration/);
   const previousKey = planKey(setup.read().resolved);

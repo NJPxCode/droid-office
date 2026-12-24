@@ -7,6 +7,7 @@ import type { Freshened, WorktreeStart } from './types.js';
 const execFileP = promisify(execFile);
 const FETCH_FRESH_MS = 15_000;
 const FETCH_TIMEOUT_MS = 15_000;
+export class MissingStartingCommit extends Error {}
 export abstract class FloorCheckout {
   protected readonly root: string;
   private fetchedAt = new Map<string, number>();
@@ -115,7 +116,8 @@ export abstract class FloorCheckout {
     const fallbackDefault = snap.originHead ?? ['main', 'master'].find((b) => snap.remotes.has(b) || snap.heads.has(b));
     const from = start === 'main' || selected ? (selected ?? fallbackDefault ?? cur) : cur;
     if (selected && from && !snap.heads.has(from) && !snap.remotes.has(from)) throw new Error(`The selected floor branch ${from} no longer exists`);
-    const head = (cur ? snap.heads.get(cur) : undefined) ?? this.gitSync(['rev-parse', 'HEAD']);
+    const head = (cur ? snap.heads.get(cur) : undefined) ?? this.commitOf('HEAD');
+    if (!head) throw new MissingStartingCommit('Worktrees need a starting commit. Make the first commit on this branch or switch to a branch with a commit.');
     if (!from) return { base: head };
     const local = from === cur ? head : snap.heads.get(from);
     const remote = snap.remotes.get(from);
