@@ -74,6 +74,30 @@ function socket(t: TestContext, base: string, query: string, origin = base) {
   const send = (msg: ClientMsg) => ws.send(JSON.stringify(msg));
   return { ws, messages, wait, send };
 }
+test('settings confirm autosaves after the broadcast and reject invalid changes', async (t) => {
+  const { base } = await office(t);
+  const client = socket(t, base, 'name=Owner');
+  const initial = await client.wait('welcome');
+  const send = async (requestId: string, msg: ClientMsg, ok = true) => {
+    client.send({ ...msg, requestId });
+    const result = await client.wait('action.result', (m) => m.requestId === requestId);
+    assert.equal(result.ok, ok, result.error);
+  };
+  await send('limit', { t: 'machine.limit', limit: 7 });
+  assert.ok(client.messages.some((m) => m.t === 'machine' && m.state.limit === 7));
+  await send('invalid', { t: 'machine.limit', limit: -1 }, false);
+  await send('default', { t: 'prompts.agent', choice: { model: 'glm-5.3-flash' } });
+  assert.ok(client.messages.some((m) => m.t === 'prompts' && m.state.agent?.model === 'glm-5.3-flash'));
+  await send('team', { t: 'subagents.set', settings: { ...initial.subagents, maxPerLead: 2 } });
+  assert.ok(client.messages.some((m) => m.t === 'subagents' && m.state.maxPerLead === 2));
+  await send('branch', { t: 'freshMain.set', on: true });
+  await send('same', { t: 'freshMain.set', on: true });
+  await send('leave', { t: 'leaveOnMerge.set', on: false });
+  const reopened = await socket(t, base, 'client=dashboard').wait('welcome');
+  assert.equal(reopened.machine.limit, 7);
+  assert.equal(reopened.prompts.agent?.model, 'glm-5.3-flash');
+  assert.equal(reopened.subagents.maxPerLead, 2);
+});
 test('worktree setup arrives with the floor, confirms edits across owners and refuses stale, malformed and cross-floor writes', async (t) => {
   const first = await office(t);
   const owner = socket(t, first.base, 'name=Owner');

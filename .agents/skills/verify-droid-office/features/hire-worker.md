@@ -18,7 +18,7 @@ The owner walks to a free desk and hires a worker there: a Droid with a task and
 
 - Stand at a free desk and press B (Shell), E (hire a Droid) or P (hire with a task).
 - At a Shell's desk, press P to run a command, E to open its terminal, X to send it home.
-- For local Droid workers, **Settings → Workers → Guidance** selects Off (default), Messages or Messages + thoughts.
+- For local Droid workers, **Settings → Hiring & behavior → Prompts, skills & labels** selects Off (default), Messages or Messages + thoughts.
 - In the web companion, the **Shell** and **Hire Droid** buttons in the sidebar, and each worker's row. **Hire Droid** opens the same `form.hire-workbench` (and Library) as the 3D office; a guest gets it without `.hire-resume` or `.hire-recent`.
 - On Android, the hire screen (see [Android Workers list](./android-workers.md)).
 
@@ -47,7 +47,7 @@ Preconditions:
 
 These are manual checks, separate from the `hire-shell.mjs` drive.
 
-- **Memory settings.** At 1440×900 and 1024×700 use `office.open('settings')`, `#settings-tab-workers` and the `Memory reminders` radiogroup. Verify it defaults to Off and that Off, Messages and Messages + thoughts persist in the clone's `subagents.json`.
+- **Memory settings.** At 1440×900 and 1024×700 use `office.open('settings')`, **Hiring & behavior** → `#settings-tab-guidance` and the `Memory reminders` radiogroup. Verify it defaults to Off and that Off, Messages and Messages + thoughts persist in the clone's `subagents.json`.
 - **Memory steering.** If Gemini is connected and remote checks are authorized, select Messages. Hire Haiku 5.5 with “That needs you to sign in.” as the fictional final reply with no tool calls. Check the clone transcript for exactly one reminder, even if the worker reports another blocker. Send the worker home.
 
 Memory reminders use Gemini Decisions 2 with the shared Gemini API key. When Gemini is not connected or the key is rejected, checks are skipped.

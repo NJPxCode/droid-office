@@ -9,7 +9,11 @@ import { modelBadge } from '../models';
 export type RowParts = { desc?: Node | null; control?: Node | null; below?: Node[] };
 export const setting = (title: string, { desc, control, below = [] }: RowParts) =>
   h('div.group-row', { class: below.length ? 'block' : '' }, h('div.group-label', {}, h('b', {}, title), desc), control ? h('div.setting-control', {}, control) : null, ...below);
-export const card = (title: SettingsCardTitle, parts: RowParts) => setting(title, parts);
+export function card(title: SettingsCardTitle, parts: RowParts) {
+  const row = setting(title, parts);
+  row.dataset.setting = title;
+  return row;
+}
 export const group = (title: string | null, ...rows: Node[]) => h('div.settings-group', {}, title ? h('h4.group-title', {}, title) : null, h('div.group', {}, ...rows));
 export const nest = (...rows: Node[]) => h('div.group-nest', {}, ...rows);
 export const desc = (text = '') => h('small', {}, text);
@@ -25,25 +29,32 @@ export function toggle(label: string, now: () => boolean, pick: (on: boolean) =>
 }
 export function radios<T>(label: string, options: readonly (readonly [T, string])[], now: () => T, pick: (value: T) => void) {
   const row = h('div.seg', { role: 'radiogroup', 'aria-label': label });
+  const buttons = options.map(([value, text], index) => {
+    const button = h('button.btn', { type: 'button', role: 'radio' }, text);
+    button.addEventListener('click', () => {
+      if (now() === value) return;
+      pick(value);
+      row.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    button.addEventListener('keydown', (e) => {
+      const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+      if (!step) return;
+      e.preventDefault();
+      const next = buttons[(index + step + buttons.length) % buttons.length];
+      next.focus();
+      next.click();
+    });
+    return button;
+  });
+  row.append(...buttons);
   const paint = () => {
     const at = now();
-    row.replaceChildren(
-      ...options.map(([value, text]) =>
-        h(
-          'button.btn',
-          {
-            type: 'button',
-            role: 'radio',
-            'aria-checked': String(at === value),
-            class: at === value ? 'on' : '',
-            onclick: () => {
-              if (now() !== value) pick(value);
-            },
-          },
-          text,
-        ),
-      ),
-    );
+    buttons.forEach((button, i) => {
+      const active = options[i][0] === at;
+      button.classList.toggle('on', active);
+      button.setAttribute('aria-checked', String(active));
+      button.tabIndex = active ? 0 : -1;
+    });
   };
   return { row, paint };
 }

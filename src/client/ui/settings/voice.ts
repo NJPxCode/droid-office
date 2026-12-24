@@ -21,7 +21,7 @@ import { h } from '../dom';
 import { disclosure, field } from '../kit';
 import { modelPicker } from '../model-picker';
 import { pickerModel } from '../models';
-import { desc, group, setting } from './helpers';
+import { card, desc, group } from './helpers';
 
 type RewriteSettingsRequest = VoiceSettingsRequest & { rewriteKey?: string };
 type RewriteSettingsResponse = VoiceSettingsResponse & { rewriteConfigured: boolean; hasRewriteKey: boolean };
@@ -153,6 +153,7 @@ export function voiceRows() {
     field('Extra provider notes', providerNotes),
     h('div.row.wrap', {}, h('button.btn.sm.ghost', { type: 'button', onclick: () => closeEditor() }, 'Cancel'), saveProfile),
   );
+  editor.addEventListener('input', () => editor.setAttribute('data-draft', ''));
   const phraseForm = h('form.stack.tight', { onsubmit: (e: Event) => void (e.preventDefault(), playTest()) }, field('Phrase', phrase), h('div.row.wrap', {}, testPhrase), preview);
   const providerForm = disclosure(
     'Set up a provider',
@@ -178,6 +179,7 @@ export function voiceRows() {
 
   function paintDisabled() {
     profile.disabled = newProfile.disabled = editProfile.disabled = removeProfile.disabled = saveProfile.disabled = testPhrase.disabled = pending || !settings;
+    if (editing) profile.disabled = newProfile.disabled = editProfile.disabled = removeProfile.disabled = true;
     addProvider.disabled = refresh.disabled = pending;
     rewriteKey.disabled = saveKey.disabled = clearKey.disabled = pending || !settings;
     model.setDisabled(pending || !settings);
@@ -235,12 +237,15 @@ export function voiceRows() {
     providerNotes.value = base.providerNotes;
     profName.value = editing.name;
     editor.hidden = false;
+    paintDisabled();
     profName.focus();
   }
 
   function closeEditor() {
     editing = undefined;
     editor.hidden = true;
+    editor.removeAttribute('data-draft');
+    paintDisabled();
   }
 
   function remove() {
@@ -333,16 +338,16 @@ export function voiceRows() {
       group(null, status, error),
       group(
         'Narration',
-        setting('Voice profile', {
+        card('Voice profile', {
           desc: profileInfo,
           control: profile,
           below: [h('div.row.wrap', {}, newProfile, editProfile, removeProfile), editor],
         }),
-        setting('Rewrite model', { desc: desc('Muse Ember 1.1 at minimal effort is the default. Enter a model ID to use a different model.'), control: model.element }),
-        setting('Rewrite model key', { desc: rewriteStatus, below: [rewriteForm] }),
-        setting('Test phrase', { desc: desc('Preview the selected profile, or the custom profile you are editing.'), below: [phraseForm] }),
+        card('Rewrite model', { desc: desc('Muse Ember 1.1 at minimal effort is the default. Enter a model ID to use a different model.'), control: model.element }),
+        card('Rewrite model key', { desc: rewriteStatus, below: [rewriteForm] }),
+        card('Test phrase', { desc: desc('Preview the selected profile, or the custom profile you are editing.'), below: [phraseForm] }),
       ),
-      group('Speech providers', setting('Providers', { control: refresh, below: [providerList, providerForm, modelDownloads, openWorker] })),
+      group('Speech providers', card('Providers', { control: refresh, below: [providerList, providerForm, modelDownloads, openWorker] })),
     ],
     load,
     dispose() {

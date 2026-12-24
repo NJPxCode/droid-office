@@ -8,7 +8,7 @@ import { watchFactory } from '../factory';
 export function openSubscriptionsStatus() {
   const proxy = h('span.subs-proxy');
   const body = h('div.body.stack');
-  const hint = h('span.grow', {}, 'Manage accounts in Settings → Connections');
+  const hint = h('span.grow', {}, 'Manage accounts in Settings → Connections → Subscriptions');
   const limits = h('button.btn.sm', { type: 'button', onclick: () => openFactoryLimits() }, 'Factory Limits & Overage');
   const footer = h('footer', {}, hint, limits);
   const content = h('div.modal.subs-status', {}, windowHeader('Subscriptions', proxy), body, footer);

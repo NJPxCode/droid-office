@@ -14,22 +14,25 @@ function facts(m: DroidModelOption | undefined, id: string, why?: string): strin
   const cost = m.custom ? 'own API key, no Factory credits' : m.tokenMultiplier !== undefined ? `${multiplierLabel(m.tokenMultiplier)} credits` : '';
   return [id, m.provider, cost, m.noImages ? 'no images' : '', m.legacy ? 'legacy' : '', m.promo].filter(Boolean).join(' · ');
 }
-export function subagentModelPicker(save: (models: SubagentModel[] | undefined) => void): SubagentModelPicker {
+export function subagentModelPicker(save: (models: SubagentModel[] | undefined) => Promise<boolean>): SubagentModelPicker {
   let picked = new Map<string, string>();
   let saved: SubagentModel[] | undefined;
-  let touched = false;
+  let pending = 0;
   let models: DroidModelOption[] = [];
   let loaded: 'loading' | 'ok' | 'failed' = 'loading';
   const filter = h('input.input.sub-models-filter', { type: 'search', placeholder: 'Filter by name, id or provider', 'aria-label': 'Filter models' }) as HTMLInputElement;
   const count = h('small.sub-models-count');
   const list = h('ul.list.boxed.sub-models', { 'aria-label': 'Models leads can pick' });
-  const saveBtn = h('button.btn.sm.primary', { type: 'button' }, 'Save');
   const anyBtn = h('button.btn.sm', { type: 'button' }, 'Allow any model');
-  const revert = h('button.btn.sm.ghost', { type: 'button' }, 'Undo changes');
-  const same = () => JSON.stringify([...picked].map(([id, note]) => ({ id, ...(note.trim() ? { note: note.trim() } : {}) }))) === JSON.stringify(saved ?? []);
+  const selection = () => [...picked].map(([id, note]) => ({ id, ...(note.trim() ? { note: note.trim() } : {}) }));
+  const commit = async () => {
+    const next = selection();
+    pending++;
+    const ok = await save(next.length ? next : undefined);
+    if (!--pending && !ok) reset();
+  };
   const paintButtons = () => {
-    const changed = !same();
-    void (saveBtn.toggleAttribute('disabled', !changed), revert.classList.toggle('hidden', !changed), anyBtn.classList.toggle('hidden', !saved?.length && !picked.size));
+    anyBtn.hidden = !picked.size;
     const total = offeredModels(models, store.enabledModels, new Set(picked.keys()), store.hideNativeModels).length;
     count.textContent = loaded === 'loading' ? 'Loading Droid models…' : picked.size ? `${picked.size} picked${total ? ` of ${total}` : ''}` : loaded === 'failed' ? 'Model list unavailable' : `None picked: leads can run any of ${total}`;
   };
@@ -46,14 +49,22 @@ export function subagentModelPicker(save: (models: SubagentModel[] | undefined) 
     }) as HTMLInputElement;
     note.value = picked.get(id) ?? '';
     box.addEventListener('change', () => {
-      touched = true;
+      if (!box.checked && picked.size === 1 && !confirm('Removing the last model lets leads choose any model. Allow any model?')) {
+        box.checked = true;
+        return;
+      }
       if (box.checked) picked.set(id, note.value);
       else picked.delete(id);
       void (note.classList.toggle('hidden', !box.checked), li.classList.toggle('on', box.checked));
       if (box.checked) note.focus();
       paintButtons();
+      void commit();
     });
-    note.addEventListener('input', () => void ((touched = true), picked.set(id, note.value), paintButtons()));
+    note.addEventListener('input', () => picked.set(id, note.value));
+    note.addEventListener('change', () => void commit());
+    note.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') note.blur();
+    });
     const name = withoutGlyph(m?.displayName ?? droidDisplayName(id));
     const line = facts(m, id, reason ?? remark);
     const li = h(
@@ -87,14 +98,13 @@ export function subagentModelPicker(save: (models: SubagentModel[] | undefined) 
     list.replaceChildren(...(shown.length ? shown.map(([id, m]) => row(id, m)) : [h('li.list-row.sub-model', {}, h('span.list-meta', {}, loaded === 'loading' ? 'Loading Droid models…' : 'No model matches.'))]));
     void ((drawn = availabilityStamp()), (drawnStates = stateStamp()), paintButtons());
   };
-  const reset = () => void ((touched = false), (picked = new Map((saved ?? []).map((m) => [m.id, m.note ?? '']))), paintList());
+  const reset = () => void ((picked = new Map((saved ?? []).map((m) => [m.id, m.note ?? '']))), paintList());
   filter.addEventListener('input', paintList);
-  saveBtn.addEventListener('click', () => {
-    touched = false;
-    const next = [...picked].map(([id, note]) => ({ id, ...(note.trim() ? { note: note.trim() } : {}) }));
-    save(next.length ? next : undefined);
+  anyBtn.addEventListener('click', () => {
+    picked.clear();
+    paintList();
+    void commit();
   });
-  void (anyBtn.addEventListener('click', () => void ((touched = false), (picked = new Map()), save(undefined), paintList())), revert.addEventListener('click', reset));
   const availabilityStamp = () => {
     const now = Date.now();
     return JSON.stringify(models.map((m) => availabilityOf(m.id, store.subscriptions, now, store.factory, m)));
@@ -135,10 +145,10 @@ export function subagentModelPicker(save: (models: SubagentModel[] | undefined) 
     .catch(() => void (loaded = 'failed'))
     .finally(paintList);
   return {
-    element: h('div.stack.tight.sub-models-picker', {}, h('div.row', {}, filter, count), list, h('div.row', {}, saveBtn, anyBtn, revert)),
+    element: h('div.stack.tight.sub-models-picker', {}, h('div.row', {}, filter, count), list, h('div.row', {}, anyBtn)),
     paint(next) {
       saved = next?.map((m) => ({ ...m }));
-      if (!touched) reset();
+      if (!pending && !list.contains(document.activeElement) && JSON.stringify(selection()) !== JSON.stringify(saved ?? [])) reset();
       else paintButtons();
     },
     dispose() {

@@ -117,7 +117,7 @@ export function startTelemetry(sources: TelemetrySources, credential: string, se
     if (top) {
       modal = short(top.getAttribute('data-tel') || [...top.classList].find((c) => !/^(modal|sm|lg|xl|full)$/.test(c)) || 'dialog');
       if (modal === 'settings') {
-        const nav = top.querySelector('.settings-nav');
+        const nav = top.querySelector('.settings-tabs');
         if (nav) observer.observe(nav, { subtree: true, attributeFilter: ['aria-selected'] });
         modalPane = nav?.querySelector('[aria-selected=true]')?.id.replace(/^settings-tab-/, '') || 'search';
       } else if (modal === 'term') {

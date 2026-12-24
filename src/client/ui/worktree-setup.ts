@@ -85,6 +85,7 @@ export function worktreePanel(net: Net, hire: () => void) {
   const error = h('p.note.bad', { role: 'alert' });
   const element = h('div.wt-panel.stack', { tabindex: -1 }, heading, note, plan, editor, actions, error, workerHint);
   let draft: { floor: string; revision: string } | undefined;
+  editor.addEventListener('input', () => editor.setAttribute('data-draft', ''));
   let saving = false;
   let problem = '';
   function edit() {
@@ -138,6 +139,7 @@ export function worktreePanel(net: Net, hire: () => void) {
     heading.hidden = plan.hidden = workerHint.hidden = !ready;
     actions.hidden = !ready || !!draft;
     editor.hidden = !ready || !draft;
+    if (editor.hidden) editor.removeAttribute('data-draft');
     if (!ready || !state) {
       note.textContent = !floor ? 'Choose a project floor to set up worktrees.' : !git ? 'This floor uses a shared folder. Worktrees are only available on Git floors.' : 'Checking the floor branch…';
       return;

@@ -217,7 +217,7 @@ export function modelPicker(opts: ModelPickerOptions): ModelPicker {
     ui.offer.append(
       h(
         'button.mp-offer-btn',
-        { type: 'button', onclick: () => void (close(), window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { pane: 'connections' } }))) },
+        { type: 'button', onclick: () => void (close(), window.dispatchEvent(new CustomEvent(OPEN_SETTINGS_EVENT, { detail: { pane: 'subscriptions' } }))) },
         'Use your Claude or ChatGPT plan',
         h('span', { 'aria-hidden': 'true' }, '→'),
       ),

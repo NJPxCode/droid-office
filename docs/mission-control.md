@@ -3,7 +3,7 @@
 The building's agents live in Mission Control, the glass room under the boss office. They belong to no floor and have no desk: they see and direct the whole building. There are two kinds with a shared MCP surface and a few differences.
 
 - **The Orchestrator** is the one the office launches and owns. You tell it what you want ("get CI green on every floor", "triage the open issues across my projects and put workers on the top three", "what is everyone doing?") and it plans, hires and directs workers on any floor, answers their questions, checks their work and reports back.
-- **External bots** (⚙️ Settings → Phone & web → **Tailscale MCP**) run elsewhere, such as an OpenClaw agent, and reach the office over the owner's tailnet. They sit at the Mission Control table like the Orchestrator.
+- **External bots** (⚙️ Settings → Devices & sharing → Phone & web → **Tailscale MCP**) run elsewhere, such as an OpenClaw agent, and reach the office over the owner's tailnet. They sit at the Mission Control table like the Orchestrator.
 
 ## Shared building access
 

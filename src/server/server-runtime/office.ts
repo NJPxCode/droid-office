@@ -2197,16 +2197,18 @@ export async function startServer(cfg: Config) {
       }
       case 'leaveOnMerge.set': {
         const on = msg.on === true;
-        if (on === leaveOnMerge.on) break;
+        if (on === leaveOnMerge.on) return done();
         void (leaveOnMerge.set(on, who), toastAll(on ? `🏠 ${who} set workers to go home by themselves once their pull request merges` : `🪑 ${who} set workers whose pull request merged to stay until they're sent home`));
         if (on) for (const f of floors.values()) f.sendLandedHome();
+        done();
         break;
       }
       case 'freshMain.set': {
         const on = msg.on === true;
-        if (on === freshMain.on) break;
+        if (on === freshMain.on) return done();
         void (freshMain.set(on, who), toastAll(on ? `🌿 ${who} set fresh workers to start from the latest main` : `🌿 ${who} set fresh workers to start from the branch the checkout is on`));
         for (const f of floors.values()) f.refreshSetup();
+        done();
         break;
       }
       case 'limitAutoContinue.set': {
@@ -2245,6 +2247,7 @@ export async function startServer(cfg: Config) {
         for (const problem of problems) console.warn(problem);
         if (problems.length) return stop(problems[0]);
         if (typeof msg.on === 'boolean' && msg.on !== wasOn) toastAll(msg.on ? `🧩 ${who} turned bundled skills on` : `🧩 ${who} turned bundled skills off`);
+        done();
         break;
       }
       case 'models.enable':
@@ -2325,9 +2328,10 @@ export async function startServer(cfg: Config) {
         if (err) return stop(err);
         if (before.memoryChecks !== subagents.settings.memoryChecks) {
           toastAll(`${who} changed memory reminders`);
-          break;
+          return done();
         }
         toastAll(before.on !== subagents.settings.on ? (subagents.settings.on ? `🧭 ${who} let workers hire subagents` : `🧭 ${who} turned subagents off: nobody hires new ones`) : `🧭 ${who} changed the Subagents settings`);
+        done();
         break;
       }
       case 'prompts.set': {
@@ -2348,6 +2352,7 @@ export async function startServer(cfg: Config) {
         const err = prompts.setAgent(choice, who);
         if (err) return stop(err);
         toastAll(choice ? `🤖 ${who} set the office’s default worker` : `🤖 ${who} put the office’s default worker back to Droid’s own default`);
+        done();
         break;
       }
       case 'worktreeSetup.get': {
@@ -2376,6 +2381,7 @@ export async function startServer(cfg: Config) {
         if (err) return stop(err);
         const now = machine.limit;
         toastAll(limit !== undefined ? `⚙️ ${who} set the worker limit to ${now}` : now === undefined ? `⚙️ ${who} took the worker limit off` : `⚙️ ${who} put the worker limit back to ${now} (--max-workers)`);
+        done();
         break;
       }
       case 'factory.connect':

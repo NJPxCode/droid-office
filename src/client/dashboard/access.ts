@@ -95,7 +95,7 @@ export function createDashboardAccess(connection: DashboardConnection, paint: ()
       where === 'local'
         ? []
         : [
-            h('span', {}, 'On the office’s computer, open ', h('b', {}, '⚙️ Settings → Phone & web → Web companion'), '.'),
+            h('span', {}, 'On the office’s computer, open ', h('b', {}, '⚙️ Settings → Devices & sharing → Phone & web → Web companion'), '.'),
             h('span', {}, 'Click ', h('b', {}, 'Copy pairing link'), ' beside Tailscale HTTPS, then paste the complete link into this browser.'),
             h('span', {}, 'Choose ', h('b', {}, 'Pair this browser'), ' before refreshing, then bookmark the page.'),
           ]
@@ -145,7 +145,7 @@ export function createDashboardAccess(connection: DashboardConnection, paint: ()
       off: () => [
         h('div.dash-gate-icon', {}, icon('power', 28)),
         h('h2', {}, 'The web companion is off'),
-        h('p', {}, 'It’s turned off on the office’s computer, in ', h('b', {}, '⚙️ Settings → Phone & web → Web companion'), '. Paired browsers stay paired, and this page opens by itself once it’s back on.'),
+        h('p', {}, 'It’s turned off on the office’s computer, in ', h('b', {}, '⚙️ Settings → Devices & sharing → Phone & web → Web companion'), '. Paired browsers stay paired, and this page opens by itself once it’s back on.'),
         h('div.row.dash-gate-actions', {}, retry),
       ],
       ended: () => [h('div.spinner')],

@@ -1,11 +1,11 @@
 import { visibleModels } from '../../shared/model-visibility';
-import type { Net } from '../net';
+import type { Save } from './settings/autosave';
 import { store } from '../state';
 import { h } from './dom';
 import { toggle } from './kit';
 import { modelLogo } from './model-logo';
 import { droidCatalogue, pickerModel, type DroidModelOption } from './models';
-export function enabledModelSettings(net: Net, onSummary?: (summary: string) => void): { element: HTMLElement; dispose: () => void } {
+export function enabledModelSettings(save: Save): { element: HTMLElement; dispose: () => void } {
   let models: DroidModelOption[] = [];
   let loading = true;
   let failed = false;
@@ -15,10 +15,11 @@ export function enabledModelSettings(net: Net, onSummary?: (summary: string) => 
   const error = h('p.field-error', { hidden: true });
   const list = h('div.list.boxed.model-visibility-list', { 'aria-label': 'Enabled models' });
   const send = async (id: string | null, on: boolean) => {
-    const result = await net.request({ t: 'models.enable', id, on });
-    if (disposed) return;
-    void ((error.hidden = result.ok), (error.textContent = result.ok ? '' : (result.error ?? 'Could not save model visibility.')));
-    if (!result.ok) paint();
+    error.hidden = true;
+    const ok = await save(() => ({ t: 'models.enable', id, on }), paint);
+    if (disposed || ok) return;
+    error.hidden = false;
+    error.textContent = 'Could not change which models are enabled.';
   };
   const all = h('button.btn.sm', { type: 'button', onclick: () => void send(null, true) }, 'Select all');
   const none = h('button.btn.sm', { type: 'button', onclick: () => void send(null, false) }, 'Disable all');
@@ -28,7 +29,6 @@ export function enabledModelSettings(net: Net, onSummary?: (summary: string) => 
     const hideNative = store.hideNativeModels;
     const enabled = new Set(visibleModels(models, store.enabledModels, hideNative).map((m) => m.id));
     const summary = enabled.size === models.length ? 'All enabled' : `${enabled.size} of ${models.length} enabled`;
-    onSummary?.(loading || failed ? '' : summary);
     const focused = list.contains(document.activeElement) ? document.activeElement?.id : undefined;
     const query = search.value.trim().toLowerCase();
     const matches = models.filter((m) => `${m.id} ${m.displayName} ${pickerModel(m).group} ${m.provider ?? ''}`.toLowerCase().includes(query));

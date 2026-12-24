@@ -1,6 +1,6 @@
 # Local telemetry
 
-On the computer running the office, open **Settings → Office & floors → Local telemetry** in Companion or the 3D Office. The switch defaults to off. Turning it on starts recording immediately across all floors. Both views show the same recording state, host folder, size and oldest retained event. Paired browsers can see the status but can’t manage recording or files.
+On the computer running the office, open **Settings → Office & floors → Updates & diagnostics → Local telemetry** in Companion or the 3D Office. The switch defaults to off. Turning it on starts recording immediately across all floors. Both views show the same recording state, host folder, size and oldest retained event. Paired browsers can see the status but can’t manage recording or files.
 
 **Open folder** opens it on the host. Turning recording off flushes pending server events and leaves the logs readable. **Delete all…** stops recording and deletes the event files after confirmation. Neither action changes transcripts, sessions or guest audit history.
 

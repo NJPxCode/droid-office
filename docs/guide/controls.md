@@ -20,7 +20,7 @@
 | F | Hang a picture from your computer or the web on a wall (scroll to size it, click to hang it) |
 | Q | Put back the issue card you're carrying |
 | G / 1–6 | Emote: hold G for the wheel (point and let go) or press 1–6 to wave, give a thumbs up, clap, dance, point or facepalm; it plays on your character. With the wand drawn, 1–5 are its spells: Lumos, swish and flick, sparkler, ship it, run the build. With the Magnum drawn they're its tricks: Pendulum, Showroom, Jackpot, Quickstep, Halo, Meteor |
-| 7 | Draw the droid wand, or the .44 Magnum if you picked it in ⚙️ Settings → You (or put it away; mash it to cancel one into the other); tap left-click on a worker to open its terminal, hold for 0.75s and release to dismiss it; either opens a laptop screen's UI from any distance |
+| 7 | Draw the droid wand, or the .44 Magnum if you picked it in ⚙️ Settings → Look & sound → Character & controls (or put it away; mash it to cancel one into the other); tap left-click on a worker to open its terminal, hold for 0.75s and release to dismiss it; either opens a laptop screen's UI from any distance |
 | / | Search every terminal on your floor |
 | Tab | The ☰ menu: every window, and what shows on screen |
 | Esc | Close any window and get back to looking around. In a terminal, Esc goes to the program (to back out of a menu or interrupt the agent) |

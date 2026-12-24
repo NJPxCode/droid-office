@@ -24,7 +24,7 @@ The Orchestrator and external Tailscale bots are building agents, visible in Mis
 - In the web/Mac companion, pick the pinned Orchestrator row or press ⌘O.
 - Settings → Orchestrator controls on/off, model, effort, the brief and Restart.
 - Android Home → Mission Control opens the Orchestrator or a bot. Me → Orchestrator opens its settings.
-- Settings → Phone & web → Tailscale MCP manages external bots.
+- Settings → Devices & sharing → Phone & web → Tailscale MCP manages external bots.
 
 ## Driving it with window.office, Playwright and android-testing
 

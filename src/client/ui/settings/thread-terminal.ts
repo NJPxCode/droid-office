@@ -64,22 +64,20 @@ export function threadRows() {
     groups: [
       group(
         'Reading',
-        card('Text size', { desc: desc('How big a conversation reads. Tool rows, code and the message box scale with it.'), control: textSize.row }),
-        card('Font', { desc: desc('The typeface for messages and thinking. Code, diffs and tool rows keep their own.'), control: font.row }),
-        card('Spacing', { desc: desc('The room between messages, and between the lines of one.'), control: spacing.row }),
-        card('Column width', { desc: desc('How wide the conversation runs. The message box and plan follow it.'), control: width.row }),
+        card('Text size', { desc: desc('Scales messages, code, tools and the composer.'), control: textSize.row }),
+        card('Font', { desc: desc('Applies to messages and thinking. Code and tools keep their fonts.'), control: font.row }),
+        card('Spacing', { desc: desc('Adjust line height and gaps between messages.'), control: spacing.row }),
+        card('Column width', { desc: desc('Sets the width of the conversation, plan and composer.'), control: width.row }),
       ),
       group(
         'Tools & thinking',
         card('Work between replies', {
-          desc: desc(
-            'The tool calls and thoughts a worker runs between its messages. Folded, finished work closes under one line you can open (“Worked for 23s”), while work still running shows each step. Failures, handoffs and files to preview stay outside the fold, and work waiting on you stays open.',
-          ),
+          desc: desc('Fold completed steps into one line. Live work, failures, handoffs, previews and questions stay visible.'),
           control: work.row,
         }),
         card('Tool steps', { desc: desc('When Droid groups tool calls under a statement, show one line you can open instead of each call underneath.'), control: steps.row }),
         card('Tool calls', { desc: desc('Whether commands, edits and subagent results start open or folded. A row you open or close yourself stays as you left it.'), control: tools.row }),
-        card('Thinking', { desc: desc('Whether a finished thought starts hidden, folded or open. Hidden, a live thought shows only how long it has run.'), control: thinking.row }),
+        card('Thinking', { desc: desc('Choose how finished thoughts appear. Hidden shows only a timer during thinking.'), control: thinking.row }),
       ),
       group(null, card('Restore Thread defaults', { desc: desc('Put every Thread setting back to how it came.'), control: restore })),
     ],
@@ -150,10 +148,10 @@ export function terminalRows(net: Net) {
     groups: [
       group(
         'Text',
-        card('Terminal text size', { desc: desc('How big terminal text draws. The A− and A+ buttons over a terminal change it too.'), control: h('div.volume', {}, size, sizeValue) }),
-        card('Line spacing', { desc: desc('The room between rows of text. Compact fits the most rows on screen.'), control: lineHeight.row }),
+        card('Terminal text size', { desc: desc('Also adjustable with A− and A+ above a terminal.'), control: h('div.volume', {}, size, sizeValue) }),
+        card('Line spacing', { desc: desc('Use Compact to fit more rows on screen.'), control: lineHeight.row }),
         card('GPU text', {
-          desc: desc('Draws streaming output with WebGL, using a third to three quarters less CPU. Selection, Find, history and images still draw as text. Applies to terminals opened afterwards.'),
+          desc: desc('Use WebGL to reduce CPU use in newly opened terminals.'),
           control: gpu.el,
         }),
       ),
@@ -166,9 +164,7 @@ export function terminalRows(net: Net) {
       group(
         'Keyboard',
         card('Option key', {
-          desc: desc(
-            'On a Mac, Sends Meta makes Option+letter a Meta shortcut, such as Option+B and Option+F to jump by word in a shell. Types characters lets Option type what your keyboard layout puts on it, such as @ or € on many European layouts. Option+Arrow and Option+Delete move and delete by word either way.',
-          ),
+          desc: desc('Use Option for shell shortcuts or special characters like @ and €. Option+Arrow and Option+Delete still work by word.'),
           control: option.row,
         }),
       ),

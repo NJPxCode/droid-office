@@ -243,7 +243,8 @@ function buildFields(id: string, key: string | undefined, initialModel: string |
   };
   const fill = () => {
     const selected = wantedModel;
-    hint.textContent = catalogue ? OVERRIDE_HINT : LOADING_HINT;
+    const readyHint = key === undefined ? '' : OVERRIDE_HINT;
+    hint.textContent = catalogue ? readyHint : LOADING_HINT;
     void fetchCatalogue()
       .then(({ models }) => {
         const resolved = models.find((m) => m.id === selected);
@@ -251,7 +252,7 @@ function buildFields(id: string, key: string | undefined, initialModel: string |
         const keep = !selected || hidden ? undefined : selected;
         const listed = models.map(pickerModel);
         void (picker.setModels(keep && !resolved ? [unlisted(keep), ...listed] : listed, defaultOption(defaultModel(), models)), picker.set(keep ?? ''));
-        void ((hint.textContent = models.length ? OVERRIDE_HINT : 'No Droid models found in the office settings — the worker runs the global default.'), applyEfforts(hydrated), (hydrated = true));
+        void ((hint.textContent = models.length ? readyHint : 'No Droid models found in the office settings — the worker runs the global default.'), applyEfforts(hydrated), (hydrated = true));
       })
       .catch(() => {
         void (picker.setModels(selected ? [unlisted(selected)] : [], SETTINGS_DEFAULT), picker.set(selected ?? ''), (hint.textContent = 'Model list unavailable; the worker runs the global default.'), applyEfforts(hydrated));

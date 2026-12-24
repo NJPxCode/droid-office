@@ -95,7 +95,10 @@ export function connectionsRows(net: Net) {
   const benchmarksGroup = group('Model benchmarks', card('Artificial Analysis', benchmarks.card));
   const jira = jiraSection(net);
   return {
-    groups: [group('Factory', card('Droid', droid.parts), card('Factory API key', factoryKey.key)), subscriptions.unsupported, subscriptionGroup, benchmarksGroup, geminiGroup, jira.element],
+    groups: [group('Factory', card('Droid', droid.parts), card('Factory API key', factoryKey.key))],
+    subscriptions: [subscriptions.unsupported, subscriptionGroup],
+    services: [geminiGroup, benchmarksGroup],
+    jira: [jira.element],
     dispose: () => void (factoryKey.dispose(), gemini.dispose(), benchmarks.dispose(), subscriptions.dispose(), droid.dispose(), jira.dispose()),
   };
 }

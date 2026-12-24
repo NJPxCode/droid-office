@@ -12,7 +12,7 @@ POST https://<office Mac's MagicDNS name>:<port>/office/images
 GET  https://<office Mac's MagicDNS name>:<port>/office/images/<id>
 ```
 
-Settings → **Phone & web** → **Tailscale MCP** shows the exact URL. The port is 8443 unless something else already serves it. It stays the same across restarts.
+Settings → **Devices & sharing** → **Phone & web** → **Tailscale MCP** shows the exact URL. The port is 8443 unless something else already serves it. It stays the same across restarts.
 
 The endpoint is [MCP Streamable HTTP](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#streamable-http), served **stateless**: there is no session id, and every request is independent. `GET` (a server-to-client stream) and `DELETE` (closing a session) answer `405`. The office implements protocol revisions `2025-06-18` and newer with the official MCP TypeScript SDK.
 
@@ -514,7 +514,7 @@ Read a floor's Whiteboard cards (Markdown/HTML, state, marks, CHANGED pieces, an
 
 ## Grok Bot webhook push
 
-When a bot is marked as a **Grok Bot** in Settings → **Phone & web** → **Tailscale MCP**, the office attaches a per-bot HTTPS JSON webhook URL and `Authorization: Bearer` token to that bot in mode-`0600` `.droid-office/remote-workers.json` (the token is never returned over `/api/remote-mcp` or WebSocket state). Named keys on that bot share its identity and webhook; other bots stay polling-only.
+When a bot is marked as a **Grok Bot** in Settings → **Devices & sharing** → **Phone & web** → **Tailscale MCP**, the office attaches a per-bot HTTPS JSON webhook URL and `Authorization: Bearer` token to that bot in mode-`0600` `.droid-office/remote-workers.json` (the token is never returned over `/api/remote-mcp` or WebSocket state). Named keys on that bot share its identity and webhook; other bots stay polling-only.
 
 The office sends an HTTP `POST` (`Content-Type: application/json`, `Authorization: Bearer <token>`, redirects refused, 15 s timeout) whenever:
 

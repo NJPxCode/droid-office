@@ -6,7 +6,7 @@ It does not launch a local Droid or invent a local terminal.
 
 ## Turn it on and connect a bot
 
-It is on by default. Open ⚙️ Settings → **Phone & web** → **Tailscale MCP**:
+It is on by default. Open ⚙️ Settings → **Devices & sharing** → **Phone & web** → **Tailscale MCP**:
 
 - The switch turns the endpoint on or off. On, the office serves it on your tailnet
   by itself; off, it removes its Tailscale Serve mapping and closes the listener.

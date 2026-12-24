@@ -1,45 +1,53 @@
-export type SettingsPane = 'you' | 'sound' | 'graphics' | 'appearance' | 'thread' | 'terminal' | 'workers' | 'models' | 'subagents' | 'orchestrator' | 'connections' | 'voice' | 'office' | 'phone' | 'sharing';
+export type SettingsPane =
+  | 'quick'
+  | 'guidance'
+  | 'subscriptions'
+  | 'services'
+  | 'jira'
+  | 'visibility'
+  | 'app'
+  | 'you'
+  | 'sound'
+  | 'graphics'
+  | 'appearance'
+  | 'thread'
+  | 'terminal'
+  | 'workers'
+  | 'models'
+  | 'subagents'
+  | 'orchestrator'
+  | 'connections'
+  | 'voice'
+  | 'office'
+  | 'phone'
+  | 'sharing';
 export type SettingsSection = 'Personal' | 'Workers' | 'Office';
-export type PaneDef = { id: SettingsPane; icon: string; label: string; section: SettingsSection; scope: string; blurb: string };
+export type PaneDef = { id: SettingsPane; label: string; section: SettingsSection };
 export const SETTINGS_PANES: PaneDef[] = [
-  { id: 'you', icon: '🧍', label: 'You', section: 'Personal', scope: '3D Office', blurb: 'Your character, what you hold and the mouse.' },
-  { id: 'sound', icon: '🔊', label: 'Sound & alerts', section: 'Personal', scope: '3D Office', blurb: 'How loud the office is for you, and how it tells you a worker needs you.' },
-  { id: 'graphics', icon: '🖥️', label: 'Display', section: 'Personal', scope: '3D Office', blurb: 'How this screen draws the office.' },
-  { id: 'appearance', icon: '🎨', label: 'Appearance', section: 'Personal', scope: 'Companion', blurb: 'The companion’s theme, wallpaper, glass and motion. Kept in this browser.' },
-  { id: 'thread', icon: '💬', label: 'Thread', section: 'Personal', scope: 'Just you', blurb: 'How worker conversations read: text, spacing, and how much of their tools and thinking shows. Kept in this browser.' },
-  { id: 'terminal', icon: '⌨️', label: 'Terminal', section: 'Personal', scope: 'Browser & office', blurb: 'How terminals look and scroll in this browser, and how new shells mark prompts across the office.' },
-  { id: 'workers', icon: '🤖', label: 'Workers', section: 'Workers', scope: 'Everyone', blurb: 'Where new workers start, how many run, when they leave and what the office tells them.' },
-  { id: 'models', icon: '🧠', label: 'Models', section: 'Workers', scope: 'Browser & office', blurb: 'The model a worker starts on, and which models the pickers offer.' },
-  { id: 'subagents', icon: '🧭', label: 'Subagents & visits', section: 'Workers', scope: 'Everyone', blurb: 'Workers that hire workers at the desks near them, and workers visiting each other’s desks.' },
-  { id: 'orchestrator', icon: '◈', label: 'Orchestrator', section: 'Workers', scope: 'Office-wide', blurb: 'The building’s own agent in Mission Control: whether it runs, the model it runs on, its conversation and its brief.' },
-  {
-    id: 'connections',
-    icon: '🔌',
-    label: 'Connections',
-    section: 'Office',
-    scope: 'Office-wide',
-    blurb: 'Droid and Factory, the Claude or ChatGPT plans you already pay for, Gemini and Jira. Connect once; every floor uses them.',
-  },
-  {
-    id: 'voice',
-    icon: '📞',
-    label: 'Voice calls',
-    section: 'Office',
-    scope: 'Office-wide',
-    blurb: 'Typed calls with narrated replies: voice profiles, speech providers, and the rewrite model.',
-  },
-  {
-    id: 'office',
-    icon: '🏢',
-    label: 'Office & floors',
-    section: 'Office',
-    scope: 'Office & current floor',
-    blurb: 'Worktree setup for this floor, workspace folder, weather, app updates, local telemetry and source hot reload.',
-  },
-  { id: 'phone', icon: '📱', label: 'Phone & web', section: 'Office', scope: 'Your devices', blurb: 'Droid Office for Android, the web companion, and bots on your Tailscale devices.' },
-  { id: 'sharing', icon: '🔗', label: 'Sharing & chat', section: 'Office', scope: 'Office-wide', blurb: 'Share links for guests and how you appear in floor chat.' },
+  { id: 'quick', label: 'Quick settings', section: 'Personal' },
+  { id: 'guidance', label: 'Worker prompts, skills & labels', section: 'Workers' },
+  { id: 'visibility', label: 'Enabled models', section: 'Workers' },
+  { id: 'subscriptions', label: 'Subscriptions', section: 'Office' },
+  { id: 'services', label: 'AI services', section: 'Office' },
+  { id: 'jira', label: 'Jira', section: 'Office' },
+  { id: 'app', label: 'Updates & diagnostics', section: 'Office' },
+  { id: 'you', label: 'Character & controls', section: 'Personal' },
+  { id: 'sound', label: 'Sound & alerts', section: 'Personal' },
+  { id: 'graphics', label: 'Display', section: 'Personal' },
+  { id: 'appearance', label: 'Appearance', section: 'Personal' },
+  { id: 'thread', label: 'Thread', section: 'Personal' },
+  { id: 'terminal', label: 'Terminal', section: 'Personal' },
+  { id: 'workers', label: 'Workers', section: 'Workers' },
+  { id: 'models', label: 'Models', section: 'Workers' },
+  { id: 'subagents', label: 'Subagents & visits', section: 'Workers' },
+  { id: 'orchestrator', label: 'Orchestrator', section: 'Workers' },
+  { id: 'connections', label: 'Connections', section: 'Office' },
+  { id: 'voice', label: 'Voice calls', section: 'Office' },
+  { id: 'office', label: 'Office & floors', section: 'Office' },
+  { id: 'phone', label: 'Phone & web', section: 'Office' },
+  { id: 'sharing', label: 'Sharing & chat', section: 'Office' },
 ];
-const SETTINGS_PANE_ALIASES: Record<string, SettingsPane> = { calls: 'voice', factory: 'connections', subscriptions: 'connections', building: 'office', notify: 'sound' };
+const SETTINGS_PANE_ALIASES: Record<string, SettingsPane> = { calls: 'voice', factory: 'connections', building: 'office', notify: 'sound' };
 export const resolveSettingsPane = (want: string | undefined): SettingsPane | undefined =>
   !want ? undefined : (SETTINGS_PANES.find((p) => p.id === want)?.id ?? (Object.hasOwn(SETTINGS_PANE_ALIASES, want) ? SETTINGS_PANE_ALIASES[want] : undefined));
 /** The pane a `#settings=<pane or alias>` link opens. */
@@ -89,15 +97,15 @@ export const SETTINGS_CARDS = [
   { pane: 'workers', title: 'Droid Core fallback', keywords: 'droid core fallback block allow downgrade standard usage limit model' },
   { pane: 'workers', title: 'Restart paused workers when', keywords: 'restart resume paused workers usage limit standard droid core either reset' },
   { pane: 'office', title: 'Worktree setup', keywords: 'worktree worktrees work tree setup install command copy files new worker floor automatic .droid-office.json' },
-  { pane: 'workers', title: 'Prompts', keywords: 'prompts edit wording handoffs reviews sign writer subagent visit brief' },
-  { pane: 'workers', title: 'Bundled skills', keywords: 'bundled skills full-send full-stop council review-loop file-pr babysit-pr leaving-pr-comments whiteboard-droid-office slash commands workflows' },
-  { pane: 'workers', title: 'Review model', keywords: 'review loop reviewer model review-loop full-send full-stop sol' },
-  { pane: 'workers', title: 'Memory reminders', keywords: 'gemini decisions model memory steer messages thoughts terminal google' },
-  { pane: 'workers', title: 'Worker labels', keywords: 'subject task summary activity sign writer model reasoning interval refresh conversation' },
+  { pane: 'guidance', title: 'Prompts', keywords: 'prompts edit wording handoffs reviews sign writer subagent visit brief' },
+  { pane: 'guidance', title: 'Bundled skills', keywords: 'bundled skills full-send full-stop council review-loop file-pr babysit-pr leaving-pr-comments whiteboard-droid-office slash commands workflows' },
+  { pane: 'guidance', title: 'Review model', keywords: 'review loop reviewer model review-loop full-send full-stop sol' },
+  { pane: 'guidance', title: 'Memory reminders', keywords: 'gemini decisions model memory steer messages thoughts terminal google' },
+  { pane: 'guidance', title: 'Worker labels', keywords: 'subject task summary activity sign writer model reasoning interval refresh conversation' },
   { pane: 'models', title: 'Default worker', keywords: 'default worker model effort agent new hire' },
   { pane: 'models', title: 'Remember models at desks', keywords: 'remember seat desk model effort hire' },
-  { pane: 'models', title: 'Hide native Factory models', keywords: 'native factory hosted built-in custom droidproxy byok only auto turn off' },
-  { pane: 'models', title: 'Enabled models', keywords: 'models enable disable select all hide hidden shown pickers visibility list' },
+  { pane: 'visibility', title: 'Hide native Factory models', keywords: 'native factory hosted built-in custom droidproxy byok only auto turn off' },
+  { pane: 'visibility', title: 'Enabled models', keywords: 'models enable disable select all hide hidden shown pickers visibility list' },
   { pane: 'subagents', title: 'Office MCP', keywords: 'droid office mcp tools subagents whiteboard cards visits on off' },
   { pane: 'subagents', title: 'Build app cards automatically', keywords: 'app cards build npm vite react whiteboard install automatic on off' },
   { pane: 'subagents', title: 'Workers can open cards beside you', keywords: 'present whiteboard card companion split pane beside auto open' },
@@ -115,21 +123,23 @@ export const SETTINGS_CARDS = [
   { pane: 'orchestrator', title: 'Orchestrator brief', keywords: 'orchestrator brief prompt instructions edit mission control' },
   { pane: 'connections', title: 'Droid', keywords: 'droid version update sign in install agent account factory' },
   { pane: 'connections', title: 'Factory API key', keywords: 'factory api key connect cloud computers sessions credits ci autowiki' },
-  { pane: 'connections', title: 'DroidProxy', keywords: 'droidproxy subscriptions claude chatgpt plan menu bar install start' },
-  { pane: 'connections', title: 'Accounts', keywords: 'subscription accounts claude chatgpt plans usage connect remove' },
-  { pane: 'connections', title: 'Models in Droid', keywords: 'subscription models droidproxy droid list update' },
-  { pane: 'connections', title: 'Artificial Analysis', keywords: 'artificial analysis benchmarks intelligence engineering index cost per task api key team_models' },
-  { pane: 'connections', title: 'Gemini API', keywords: 'gemini api key decision decisions google aistudio connect replace disconnect benchmarks model names noise gate wakeup wake filter inter-agent chatter batch hold lead nudge' },
-  { pane: 'connections', title: 'Jira', keywords: 'jira connect atlassian account tickets issue board' },
-  { pane: 'connections', title: "This floor's Jira epic", keywords: 'jira epic floor issue board tickets' },
+  { pane: 'subscriptions', title: 'DroidProxy', keywords: 'droidproxy subscriptions claude chatgpt plan menu bar install start' },
+  { pane: 'subscriptions', title: 'Accounts', keywords: 'subscription accounts claude chatgpt plans usage connect remove' },
+  { pane: 'subscriptions', title: 'Models in Droid', keywords: 'subscription models droidproxy droid list update' },
+  { pane: 'services', title: 'Artificial Analysis', keywords: 'artificial analysis benchmarks intelligence engineering index cost per task api key team_models' },
+  { pane: 'services', title: 'Gemini API', keywords: 'gemini api key decision decisions google aistudio connect replace disconnect benchmarks model names noise gate wakeup wake filter inter-agent chatter batch hold lead nudge' },
+  { pane: 'jira', title: 'Jira', keywords: 'jira connect atlassian account tickets issue board' },
+  { pane: 'jira', title: "This floor's Jira epic", keywords: 'jira epic floor issue board tickets' },
   { pane: 'voice', title: 'Voice profile', keywords: 'voice call narration preset personality custom shinobu logic inosuke plain' },
   { pane: 'voice', title: 'Providers', keywords: 'voice audio tts fish add setup test phrase local model download kokoro drama' },
+  { pane: 'voice', title: 'Test phrase', keywords: 'voice listen play speech preview sample audio' },
+  { pane: 'voice', title: 'Rewrite model key', keywords: 'narration api token credentials' },
   { pane: 'voice', title: 'Rewrite model', keywords: 'voice call narration rewrite muse ember openrouter glm model key' },
   { pane: 'office', title: 'Workspace folder', keywords: 'workspace folder projects elevator floors git look for' },
   { pane: 'office', title: 'Outside', keywords: 'outside sky weather clock time city' },
-  { pane: 'office', title: 'Host desktop app', keywords: 'host desktop mac app update version install restart' },
-  { pane: 'office', title: 'Local telemetry', keywords: 'usage diagnostics clicks errors performance logs recording mcp' },
-  { pane: 'office', title: 'Source hot reload', keywords: 'source hot reload development build reload local vite developer' },
+  { pane: 'app', title: 'Host desktop app', keywords: 'host desktop mac app update version install restart' },
+  { pane: 'app', title: 'Local telemetry', keywords: 'usage diagnostics clicks errors performance logs recording mcp' },
+  { pane: 'app', title: 'Source hot reload', keywords: 'source hot reload development build reload local vite developer' },
   { pane: 'phone', title: 'Droid Office for Android', keywords: 'android phone pair pairing qr app mobile' },
   { pane: 'phone', title: 'Web companion', keywords: 'web companion dashboard browser pair desktop link' },
   { pane: 'phone', title: 'Tailscale MCP', keywords: 'tailscale mcp external remote bot openclaw grok grokbot agent serve url key connection' },
@@ -138,22 +148,29 @@ export const SETTINGS_CARDS = [
 ] as const satisfies readonly CardDef[];
 export type SettingsCardTitle = (typeof SETTINGS_CARDS)[number]['title'];
 export type SettingsHit = { pane: SettingsPane; title: SettingsCardTitle };
+const normalize = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/[’']/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+const searchIndex = SETTINGS_CARDS.map(({ pane, title, keywords }) => {
+  const label = SETTINGS_PANES.find((p) => p.id === pane)!.label;
+  return { pane, title, name: normalize(title), tags: normalize(keywords), category: normalize(label) };
+});
+
 export function searchSettings(query: string): SettingsHit[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  if (!words.length) return [];
-  const paneOf = new Map(SETTINGS_PANES.map((p) => [p.id, p]));
-  return SETTINGS_CARDS.filter((c) => {
-    const pane = paneOf.get(c.pane)!;
-    const hay = `${c.title} ${pane.label} ${pane.section} ${c.keywords}`.toLowerCase();
-    return words.every((w) => hay.includes(w));
-  }).map((c) => ({ pane: c.pane, title: c.title }));
-}
-export function settingsPaneAfter(current: SettingsPane, key: string): SettingsPane | null {
-  const panes = SETTINGS_PANES;
-  if (key === 'Home') return panes[0].id;
-  if (key === 'End') return panes[panes.length - 1].id;
-  const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[key];
-  if (!step) return null;
-  const i = panes.findIndex((p) => p.id === current);
-  return i < 0 ? null : panes[(i + step + panes.length) % panes.length].id;
+  const term = normalize(query);
+  if (!term) return [];
+  const words = term.split(' ');
+  const matches = (text: string) => words.every((word) => text.includes(word));
+  return searchIndex
+    .filter(({ name, category, tags }) => matches(`${name} ${category} ${tags}`))
+    .map(({ pane, title, name, tags, category }) => ({
+      pane,
+      title,
+      score: name === term ? 0 : name.startsWith(term) ? 1 : matches(name) ? 2 : tags.includes(term) ? 3 : category === term ? 4 : 5,
+    }))
+    .sort((a, b) => a.score - b.score)
+    .map(({ pane, title }) => ({ pane, title }));
 }

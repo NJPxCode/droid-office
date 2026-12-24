@@ -1,6 +1,6 @@
 # OpenAI-compatible worker-label endpoints
 
-In **Settings → Workers → Worker labels**, select **OpenAI-compatible endpoint** to
+In **Settings → Hiring & behavior → Prompts, skills & labels → Worker labels**, select **OpenAI-compatible endpoint** to
 generate worker task subjects and one-line summaries against any server that
 speaks OpenAI's `POST /v1/chat/completions` format, with no local script paths,
 Droid CLI, or Factory API key required.
@@ -18,7 +18,7 @@ Droid CLI, or Factory API key required.
 3. Add an **API key** (`Authorization: Bearer`) when your endpoint requires one.
    Local servers such as Ollama and LM Studio usually leave this blank.
 4. Click **Test endpoint** to verify connectivity and inspect a sample generated
-   label before or after pressing **Save**.
+   label before or after pressing **Apply configuration**.
 
 ## Security & behavior
 

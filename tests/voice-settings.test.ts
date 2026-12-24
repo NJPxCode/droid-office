@@ -59,5 +59,5 @@ test('bundled Fish is listed but cannot synthesize without its private key', asy
 test('settings search finds the current rewrite and Gemini cards', () => {
   assert.equal(resolveSettingsPane('voice'), 'voice');
   assert.equal(searchSettings('rewrite model')[0]?.pane, 'voice');
-  assert.equal(searchSettings('gemini api')[0]?.pane, 'connections');
+  assert.equal(searchSettings('gemini api')[0]?.pane, 'services');
 });

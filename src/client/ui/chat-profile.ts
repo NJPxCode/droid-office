@@ -22,19 +22,37 @@ async function thumbnail(file: File) {
 export function chatProfileForm() {
   let picture: string | undefined;
   let ready = false;
+  let initial: ChatOwnerProfile | undefined;
   const name = h('input.input', { id: 'chat-display-name', type: 'text', maxlength: CHAT_NAME_MAX, placeholder: 'Owner' });
   const picker = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif', hidden: true, 'aria-label': 'Chat profile picture' });
   const preview = h('span.fc-face.chat-profile-preview', { 'data-color': 'owner', 'aria-hidden': 'true' });
   const choose = h('button.btn.sm', { type: 'button', onclick: () => picker.click() }, 'Choose picture…');
   const remove = h('button.btn.sm.ghost', { type: 'button' }, 'Remove picture');
   const save = h('button.btn.primary', { type: 'submit' }, 'Save profile');
+  const cancel = h(
+    'button.btn.ghost',
+    {
+      type: 'button',
+      onclick: () => {
+        if (initial) apply(initial);
+        status.textContent = '';
+        paint(false);
+      },
+    },
+    'Cancel',
+  );
   const status = h('span.setting-meta', { role: 'status' });
-  const form = h('form.stack', {}, h('div.field', {}, h('label', { for: name.id }, 'Display name'), name), h('div.row.wrap', {}, preview, picker, choose, remove), h('div.row.wrap', {}, save, status));
+  const form = h('form.stack', {}, h('div.field', {}, h('label', { for: name.id }, 'Display name'), name), h('div.row.wrap', {}, preview, picker, choose, remove), h('div.row.wrap', {}, save, cancel, status));
   const paint = (busy: boolean) => {
     void ((name.disabled = choose.disabled = save.disabled = busy), (remove.hidden = !picture), (remove.disabled = busy));
+    const dirty = !!initial && (initial.name !== name.value || initial.picture !== picture);
+    form.toggleAttribute('data-draft', dirty);
+    save.hidden = cancel.hidden = !dirty;
+    cancel.disabled = busy;
+    if (!busy && dirty && status.textContent === 'Profile saved.') status.textContent = '';
     preview.replaceChildren(picture ? h('img', { src: picture, alt: '' }) : (Array.from(name.value.trim())[0] ?? 'O'));
   };
-  const apply = (profile: ChatOwnerProfile) => void ((name.value = profile.name), (picture = profile.picture), (ready = true));
+  const apply = (profile: ChatOwnerProfile) => void ((initial = profile), (name.value = profile.name), (picture = profile.picture), (ready = true));
   const load = async () => {
     void (paint(true), (status.textContent = 'Loading profile…'));
     try {
@@ -63,7 +81,7 @@ export function chatProfileForm() {
   });
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (save.disabled) return;
+    if (save.disabled || save.hidden) return;
     void (paint(true), (status.textContent = 'Saving…'));
     try {
       const res = await fetch(withToken(CHAT_PROFILE_PATH), { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: name.value, picture }) });

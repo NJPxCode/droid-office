@@ -7,6 +7,7 @@ import { GUN_SKINS } from '../../gun-skins';
 import { askNotifyPermission, notifyPermission } from '../../notify';
 import { store, type Sidearm } from '../../state';
 import { h } from '../dom';
+import { preferenceInput, type Save } from './autosave';
 import { openHostUpdate } from '../host-update';
 import { hotReloadSettings } from '../hot-reload';
 import { confirmDialog } from '../prompt';
@@ -202,7 +203,7 @@ export function officeDisplayRows(office: OfficeSettings) {
     sound: [
       group(
         'Volume',
-        card('Office sounds', { desc: desc('Typing, thunder and the rest of the room. Muting it silences alerts too.'), control: soundRow }),
+        card('Office sounds', { desc: desc('Typing, weather and room sounds. Muting also silences alerts.'), control: soundRow }),
         card('Jukebox', { desc: desc('Your own volume; the music is louder near the jukebox.'), control: musicRow }),
       ),
       group('Alerts', card('Alert sounds', { desc: desc('A short tone when a worker needs you, finishes, or its tests fail.'), control: alertRow }), card('Desktop notifications', { desc: notifyNote, control: notifyRow })),
@@ -215,10 +216,10 @@ export function officeDisplayRows(office: OfficeSettings) {
       ),
       group(
         'Performance',
-        card('Frame rate limit', { desc: desc('The most frames a second while something moves; 40, 60 and 120 fit a 120 Hz display evenly. A still office idles lower.'), control: fpsCap.row }),
-        card('Performance overlay', { desc: desc('Bottom right: frame rate and pacing, GPU time and load, and the render resolution.'), control: stats.el }),
+        card('Frame rate limit', { desc: desc('Caps motion in the 3D office. Idle scenes use fewer frames.'), control: fpsCap.row }),
+        card('Performance overlay', { desc: desc('Show frame rate, GPU load and resolution in the lower right.'), control: stats.el }),
       ),
-      group('Lighting', card('Overhead lights', { desc: desc('How bright the ceiling lights are. At 0% the moon, the screens and the bounce light are all that light the room.'), control: overheadRow })),
+      group('Lighting', card('Overhead lights', { desc: desc('At 0%, only moonlight, screens and reflected light remain.'), control: overheadRow })),
     ],
     dispose: () => void (window.removeEventListener('office:hdr', onHdrStatus), window.removeEventListener('office:scale-failed', paintGraphics)),
   };
@@ -292,34 +293,33 @@ function telemetryCard(net: Net) {
     dispose: () => void (off(), connection()),
   };
 }
-export function officeFloorsRows(net: Net) {
+export function officeFloorsRows(net: Net, save: Save) {
   const dirInput = h('input.input', { type: 'text', placeholder: '~/Workspace', 'aria-label': 'Workspace folder', spellcheck: 'false', autocomplete: 'off' }) as HTMLInputElement;
-  const dirSave = h('button.btn', { type: 'button' }, 'Save');
-  const dirDefault = h('button.btn.ghost', { type: 'button' }, 'Use the default');
-  const dirRow = h('div.row.wrap', {}, h('div.input-group.grow', {}, dirInput, dirSave), dirDefault);
-  const dirNote = desc();
-  const paintDir = () => {
-    const { dir, custom } = store.projectsDir;
-    void ((dirInput.value = dir), dirDefault.classList.toggle('hidden', !custom));
-    dirNote.textContent = 'The elevator lists git projects in this folder (up to four levels deep), opens your pick where it is, and clones pasted GitHub or GitLab URLs here.';
-  };
+  const dirDefault = h('button.btn.ghost', { type: 'button' }, 'Use default');
+  const dirRow = h('div.row.wrap', {}, dirInput, dirDefault);
+  dirInput.classList.add('grow');
+  const dirNote = desc('The elevator finds Git projects up to four levels deep and clones new repositories here.');
+  const folder = preferenceInput(
+    dirInput,
+    () => store.projectsDir.dir,
+    (dir) => save(() => ({ t: 'floor.projectsDir', dir }), paintDir),
+    (value) => (/^(~?\/|~$)/.test(value) ? '' : 'Enter a full path, such as ~/Workspace.'),
+  );
+  function paintDir() {
+    folder.sync();
+    dirDefault.classList.toggle('hidden', !store.projectsDir.custom);
+  }
   paintDir();
-  const saveDir = () => {
-    const dir = dirInput.value.trim();
-    if (!dir) return dirInput.focus();
-    if (dir !== store.projectsDir.dir) net.send({ t: 'floor.projectsDir', dir });
-  };
-  void (dirSave.addEventListener('click', saveDir),
-  dirInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') saveDir();
-  }));
-  dirDefault.addEventListener('click', () => net.send({ t: 'floor.projectsDir', dir: '' }));
+  dirDefault.addEventListener('click', () => {
+    folder.reset();
+    void save(() => ({ t: 'floor.projectsDir', dir: '' }), paintDir);
+  });
   const offDir = store.on('projectsDir', paintDir);
   const telemetry = telemetryCard(net);
   const reload = store.localOwner ? hotReloadSettings() : undefined;
   return {
-    groups: [
-      group(null, card('Workspace folder', { desc: dirNote, below: [dirRow] }), ...(store.sky ? [outsideCard(store.sky)] : [])),
+    groups: [group('Projects', card('Workspace folder', { desc: dirNote, below: [dirRow, folder.error] }), ...(store.sky ? [outsideCard(store.sky)] : []))],
+    app: [
       group(
         'App',
         card('Host desktop app', { desc: desc('Check for a signed update to the Mac app. Workers keep running while it restarts.'), control: h('button.btn', { type: 'button', onclick: openHostUpdate }, 'Check for updates…') }),
