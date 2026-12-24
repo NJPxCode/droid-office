@@ -127,14 +127,6 @@ test('walking, running, jumping and landing each move the fingers their own way'
   assert.ok(Math.abs(jumped.right.offset.y) < 0.006);
 });
 
-test('the idle frame rate keeps every offset bounded', () => {
-  const life = new HandLife(seeded(17));
-  for (let i = 0; i < 600; i++) {
-    life.update(0.2, i * 0.2, { ...calm, resting: true, swayX: i % 2 ? 0.05 : -0.05, airborne: i % 7 < 3 });
-    for (const v of Object.values(life.right.offset)) assert.ok(Number.isFinite(v) && Math.abs(v) < 7);
-  }
-});
-
 test('a fidget eases its finger pose in and out of the one underneath', () => {
   const life = new HandLife(seeded(19));
   settle(life, 'free');

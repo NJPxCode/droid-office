@@ -12,6 +12,7 @@ const MAX_SPIN = 2.6;
 /** Loose things give a little when the owner walks close by: empty chairs swivel and the gong stirs. */
 export class BrushPast {
   private readonly spins: number[];
+  private readonly turned: boolean[];
   private readonly places: THREE.Vector3[];
   private last: At | null = null;
   constructor(
@@ -19,6 +20,7 @@ export class BrushPast {
     private readonly gong: { x: number; z: number; nudge(): void },
   ) {
     this.spins = chairs.map(() => 0);
+    this.turned = chairs.map(() => false);
     this.places = chairs.map(({ chair }) => chair.getWorldPosition(new THREE.Vector3()));
   }
   update(dt: number, at: At) {
@@ -37,14 +39,18 @@ export class BrushPast {
       const dz = at.z - place.z;
       const d = Math.hypot(dx, dz);
       const near = passing && d < REACH && d > 0.05 && Math.abs(at.y - place.y) < 1;
-      if (!near && !this.spins[i]) continue;
+      if (!near && !this.turned[i]) continue;
       if (!free()) {
+        // Whoever sits back down is posed facing the desk, so the chair has to face it too.
+        if (this.turned[i]) chair.rotation.y = 0;
+        this.turned[i] = false;
         this.spins[i] = 0;
         continue;
       }
       if (near) {
         const push = ((dz * vx - dx * vz) / d) * (1 - d / REACH) * 10 * dt;
         this.spins[i] = THREE.MathUtils.clamp(this.spins[i] + push, -MAX_SPIN, MAX_SPIN);
+        this.turned[i] = true;
       }
       chair.rotation.y += this.spins[i] * dt;
       this.spins[i] *= Math.exp(-dt * 2.1);

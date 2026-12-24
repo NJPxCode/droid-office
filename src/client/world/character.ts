@@ -293,7 +293,7 @@ export class Worker {
     if (this.leaving || this.dead || this.split || this.levitating !== null || this.visitPose) return;
     this.paintBulb();
     const d = this.dancing;
-    if (!d) void ((this.dancing = { stage, t: 0 }), (this.twirlT = -1));
+    if (!d) void (this.life.stop(), (this.dancing = { stage, t: 0 }), (this.twirlT = -1));
     else if (d.t > DANCE.up + DANCE.moves) d.t = DANCE.up * (1 - (d.t - DANCE.up - DANCE.moves) / DANCE.down);
     else d.t = Math.min(d.t, DANCE.up);
   }
@@ -353,7 +353,7 @@ export class Worker {
   }
   die(asleep = false) {
     if (this.dead) return;
-    void (this.hush(), (this.visitPose = null), (this.dead = true), (this.asleep = asleep), (this.sitK = 0), this.stopDancing(), (this.bouncing = false), (this.cheerT = 0), (this.bounceT = 0), (this.twirlT = -1));
+    void (this.hush(), this.life.stop(), (this.visitPose = null), (this.dead = true), (this.asleep = asleep), (this.sitK = 0), this.stopDancing(), (this.bouncing = false), (this.cheerT = 0), (this.bounceT = 0), (this.twirlT = -1));
     for (const prop of [this.papers.group, this.globe.group]) prop.visible = false;
     void (this.body.position.set(0, 0, 0), this.body.rotation.set(0, 0, 0), this.body.scale.setScalar(1), this.resetLimbs(), this.bulbOut());
     if (this.bubble) void (this.root.remove(this.bubble), disposeSprite(this.bubble), (this.bubble = null));

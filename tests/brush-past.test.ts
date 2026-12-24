@@ -5,16 +5,17 @@ import { BrushPast } from '../src/client/world/brush-past.js';
 import { Spring } from '../src/client/world/spring.js';
 
 const DT = 1 / 60;
-function room(free = true) {
+function room(empty = true) {
+  const seat = { empty };
   const chair = new Object3D();
   new Group().add(chair);
   let nudges = 0;
-  const brush = new BrushPast([{ chair, free: () => free }], { x: 10, z: 0, nudge: () => nudges++ });
+  const brush = new BrushPast([{ chair, free: () => seat.empty }], { x: 10, z: 0, nudge: () => nudges++ });
   const walk = (z: number, speed: number, y = 0) => {
     for (let x = -2; x < 2; x += speed * DT) brush.update(DT, { x, y, z });
     for (let i = 0; i < 300; i++) brush.update(DT, { x: 2, y, z });
   };
-  return { chair, brush, walk, nudges: () => nudges };
+  return { chair, seat, brush, walk, nudges: () => nudges };
 }
 
 test('an empty chair swivels away from whichever side the owner passes, then stops', () => {
@@ -38,6 +39,15 @@ test('chairs ignore a wide berth, a teleport, another storey, and anyone sitting
     at.walk(...walk);
     assert.equal(at.chair.rotation.y, 0);
   }
+});
+
+test('a swivelled chair faces the desk again once someone sits back down', () => {
+  const at = room();
+  at.walk(0.5, 3);
+  assert.notEqual(at.chair.rotation.y, 0);
+  at.seat.empty = false;
+  at.brush.update(DT, { x: 2, y: 0, z: 0.5 });
+  assert.equal(at.chair.rotation.y, 0);
 });
 
 test('the gong stirs only when the owner moves by it', () => {

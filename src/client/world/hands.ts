@@ -344,7 +344,7 @@ export class Hands {
   // below the frame even when the palm turns across the camera.
   private bendWrist(arm: Arm, amount: number) {
     arm.liner.visible = amount > 0;
-    this.dropElbow(arm, amount);
+    this.dropElbow(arm, Math.max(amount, (arm.side === 1 ? this.life.right : this.life.left).offset.elbow));
   }
   private dropElbow({ group, forearm, side }: Arm, amount: number) {
     if (amount <= 0) {

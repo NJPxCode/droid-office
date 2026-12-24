@@ -220,11 +220,14 @@ const officeWindows = createOfficeWindows({ store, net, office, me, hands, floor
 const showMyProfile = (p: Profile) => void void (me.setColor(p.color), me.setLook(p.look), hands.setColor(p.color), hands.setSkin(me.skinColor));
 const viewFrustum = new THREE.Frustum();
 const projScreenMatrix = new THREE.Matrix4();
-const brushPast = new BrushPast([...[...office.desks.values()].filter((d) => !d.def.beanbag).map((d) => ({ chair: d.chair, free: () => !d.seatAnchor.children.length })), { chair: office.bossChair, free: () => !player.seat }], {
-  x: GONG.x,
-  z: GONG.z,
-  nudge: office.gong.nudge,
-});
+const brushPast = new BrushPast(
+  [...[...office.desks.values()].filter((d) => !d.def.beanbag).map((d) => ({ chair: d.chair, free: () => !d.seatAnchor.children.length && !departures.seated(d.def.id) })), { chair: office.bossChair, free: () => !player.seat }],
+  {
+    x: GONG.x,
+    z: GONG.z,
+    nudge: office.gong.nudge,
+  },
+);
 const bossSeat = SEATING_BY_ID.get('boss-chair')!;
 const workerScene = createWorkerScene({
   scene,

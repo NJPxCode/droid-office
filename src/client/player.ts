@@ -382,7 +382,8 @@ export class PlayerController {
     }
     let left = dist;
     for (let i = 1; i < path.length; i++) left += Math.hypot(path[i].x - path[i - 1].x, path[i].z - path[i - 1].z);
-    const step = Math.min(dist, (left > 6 ? RUN : WALK) * dt);
+    this.running = left > 6;
+    const step = Math.min(dist, (this.running ? RUN : WALK) * dt);
     const x0 = this.pos.x;
     const z0 = this.pos.z;
     void (this.tryMove(this.pos.x + (dx / dist) * step, this.pos.z), this.tryMove(this.pos.x, this.pos.z + (dz / dist) * step), (this.moving = true));
