@@ -4,6 +4,7 @@ import type { ProjectInfo } from '../shared/protocol.js';
 import { INCLUDE_FILE, SETUP_FILE, cleanPatterns, describeSetup, setupProblem, type SetupChange, type SetupInputs, type WorktreeSetupState } from '../shared/worktree-setup.js';
 import { officePrompt, type PromptSource } from './prompts.js';
 import { inspectCommit, planKey, setupState, writeOverride } from './worktree-setup.js';
+import { MissingStartingCommit } from './worktrees/checkout.js';
 
 export class FloorSetup {
   private cached?: { base: string; inputs: SetupInputs };
@@ -30,11 +31,13 @@ export class FloorSetup {
       branch = from ?? base.slice(0, 8);
       if (this.cached?.base !== base || (recheck && this.cached.inputs.error)) this.cached = { base, inputs: inspectCommit(dir, base) };
       inputs = this.cached.inputs;
-    } catch {
-      inputs = { error: 'Could not inspect the starting commit. Check the floor branch and try again.' };
+    } catch (err) {
+      inputs = { error: err instanceof MissingStartingCommit ? `${err.message} Then select Recheck.` : 'Could not inspect the starting commit. Check the floor branch and try again.' };
     }
     const state = setupState(this.id, dir, this.dataDir, true, inputs, branch);
     if (completed && planKey(state.resolved) === completed.key) this.failedRevision = completed.failed ? state.revision : undefined;
+    // A custom setup can replace broken configuration, but it cannot supply a worktree base.
+    if (!branch) return { ...state, warning: 'invalid', error: inputs.error };
     if (this.failedRevision === state.revision && state.warning !== 'invalid') state.warning = 'failed';
     const now = describeSetup(state.resolved);
     state.task = officePrompt(this.prompts, 'worktree.setup', { file: SETUP_FILE, include: INCLUDE_FILE, now, ...forgeVars(forge) });
