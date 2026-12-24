@@ -42,10 +42,11 @@ export function createTerminalSizer(opts: TerminalSizerOptions): TerminalSizer {
         if (!claim && !opts.disconnected?.()) lastFit ??= dimensions();
         return;
       }
+      if (claim) adoptSharedSize = false;
       const size = dimensions();
       if (!size) return;
       // Connection notices can change the box twice without changing its settled grid.
-      if (claim || (boxChanged && lastFit && (size.cols !== lastFit.cols || size.rows !== lastFit.rows))) adoptSharedSize = false;
+      if (boxChanged && lastFit && (size.cols !== lastFit.cols || size.rows !== lastFit.rows)) adoptSharedSize = false;
       lastFit = size;
       boxChanged = false;
       if (adoptSharedSize) {

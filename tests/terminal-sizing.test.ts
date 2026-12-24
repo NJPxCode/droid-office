@@ -63,6 +63,13 @@ test('reconnecting a passive viewer keeps the shared PTY until it types', () => 
   assert.equal(sizer.needsClaimOnInput(), true);
   fit(undefined, true);
   assert.deepEqual(sent, [{ cols: 88, rows: 29 }]);
+
+  const early = viewer(true, false);
+  early.attach();
+  early.sizer.sendSize(true, () => undefined);
+  assert.deepEqual(early.sent, []);
+  early.fit();
+  assert.deepEqual(early.sent, [{ cols: 88, rows: 29 }]);
 });
 
 test('a genuine pane resize still fits after reconnect, alone or shared', () => {
