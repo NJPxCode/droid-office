@@ -10,6 +10,7 @@ import { VisiblePaint } from './visible-paint';
 import { store } from './state';
 import { pressureNote } from './world/machine';
 import { dashboardChat } from './dashboard-chat';
+import { workspaceCommand } from './dashboard-shortcuts';
 import { $, closeAllModals, h, modalOpen, onModalChange, toast } from './ui/dom';
 import { icon } from './ui/icons';
 import { FULL_RECT, focusedWorker, LAYOUT_DIVIDERS, openWorker, paneOf, rectsFor, reconcilePanes, SLOT_COUNT, boardPaneAllowed, visibleSlots, WHITEBOARD_PANE_ID } from './dashboard-workspace';
@@ -149,7 +150,18 @@ upperDeck.querySelector('.dash-top-end')!.prepend(chat.toggle);
 onModalChange((open) => {
   if (open) void (workerMenu.close(), showLayouts(false), showQuiet(false));
 });
+// A previous terminal can focus itself while a Shell hire is pending. Only user navigation supersedes the hire.
+let navigationRevision = 0;
+if (nativeCompanion) for (const command of ['close-pane', 'send-home', 'auto-layout']) window.addEventListener(`droid-office:${command}`, () => navigationRevision++);
+window.addEventListener(
+  'keydown',
+  (e) => {
+    if (e.key === 'Tab' || workspaceCommand(e, nativeCompanion)) navigationRevision++;
+  },
+  true,
+);
 document.addEventListener('pointerdown', (e) => {
+  navigationRevision++;
   const target = e.target as Node;
   void (layoutMenu.closeOutside(target), floorNav.closeOutside(target));
 });
@@ -283,7 +295,7 @@ async function action(msg: ClientMsg, id = '', intendedFloor = status.floor, don
   const key = id || 'hire';
   if (busy.has(key)) return 'An action for this worker is still waiting for confirmation.';
   void (busy.add(key), paint());
-  const shellOpener = msg.t === 'worker.spawn' && msg.kind === 'shell' ? document.activeElement : undefined;
+  const shellNavigation = msg.t === 'worker.spawn' && msg.kind === 'shell' ? navigationRevision : undefined;
   let hired = '';
   try {
     const result = await net.request(msg, msg.t === 'worker.spawn' && msg.cloud ? CLOUD_HIRE_CONFIRM_MS : undefined);
@@ -294,8 +306,7 @@ async function action(msg: ClientMsg, id = '', intendedFloor = status.floor, don
   } finally {
     void (busy.delete(key), paint());
   }
-  // Disabling the Shell button can move focus to the body before the receipt arrives.
-  if (shellOpener !== undefined && (showingWorkers || modalOpen() || (document.activeElement !== shellOpener && document.activeElement !== document.body))) return;
+  if (shellNavigation !== undefined && (showingWorkers || modalOpen() || navigationRevision !== shellNavigation)) return;
   if (hired) openHere(hired, true, targetPane);
 }
 function say(text: string) {
