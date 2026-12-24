@@ -151,10 +151,10 @@ export function createPaneContent({ host, works, owns, pinned, tty, slot, worker
       void (thread.element.querySelector('.wt-scroll')?.append(question), stage.replaceChildren(thread.element), thread.activate(true));
     } else stage.replaceChildren(h('div.dash-stage-wait', {}, h('div.spinner'), h('span', {}, 'Opening the terminal…')));
   }
-  async function openTerm(wid: string, takeFocus: boolean) {
+  async function openTerm(wid: string, { focused, takeFocus }: PaneState) {
     if (term) return;
     if (opening) {
-      if (!takeFocus) opening.focusFrom = undefined;
+      if (!focused) opening.focusFrom = undefined;
       return;
     }
     // Auto layout can start loading a background pane before the hire result selects it.
@@ -363,7 +363,7 @@ export function createPaneContent({ host, works, owns, pinned, tty, slot, worker
       const w = s.worker;
       if (mode === 'whiteboard') return void openWb(s.takeFocus);
       if (!w) return paintEmpty(s);
-      if (mode === 'terminal') void openTerm(w.id, s.takeFocus);
+      if (mode === 'terminal') void openTerm(w.id, s);
       else if (mode === 'thread') {
         thread?.update(w, host.live());
         const blocked = !!orchestratorBlocked(host.mission());

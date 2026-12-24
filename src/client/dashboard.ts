@@ -161,10 +161,11 @@ window.addEventListener(
   true,
 );
 // A touch on the roster may become a scroll rather than a worker selection.
-side.addEventListener('click', () => navigationRevision++, true);
+const workerList = side.querySelector('.dash-workers')!;
+workerList.addEventListener('click', () => navigationRevision++, true);
 document.addEventListener('pointerdown', (e) => {
   const target = e.target as Node;
-  if (e.pointerType !== 'touch' || !side.contains(target)) navigationRevision++;
+  if (e.pointerType !== 'touch' || !workerList.contains(target)) navigationRevision++;
   void (layoutMenu.closeOutside(target), floorNav.closeOutside(target));
 });
 function paintGuestBadge() {
@@ -390,17 +391,18 @@ function paintWorkspace() {
     const id = ws.slots[i];
     const isBoard = id === WHITEBOARD_PANE_ID && boardPaneAllowed(abilities);
     const w = id && !isBoard ? workerOf(id) : undefined;
+    const focused = !showingWorkers && ws.focused === i;
     p.update({
       worker: w,
       whiteboard: isBoard,
       view: w ? workspace.viewOf(w.id) : 'terminal',
-      focused: ws.focused === i,
+      focused,
       maximized: max,
       canMaximize: count > 1,
       covered: ws.maximized !== null && !max,
       candidates,
       anyone: store.workers.size > 0,
-      takeFocus: !showingWorkers && takeFocus && ws.focused === i,
+      takeFocus: takeFocus && focused,
     });
   }
   workspaceEl.dataset.layout = ws.layout;

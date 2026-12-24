@@ -25,7 +25,7 @@ test('a loading terminal honors a later focus request only while the pane owns i
             worker: () => worker, floor: () => 'office', read: () => '', terminal: () => lazy.promise, focus: () => paint(true),
           }, 1);
           document.body.append(pane.el);
-          const paint = (focused) => pane.update({ worker, view: 'terminal', focused, takeFocus: focused });
+          const paint = (focused, takeFocus = focused) => pane.update({ worker, view: 'terminal', focused, takeFocus });
           paint(false);
           if (scenario === 'clicked') {
             const stage = pane.el.querySelector('.dash-stage');
@@ -36,6 +36,7 @@ test('a loading terminal honors a later focus request only while the pane owns i
             if (scenario !== 'passive') pane.focusContent();
           }
           if (scenario === 'switched') paint(false);
+          if (scenario === 'board-presented') paint(true, false);
           if (scenario === 'elsewhere') document.querySelector('input').focus();
           if (scenario === 'disposed') pane.dispose();
           let focus;
@@ -52,6 +53,7 @@ test('a loading terminal honors a later focus request only while the pane owns i
   assert.equal(await check('clicked'), true);
   assert.equal(await check('passive'), false);
   assert.equal(await check('switched'), false);
+  assert.equal(await check('board-presented'), true);
   assert.equal(await check('elsewhere'), false);
   assert.equal(await check('disposed'), undefined);
 });
