@@ -30,7 +30,11 @@ export function createTerminalSizer(opts: TerminalSizerOptions): TerminalSizer {
         dimensions();
         return;
       }
-      if (!opts.canSend()) return;
+      if (!opts.canSend()) {
+        // Keep the first measurement while waiting for a checkpoint, never the smaller offline box.
+        lastFit ??= dimensions();
+        return;
+      }
       const size = dimensions();
       if (!size) return;
       // Connection notices can change the box twice without changing its settled grid.

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createTerminalSizer } from '../src/client/ui/terminal/size.js';
 
-function viewer(shared: boolean) {
+function viewer(shared: boolean, ready = true) {
   const local = { cols: 88, rows: 29 };
   const grid = shared ? { cols: 134, rows: 39 } : local;
   const sent: (typeof local)[] = [];
@@ -13,13 +13,14 @@ function viewer(shared: boolean) {
       this.rows = rows;
     },
   };
-  let connected = true;
+  let connected = ready;
   const sizer = createTerminalSizer({ term, canSend: () => connected, sendResize: (cols, rows) => sent.push({ cols, rows }) });
   const fit = (size = local, typing = false) => sizer.sendSize(typing, () => size);
-  const attach = () => sizer.onSnapshot(grid.cols, grid.rows, shared, true);
-  attach();
+  const attach = () => void (sizer.onSnapshot(grid.cols, grid.rows, shared, true), (connected = true));
+  if (ready) attach();
   fit();
   return {
+    attach,
     sent,
     fit,
     sizer,
@@ -28,12 +29,22 @@ function viewer(shared: boolean) {
       sizer.markBoxChanged();
       fit({ cols: 88, rows: 25 });
       attach();
-      connected = true;
       sizer.markBoxChanged();
       fit();
     },
   };
 }
+
+test('a resize while waiting for the initial shared checkpoint claims the new grid once ready', () => {
+  const { attach, sent, fit, sizer } = viewer(true, false);
+  const resized = { cols: 105, rows: 34 };
+  sizer.markBoxChanged();
+  fit(resized);
+  assert.deepEqual(sent, []);
+  attach();
+  fit(resized);
+  assert.deepEqual(sent, [resized]);
+});
 
 test('reconnecting a passive viewer keeps the shared PTY until it types', () => {
   const { sent, fit, sizer, reconnect } = viewer(true);
