@@ -42,7 +42,7 @@ export function createPaneContent({ host, works, owns, pinned, tty, slot, worker
   let mode: PaneMode | '' = '';
   let pendingFind = false;
   let term: InlineTerminalHandle | undefined;
-  let opening = false;
+  let opening: { focusFrom: Element | null | undefined } | undefined;
   let wb: InlineWhiteboardHandle | undefined;
   let wbOpening = false;
   let pendingPresent: { card: string; ready: (open?: () => boolean) => void } | undefined;
@@ -65,7 +65,7 @@ export function createPaneContent({ host, works, owns, pinned, tty, slot, worker
     if (keepThread) thread?.activate(false);
     else void (thread?.dispose(), (thread = undefined));
     void (term?.close(), (term = undefined), wb?.close(), (wb = undefined), (wbOpening = false), pendingPresent?.ready(), (pendingPresent = undefined), (wbBackBtn.hidden = true), (pendingFind = false), setFindOpen(false));
-    void ((opening = false), (info = undefined), (emptyKey = ''));
+    void ((opening = undefined), (info = undefined), (emptyKey = ''));
   }
   function modeFor(w: WorkerInfo | undefined, view: PaneView): PaneMode {
     if (!w) return 'empty';
@@ -152,13 +152,20 @@ export function createPaneContent({ host, works, owns, pinned, tty, slot, worker
     } else stage.replaceChildren(h('div.dash-stage-wait', {}, h('div.spinner'), h('span', {}, 'Opening the terminal…')));
   }
   async function openTerm(wid: string, takeFocus: boolean) {
-    if (term || opening) return;
-    opening = true;
+    if (term) return;
+    if (opening) {
+      if (!takeFocus) opening.focusFrom = undefined;
+      return;
+    }
+    // Auto layout can start loading a background pane before the hire result selects it.
+    const request = (opening = { focusFrom: takeFocus ? document.activeElement : undefined });
     const intended = host.floor();
     const terminal = await host.terminal();
-    opening = false;
+    if (opening !== request) return;
+    opening = undefined;
     if (disposed() || mode !== 'terminal' || workerId() !== wid || term || !stage.isConnected || !host.usable(wid, intended)) return;
-    term = terminal.openTerminal(host.net, wid, undefined, undefined, { mount: stage, focus: takeFocus, hideTeam: true, readOnly: !works, externalFind: true, onFindChange: setFindOpen });
+    const focus = request.focusFrom !== undefined && (document.activeElement === request.focusFrom || document.activeElement === document.body);
+    term = terminal.openTerminal(host.net, wid, undefined, undefined, { mount: stage, focus, hideTeam: true, readOnly: !works, externalFind: true, onFindChange: setFindOpen });
     if (pendingFind) void ((pendingFind = false), term?.toggleFind());
   }
   async function openWb(takeFocus: boolean) {
@@ -378,6 +385,7 @@ export function createPaneContent({ host, works, owns, pinned, tty, slot, worker
     focusContent() {
       if (wb) wb.focus();
       else if (term) term.focus();
+      else if (opening) opening.focusFrom = document.activeElement;
       else
         (mode === 'thread' ? (thread?.element.querySelector<HTMLElement>('textarea:not(:disabled)') ?? thread?.element.querySelector<HTMLElement>('.wt-scroll')) : stage.querySelector<HTMLElement>('button, [tabindex]'))?.focus({
           preventScroll: true,

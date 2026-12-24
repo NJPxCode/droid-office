@@ -10,7 +10,7 @@ import { VisiblePaint } from './visible-paint';
 import { store } from './state';
 import { pressureNote } from './world/machine';
 import { dashboardChat } from './dashboard-chat';
-import { $, closeAllModals, h, onModalChange, toast } from './ui/dom';
+import { $, closeAllModals, h, modalOpen, onModalChange, toast } from './ui/dom';
 import { icon } from './ui/icons';
 import { FULL_RECT, focusedWorker, LAYOUT_DIVIDERS, openWorker, paneOf, rectsFor, reconcilePanes, SLOT_COUNT, boardPaneAllowed, visibleSlots, WHITEBOARD_PANE_ID } from './dashboard-workspace';
 import { createPane, type PaneHost } from './dashboard-pane';
@@ -283,6 +283,7 @@ async function action(msg: ClientMsg, id = '', intendedFloor = status.floor, don
   const key = id || 'hire';
   if (busy.has(key)) return 'An action for this worker is still waiting for confirmation.';
   void (busy.add(key), paint());
+  const shellOpener = msg.t === 'worker.spawn' && msg.kind === 'shell' ? document.activeElement : undefined;
   let hired = '';
   try {
     const result = await net.request(msg, msg.t === 'worker.spawn' && msg.cloud ? CLOUD_HIRE_CONFIRM_MS : undefined);
@@ -293,6 +294,8 @@ async function action(msg: ClientMsg, id = '', intendedFloor = status.floor, don
   } finally {
     void (busy.delete(key), paint());
   }
+  // Disabling the Shell button can move focus to the body before the receipt arrives.
+  if (shellOpener !== undefined && (showingWorkers || modalOpen() || (document.activeElement !== shellOpener && document.activeElement !== document.body))) return;
   if (hired) openHere(hired, true, targetPane);
 }
 function say(text: string) {

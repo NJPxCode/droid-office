@@ -7,7 +7,10 @@ export function bindPaneGestures(host: PaneHost, el: HTMLElement, badge: HTMLEle
   el.addEventListener('click', (e) => {
     const focusComposer = focusComposerOnClick;
     focusComposerOnClick = false;
-    if (!focusComposer || !el.classList.contains('focused') || !(e.target instanceof Element)) return;
+    if (!el.classList.contains('focused') || !(e.target instanceof Element)) return;
+    // Capture the opener after the browser's pointerdown focus change, only until the terminal handles its own clicks.
+    const loadingTerminal = currentMode() === 'terminal' && e.target.closest('.dash-stage') && !el.querySelector('.office-wterm:not([inert])');
+    if (!focusComposer && !loadingTerminal) return;
     if (e.target.closest('button, a, input, textarea, select, summary, [contenteditable], [role="button"], [draggable="true"]')) return;
     const selection = window.getSelection();
     if (selection && !selection.isCollapsed && el.contains(selection.anchorNode)) return;
