@@ -17,7 +17,8 @@ export function labelFade(d: number): number {
 }
 export const WORKER_PIVOTS = {
   neck: new THREE.Vector3(0, 0.98, 0.005),
-  rotor: new THREE.Vector3(0.036, 0.858, 0.146),
+  // Common axis of ChestPinwheel, RotorCap and TurbineHousing in the Blender model.
+  rotor: new THREE.Vector3(0.048, 0.842, 0.156),
   armL: new THREE.Vector3(-0.232, 0.912, 0.005),
   armR: new THREE.Vector3(0.232, 0.912, 0.005),
   forearmL: new THREE.Vector3(-0.24, 0.708, 0.005),
@@ -303,7 +304,10 @@ export function buildProceduralWorkerRig(
   const mats = getWorkerMats();
   const skinMesh = new THREE.Mesh(proceduralWorkerSkin(), skin);
   void ((skinMesh.castShadow = true), rig.body.add(skinMesh), rig.body.add(rig.chassis), rig.chassis.add(mesh(roundedBox(0.32, 0.22, 0.24, 0.03), mats.DroidBlack, 0, 0.85, 0.005)));
-  void (rig.chassis.add(mesh(roundedBox(0.28, 0.1, 0.22, 0.024), mats.DroidGraphite, 0, 0.67, 0.01)), rig.rotor.position.copy(WORKER_PIVOTS.rotor), rig.rotor.add(mesh(glyphFlat(0.082, 2), mats.DroidLight, 0, 0, 0)));
+  rig.chassis.add(mesh(roundedBox(0.28, 0.1, 0.22, 0.024), mats.DroidGraphite, 0, 0.67, 0.01));
+  rig.rotor.position.copy(WORKER_PIVOTS.rotor);
+  // The temporary chassis has no raised housing. Keep its flat glyph 1 mm above the face.
+  rig.rotor.add(mesh(glyphFlat(0.082, 2), mats.DroidLight, 0, 0, 0.126 - WORKER_PIVOTS.rotor.z));
   void (rig.body.add(rig.rotor), rig.head.position.copy(WORKER_PIVOTS.neck), rig.head.add(rig.headShell), rig.headShell.add(mesh(roundedBox(0.42, 0.26, 0.29, 0.06), mats.DroidBlack, 0, 0.134, 0)));
   rig.headShell.add(mesh(roundedBox(0.33, 0.18, 0.02, 0.02), mats.DroidVisor, 0, 0.128, 0.155));
   const eyeL = mesh(new THREE.BoxGeometry(0.086, 0.098, 0.01), mats.DroidEye, EYE_LOCAL_L.x, EYE_LOCAL_L.y, EYE_LOCAL_L.z);
