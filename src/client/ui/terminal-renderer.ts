@@ -143,7 +143,8 @@ export function followTerminalFit(term: WTermAdapter, changed: () => void, fit: 
     if (!fontProbe.isConnected) root.append(fontProbe);
     void (cancel(), (cellWidth = 0), fontObserver.unobserve(fontProbe), fontObserver.observe(fontProbe), fontObserver.observe(root));
   };
-  return { requestFit: request, setFontSize, requestedFontSize };
+  const requestSettledFit = () => void ((settling = true), settle(), request());
+  return { requestFit: request, requestSettledFit, setFontSize, requestedFontSize };
 }
 export async function openTerminalRenderer(term: WTermAdapter, host: HTMLElement, alive: () => boolean, interactive = false) {
   if (interactive)
