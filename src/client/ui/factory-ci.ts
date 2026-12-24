@@ -49,7 +49,7 @@ const ciEditable = (w: Pick<FactoryCiWorkflow, 'path'>, kind: CiKind): 'code-rev
 function aliasModel(alias: string): PickerModel {
   const [vendor, , tier] = alias.split('-');
   const who = ALIAS_VENDOR[vendor] ?? vendor;
-  return { id: alias, name: `${who}: Latest ${tier}`, scope: 'Aliases', group: `${who} aliases`, provider: who, detail: `Factory’s alias for the newest ${tier} ${who} model` };
+  return { id: alias, name: `${who}: Latest ${tier}`, unlisted: true, scope: 'Aliases', group: `${who} aliases`, provider: who, detail: `Factory’s alias for the newest ${tier} ${who} model` };
 }
 function blocked(): string | undefined {
   const { connection: c, ci } = store.factory;
@@ -262,7 +262,7 @@ export function openCiWindow(opts: { floorRepo?: string; add?: boolean } = {}): 
     const aliases = MODEL_ALIASES.map(aliasModel);
     const modelChoices = (concrete: PickerModel[]): PickerModel[] => {
       const listed = [...aliases, ...concrete];
-      return w?.model && !listed.some((m) => m.id === w.model) ? [{ id: w.model, name: w.model, scope: 'Not listed', group: 'Not listed', unavailable: true }, ...listed] : listed;
+      return w?.model && !listed.some((m) => m.id === w.model) ? [{ id: w.model, name: w.model, scope: 'Not listed', group: 'Not listed', unavailable: true, unlisted: true }, ...listed] : listed;
     };
     const model = modelPicker({ label: 'Model', models: modelChoices([]), value: w?.model ?? '', none: FACTORY_DEFAULT, allowCustom: true });
     void droidCatalogue()

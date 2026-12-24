@@ -68,7 +68,7 @@ export function pickerModel(m: DroidModelOption): PickerModel {
     detail: [m.custom ? 'your own key' : provider, effortsLine(m)].filter(Boolean).join(' · '),
   };
 }
-const unlisted = (id: string): PickerModel => ({ id, ...(id.startsWith('custom:') ? { custom: true } : {}), name: withoutGlyph(droidDisplayName(id)), scope: 'Not listed', group: 'Not listed', unavailable: true });
+const unlisted = (id: string): PickerModel => ({ id, ...(id.startsWith('custom:') ? { custom: true } : {}), name: withoutGlyph(droidDisplayName(id)), scope: 'Not listed', group: 'Not listed', unavailable: true, unlisted: true });
 const SETTINGS_DEFAULT: NoneOption = { label: 'Default', note: 'Droid settings' };
 const LOADING_HINT = 'Loading Droid models…';
 const OVERRIDE_HINT = 'Overrides the office default for this worker; pinned in its Droid settings overlay.';

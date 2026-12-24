@@ -235,7 +235,7 @@ export function modelPicker(opts: ModelPickerOptions): ModelPicker {
   function choose(next: string) {
     const target = next ? known(next) : undefined;
     const isNative = target ? !target.custom : !next.startsWith('custom:');
-    if (next && isModelHidden({ id: next, custom: !isNative, unlisted: !target }, store.enabledModels, store.hideNativeModels)) return;
+    if (next && isModelHidden({ id: next, custom: !isNative, unlisted: !target || target.unlisted }, store.enabledModels, store.hideNativeModels)) return;
     if (next && !canPick(target)) return;
     const changed = next !== value;
     value = next;

@@ -1,4 +1,4 @@
-import { visibleModels, withModelEnabled } from '../../shared/model-visibility';
+import { visibleModels } from '../../shared/model-visibility';
 import type { Net } from '../net';
 import { store } from '../state';
 import { h } from './dom';
@@ -14,17 +14,14 @@ export function enabledModelSettings(net: Net, onSummary?: (summary: string) => 
   const count = h('small', { role: 'status' });
   const error = h('p.field-error', { hidden: true });
   const list = h('div.list.boxed.model-visibility-list', { 'aria-label': 'Enabled models' });
-  // Each save sends the whole list, so a quick second click must build on the first one's saved result.
-  let saving: Promise<void> = Promise.resolve();
-  const save = (next: () => string[] | null) => void (saving = saving.then(() => send(next())));
-  const send = async (ids: string[] | null) => {
-    const result = await net.request({ t: 'models.enable', ids }).catch((err: unknown) => ({ ok: false, error: err instanceof Error ? err.message : undefined }));
+  const send = async (id: string | null, on: boolean) => {
+    const result = await net.request({ t: 'models.enable', id, on });
     if (disposed) return;
     void ((error.hidden = result.ok), (error.textContent = result.ok ? '' : (result.error ?? 'Could not save model visibility.')));
     if (!result.ok) paint();
   };
-  const all = h('button.btn.sm', { type: 'button', onclick: () => save(() => null) }, 'Select all');
-  const none = h('button.btn.sm', { type: 'button', onclick: () => save(() => []) }, 'Disable all');
+  const all = h('button.btn.sm', { type: 'button', onclick: () => void send(null, true) }, 'Select all');
+  const none = h('button.btn.sm', { type: 'button', onclick: () => void send(null, false) }, 'Disable all');
   const retry = h('button.btn.sm.hidden', { type: 'button', onclick: () => void load() }, 'Retry');
   const paint = () => {
     if (disposed) return;
@@ -47,7 +44,7 @@ export function enabledModelSettings(net: Net, onSummary?: (summary: string) => 
           bare: true,
           checked: enabled.has(m.id),
           disabled: autoHidden,
-          onChange: (on) => save(() => withModelEnabled(models, store.enabledModels, m.id, on)),
+          onChange: (on) => void send(m.id, on),
         });
         const meta = autoHidden ? `${shown.group} · ${m.id} · hidden with native Factory models` : `${shown.group} · ${m.id}`;
         return h('div.list-row', {}, modelLogo({ id: m.id, name: m.displayName, provider: m.provider }), h('div.list-main', {}, h('div.list-title', { title: shown.name }, shown.name), h('div.list-meta', { title: meta }, meta)), control);

@@ -883,8 +883,12 @@ test('enabled models sync to every device and new connections, with invalid chan
   const phone = socket(t, base, 'client=mobile');
   const welcome = await desktop.wait('welcome');
   void (assert.deepEqual(welcome.enabledModels, null), assert.equal(welcome.hideNativeModels, false), assert.equal(welcome.workerAnswerMultiSelect, true), await web.wait('welcome'), await phone.wait('welcome'));
-  void (desktop.send({ t: 'models.enable', ids: ['gpt-6.1-sol', 'gpt-6.1-sol'], requestId: 'enable-model' }), assert.equal((await desktop.wait('action.result', (m) => m.requestId === 'enable-model')).ok, true));
-  for (const client of [desktop, web, phone]) assert.deepEqual((await client.wait('models.enabled')).ids, ['gpt-6.1-sol']);
+  void (desktop.send({ t: 'models.enable', id: null, on: false, requestId: 'disable-all' }), assert.equal((await desktop.wait('action.result', (m) => m.requestId === 'disable-all')).ok, true));
+  // Two windows switch different models without waiting for each other.
+  void (desktop.send({ t: 'models.enable', id: 'gpt-6.1-sol', on: true }), web.send({ t: 'models.enable', id: 'claude-opus-5-5', on: true }));
+  for (const client of [desktop, web, phone]) await client.wait('models.enabled', (m) => m.ids?.length === 2);
+  desktop.send({ t: 'models.enable', id: 'claude-opus-5-5', on: false });
+  for (const client of [desktop, web, phone]) await client.wait('models.enabled', (m) => m.ids?.length === 1 && m.ids[0] === 'gpt-6.1-sol');
   void (desktop.send({ t: 'models.hideNative', hidden: true, requestId: 'hide-native' }), assert.equal((await desktop.wait('action.result', (m) => m.requestId === 'hide-native')).ok, true));
   for (const client of [desktop, web, phone]) {
     const msg = await client.wait('models.enabled', (m) => m.hideNative === true);
@@ -895,15 +899,15 @@ test('enabled models sync to every device and new connections, with invalid chan
   void (assert.deepEqual(freshWelcome.enabledModels, ['gpt-6.1-sol']), assert.equal(freshWelcome.hideNativeModels, true));
   void (desktop.ws.send(JSON.stringify({ t: 'models.hideNative', hidden: 'yes', requestId: 'invalid-native' })), await desktop.wait('toast', (m) => m.text.includes('native Factory models')));
   assert.equal((await desktop.wait('action.result', (m) => m.requestId === 'invalid-native')).ok, false);
-  void (desktop.ws.send(JSON.stringify({ t: 'models.enable', ids: ['two words'], requestId: 'invalid-model' })), await desktop.wait('toast', (m) => m.text.includes('valid models')));
+  void (desktop.ws.send(JSON.stringify({ t: 'models.enable', id: 'two words', on: true, requestId: 'invalid-model' })), await desktop.wait('toast', (m) => m.text.includes('valid model')));
   assert.equal((await desktop.wait('action.result', (m) => m.requestId === 'invalid-model')).ok, false);
   const temporary = path.join(dir, '.droid-office/enabled-models.json.tmp');
-  void (mkdirSync(temporary), desktop.send({ t: 'models.enable', ids: null, requestId: 'failed-save' }));
+  void (mkdirSync(temporary), desktop.send({ t: 'models.enable', id: null, on: true, requestId: 'failed-save' }));
   const failed = await desktop.wait('action.result', (m) => m.requestId === 'failed-save');
   void (assert.equal(failed.ok, false), assert.match(failed.error ?? '', /Could not save/), rmSync(temporary, { recursive: true }));
-  void (assert.deepEqual(JSON.parse(readFileSync(path.join(dir, '.droid-office/enabled-models.json'), 'utf8')), { hideNative: true, ids: ['gpt-6.1-sol'] }), desktop.send({ t: 'models.enable', ids: [] }));
+  void (assert.deepEqual(JSON.parse(readFileSync(path.join(dir, '.droid-office/enabled-models.json'), 'utf8')), { hideNative: true, ids: ['gpt-6.1-sol'] }), desktop.send({ t: 'models.enable', id: null, on: false }));
   for (const client of [desktop, web, phone]) await client.wait('models.enabled', (m) => m.ids?.length === 0 && m.hideNative === true);
-  desktop.send({ t: 'models.enable', ids: null });
+  desktop.send({ t: 'models.enable', id: null, on: true });
   for (const client of [desktop, web, phone]) await client.wait('models.enabled', (m) => m.ids === null && m.hideNative === false);
 });
 test('host update routes require office access and same-origin writes, with clear source-host fallback', async (t) => {

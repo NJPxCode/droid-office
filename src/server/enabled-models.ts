@@ -30,10 +30,18 @@ export class EnabledModels {
     }
     void ((this.ids = ids), (this.nativeHidden = hideNative));
   }
-  set(ids: unknown): string | undefined {
-    if (ids === null) return this.write(null, false);
-    if (!Array.isArray(ids) || !ids.every(isValidDroidModel)) return 'Choose valid models to enable.';
-    const next = [...new Set(ids)];
+  /** Whether switching this model off needs Droid's full list, because every model is enabled implicitly. */
+  needsCatalogue(id: unknown, on: unknown): boolean {
+    return this.ids === null && id !== null && on === false;
+  }
+  /** A null id switches every model. `catalogue` is Droid's full list, or undefined when it could not be read. */
+  set(id: unknown, on: unknown, catalogue?: readonly string[]): string | undefined {
+    if (typeof on !== 'boolean' || (id !== null && !isValidDroidModel(id))) return 'Choose a valid model and whether to enable it.';
+    if (id === null) return this.write(on ? null : [], on ? false : this.nativeHidden);
+    if (this.ids === null && on) return undefined;
+    const current = this.ids ?? catalogue;
+    if (!current) return 'Droid’s full model list is unavailable, so one model cannot be switched off yet. Try again, or use Disable all.';
+    const next = on ? [...new Set([...current, id])] : current.filter((value) => value !== id);
     return next.length > MAX_ENABLED_MODELS ? `At most ${MAX_ENABLED_MODELS} models can be enabled.` : this.write(next, this.nativeHidden);
   }
   setHideNative(hidden: unknown): string | undefined {

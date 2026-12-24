@@ -2249,9 +2249,28 @@ export async function startServer(cfg: Config) {
       }
       case 'models.enable':
       case 'models.hideNative': {
-        const error = msg.t === 'models.enable' ? enabledModels.set(msg.ids) : enabledModels.setHideNative(msg.hidden);
-        if (error) return stop(error);
-        void (broadcast({ t: 'models.enabled', ids: enabledModels.state(), hideNative: enabledModels.hideNative() }), done());
+        const finish = (error?: string) => {
+          if (error) return stop(error);
+          void (broadcast({ t: 'models.enabled', ids: enabledModels.state(), hideNative: enabledModels.hideNative() }), done());
+        };
+        if (msg.t === 'models.hideNative') {
+          finish(enabledModels.setHideNative(msg.hidden));
+          break;
+        }
+        const { id, on } = msg;
+        if (!enabledModels.needsCatalogue(id, on)) {
+          finish(enabledModels.set(id, on));
+          break;
+        }
+        defer();
+        void droidModels.get().then(
+          (cat) => {
+            // Ask Droid again on the next try instead of reusing the partial list until it expires.
+            if (cat.settingsOnly) droidModels.forget();
+            finish(enabledModels.set(id, on, cat.settingsOnly ? undefined : cat.models.map((m) => m.id)));
+          },
+          () => finish(enabledModels.set(id, on)),
+        );
         break;
       }
       case 'workerLabels.set': {

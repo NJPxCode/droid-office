@@ -412,7 +412,7 @@ type ClientMessage =
   | { t: 'shellIntegration.set'; on: boolean }
   | { t: 'subagents.set'; settings: SubagentSettings }
   | { t: 'bundledSkills.set'; on?: boolean; disabled?: string[]; reviewModel?: string | null }
-  | { t: 'models.enable'; ids: string[] | null }
+  | { t: 'models.enable'; id: string | null; on: boolean }
   | { t: 'models.hideNative'; hidden: boolean }
   | { t: 'workerLabels.set'; settings: WorkerLabelSettings }
   | { t: 'workerLabels.test'; settings: WorkerLabelSettings }

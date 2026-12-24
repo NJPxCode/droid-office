@@ -27,7 +27,7 @@ type RewriteSettingsRequest = VoiceSettingsRequest & { rewriteKey?: string };
 type RewriteSettingsResponse = VoiceSettingsResponse & { rewriteConfigured: boolean; hasRewriteKey: boolean };
 const rewritePickerEntry = (id: string) => {
   const displayName = id === DEFAULT_VOICE_REWRITE_MODEL ? 'Muse Ember 1.1' : id;
-  return { ...pickerModel({ id, displayName }), scope: 'Narration', group: 'Narration' };
+  return { ...pickerModel({ id, displayName }), scope: 'Narration', group: 'Narration', unlisted: true };
 };
 
 async function voiceApi<Response>(path: string, signal: AbortSignal, request?: object) {
