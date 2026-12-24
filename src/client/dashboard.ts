@@ -160,9 +160,11 @@ window.addEventListener(
   },
   true,
 );
+// A touch on the roster may become a scroll rather than a worker selection.
+side.addEventListener('click', () => navigationRevision++, true);
 document.addEventListener('pointerdown', (e) => {
-  navigationRevision++;
   const target = e.target as Node;
+  if (e.pointerType !== 'touch' || !side.contains(target)) navigationRevision++;
   void (layoutMenu.closeOutside(target), floorNav.closeOutside(target));
 });
 function paintGuestBadge() {
@@ -295,7 +297,7 @@ async function action(msg: ClientMsg, id = '', intendedFloor = status.floor, don
   const key = id || 'hire';
   if (busy.has(key)) return 'An action for this worker is still waiting for confirmation.';
   void (busy.add(key), paint());
-  const shellNavigation = msg.t === 'worker.spawn' && msg.kind === 'shell' ? navigationRevision : undefined;
+  const shellNavigation = msg.t === 'worker.spawn' && msg.kind === 'shell' ? { revision: navigationRevision, opener: document.activeElement } : undefined;
   let hired = '';
   try {
     const result = await net.request(msg, msg.t === 'worker.spawn' && msg.cloud ? CLOUD_HIRE_CONFIRM_MS : undefined);
@@ -306,7 +308,7 @@ async function action(msg: ClientMsg, id = '', intendedFloor = status.floor, don
   } finally {
     void (busy.delete(key), paint());
   }
-  if (shellNavigation !== undefined && (showingWorkers || modalOpen() || navigationRevision !== shellNavigation)) return;
+  if (shellNavigation && (showingWorkers || modalOpen() || navigationRevision !== shellNavigation.revision || (document.activeElement instanceof HTMLIFrameElement && document.activeElement !== shellNavigation.opener))) return;
   if (hired) openHere(hired, true, targetPane);
 }
 function say(text: string) {
