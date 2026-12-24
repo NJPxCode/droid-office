@@ -34,9 +34,11 @@ Start each printed command as its own **`fireAndForget: true`** shell call so Dr
 
 ```bash
 /tmp/office-clone-XXXX/start.sh              # START_CMD
-/tmp/android-test-XXXXXX.sim.sh              # SIM_CMD: runs until the app quits; its output is the app's log (crashes, ANRs)
+/tmp/android-test-XXXXXX.sim.sh > /tmp/android-test-XXXXXX.sim.log 2>&1   # SIM_CMD: runs until the app quits; the file is the app's log (crashes, ANRs)
 ~/Library/Android/sdk/emulator/emulator -avd Pixel_9_Pro_XL -no-snapshot-load -no-audio -no-boot-anim -no-window   # EMULATOR_CMD
 ```
+
+Send `SIM_CMD` output to a file as shown: DroidSim logs heavily and dies with `Fatal signal 13 (SIGPIPE)` when a captured output pipe closes. After that signal, relaunch it and run `connect "$STATE" --no-pair`; it is not an app crash.
 
 ## 3. Connect and pair
 
