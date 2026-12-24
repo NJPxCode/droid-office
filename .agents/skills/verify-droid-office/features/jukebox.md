@@ -20,6 +20,7 @@ Preconditions: Use a clone with no dialogs open. The recording comes with the of
 - **Start.** Check the network panel for zero MP3 requests before playback. Run `await page.getByRole('button', { name: 'Play show' }).click()` and expect the stage to load and play. The track runs for 181.28 seconds.
 - **Seek.** After the show starts, run `await page.keyboard.press('Space')` to pause. Use `await page.getByRole('slider', { name: 'Seek' }).fill('20.17')` to see the rocket carrying the editor. Repeat at 22 seconds for Grok Build, 61 for the desks, 124 for the spring and 164 for the giant lead. ArrowLeft and ArrowRight step five seconds in each direction.
 - **Return.** Press Escape. Check `office.state().player.controls` and that the show dialog is gone. Open it again with Reduced motion, verify the fixed stage camera, seek to 181 seconds and resume. Check for the same return to the lounge. Repeat with the Exit button.
+- **Keyboard.** Use Tab to focus Exit and press Space. The show should close. Repeat during stage preparation and check that the concert never takes over after the dialog closes.
 
 ## Gotchas
 

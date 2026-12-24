@@ -373,15 +373,17 @@ function showJukebox() {
   openJukebox(
     net,
     () => showSettings('sound'),
-    async (audio, soft) => {
+    async (audio, soft, signal) => {
       const { prepareShow } = await import('./world/bliss/show');
+      signal.throwIfAborted();
       const show = await prepareShow(
         { renderer, remaster, scene, sky, camera },
         audio,
         soft,
         Array.from(store.workers.values(), (worker) => worker.color),
       );
-      if (!audio.hasAttribute('src')) return show.dispose;
+      // An exit during shader warmup leaves only the unmounted stage to release.
+      if (signal.aborted) return show.dispose;
       concert = show;
       sound.setConcert(audio);
       syncJukebox();

@@ -1,7 +1,7 @@
 import { h, openModal, toast } from './dom';
 import { toggle } from './kit';
 
-export type StartBliss = (audio: HTMLAudioElement, soft: boolean) => Promise<() => void>;
+export type StartBliss = (audio: HTMLAudioElement, soft: boolean, signal: AbortSignal) => Promise<() => void>;
 const title = 'BLISS (WINDOWS XP)';
 
 // Vite fingerprints the bundled track. A blob keeps scrubbing available even
@@ -124,6 +124,7 @@ function openShow(source: Blob, soft: boolean, start: StartBliss) {
       reveal();
       if (event.altKey || event.ctrlKey || event.metaKey) return;
       if (event.code === 'Space') {
+        if (event.target instanceof HTMLButtonElement) return;
         event.preventDefault();
         if (!event.repeat) togglePlay();
       } else if (!seek.disabled && (event.code === 'ArrowLeft' || event.code === 'ArrowRight')) {
@@ -140,7 +141,7 @@ function openShow(source: Blob, soft: boolean, start: StartBliss) {
   for (const event of ['durationchange', 'timeupdate']) audio.addEventListener(event, syncTime, { signal });
   audio.src = url;
   async function prepare() {
-    const finish = await start(audio, soft);
+    const finish = await start(audio, soft, signal);
     if (signal.aborted) return finish();
     stop = finish;
     loading.remove();
