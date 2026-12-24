@@ -22,7 +22,8 @@ export type DroidModelOption = {
   noImages?: true;
   promo?: string;
 };
-export type DroidModelCatalogue = { models: DroidModelOption[]; disabledModels?: DroidModelOption[]; defaultModel?: string; defaultReasoningEffort?: AgentEffort };
+/** `settingsOnly` marks a partial list read from local settings because Droid could not list its models. */
+export type DroidModelCatalogue = { models: DroidModelOption[]; settingsOnly?: true; disabledModels?: DroidModelOption[]; defaultModel?: string; defaultReasoningEffort?: AgentEffort };
 const effort = (value: unknown): AgentEffort | undefined => (isAgentEffort(value) ? value : undefined);
 const efforts = (value: unknown): AgentEffort[] | undefined => (!Array.isArray(value) ? undefined : [...new Set(value.filter(isAgentEffort))]);
 function displayName(value: unknown, id: string): string {
@@ -151,7 +152,7 @@ export function createDroidModelCatalogue(options: DroidCatalogueOptions = {}): 
       // Settings alone are still a usable list.
     }
     const discovery = disabled.length ? { disabledModels: disabled } : {};
-    if (!listed.length && !disabled.length) return settings;
+    if (!listed.length && !disabled.length) return { ...settings, settingsOnly: true };
     const defaultModel = settings.defaultModel && selectable.has(settings.defaultModel) ? settings.defaultModel : undefined;
     return { models: listed, ...(defaultModel ? { defaultModel } : {}), ...(settings.defaultReasoningEffort ? { defaultReasoningEffort: settings.defaultReasoningEffort } : {}), ...discovery };
   };

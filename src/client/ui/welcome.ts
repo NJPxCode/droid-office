@@ -78,13 +78,13 @@ export function openWelcome(net: Net, first?: WelcomeStepId) {
   let picked = false;
   let catalogueModels: DroidModelOption[] = [];
   let modelIds: string[] = [];
-  const syncVisibleIds = () => void (modelIds = visibleModels(catalogueModels, store.hiddenModels, store.hideNativeModels).map((m) => m.id));
+  const syncVisibleIds = () => void (modelIds = visibleModels(catalogueModels, store.enabledModels, store.hideNativeModels).map((m) => m.id));
   picker.element.addEventListener('change', () => (picked = true));
   const preselect = () => {
     syncVisibleIds();
     if (picked) return;
     const saved = officeChoice().model;
-    const allowedSaved = saved && (catalogueModels.length ? modelIds.includes(saved) : !isModelHidden({ id: saved, custom: saved.startsWith('custom:') }, store.hiddenModels, store.hideNativeModels)) ? saved : undefined;
+    const allowedSaved = saved && (catalogueModels.length ? modelIds.includes(saved) : !isModelHidden({ id: saved, custom: saved.startsWith('custom:') }, store.enabledModels, store.hideNativeModels)) ? saved : undefined;
     picker.set(readyModel(store.subscriptions, modelIds, allowedSaved, justConnected(store.subscriptions, pressed)));
   };
   let loading = false;
@@ -314,7 +314,7 @@ export function openWelcome(net: Net, first?: WelcomeStepId) {
     store.on('setup', paint),
     store.on('subscriptions', paint),
     store.on('prompts', preselect),
-    store.on('hiddenModels', () => {
+    store.on('enabledModels', () => {
       syncVisibleIds();
       if (picked && picker.value() && catalogueModels.length && !modelIds.includes(picker.value())) picked = false;
       void (preselect(), paintFooter(shown()));

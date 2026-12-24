@@ -5,7 +5,7 @@ import { ORCHESTRATOR_MODEL_CHANGE, orchestratorStarted } from '../../mission';
 import type { Net } from '../../net';
 import { loadSettings, rememberDeskModels, saveSettings, SETTINGS_KEY, store } from '../../state';
 import { h } from '../dom';
-import { hiddenModelSettings } from '../hidden-models';
+import { enabledModelSettings } from '../enabled-models';
 import { disclosure, toggle as kitToggle } from '../kit';
 import { modelPicker } from '../model-picker';
 import { agentFields, droidCatalogue, modelBadge, officeChoice, pickerModel } from '../models';
@@ -307,15 +307,15 @@ export function modelsRows(net: Net) {
   );
   hideNative.paint();
   let pickerMeta: HTMLElement | undefined;
-  let pickerHiddenCount: number | undefined;
-  const paintPickerModels = (n: number | undefined) => {
-    pickerHiddenCount = n;
-    if (pickerMeta) pickerMeta.textContent = n === undefined ? '' : n ? `${n} hidden` : 'All shown';
+  let pickerSummary = '';
+  const paintPickerModels = (summary: string) => {
+    pickerSummary = summary;
+    if (pickerMeta) pickerMeta.textContent = summary;
   };
-  const modelVisibility = hiddenModelSettings(net, paintPickerModels);
+  const modelVisibility = enabledModelSettings(net, paintPickerModels);
   const pickerModels = disclosure('Choose models', modelVisibility.element);
-  void ((pickerMeta = pickerModels.meta), paintPickerModels(pickerHiddenCount));
-  const offs = [store.on('prompts', paintAgent), store.on('hiddenModels', () => hideNative.paint())];
+  void ((pickerMeta = pickerModels.meta), paintPickerModels(pickerSummary));
+  const offs = [store.on('prompts', paintAgent), store.on('enabledModels', () => hideNative.paint())];
   return {
     groups: [
       group(
@@ -326,7 +326,10 @@ export function modelsRows(net: Net) {
           desc: h('span.stack.tight', {}, desc('Automatically hide Factory’s built-in models so menus and pickers only show DroidProxy and your other custom models. Running workers and saved defaults stay as they are.'), hideNativeError),
           control: hideNative.el,
         }),
-        card('Models shown in pickers', { desc: desc('Hide the models you never use from every picker on desktop, web and Android. Running workers and saved defaults stay as they are.'), below: [pickerModels] }),
+        card('Enabled models', {
+          desc: desc('Only the models you enable appear in pickers on desktop, web and Android. Models added later stay off unless you select all. Running workers and saved defaults stay as they are.'),
+          below: [pickerModels],
+        }),
       ),
     ],
     dispose: () => {

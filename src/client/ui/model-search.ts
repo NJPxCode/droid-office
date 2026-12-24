@@ -13,6 +13,7 @@ export type PickerModel = {
   tags?: string[];
   detail?: string;
   unavailable?: boolean;
+  unlisted?: boolean;
   reason?: string;
   note?: string;
 };

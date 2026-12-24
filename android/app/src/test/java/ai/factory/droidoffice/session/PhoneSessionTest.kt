@@ -93,8 +93,8 @@ class PhoneSessionTest {
                 assertEquals("worker.answer", wire.getValue("t").jsonPrimitive.content)
                 assertEquals("upstairs", wire.getValue("requestFloor").jsonPrimitive.content)
                 peer.text("""{"t":"action.result","ok":true,"requestId":"different-action"}""")
-                peer.text("""{"t":"models.hidden","ids":["hidden"]}""")
-                connection.hiddenModels.first { "hidden" in it }
+                peer.text("""{"t":"models.enabled","ids":["enabled"]}""")
+                connection.enabledModels.first { it == setOf("enabled") }
                 assertFalse(answer.isCompleted)
                 peer.text("""{"t":"action.result","ok":true,"requestId":${wire.getValue("requestId")}}""")
                 assertEquals(Answered.Sent, answer.await())

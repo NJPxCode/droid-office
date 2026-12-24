@@ -88,19 +88,20 @@ class ProtocolTest {
         assertFalse((Protocol.decode(unsupported) as ServerMsg.Welcome).workerAnswerMultiSelect)
     }
     @Test
-    fun hiddenModelsArriveOnWelcomeAndLiveUpdatesWithOldOfficesShowingAll() {
+    fun enabledModelsArriveOnWelcomeAndLiveUpdatesWithOldOfficesShowingAll() {
         val initial = Protocol.decode(welcome) as ServerMsg.Welcome
-        assertTrue(initial.hiddenModels.isEmpty())
+        assertNull(initial.enabledModels)
         assertFalse(initial.hideNativeModels)
-        val updated = welcome.replace(""""pulls":""", """"hiddenModels":["gpt-6.1-sol","gpt-6.1-sol"],"hideNativeModels":true,"pulls":""")
+        val updated = welcome.replace(""""pulls":""", """"enabledModels":["gpt-6.1-sol","gpt-6.1-sol"],"hideNativeModels":true,"pulls":""")
         val decodedUpdated = Protocol.decode(updated) as ServerMsg.Welcome
-        assertEquals(setOf("gpt-6.1-sol"), decodedUpdated.hiddenModels)
+        assertEquals(setOf("gpt-6.1-sol"), decodedUpdated.enabledModels)
         assertTrue(decodedUpdated.hideNativeModels)
-        val live = Protocol.decode("""{"t":"models.hidden","ids":["gpt-6.1-sol",null,5],"hideNative":true}""") as ServerMsg.HiddenModels
+        val live = Protocol.decode("""{"t":"models.enabled","ids":["gpt-6.1-sol",null,5],"hideNative":true}""") as ServerMsg.EnabledModels
         assertEquals(setOf("gpt-6.1-sol"), live.ids)
         assertTrue(live.hideNative)
-        val cleared = Protocol.decode("""{"t":"models.hidden","ids":[]}""") as ServerMsg.HiddenModels
-        assertTrue(cleared.ids.isEmpty())
+        val cleared = Protocol.decode("""{"t":"models.enabled","ids":[]}""") as ServerMsg.EnabledModels
+        assertEquals(emptySet(), cleared.ids)
+        assertNull((Protocol.decode("""{"t":"models.enabled","ids":null}""") as ServerMsg.EnabledModels).ids)
         assertFalse(cleared.hideNative)
     }
     @Test

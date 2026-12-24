@@ -1,6 +1,7 @@
 package ai.factory.droidoffice.core
 object ModelSearch {
-    fun visible(models: List<Model>, hidden: Set<String>, hideNative: Boolean = false): List<Model> = models.filterNot { (hideNative && !it.custom) || it.id in hidden }
+    /** A null [enabled] set means every model, including ones added later. */
+    fun visible(models: List<Model>, enabled: Set<String>?, hideNative: Boolean = false): List<Model> = models.filter { (!hideNative || it.custom) && (enabled == null || it.id in enabled) }
     data class Model(val id: String, val name: String, val custom: Boolean = false, val legacy: Boolean = false, val provider: String? = null, val cost: Double? = null, val tags: List<String> = emptyList()) {
         val gateway: String? get() = if (custom) gateway(id) else null
         val group: String get() = gateway ?: if (legacy) "Legacy" else providerLabel(provider)

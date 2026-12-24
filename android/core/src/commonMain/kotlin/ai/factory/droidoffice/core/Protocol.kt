@@ -98,11 +98,11 @@ data class Run(val text: String, val fg: Int = -1, val bg: Int = -1, val flags: 
 data class FloorView(val floor: String?, val project: ProjectInfo?, val workers: List<WorkerInfo>, val pulls: GhPulls)
 @Serializable data class FloorRoster(val floor: String = "", val workers: List<WorkerInfo> = emptyList(), val pulls: List<GhPull> = emptyList())
 sealed interface ServerMsg {
-    data class Welcome(val connection: String, val arrival: Arrival, val floors: List<FloorInfo>, val version: String, val view: FloorView, val availability: Map<String, ModelAvailability> = emptyMap(), val subscriptions: SubscriptionState? = null, val hiddenModels: Set<String> = emptySet(), val hideNativeModels: Boolean = false, val workerAnswerMultiSelect: Boolean = false, val threadActions: Boolean = false, val factory: FactoryState? = null, val missionControl: MissionControlState? = null, val building: List<FloorRoster>? = null, val labelsOn: Boolean = false, val limitAutoContinue: LimitAutoContinueState? = null) : ServerMsg
+    data class Welcome(val connection: String, val arrival: Arrival, val floors: List<FloorInfo>, val version: String, val view: FloorView, val availability: Map<String, ModelAvailability> = emptyMap(), val subscriptions: SubscriptionState? = null, val enabledModels: Set<String>? = null, val hideNativeModels: Boolean = false, val workerAnswerMultiSelect: Boolean = false, val threadActions: Boolean = false, val factory: FactoryState? = null, val missionControl: MissionControlState? = null, val building: List<FloorRoster>? = null, val labelsOn: Boolean = false, val limitAutoContinue: LimitAutoContinueState? = null) : ServerMsg
     data class ActionResult(val requestId: String, val ok: Boolean, val error: String?, val workerId: String? = null) : ServerMsg
     data class WorkerLabels(val on: Boolean) : ServerMsg
     data class LimitAutoContinue(val state: LimitAutoContinueState) : ServerMsg
-    data class HiddenModels(val ids: Set<String>, val hideNative: Boolean = false) : ServerMsg
+    data class EnabledModels(val ids: Set<String>?, val hideNative: Boolean = false) : ServerMsg
     data class Factory(val state: FactoryState) : ServerMsg
     data class Subscriptions(val availability: Map<String, ModelAvailability>, val state: SubscriptionState? = null) : ServerMsg
     data class FloorEnter(val arrival: Arrival, val view: FloorView) : ServerMsg
@@ -155,7 +155,7 @@ object Protocol {
             connection = o.str("connection").orEmpty(), arrival = o.obj("arrival")?.let { OfficeJson.decodeFromJsonElement<Arrival>(it) } ?: Arrival(),
             floors = decodeList(o["floors"]), version = o.str("version").orEmpty(), view = floorView(o),
             availability = Availability.parse(o["subscriptions"]), subscriptions = Subscriptions.parse(o["subscriptions"]),
-            hiddenModels = strings(o["hiddenModels"]), hideNativeModels = o.bool("hideNativeModels") == true,
+            enabledModels = stringsOrNull(o["enabledModels"]), hideNativeModels = o.bool("hideNativeModels") == true,
             workerAnswerMultiSelect = o.bool("workerAnswerMultiSelect") == true, threadActions = o.bool("threadActions") == true,
             factory = FactoryCloud.parse(o["factory"]), missionControl = MissionControl.parse(o["missionControl"]),
             building = building(o["building"]), labelsOn = o.obj("workerLabels")?.obj("settings")?.bool("on") == true,
@@ -174,7 +174,7 @@ object Protocol {
             ServerMsg.BuildingRemove(floor, id)
         }
         "building.pulls" -> o.str("floor")?.takeIf { it.isNotBlank() }?.let { ServerMsg.BuildingPulls(it, decodeList(o["pulls"])) } ?: ServerMsg.Ignored(t)
-        "models.hidden" -> ServerMsg.HiddenModels(strings(o["ids"]), o.bool("hideNative") == true)
+        "models.enabled" -> ServerMsg.EnabledModels(stringsOrNull(o["ids"]), o.bool("hideNative") == true)
         "factory" -> FactoryCloud.parse(o["state"])?.let(ServerMsg::Factory) ?: ServerMsg.Ignored(t)
         "subscriptions" -> ServerMsg.Subscriptions(Availability.parse(o["state"]), Subscriptions.parse(o["state"]))
         "worker.update" -> ServerMsg.WorkerUpdate(OfficeJson.decodeFromJsonElement(o.getValue("worker")))
@@ -198,6 +198,7 @@ object Protocol {
     }
     private inline fun <reified T> decodeList(e: JsonElement?): List<T> = (e as? JsonArray)?.mapNotNull { runCatching { OfficeJson.decodeFromJsonElement<T>(it) }.getOrNull() }.orEmpty()
     private inline fun <reified T> decodeObj(e: JsonObject?): T? = e?.let { runCatching { OfficeJson.decodeFromJsonElement<T>(it) }.getOrNull() }
+    private fun stringsOrNull(e: JsonElement?): Set<String>? = (e as? JsonArray)?.let(::strings)
     private fun strings(e: JsonElement?): Set<String> = (e as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { v -> v.isString }?.contentOrNull }?.toSet().orEmpty()
     private fun building(e: JsonElement?): List<FloorRoster>? = (e as? JsonArray)?.mapNotNull { entry -> val o = entry as? JsonObject ?: return@mapNotNull null
         val floor = o.str("floor")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null

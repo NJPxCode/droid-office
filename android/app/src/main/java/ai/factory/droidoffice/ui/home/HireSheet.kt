@@ -86,11 +86,11 @@ private val PastedTextListSaver = listSaver<SnapshotStateList<ThreadCompose.Past
         loadingModels = false
         val c = catalogue ?: return@LaunchedEffect
         val last = graph.store.snapshot.value.settings
-        val hiddenNow = connection.hiddenModels.value
+        val enabledNow = connection.enabledModels.value
         val hideNativeNow = connection.hideNativeModels.value
-        fun isOffered(custom: Boolean, id: String) = (custom || !hideNativeNow) && id !in hiddenNow
+        fun isOffered(custom: Boolean, id: String) = (custom || !hideNativeNow) && (enabledNow == null || id in enabledNow)
         fun isListedAndOffered(id: String) = c.models.firstOrNull { it.id == id }?.let { isOffered(it.custom, it.id) } == true
-        val remembered = last.hireModel?.takeIf { id -> ModelSearch.customId(id) && id !in hiddenNow && (isListedAndOffered(id) || !hideNativeNow || id.startsWith("custom:")) }
+        val remembered = last.hireModel?.takeIf { id -> ModelSearch.customId(id) && if (c.models.any { it.id == id }) isListedAndOffered(id) else !hideNativeNow || id.startsWith("custom:") }
         val preferredDefault = c.defaultModel?.takeIf(::isListedAndOffered)
         if (modelId == null) modelId = remembered ?: preferredDefault ?: c.models.firstOrNull { !it.legacy && isOffered(it.custom, it.id) }?.id
         if (effort == null) effort = last.hireEffort.takeIf { remembered != null && modelId == remembered } ?: ModelEffort.defaultOf(modelId, c.models.firstOrNull { it.id == modelId }?.defaultReasoningEffort, c.defaultModel, c.defaultReasoningEffort)

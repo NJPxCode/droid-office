@@ -3,19 +3,20 @@ import ai.factory.droidoffice.net.ModelCatalogue
 import org.junit.Assert.*
 import org.junit.Test
 class ModelSearchTest {
-    @Test fun hiddenModelsAndNativeFactoryHidingNeverAppearInSearchScopesOrRecentsAndCanBeRestored() {
+    @Test fun disabledModelsAndNativeFactoryHidingNeverAppearInSearchScopesOrRecentsAndCanBeRestored() {
         val hidden = setOf("custom:droidproxy:gpt-6.1-sol", "gpt-6.1-sol")
-        val visible = ModelSearch.visible(models, hidden)
+        val visible = ModelSearch.visible(models, models.map { it.id }.toSet() - hidden)
         assertEquals(models.size - 2, visible.size)
         assertTrue(ModelSearch.sections(visible, "gpt", "", hidden.toList()).isEmpty())
         assertFalse(ModelSearch.scopes(visible).any { it.name == "OpenAI" })
-        val customOnly = ModelSearch.visible(models, emptySet(), hideNative = true)
+        val customOnly = ModelSearch.visible(models, null, hideNative = true)
         assertEquals(4, customOnly.size)
         assertTrue(customOnly.all { it.custom })
         assertEquals(listOf("Yours"), ModelSearch.scopes(customOnly).map { it.name })
         assertEquals(listOf("DroidProxy", "Zen", "OpenRouter"), ModelSearch.sections(customOnly, "", "", listOf("gpt-6.1-sol")).map { it.label })
-        assertEquals(3, ModelSearch.visible(models, setOf("custom:openrouter:kimi-k3.1-pro"), hideNative = true).size)
-        assertEquals(models, ModelSearch.visible(models, emptySet()))
+        assertEquals(3, ModelSearch.visible(models, models.map { it.id }.toSet() - "custom:openrouter:kimi-k3.1-pro", hideNative = true).size)
+        assertEquals(models, ModelSearch.visible(models, null))
+        assertTrue(ModelSearch.visible(models, emptySet()).isEmpty())
         assertEquals(8, models.size)
     }
     private val models = listOf(

@@ -20,7 +20,7 @@ A worker's Thread reads its conversation as messages, and the tool calls and thi
 Preconditions:
 
 - Launch with `scripts/launch.sh --companion` (skips the 3D scene). `start.sh` signs the clone's Droid in with the office's Factory key, so hires run as the owner with no extra setup.
-- The default hire uses native Factory Haiku 5.5, else DroidProxy Haiku 5.5, else DroidProxy GPT 6 Luna (the owner can hide native models in Settings → Models), and edits no files.
+- The default hire uses native Factory Haiku 5.5, else DroidProxy Haiku 5.5, else DroidProxy GPT 6 Luna (only models switched on in Settings → Models → Enabled models are offered), and edits no files.
 
 - **Live and finished turn.** `node .agents/skills/verify-droid-office/scripts/thread.mjs "$RUN" --view '{"work":"fold"}'`. Exit code `0`. The transcript prints one line each time the Thread changes (`t=12s working rows=2 folds=[{"label":"Working for 12s","live":true,"open":true}]`, settling to `{"label":"Worked for 23s","live":false,"open":false}`), `$EVIDENCE/thread/live-NN.png` shows each change, `done-1440x900.png` and `done-1024x700.png` the end, `done-WxH-top.png` the top of a transcript taller than the pane, and `samples.jsonl` holds every snapshot. The worker it hired is sent home.
 - **Opened while running.** Add `--open-live`: the driver opens a settled stretch's fold while the turn still runs (a prompt whose reply comes between two stretches of work); later samples must keep `"open":true` through the turn's end.

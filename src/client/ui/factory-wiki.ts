@@ -101,7 +101,7 @@ export function mountWikiTab(root: HTMLElement, deps: WikiTabDeps): WikiTab {
   const modelField = () => {
     const listed = (models?.length ? models : [{ id: model, name: model }]).map((m: fw.DroidModel) => {
       const known = catalogue?.models.find((x) => x.id === m.id);
-      return pickerModel({ ...(known ?? { id: m.id, ...(m.custom ? { custom: true } : {}) }), id: m.id, displayName: m.name });
+      return { ...pickerModel({ ...(known ?? { id: m.id, ...(m.custom ? { custom: true } : {}) }), id: m.id, displayName: m.name }), unlisted: !known };
     });
     const picker = modelPicker({ id: 'wk-model', label: 'Model', small: true, models: listed, value: model });
     return picker.element.addEventListener('change', () => (model = picker.value())), h('div.wk-model-row', {}, h('label', { for: 'wk-model' }, 'Model'), picker.element);

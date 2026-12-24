@@ -876,33 +876,39 @@ test('a restart spawns a fresh Orchestrator session at once, and its team report
     [id, (more.data.worker as { id: string }).id],
   );
 });
-test('hidden models sync to every device and new connections, with invalid changes refused', async (t) => {
+test('enabled models sync to every device and new connections, with invalid changes refused', async (t) => {
   const { base, dir } = await office(t);
   const desktop = socket(t, base, '');
   const web = socket(t, base, 'client=dashboard');
   const phone = socket(t, base, 'client=mobile');
   const welcome = await desktop.wait('welcome');
-  void (assert.deepEqual(welcome.hiddenModels, []), assert.equal(welcome.hideNativeModels, false), assert.equal(welcome.workerAnswerMultiSelect, true), await web.wait('welcome'), await phone.wait('welcome'));
-  void (desktop.send({ t: 'models.hide', id: 'gpt-6.1-sol', hidden: true, requestId: 'hide-model' }), assert.equal((await desktop.wait('action.result', (m) => m.requestId === 'hide-model')).ok, true));
-  for (const client of [desktop, web, phone]) assert.deepEqual((await client.wait('models.hidden')).ids, ['gpt-6.1-sol']);
+  void (assert.deepEqual(welcome.enabledModels, null), assert.equal(welcome.hideNativeModels, false), assert.equal(welcome.workerAnswerMultiSelect, true), await web.wait('welcome'), await phone.wait('welcome'));
+  void (desktop.send({ t: 'models.enable', id: null, on: false, requestId: 'disable-all' }), assert.equal((await desktop.wait('action.result', (m) => m.requestId === 'disable-all')).ok, true));
+  // Two windows switch different models without waiting for each other.
+  void (desktop.send({ t: 'models.enable', id: 'gpt-6.1-sol', on: true }), web.send({ t: 'models.enable', id: 'claude-opus-5-5', on: true }));
+  for (const client of [desktop, web, phone]) await client.wait('models.enabled', (m) => m.ids?.length === 2);
+  desktop.send({ t: 'models.enable', id: 'claude-opus-5-5', on: false });
+  for (const client of [desktop, web, phone]) await client.wait('models.enabled', (m) => m.ids?.length === 1 && m.ids[0] === 'gpt-6.1-sol');
   void (desktop.send({ t: 'models.hideNative', hidden: true, requestId: 'hide-native' }), assert.equal((await desktop.wait('action.result', (m) => m.requestId === 'hide-native')).ok, true));
   for (const client of [desktop, web, phone]) {
-    const msg = await client.wait('models.hidden', (m) => m.hideNative === true);
+    const msg = await client.wait('models.enabled', (m) => m.hideNative === true);
     assert.deepEqual(msg.ids, ['gpt-6.1-sol']);
   }
   const fresh = socket(t, base, '');
   const freshWelcome = await fresh.wait('welcome');
-  void (assert.deepEqual(freshWelcome.hiddenModels, ['gpt-6.1-sol']), assert.equal(freshWelcome.hideNativeModels, true));
+  void (assert.deepEqual(freshWelcome.enabledModels, ['gpt-6.1-sol']), assert.equal(freshWelcome.hideNativeModels, true));
   void (desktop.ws.send(JSON.stringify({ t: 'models.hideNative', hidden: 'yes', requestId: 'invalid-native' })), await desktop.wait('toast', (m) => m.text.includes('native Factory models')));
   assert.equal((await desktop.wait('action.result', (m) => m.requestId === 'invalid-native')).ok, false);
-  void (desktop.ws.send(JSON.stringify({ t: 'models.hide', id: 'two words', hidden: true, requestId: 'invalid-model' })), await desktop.wait('toast', (m) => m.text.includes('valid model')));
+  void (desktop.ws.send(JSON.stringify({ t: 'models.enable', id: 'two words', on: true, requestId: 'invalid-model' })), await desktop.wait('toast', (m) => m.text.includes('valid model')));
   assert.equal((await desktop.wait('action.result', (m) => m.requestId === 'invalid-model')).ok, false);
-  const temporary = path.join(dir, '.droid-office/hidden-models.json.tmp');
-  void (mkdirSync(temporary), desktop.send({ t: 'models.hide', id: null, hidden: false, requestId: 'failed-save' }));
+  const temporary = path.join(dir, '.droid-office/enabled-models.json.tmp');
+  void (mkdirSync(temporary), desktop.send({ t: 'models.enable', id: null, on: true, requestId: 'failed-save' }));
   const failed = await desktop.wait('action.result', (m) => m.requestId === 'failed-save');
   void (assert.equal(failed.ok, false), assert.match(failed.error ?? '', /Could not save/), rmSync(temporary, { recursive: true }));
-  void (assert.deepEqual(JSON.parse(readFileSync(path.join(dir, '.droid-office/hidden-models.json'), 'utf8')), { hideNative: true, ids: ['gpt-6.1-sol'] }), desktop.send({ t: 'models.hide', id: null, hidden: false }));
-  for (const client of [desktop, web, phone]) await client.wait('models.hidden', (m) => m.ids.length === 0 && m.hideNative === false);
+  void (assert.deepEqual(JSON.parse(readFileSync(path.join(dir, '.droid-office/enabled-models.json'), 'utf8')), { hideNative: true, ids: ['gpt-6.1-sol'] }), desktop.send({ t: 'models.enable', id: null, on: false }));
+  for (const client of [desktop, web, phone]) await client.wait('models.enabled', (m) => m.ids?.length === 0 && m.hideNative === true);
+  desktop.send({ t: 'models.enable', id: null, on: true });
+  for (const client of [desktop, web, phone]) await client.wait('models.enabled', (m) => m.ids === null && m.hideNative === false);
 });
 test('host update routes require office access and same-origin writes, with clear source-host fallback', async (t) => {
   const { base, server } = await office(t);

@@ -86,7 +86,7 @@ export function mountOfficeConnection(host: OfficeConnectionHost) {
     'leaveOnMerge',
     'limitAutoContinue',
     'subagents',
-    'models.hidden',
+    'models.enabled',
     'workerLabels',
     'prompts',
     'setup',

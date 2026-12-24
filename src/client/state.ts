@@ -73,7 +73,7 @@ export type Topic =
   | 'telemetry'
   | 'subagents'
   | 'bundledSkills'
-  | 'hiddenModels'
+  | 'enabledModels'
   | 'workerLabels'
   | 'prompts'
   | 'jira'
@@ -257,7 +257,7 @@ export class Store {
   telemetry?: TelemetryState;
   subagents: SubagentsState = { ...SUBAGENT_DEFAULTS };
   bundledSkills: BundledSkillsState = { on: true, disabled: [], skills: [] };
-  hiddenModels: string[] = [];
+  enabledModels: string[] | null = null;
   hideNativeModels = false;
   workerLabels: WorkerLabelState = { settings: { ...WORKER_LABEL_DEFAULTS }, running: 0, queued: 0 };
   workerAnswerMultiSelect = false;
@@ -334,12 +334,12 @@ export class Store {
         this.shellIntegration = msg.shellIntegration ?? { on: true };
         this.subagents = msg.subagents ?? { ...SUBAGENT_DEFAULTS };
         this.bundledSkills = msg.bundledSkills ?? { on: true, disabled: [], skills: [] };
-        this.hiddenModels = msg.hiddenModels ?? [];
+        this.enabledModels = msg.enabledModels ?? null;
         this.hideNativeModels = msg.hideNativeModels === true;
         this.workerLabels = msg.workerLabels ?? { settings: { ...WORKER_LABEL_DEFAULTS }, running: 0, queued: 0 };
         this.emit('workerLabels');
         this.workerAnswerMultiSelect = msg.workerAnswerMultiSelect === true;
-        this.emit('hiddenModels');
+        this.emit('enabledModels');
         this.prompts = msg.prompts ?? { custom: {} };
         this.factory = msg.factory ?? emptyFactoryState();
         this.gemini = msg.gemini ?? emptyGeminiState();
@@ -569,10 +569,10 @@ export class Store {
         this.telemetry = msg.state;
         this.emit('telemetry');
         break;
-      case 'models.hidden':
-        this.hiddenModels = msg.ids;
+      case 'models.enabled':
+        this.enabledModels = msg.ids;
         this.hideNativeModels = msg.hideNative === true;
-        this.emit('hiddenModels');
+        this.emit('enabledModels');
         break;
       case 'workerLabels':
         this.workerLabels = msg.state;
