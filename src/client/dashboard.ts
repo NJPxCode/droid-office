@@ -10,7 +10,8 @@ import { VisiblePaint } from './visible-paint';
 import { store } from './state';
 import { pressureNote } from './world/machine';
 import { dashboardChat } from './dashboard-chat';
-import { $, closeAllModals, h, onModalChange, toast } from './ui/dom';
+import { workspaceCommand } from './dashboard-shortcuts';
+import { $, closeAllModals, h, modalOpen, onModalChange, toast } from './ui/dom';
 import { icon } from './ui/icons';
 import { FULL_RECT, focusedWorker, LAYOUT_DIVIDERS, openWorker, paneOf, rectsFor, reconcilePanes, SLOT_COUNT, boardPaneAllowed, visibleSlots, WHITEBOARD_PANE_ID } from './dashboard-workspace';
 import { createPane, type PaneHost } from './dashboard-pane';
@@ -149,8 +150,22 @@ upperDeck.querySelector('.dash-top-end')!.prepend(chat.toggle);
 onModalChange((open) => {
   if (open) void (workerMenu.close(), showLayouts(false), showQuiet(false));
 });
+// A previous terminal can focus itself while a Shell hire is pending. Only user navigation supersedes the hire.
+let navigationRevision = 0;
+if (nativeCompanion) for (const command of ['close-pane', 'send-home', 'auto-layout']) window.addEventListener(`droid-office:${command}`, () => navigationRevision++);
+window.addEventListener(
+  'keydown',
+  (e) => {
+    if (e.key === 'Tab' || workspaceCommand(e, nativeCompanion)) navigationRevision++;
+  },
+  true,
+);
+// A touch on the roster may become a scroll rather than a worker selection.
+const workerList = side.querySelector('.dash-workers')!;
+workerList.addEventListener('click', () => navigationRevision++, true);
 document.addEventListener('pointerdown', (e) => {
   const target = e.target as Node;
+  if (e.pointerType !== 'touch' || !workerList.contains(target)) navigationRevision++;
   void (layoutMenu.closeOutside(target), floorNav.closeOutside(target));
 });
 function paintGuestBadge() {
@@ -283,6 +298,7 @@ async function action(msg: ClientMsg, id = '', intendedFloor = status.floor, don
   const key = id || 'hire';
   if (busy.has(key)) return 'An action for this worker is still waiting for confirmation.';
   void (busy.add(key), paint());
+  const shellNavigation = msg.t === 'worker.spawn' && msg.kind === 'shell' ? { revision: navigationRevision, opener: document.activeElement } : undefined;
   let hired = '';
   try {
     const result = await net.request(msg, msg.t === 'worker.spawn' && msg.cloud ? CLOUD_HIRE_CONFIRM_MS : undefined);
@@ -293,6 +309,7 @@ async function action(msg: ClientMsg, id = '', intendedFloor = status.floor, don
   } finally {
     void (busy.delete(key), paint());
   }
+  if (shellNavigation && (showingWorkers || modalOpen() || navigationRevision !== shellNavigation.revision || (document.activeElement instanceof HTMLIFrameElement && document.activeElement !== shellNavigation.opener))) return;
   if (hired) openHere(hired, true, targetPane);
 }
 function say(text: string) {
@@ -374,17 +391,18 @@ function paintWorkspace() {
     const id = ws.slots[i];
     const isBoard = id === WHITEBOARD_PANE_ID && boardPaneAllowed(abilities);
     const w = id && !isBoard ? workerOf(id) : undefined;
+    const focused = !showingWorkers && ws.focused === i;
     p.update({
       worker: w,
       whiteboard: isBoard,
       view: w ? workspace.viewOf(w.id) : 'terminal',
-      focused: ws.focused === i,
+      focused,
       maximized: max,
       canMaximize: count > 1,
       covered: ws.maximized !== null && !max,
       candidates,
       anyone: store.workers.size > 0,
-      takeFocus: !showingWorkers && takeFocus && ws.focused === i,
+      takeFocus: takeFocus && focused,
     });
   }
   workspaceEl.dataset.layout = ws.layout;

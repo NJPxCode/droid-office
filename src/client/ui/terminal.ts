@@ -298,7 +298,10 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
   return {
     workerId,
     close: () => modal.close(),
-    focus: () => term.focus(),
+    focus: () => {
+      if (opened) term.focus();
+      else focusFrom = document.activeElement;
+    },
     toggleFind: () => features.toggleSearch(),
   };
 }
