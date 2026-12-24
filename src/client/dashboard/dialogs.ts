@@ -1,6 +1,7 @@
 import type { ClientMsg, ServerMsg, WorkerInfo } from '../../shared/protocol';
 import { sshSendHomeCopy } from '../../shared/factory-cloud';
 import type { SettingsCardTitle, SettingsPane } from '../../shared/settings-nav';
+import type { Pane } from '../dashboard-pane';
 import { loadFonts } from '../fonts';
 import { store } from '../state';
 import { compileWasm } from '../term-engine/wasm';
@@ -21,7 +22,7 @@ export function warn(error: string | undefined) {
   if (error) toast(error, 'warn');
 }
 export function bindDialogFocus(dashboard: HTMLElement) {
-  const restore = new WeakMap<HTMLElement, HTMLElement>();
+  const restore = new WeakMap<HTMLElement, () => void>();
   let current = dashboard;
   dashboard.addEventListener('mousedown', (e) => {
     // Clicking a toolbar dialog would otherwise replace the terminal as the opener before click fires.
@@ -34,7 +35,10 @@ export function bindDialogFocus(dashboard: HTMLElement) {
     const active = document.activeElement;
     const entering = current.isConnected;
     if (entering) {
-      if (active instanceof HTMLElement && current.contains(active)) restore.set(current, active);
+      if (active instanceof HTMLElement && (current === dashboard || current.contains(active)))
+        restore.set(current, () => {
+          if (active.isConnected && !active.closest('.dash-pane:not(.focused)')) active.focus({ preventScroll: true });
+        });
       current.inert = true;
     }
     current = next;
@@ -42,15 +46,22 @@ export function bindDialogFocus(dashboard: HTMLElement) {
     const previous = restore.get(next);
     restore.delete(next);
     if (!entering && active !== document.body) return;
-    if (previous && next.contains(previous) && !previous.closest('.dash-pane:not(.focused)')) previous.focus({ preventScroll: true });
+    previous?.();
     if (top && !next.contains(document.activeElement)) {
       if (!top.el.hasAttribute('tabindex')) top.el.tabIndex = -1;
       top.el.focus({ preventScroll: true });
     }
   });
+  // A cloud Thread mounts synchronously, while its hire prompt still keeps the dashboard inert.
+  return (pane: Pane | undefined, worker: string) => {
+    if (pane?.workerId() !== worker) return;
+    restore.set(dashboard, () => {
+      if (pane.el.isConnected && pane.el.classList.contains('focused') && pane.workerId() === worker) pane.focusContent();
+    });
+  };
 }
 export function createDashboardDialogs({ connection, action, canDismiss, goFloor, openBesideHere, onCardOpened }: DialogOptions) {
-  bindDialogFocus($('dashboard'));
+  const focusOnReturn = bindDialogFocus($('dashboard'));
   const { net, live, status } = connection;
   let terminal: typeof import('../ui/terminal') | undefined;
   let whiteboard: typeof import('../ui/whiteboard') | undefined;
@@ -177,6 +188,7 @@ export function createDashboardDialogs({ connection, action, canDismiss, goFloor
     }
   }
   return {
+    focusOnReturn,
     loadWhiteboard,
     loadTerminal,
     toBoard,

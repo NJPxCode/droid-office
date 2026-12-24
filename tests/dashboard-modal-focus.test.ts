@@ -53,6 +53,10 @@ test('dashboard dialogs own input and restore only live targets in the uncovered
   await page.focus('#outside');
   await page.keyboard.press('Escape');
   assert.equal(await focused(), 'outside');
+  await page.evaluate(() => document.querySelector<HTMLButtonElement>('#toolbar')!.click());
+  assert.equal(await focused(), 'dialog');
+  await page.keyboard.press('Escape');
+  assert.equal(await focused(), 'outside');
   await page.focus('#term');
   await page.click('#toolbar');
   await page.evaluate(() => document.querySelector('.dash-pane')!.classList.remove('focused'));

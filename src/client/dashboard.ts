@@ -11,7 +11,7 @@ import { store } from './state';
 import { pressureNote } from './world/machine';
 import { dashboardChat } from './dashboard-chat';
 import { workspaceCommand } from './dashboard-shortcuts';
-import { $, closeAllModals, h, modalOpen, onModalChange, toast } from './ui/dom';
+import { $, closeAllModals, h, modalOpen, onModalChange, toast, topModal } from './ui/dom';
 import { icon } from './ui/icons';
 import { FULL_RECT, focusedWorker, LAYOUT_DIVIDERS, openWorker, paneOf, rectsFor, reconcilePanes, SLOT_COUNT, boardPaneAllowed, visibleSlots, WHITEBOARD_PANE_ID } from './dashboard-workspace';
 import { createPane, type PaneHost } from './dashboard-pane';
@@ -297,6 +297,7 @@ async function action(msg: ClientMsg, id = '', intendedFloor = status.floor, don
   if (!valid) return 'The connection, floor or worker changed. Nothing was sent.';
   const key = id || 'hire';
   if (busy.has(key)) return 'An action for this worker is still waiting for confirmation.';
+  const cloudPrompt = msg.t === 'worker.spawn' && msg.cloud ? topModal() : undefined;
   void (busy.add(key), paint());
   const shellNavigation = msg.t === 'worker.spawn' && msg.kind === 'shell' ? { revision: navigationRevision, opener: document.activeElement } : undefined;
   let hired = '';
@@ -311,6 +312,7 @@ async function action(msg: ClientMsg, id = '', intendedFloor = status.floor, don
   }
   if (shellNavigation && (showingWorkers || modalOpen() || navigationRevision !== shellNavigation.revision || (document.activeElement instanceof HTMLIFrameElement && document.activeElement !== shellNavigation.opener))) return;
   if (hired) openHere(hired, true, targetPane);
+  if (hired && cloudPrompt && cloudPrompt === topModal()) dialogs.focusOnReturn(panes[workspace.ws.focused], hired);
 }
 function say(text: string) {
   live$.textContent = text;
