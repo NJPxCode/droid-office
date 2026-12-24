@@ -31,7 +31,7 @@ import { setMagnumModel } from '../world/gun';
 import { setWandModel } from '../world/wand';
 import { installWorkbenches } from '../world/workbench';
 export type PropModelsHost = { office: ReturnType<typeof buildOffice>; readonly roof: Rooftop | null };
-const UNUSED_MANIFEST_PROPS = new Set(['conveyor', 'pr-crate', 'robot-arm']);
+const UNUSED_MANIFEST_PROPS = new Set(['bliss-crt', 'conveyor', 'pr-crate', 'robot-arm']);
 export const DYNAMIC_WARMUP_PROPS = ['droid-computer', 'droid-team-kit', 'droid-worker', 'macbook-base', 'macbook-lid', 'magnum', 'wand'] as const;
 export function loadOfficeModels(host: PropModelsHost): Promise<void> {
   const { office } = host;

@@ -41,6 +41,7 @@ import { watchWelcome } from './ui/welcome';
 import { elevatorPanelOpen } from './ui/elevator';
 import { modelBadge } from './ui/models';
 import { openJukebox } from './ui/jukebox';
+import type { prepareShow } from './world/bliss/show';
 import { trackTitle } from '../shared/jukebox';
 import { preparePicking } from './world/picking';
 import { warmOfficeShaders } from './shader-warmup';
@@ -137,10 +138,13 @@ sound.setVolume(settings.volume, settings.muted);
 sound.setAlertsMuted(settings.alertsMuted);
 sound.setMusicVolume(settings.music, settings.musicMuted);
 sound.onMusicError = (text) => toast(text, 'warn');
-store.on('jukebox', () => {
+let concert: Awaited<ReturnType<typeof prepareShow>> | undefined;
+function syncJukebox() {
   const j = store.jukebox;
-  void (sound.setJukebox(j.on ? { track: j.track, url: j.url, startedAt: j.startedAt, since: j.since } : null), office.jukebox.show(j.on, trackTitle(j)));
-});
+  sound.setJukebox(j.on ? { track: j.track, url: j.url, startedAt: j.startedAt, since: j.since } : null);
+  office.jukebox.show(j.on || !!concert, concert ? 'BLISS (WINDOWS XP)' : trackTitle(j));
+}
+store.on('jukebox', syncJukebox);
 const notifier = new DesktopNotifier(
   () => settings.notify,
   (id) => openWorkerTerminal(id),
@@ -366,7 +370,32 @@ function openWorkerTerminal(id: string) {
   workers.openWorkerTerminal(id);
 }
 function showJukebox() {
-  openJukebox(net, () => showSettings('sound'));
+  openJukebox(
+    net,
+    () => showSettings('sound'),
+    async (audio, soft) => {
+      const { prepareShow } = await import('./world/bliss/show');
+      const show = await prepareShow(
+        { renderer, remaster, scene, sky, camera },
+        audio,
+        soft,
+        Array.from(store.workers.values(), (worker) => worker.color),
+      );
+      if (!audio.hasAttribute('src')) return show.dispose;
+      concert = show;
+      sound.setConcert(audio);
+      syncJukebox();
+      renderWake();
+      return () => {
+        show.dispose();
+        if (concert !== show) return;
+        concert = undefined;
+        sound.setConcert(null);
+        syncJukebox();
+        renderWake();
+      };
+    },
+  );
 }
 const DESK_KEYS = { KeyE: 'E', KeyP: 'P', KeyR: 'R', KeyX: 'X', KeyB: 'B', KeyC: 'C', KeyO: 'O' } as const;
 // These two shortcuts stop immediate propagation before the optional capture listener.
@@ -541,7 +570,7 @@ function getSceneMotion(now: number, lookedUntil: number): SceneMotion {
     (readingNow() && !reduceMotion.matches && !lightboxOpen()) ||
     now < lookedUntil;
   return {
-    player: playerBusy,
+    player: playerBusy || !!(concert && !concert.audio.paused),
     worker: workerMoving(),
     confetti: confetti.count > 0,
     gong: gongRinging(now, world.gongStruckAt),
@@ -605,18 +634,21 @@ function drawFrame(dt: number, t: number, frame: { at: number; paced: boolean })
   if (timing) gpuScene.begin();
   renderer.info.reset();
   const drawStart = performance.now();
-  remasterPipeline.drawScene();
+  if (concert) concert.draw();
+  else remasterPipeline.drawScene();
   const sceneEnd = performance.now();
   if (timing) void (gpuScene.end(), gpuHands.begin());
   void (frames.updateWarmup(drawStart, sceneEnd), hud.pointToWaiting(now));
-  remaster.drawLabels(scene, camera);
-  void (hands.setLight(sky.lightAt(camera.position)), sky.shading(false));
-  const autoClear = renderer.autoClear;
-  renderer.autoClear = false;
-  try {
-    renderer.render(hands.scene, hands.camera);
-  } finally {
-    void ((renderer.autoClear = autoClear), sky.shading(true));
+  if (!concert) {
+    remaster.drawLabels(scene, camera);
+    void (hands.setLight(sky.lightAt(camera.position)), sky.shading(false));
+    const autoClear = renderer.autoClear;
+    renderer.autoClear = false;
+    try {
+      renderer.render(hands.scene, hands.camera);
+    } finally {
+      void ((renderer.autoClear = autoClear), sky.shading(true));
+    }
   }
   const handsEnd = performance.now();
   remaster.finishFrame();

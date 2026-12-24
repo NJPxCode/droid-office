@@ -2,9 +2,11 @@ import { JUKEBOX_TUNES, STREAM, checkStreamUrl, trackTitle, tuneById } from '../
 import { soundCloudUrl } from '../../shared/soundcloud';
 import type { Net } from '../net';
 import { store } from '../state';
+import { blissFeature, type StartBliss } from './bliss';
 import { h, openModal, toast } from './dom';
-export function openJukebox(net: Net, openVolume: () => void) {
+export function openJukebox(net: Net, openVolume: () => void, start: StartBliss) {
   const close = h('button.btn.icon.close', { 'aria-label': 'Close' }, '✕');
+  const show = blissFeature(start, () => modal.close());
   const now = h('div.jb-now');
   const list = h('ul.list.boxed.jb-tunes');
   const url = h('input.input', { id: 'jb-stream', type: 'text', placeholder: 'https://… SoundCloud, internet radio, or an .mp3', 'aria-label': 'Stream or audio file link', spellcheck: 'false', autocomplete: 'off' }) as HTMLInputElement;
@@ -13,10 +15,11 @@ export function openJukebox(net: Net, openVolume: () => void) {
   const el = h(
     'div.modal.jukebox',
     { role: 'dialog', 'aria-label': 'Jukebox' },
-    h('header', {}, h('div.titles', {}, h('h2', {}, 'Jukebox'), h('p.sub', {}, 'Pick a tune, or paste a stream.')), close),
+    h('header', {}, h('div.titles', {}, h('h2', {}, 'Jukebox'), h('p.sub', {}, 'Watch a concert, pick a tune, or paste a stream.')), close),
     h(
-      'div.body.stack.loose',
+      'div.body.stack',
       {},
+      show.el,
       now,
       h('section.section', {}, h('div.eyebrow', {}, 'Put on a tune'), list),
       h(
@@ -86,6 +89,7 @@ export function openJukebox(net: Net, openVolume: () => void) {
   url.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') play();
   }));
-  const modal = openModal(el, { doing: '🎵 at the jukebox', onClose: store.on('jukebox', render) });
+  const unsubscribe = store.on('jukebox', render);
+  const modal = openModal(el, { doing: '🎵 at the jukebox', onClose: () => void (show.dispose(), unsubscribe()) });
   void (close.addEventListener('click', () => modal.close()), volume.addEventListener('click', () => void (modal.close(), openVolume())), render());
 }

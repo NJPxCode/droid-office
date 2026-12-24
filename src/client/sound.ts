@@ -27,6 +27,7 @@ export class OfficeSound {
   private musicMeter!: AnalyserNode;
   private musicVolume = 0.5;
   private musicMuted = false;
+  private concert: HTMLAudioElement | null = null;
   private music?: JukeboxSlots;
   onMusicError?: (text: string) => void;
   readonly played: Record<string, number> = {};
@@ -221,13 +222,19 @@ export class OfficeSound {
   setMusicVolume(volume: number, muted: boolean) {
     void ((this.musicVolume = Math.max(0, Math.min(1, volume))), (this.musicMuted = muted), this.applyMusicVolume());
   }
+  // Duck the shared player locally. Its clock, stream and playlist survive a show.
+  setConcert(audio: HTMLAudioElement | null) {
+    this.concert = audio;
+    this.applyMusicVolume();
+  }
   beat(): number {
     return jukeboxBeat(this.musicSlots());
   }
   private musicGain(): number {
-    return this.musicMuted ? 0 : this.musicVolume * this.musicVolume;
+    return this.concert || this.musicMuted ? 0 : this.musicVolume * this.musicVolume;
   }
   private applyMusicVolume() {
+    if (this.concert) this.concert.volume = this.musicMuted ? 0 : this.musicVolume ** 2;
     if (!this.ctx) return;
     const gain = this.musicGain();
     void (this.musicBus.gain.setTargetAtTime(gain, this.ctx.currentTime, 0.04), updateStreamAttenuation(this.musicSlots(), this.listener, gain));

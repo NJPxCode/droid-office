@@ -1093,6 +1093,45 @@ def build_jukebox():
             parts.append((cyl("RearScrew",.008,.006,(x,y,-.369),rot=(math.pi/2,0,0),verts=6),steel))
     neon = [(tube_path("Diffuser",arch(.55,.395),.035,sides=12,frame_axis=(0,0,1)),tube_mat)]
     return [],[("JukeboxCabinet",loose(parts),None),("JukeboxNeon",loose(neon),None)]
+@prop("bliss-crt", "concert", "hero", recenter=False)
+def build_bliss_crt():
+    """Pearl concert terminal. The live 4:3 image sits at (0, 2.4, .72)."""
+    pearl = material("BlissPearl", "#f1f3ff", roughness=.23, coat=.8)
+    ice = material("BlissIce", "#6383e3", roughness=.28, metallic=.56)
+    gasket = material("BlissGasket", "#141535")
+    chrome = material("BlissChrome", "#adc4ee", roughness=.17, metallic=.8)
+    led = material("BlissLED", "#5dfad2", emission="#5dfad2")
+    parts = []
+    def shell(name, profiles, mat):
+        rings = []
+        for z, w, h, r in profiles:
+            ring = rrect(-w, w, -h, h, r, z, k=8)
+            rings.append([(x, y+2.4, depth) for x, depth, y in ring])
+        parts.append((loft(name, rings, recalc=True), mat))
+    shell("Blueberry", [(-2.4,1.14,.97,.32),(-2.28,1.38,1.17,.42),
+                        (-.7,2.26,1.86,.52),(-.32,2.35,1.92,.5)], ice)
+    shell("Bumper", [(-.33,2.37,1.94,.48),(-.24,2.39,1.96,.49)], chrome)
+    shell("Porcelain", [(-.25,2.39,1.96,.49),(.34,2.39,1.96,.49),
+                         (.53,2.34,1.91,.41),(.63,2.23,1.8,.31)], pearl)
+    shell("Trim", [(.625,2.11,1.62,.22),(.675,2.08,1.59,.18)], chrome)
+    shell("Glass", [(.673,2.07,1.58,.18),(.715,2.04,1.54,.13)], gasket)
+    for side in (-1,1):
+        for i in range(14):
+            parts.append((box("SideVent",(.018,1.45,.018),(2.39*side,2.42,-.17+i*.032)),gasket))
+        for i in range(9):
+            parts.append((box("Speaker",(.026,.34,.01),(side*(2.145+i*.022),2.4,.638)),ice))
+    for i in range(4):
+        parts.append((box("PictureControl",(.13,.05,.05),(-1.7+.19*i,.69,.636),bevel_w=.02),chrome))
+    parts.extend([
+        (cyl("Power",.073,.025,(1.68,.69,.64),rot=(math.pi/2,0,0),verts=32),ice),
+        (torus("PowerRing",.058,.009,(1.68,.69,.655),major_segs=32),led),
+        (box("SleepLight",(.23,.037,.05),(0,.69,.635),bevel_w=.016),led),
+        (cyl("Swivel",.89,.38,(0,.41,-.44),verts=40,bevel_w=.07),ice),
+        (cyl("Collar",1.12,.07,(0,.255,-.44),verts=40),chrome),
+        (cone("Stand",1.49,1.24,.21,(0,.115,-.44),verts=48,bevel_w=.05),pearl),
+        (cyl("Foot",1.44,.03,(0,.015,-.44),verts=48),gasket),
+    ])
+    return parts
 @prop("loft-couch", "furniture", "seating", recenter=False)
 def build_loft_couch():
     """The compact two-place couch faces -x, opposite the lounge's long sofa."""

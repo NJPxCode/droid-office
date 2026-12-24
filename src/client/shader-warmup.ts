@@ -237,3 +237,27 @@ export async function warmOfficeShaders(opts: WarmOptions): Promise<void> {
     void (renderer.setRenderTarget(null), targets.float.dispose(), targets.screen.dispose());
   }
 }
+
+// A cast material needs both the arena and office variants (fog, probes and
+// lights differ). Warm both on selection, before starting the audio clock.
+export async function warmConcertShaders(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, cast: THREE.Group, office: THREE.Scene, samples: number) {
+  const target = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples });
+  const previous = renderer.getRenderTarget();
+  const restore = reveal(scene);
+  try {
+    renderer.setRenderTarget(target);
+    const ready = Promise.all([renderer.compileAsync(scene, camera), renderer.compileAsync(cast, camera, office)]);
+    renderer.setRenderTarget(previous);
+    await ready;
+    renderer.setRenderTarget(target);
+    renderer.render(scene, camera);
+    // Never leave performers in the live scene across an async boundary.
+    office.add(cast);
+    renderer.render(office, camera);
+  } finally {
+    scene.add(cast);
+    renderer.setRenderTarget(previous);
+    restore();
+    target.dispose();
+  }
+}
