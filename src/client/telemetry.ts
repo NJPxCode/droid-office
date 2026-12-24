@@ -1,11 +1,11 @@
 import type { TelemetryClientEvent } from '../shared/protocol';
-import { extraRefreshes, percentile, type FrameReport } from './frame-stats';
+import { extraRefreshes, pacingSample, percentile, type FrameWindow } from './frame-stats';
 import { store } from './state';
 
 export type TelemetrySources = {
   client?: 'dashboard' | 'quick-call';
   pane?: () => string;
-  pacing?: (since: number) => Pick<FrameReport, 'frameTime' | 'missed'>;
+  pacing?: (since: number) => FrameWindow;
 };
 
 const CONTROL = '[data-tel],button,input,textarea,select,summary,a,label,[role=button],[role=tab],[role=menuitem],[role=option],[contenteditable]';
@@ -27,7 +27,7 @@ function scrub(value: string, credential: string) {
 
 // The office has an existing paced-frame ring. Only the companion needs its own rAF
 // sampler. Estimate its refresh period from the fast end of this minute's frame gaps.
-function sampleFrames(pacing: TelemetrySources['pacing'], report: (sample: Pick<FrameReport, 'frameTime' | 'missed'>) => void, signal: AbortSignal) {
+function sampleFrames(pacing: TelemetrySources['pacing'], report: (sample: FrameWindow) => void, signal: AbortSignal) {
   let since = performance.now();
   let frame = 0;
   let last = 0;
@@ -47,7 +47,7 @@ function sampleFrames(pacing: TelemetrySources['pacing'], report: (sample: Pick<
       gaps.sort((a, b) => a - b);
       const refresh = percentile(gaps, 10);
       const missed = gaps.reduce((n, gap) => n + Number(extraRefreshes(gap, refresh, refresh) > 0), 0);
-      report({ frameTime: { p50: percentile(gaps, 50), p95: percentile(gaps, 95), p99: percentile(gaps, 99), max: gaps.at(-1) ?? 0 }, missed });
+      report({ frames: gaps.length, frameTime: { p50: percentile(gaps, 50), p95: percentile(gaps, 95), p99: percentile(gaps, 99), max: gaps.at(-1) ?? 0 }, missed });
       gaps.length = 0;
     }
     since = performance.now();
@@ -184,7 +184,7 @@ export function startTelemetry(sources: TelemetrySources, credential: string, se
   }
   window.addEventListener('error', (e) => error(e.error, e.message), { signal });
   window.addEventListener('unhandledrejection', (e) => error(e.reason, 'Unhandled rejection'), { signal });
-  sampleFrames(sources.pacing, ({ frameTime: { p50, p95, p99 }, missed }) => record('perf.sample', { p50, p95, p99, missed }), signal);
+  sampleFrames(sources.pacing, (sample) => record('perf.sample', pacingSample(sample)), signal);
   return {
     key,
     updateView,
