@@ -1,10 +1,11 @@
 import { JUKEBOX } from '../shared/layout';
 import type { GongWhy } from '../shared/protocol';
 import type { GunCue } from './world/gun-motion';
+import type { HandCue } from './world/hand-life';
 import type { WandCue } from './world/wand-motion';
 import type { AlertKind, Buffers, JukeboxPlay, Listener, Pos, SynthKit, Typist } from './sound/types';
 import { biquad, createPanner, makeBuffers, place, rms } from './sound/utils';
-import { playAlertTone, playBonk, playGong, playHatch, playPaper, playRung, playThunder, scheduleTyping } from './sound/room-sfx';
+import { playAlertTone, playBonk, playGong, playHandCue, playHatch, playPaper, playRung, playThunder, scheduleTyping } from './sound/room-sfx';
 import { playDoze, playFizzle, playGunCue, playGunshot, playHit, playImpact, playSidearmCharge, playSpellHit, playThud, playWandCue, playWandZap } from './sound/sidearm-sfx';
 import { applyJukeboxPlayback, jukeboxBeat, type JukeboxSlots, MUSIC_REF, MUSIC_ROLLOFF, seekJukeboxStream, updateJukeboxSpatial, updateStreamAttenuation } from './sound/jukebox';
 export type { AlertKind, JukeboxPlay, Listener } from './sound/types';
@@ -120,6 +121,10 @@ export class OfficeSound {
   paper() {
     const kit = this.synth();
     if (kit) playPaper(kit);
+  }
+  handCue(cue: HandCue) {
+    const kit = this.synth();
+    if (kit) playHandCue(kit, cue);
   }
   rung(soft = false) {
     const kit = this.synth();

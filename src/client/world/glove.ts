@@ -183,7 +183,7 @@ function letGo(onFinger: number): [number, number] {
   return [i, at - i];
 }
 export type WritableShape = HandShape & { fingers: [number, number][]; thumbRoot: [number, number, number] };
-const newShape = (): WritableShape => ({
+export const newShape = (): WritableShape => ({
   fingers: [
     [0, 0],
     [0, 0],
@@ -196,7 +196,7 @@ const newShape = (): WritableShape => ({
   roll: 0,
   thumbRoot: [0, 0, 0],
 });
-function blend(a: HandShape, b: HandShape, k: number, out: WritableShape = newShape()): HandShape {
+export function blend(a: HandShape, b: HandShape, k: number, out: WritableShape = newShape()): HandShape {
   const mix = (from: number, to: number) => from + (to - from) * k;
   for (let f = 0; f < 4; f++) void ((out.fingers[f][0] = mix(a.fingers[f][0], b.fingers[f][0])), (out.fingers[f][1] = mix(a.fingers[f][1], b.fingers[f][1])));
   const ra = thumbRoot(a);
@@ -218,12 +218,16 @@ const onGun = new THREE.Vector3();
 const between = new THREE.Vector3();
 type Joints = [THREE.Bone, THREE.Bone, THREE.Bone];
 type Finger = { joints: Joints; fan: number };
+export type Flex = { c0: number; c1: number; c2: number; c3: number; thumb: number; spread: number; roll: number };
+const UNFLEXED: Readonly<Flex> = Object.freeze({ c0: 0, c1: 0, c2: 0, c3: 0, thumb: 0, spread: 0, roll: 0 });
 export type GloveMaterials = { glove: THREE.Material; steel: THREE.Material; pinwheel: THREE.Material };
 export class Glove {
   readonly group = new THREE.Group();
   readonly trigger = new THREE.Object3D();
   private fingers: Finger[];
   private thumb: Joints;
+  /** Added after the shape settles, so idle motion never fights the pose the hand is easing toward. */
+  flex: Readonly<Flex> = UNFLEXED;
   private target: HandShape = SHAPES.relaxed;
   private now: { fingers: [number, number][]; spread: number; thumb: [number, number, number]; thumbBend: number; roll: number };
   constructor(
@@ -287,14 +291,18 @@ export class Glove {
   private apply() {
     const s = this.side;
     const n = this.now;
-    this.group.rotation.z = -s * n.roll * (Math.PI / 2);
+    const flex = this.flex;
+    const curls = [flex.c0, flex.c1, flex.c2, flex.c3];
+    this.group.rotation.z = -s * (n.roll + flex.roll) * (Math.PI / 2);
     this.fingers.forEach((f, i) => {
-      const [knuckle, middle] = n.fingers[i];
+      // The clamps are a finger's real range, so flexing a fist doesn't push it through the palm.
+      const knuckle = Math.min(Math.max(1.57, n.fingers[i][0]), n.fingers[i][0] + curls[i]);
+      const middle = Math.min(Math.max(1.8, n.fingers[i][1]), Math.max(Math.min(0, n.fingers[i][1]), n.fingers[i][1] + curls[i] * 0.9));
       const [a, b, c] = f.joints;
-      void ((a.rotation.x = -knuckle), (a.rotation.y = s * f.fan * (0.5 + 2.2 * n.spread)), (b.rotation.x = -middle), (c.rotation.x = -middle * LAST));
+      void ((a.rotation.x = -knuckle), (a.rotation.y = s * f.fan * (0.5 + 2.2 * (n.spread + flex.spread))), (b.rotation.x = -middle), (c.rotation.x = -middle * LAST));
     });
     const [root, mid, tip] = this.thumb;
-    void (root.rotation.set(n.thumb[1], s * n.thumb[0], s * n.thumb[2]), (mid.rotation.x = -n.thumbBend * 0.85), (tip.rotation.x = -n.thumbBend * 1.05));
+    void (root.rotation.set(n.thumb[1], s * n.thumb[0], s * n.thumb[2]), (mid.rotation.x = -(n.thumbBend + flex.thumb) * 0.85), (tip.rotation.x = -(n.thumbBend + flex.thumb) * 1.05));
   }
   dispose() {
     this.group.traverse((o) => {

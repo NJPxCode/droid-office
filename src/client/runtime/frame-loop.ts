@@ -1,6 +1,6 @@
 import type * as THREE from 'three';
 import { type PlayerController, isTyping } from '../player';
-import { renderPace, sceneIsMoving, type RenderPace, type SceneMotion } from '../render-pace';
+import { IDLE_AFTER_MS, renderPace, sceneIsMoving, type RenderPace, type SceneMotion } from '../render-pace';
 import { RenderLoop } from '../render-loop';
 import type { Sky } from '../world/sky';
 import { $, modalOpen } from '../ui/dom';
@@ -19,6 +19,8 @@ export type FrameLoopHost = {
   sky: Sky;
   readonly remasterPipeline: ReturnType<typeof createRemasterPipeline>;
   getSceneMotion(now: number, lookedUntil: number): SceneMotion;
+  /** An idle animation is playing: it draws at full rate but, unlike motion, never puts off the idle rate. */
+  fidgeting(): boolean;
   drawFrame(dt: number, t: number, frame: { at: number; paced: boolean }): void;
 };
 export function createFrameLoop(host: FrameLoopHost) {
@@ -94,8 +96,9 @@ export function createFrameLoop(host: FrameLoopHost) {
     if (sceneIsMoving(motion)) activeAt = now;
     if (host.remasterPipeline.baking) activeAt = now;
     if (warmup.showing) activeAt = now;
-    return renderPace({ hidden: document.visibilityState !== 'visible', covered: false, fullRate, motion, quietMs: now - activeAt });
+    return renderPace({ hidden: document.visibilityState !== 'visible', covered: false, fullRate, motion, quietMs: now - activeAt, fidget: host.fidgeting() });
   }
+  const resting = () => !fullRate && performance.now() - activeAt >= IDLE_AFTER_MS;
   function beginFrame(frame: { at: number; paced: boolean }) {
     void (framesDrawn++, fpsFrames++);
     const fpsNow = performance.now();
@@ -191,6 +194,7 @@ export function createFrameLoop(host: FrameLoopHost) {
     applyGraphics,
     reportStats,
     renderWake,
+    resting,
     sceneChanged,
     startWhenReady,
     mountWakeListeners,
