@@ -1,5 +1,12 @@
 import type { WTermAdapter } from '../../term-engine/wterm';
-export type TerminalSizerOptions = { term: Pick<WTermAdapter, 'cols' | 'rows' | 'resize'>; readOnly?: boolean; ignoreSameGridGeometry?: boolean; canSend: () => boolean; sendResize: (cols: number, rows: number) => void };
+export type TerminalSizerOptions = {
+  term: Pick<WTermAdapter, 'cols' | 'rows' | 'resize'>;
+  readOnly?: boolean;
+  ignoreSameGridGeometry?: boolean;
+  disconnected?: () => boolean;
+  canSend: () => boolean;
+  sendResize: (cols: number, rows: number) => void;
+};
 export type TerminalSizer = {
   markBoxChanged(): void;
   setAdoptShared(next: boolean): void;
@@ -31,8 +38,8 @@ export function createTerminalSizer(opts: TerminalSizerOptions): TerminalSizer {
         return;
       }
       if (!opts.canSend()) {
-        // Keep the first measurement while waiting for a checkpoint, never the smaller offline box.
-        lastFit ??= dimensions();
+        // A claim can apply a pending font change; leave it for the first sendable fit.
+        if (!claim && !opts.disconnected?.()) lastFit ??= dimensions();
         return;
       }
       const size = dimensions();

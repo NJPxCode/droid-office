@@ -14,11 +14,11 @@ function viewer(shared: boolean, ready = true) {
     },
   };
   let connected = ready;
-  const sizer = createTerminalSizer({ term, canSend: () => connected, sendResize: (cols, rows) => sent.push({ cols, rows }) });
+  let warning = false;
+  const sizer = createTerminalSizer({ term, canSend: () => connected, disconnected: () => warning, sendResize: (cols, rows) => sent.push({ cols, rows }) });
   const fit = (size = local, typing = false) => sizer.sendSize(typing, () => size);
   const attach = () => void (sizer.onSnapshot(grid.cols, grid.rows, shared, true), (connected = true));
-  if (ready) attach();
-  fit();
+  if (ready) void (attach(), fit());
   return {
     attach,
     sent,
@@ -26,9 +26,11 @@ function viewer(shared: boolean, ready = true) {
     sizer,
     reconnect() {
       connected = false;
+      warning = true;
       sizer.markBoxChanged();
       fit({ cols: 88, rows: 25 });
       attach();
+      warning = false;
       sizer.markBoxChanged();
       fit();
     },
@@ -37,6 +39,7 @@ function viewer(shared: boolean, ready = true) {
 
 test('a resize while waiting for the initial shared checkpoint claims the new grid once ready', () => {
   const { attach, sent, fit, sizer } = viewer(true, false);
+  fit();
   const resized = { cols: 105, rows: 34 };
   sizer.markBoxChanged();
   fit(resized);
@@ -44,6 +47,12 @@ test('a resize while waiting for the initial shared checkpoint claims the new gr
   attach();
   fit(resized);
   assert.deepEqual(sent, [resized]);
+});
+
+test('a disconnect before the first measurement does not claim the shared grid', () => {
+  const { reconnect, sent } = viewer(true, false);
+  reconnect();
+  assert.deepEqual(sent, []);
 });
 
 test('reconnecting a passive viewer keeps the shared PTY until it types', () => {

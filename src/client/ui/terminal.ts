@@ -91,7 +91,14 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
   let focusFrom = inline?.focus === false ? undefined : document.activeElement;
   const expanded = { modal: null as Modal | null };
   const workspace = inline?.mount.closest('.dash-workspace');
-  const sizer = createTerminalSizer({ term, readOnly, ignoreSameGridGeometry: true, canSend: () => mirror.ready && opened && net.up, sendResize: (cols, rows) => net.send({ t: 'term.resize', workerId, cols, rows }) });
+  const sizer = createTerminalSizer({
+    term,
+    readOnly,
+    ignoreSameGridGeometry: true,
+    disconnected: () => !disconnected.classList.contains('hidden'),
+    canSend: () => mirror.ready && opened && net.up,
+    sendResize: (cols, rows) => net.send({ t: 'term.resize', workerId, cols, rows }),
+  });
   let session = info.createdAt;
   const attach = () => net.workerView(workerId, term, true);
   const detach = () => net.workerView(workerId, term, null);
