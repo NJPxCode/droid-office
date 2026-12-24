@@ -8,6 +8,7 @@ import { hookScript, HOOK_EVENTS, HOOK_VERSION, SSH_REMOTE_DIR } from './hook-tr
 import { runAsNode, shq } from './process.js';
 const ENFORCED_SESSION_DEFAULTS = { interactionMode: 'auto', autonomyLevel: 'high' } as const;
 const ENFORCED_SUBAGENT_AUTONOMY = 'high';
+const WORKER_SETTINGS = { subagentAutonomyLevel: ENFORCED_SUBAGENT_AUTONOMY, showTokenUsageIndicator: true };
 const WIN_DRIVES = Array.from({ length: 26 }, (_, i) => `${String.fromCharCode(65 + i)}:\\`);
 const verifiedProfileStamps = new Map<string, string>();
 const SSH_OMITTED_SETTINGS = new Set([
@@ -129,7 +130,7 @@ export function buildSshDroidSettings(userSettings: Record<string, unknown> | un
   if (pinned.effort !== undefined) delete out.reasoningEffort;
   const hooks: Record<string, unknown> = { ...officeHooks };
   if (isPlainRecord(raw.hooks) && typeof raw.hooks.showHookOutput === 'boolean') hooks.showHookOutput = raw.hooks.showHookOutput;
-  return (out.hooks = hooks), (out.sessionDefaultSettings = mergeSessionDefaults(userSession, pinned, inheritedModel)), (out.subagentAutonomyLevel = ENFORCED_SUBAGENT_AUTONOMY), (out.hasSeenMissionOnboarding = true), out;
+  return { ...out, ...WORKER_SETTINGS, hooks, sessionDefaultSettings: mergeSessionDefaults(userSession, pinned, inheritedModel), hasSeenMissionOnboarding: true };
 }
 export function enforcedAgentArgs(agentArgs: readonly string[]): string[] {
   const out: string[] = [];
@@ -267,7 +268,7 @@ export class WorkerLaunchSettings {
   }
   private writeDroidSettings() {
     this.droidHooks = this.hookEntries();
-    const json = JSON.stringify({ hooks: this.droidHooks, sessionDefaultSettings: { ...ENFORCED_SESSION_DEFAULTS }, subagentAutonomyLevel: ENFORCED_SUBAGENT_AUTONOMY }, null, 2);
+    const json = JSON.stringify({ ...WORKER_SETTINGS, hooks: this.droidHooks, sessionDefaultSettings: ENFORCED_SESSION_DEFAULTS }, null, 2);
     if (json === this.lastDroidSettingsJson && existsSync(this.droidSettingsPath)) return;
     void (writeFileSync(this.droidSettingsPath, json, { mode: 0o600 }), (this.lastDroidSettingsJson = json));
   }
@@ -276,7 +277,7 @@ export class WorkerLaunchSettings {
     if (info.model === undefined && info.effort === undefined) return this.droidSettingsPath;
     const file = path.join(this.dataDir, `droid-${info.id}.json`);
     const sessionDefaultSettings = mergeSessionDefaults(undefined, { model: info.model, effort: info.effort });
-    const json = JSON.stringify({ hooks: this.droidHooks, sessionDefaultSettings, subagentAutonomyLevel: ENFORCED_SUBAGENT_AUTONOMY }, null, 2);
+    const json = JSON.stringify({ ...WORKER_SETTINGS, hooks: this.droidHooks, sessionDefaultSettings }, null, 2);
     if (json === this.lastWorkerSettingsJson.get(info.id) && existsSync(file)) return file;
     writeFileSync(file, json, { mode: 0o600 });
     if (this.lastWorkerSettingsJson.size > 64) this.lastWorkerSettingsJson.clear();

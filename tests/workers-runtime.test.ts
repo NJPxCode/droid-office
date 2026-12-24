@@ -258,9 +258,11 @@ test('launch settings read current policies each launch, enforce high autonomy, 
   type Entry = { matcher?: string; hooks: { command: string }[] };
   const taskHook = (s: { hooks: { PreToolUse: Entry[] } }) => s.hooks.PreToolUse.find((entry) => entry.matcher === 'Task');
   const initial = JSON.parse(readFileSync(settings.droidSettings(worker), 'utf8'));
+  assert.equal(initial.showTokenUsageIndicator, true);
   void (assert.deepEqual(initial.sessionDefaultSettings, { interactionMode: 'auto', autonomyLevel: 'high' }), assert.equal(initial.subagentAutonomyLevel, 'high'), (deny = false));
   void ((allowed = { matcher: 'Read', reason: 'read only' }), (worker.model = 'custom:test-model'), (worker.effort = 'high'));
   const overlay = JSON.parse(readFileSync(settings.droidSettings(worker), 'utf8'));
+  assert.equal(overlay.showTokenUsageIndicator, true);
   void (assert.deepEqual(overlay.sessionDefaultSettings, { interactionMode: 'auto', autonomyLevel: 'high', model: 'custom:test-model', reasoningEffort: 'high' }), assert.equal(overlay.subagentAutonomyLevel, 'high'));
   void (assert.equal(overlay.hooks.PreToolUse[0].matcher, 'Read'), assert.equal(taskHook(overlay), undefined), (deny = true));
   assert.ok(taskHook(JSON.parse(readFileSync(settings.droidSettings(worker), 'utf8'))), 'a pinned-model overlay carries the Task hook too');
@@ -410,7 +412,8 @@ test('SSH launch settings carry portable user preferences underneath enforced of
   void (assert.equal('model' in customTop, false), assert.equal('reasoningEffort' in customTop, false), assert.equal(customTop.showTokenUsageIndicator, true));
   writeFileSync(userSettingsPath, JSON.stringify({ showTokenUsageIndicator: false, hooks: { showHookOutput: true } }));
   const updated = JSON.parse(settings.sshDroidSettings(worker));
-  void (assert.equal(updated.showTokenUsageIndicator, false), assert.equal(updated.hooks.showHookOutput, true));
+  assert.equal(updated.showTokenUsageIndicator, true, 'the worker footer stays on even when the profile disables it');
+  assert.equal(updated.hooks.showHookOutput, true);
   const userHooksPath = path.join(root, 'hooks.json');
   writeFileSync(userHooksPath, JSON.stringify({ showHookOutput: false, hooksDisabled: true, SessionStart: [{ hooks: [{ type: 'command', command: '/Users/owner/local.sh' }] }] }));
   const standalone = JSON.parse(settings.sshDroidSettings(worker));
