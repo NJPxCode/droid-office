@@ -38,6 +38,19 @@
     "url": "/props/balcony-table.glb",
     "width": 0.84
   },
+  "bliss-crt": {
+    "bytes": 27904,
+    "depth": 3.4241,
+    "height": 4.36,
+    "materials": 5,
+    "tags": [
+      "concert",
+      "hero"
+    ],
+    "triangles": 3916,
+    "url": "/props/bliss-crt.glb",
+    "width": 4.798
+  },
   "board-frame": {
     "bytes": 1769468,
     "depth": 0.116,

@@ -1,0 +1,112 @@
+/* A small, original landscape for the concert sleeve. */
+.jukebox > .body > * { flex: none; }
+.jb-now-main { min-width: 0; flex: 1; }
+.jb-now-title, .jb-now-meta { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.jb-now-title { font: 500 var(--text-body)/var(--leading-body) var(--font-sans); }
+.jb-now-meta { color: var(--text-secondary); font: 400 var(--text-small)/var(--leading-small) var(--font-sans); }
+.bliss-poster {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--radius);
+  overflow: hidden;
+  color: white;
+  background:
+    linear-gradient(110deg, #002779e6, #00267a66 46%, transparent 75%),
+    radial-gradient(ellipse 13% 54% at 72% 35%, #ffffffe6, transparent 53%),
+    radial-gradient(ellipse 19% 30% at 69% 45%, white, transparent 64%),
+    radial-gradient(ellipse 21% 20% at 91% 17%, #ffffffa1, transparent 70%),
+    linear-gradient(#0c4ae6, #3b9aff 45%, #c3eeff 85%);
+  box-shadow: inset 0 0 0 1px #ffffff2e;
+}
+.bliss-poster::before, .bliss-poster::after {
+  position: absolute;
+  z-index: -1;
+  content: '';
+  border-radius: 50% 52% 0 0 / 90% 95% 0 0;
+}
+.bliss-poster::before {
+  inset: 69% -20% -35% 6%;
+  transform: rotate(3deg);
+  background: linear-gradient(95deg, #062967 4%, #147662 39%, #9ede28 68%, #348917);
+}
+.bliss-poster::after {
+  inset: 61% -30% -67% 33%;
+  transform: rotate(-9deg);
+  background: linear-gradient(155deg, #b2e531 15%, #4db42c 38%, #126237 76%);
+  box-shadow: inset 0 1px 0 #f3ff8377;
+}
+.bliss-record { display: flex; flex-direction: column; gap: var(--space-1); font: 500 var(--text-small)/1.4 var(--font-sans); text-shadow: 0 1px 4px #062365a6; }
+.bliss-record > .eyebrow { color: #dbeeff; }
+.bliss-record > strong { font: 820 24px/1.1 var(--font-sans); transform: skew(-9deg); letter-spacing: -.04em; text-shadow: 1px 2px 0 #06276b94; }
+.bliss-play { box-shadow: 0 2px 8px #03264a4a; }
+.bliss-play::before, .bliss-toggle::before { content: ''; border-block: 5px solid transparent; border-left: 8px solid currentColor; }
+.bliss-notice { color: #b6b6b6; font: 400 var(--text-small)/var(--leading-small) var(--font-sans); }
+.bliss-notice > .toggle { align-items: center; font-size: var(--text-small); gap: var(--space-2); }
+@media (max-height: 760px) {
+  .jukebox > .body { gap: var(--space-3); padding: var(--space-3) var(--space-4); }
+  .jukebox .section { gap: var(--space-2); }
+  .jb-tunes .list-row { min-height: 38px; }
+  .jb-tunes .list-main { flex-direction: row; align-items: baseline; gap: var(--space-2); }
+  .bliss-poster { padding-block: var(--space-3); }
+}
+@media (max-width: 510px) {
+  .bliss-poster { flex-wrap: wrap; }
+  .bliss-record > strong { font-size: 18px; }
+  .bliss-play { padding-inline: var(--space-2); }
+}
+
+/* Backdrop lifetime is also the lifetime of the HUD override. */
+#app:has(.bliss-backdrop) > :is(#hud, #fps, #fade, .jb-soundcloud),
+#modal-root > .backdrop:has(~ .bliss-backdrop) { display: none; }
+.bliss-backdrop { background: transparent; padding: 0; animation: none; }
+.bliss-show {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  outline: none;
+  color: white;
+  user-select: none;
+}
+.bliss-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  background: #02071c;
+  font: 500 var(--text-body)/1.4 var(--font-sans);
+}
+.bliss-controls {
+  position: absolute;
+  bottom: max(var(--space-6), env(safe-area-inset-bottom));
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  width: min(720px, calc(100% - 32px));
+  padding: var(--space-2) var(--space-3);
+  background: #060915e6;
+  border: 1px solid #ffffff36;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-pop);
+  font: 500 11px/1.4 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  transition: opacity 180ms ease;
+}
+.bliss-show.idle { cursor: none; }
+.bliss-show.idle .bliss-controls { opacity: 0; pointer-events: none; }
+.bliss-controls .btn { background: transparent; border-color: transparent; }
+.bliss-controls .btn:hover { background: #ffffff20; color: white; }
+.bliss-toggle.playing::before { height: 12px; width: 4px; border: solid currentColor; border-width: 0 3px; }
+.bliss-time { white-space: nowrap; }
+.bliss-seek { flex: 1; height: var(--control-h); min-width: 0; margin: 0; accent-color: #8ad7ff; cursor: pointer; }
+@media (max-width: 610px) {
+  .bliss-controls { gap: var(--space-2); padding-inline: var(--space-1); }
+  .bliss-track, .bliss-exit > .key { display: none; }
+}
