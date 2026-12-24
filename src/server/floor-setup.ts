@@ -32,12 +32,12 @@ export class FloorSetup {
       if (this.cached?.base !== base || (recheck && this.cached.inputs.error)) this.cached = { base, inputs: inspectCommit(dir, base) };
       inputs = this.cached.inputs;
     } catch (err) {
-      const error = err instanceof MissingStartingCommit ? `${err.message} Then select Recheck.` : 'Could not inspect the starting commit. Check the floor branch and try again.';
-      // A custom setup can replace broken configuration, but it cannot supply a worktree base.
-      return { ...setupState(this.id, dir, this.dataDir, true, { error }, branch), warning: 'invalid', error };
+      inputs = { error: err instanceof MissingStartingCommit ? `${err.message} Then select Recheck.` : 'Could not inspect the starting commit. Check the floor branch and try again.' };
     }
     const state = setupState(this.id, dir, this.dataDir, true, inputs, branch);
     if (completed && planKey(state.resolved) === completed.key) this.failedRevision = completed.failed ? state.revision : undefined;
+    // A custom setup can replace broken configuration, but it cannot supply a worktree base.
+    if (!branch) return { ...state, warning: 'invalid', error: inputs.error };
     if (this.failedRevision === state.revision && state.warning !== 'invalid') state.warning = 'failed';
     const now = describeSetup(state.resolved);
     state.task = officePrompt(this.prompts, 'worktree.setup', { file: SETUP_FILE, include: INCLUDE_FILE, now, ...forgeVars(forge) });

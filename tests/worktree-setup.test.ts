@@ -80,6 +80,12 @@ test('an unborn branch needs a first commit before a setup hire, even with a sav
   assert.equal(ready.resolved.setup, 'make setup');
   assert.ok(ready.task);
   assert.equal(typeof (await trees.addForHire('helper', 'checkout')), 'object');
+  const key = planKey(ready.resolved);
+  assert.equal(setup.completed(true, key).warning, 'failed');
+  git(dir, 'switch', '-q', '--orphan', 'other');
+  assert.equal(setup.completed(false, key).warning, 'invalid');
+  git(dir, 'switch', '-q', 'main');
+  assert.equal(setup.read().warning, undefined);
 });
 test('the warning and automatic choice follow the fresh worker commit, not dirty files, and yield to a committed setup', async (t) => {
   const dir = checkout(t, { 'cli/uv.lock': '', 'cli/pyproject.toml': '' });
