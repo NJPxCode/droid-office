@@ -7,21 +7,22 @@ import type { OfficeBoard } from './boards';
 import type { DashboardConnection } from './connection';
 
 export function boardShortcuts(connection: DashboardConnection, show: (kind: OfficeBoard) => Promise<void>) {
-  let opener: HTMLButtonElement | undefined;
+  let boardOpen = false;
   let loading = false;
   const shortcut = (kind: OfficeBoard, mark?: Node) => {
     const button = h('button.btn.icon.sm.ghost.dash-top-btn', { type: 'button', 'aria-haspopup': 'dialog' }, mark);
     button.addEventListener('click', async () => {
       if (loading || modalOpen() || !connection.abilities.owner || !connection.live()) return;
       loading = true;
-      opener = button;
+      button.focus({ preventScroll: true });
+      boardOpen = true;
       try {
         await show(kind);
       } catch {
         toast('Could not open the board. Try again.', 'warn');
       } finally {
         loading = false;
-        if (!modalOpen()) opener = undefined;
+        if (!modalOpen()) boardOpen = false;
       }
     });
     return button;
@@ -33,30 +34,11 @@ export function boardShortcuts(connection: DashboardConnection, show: (kind: Off
   const jira = shortcut('jira', jiraLogo());
   const buttons = [ci, issues, pulls, pipelines, jira];
   const el = h('div.dash-boards', { role: 'group', 'aria-label': 'Office boards', hidden: true }, ...buttons);
-  const returnFocus = new WeakMap<HTMLElement, HTMLElement>();
   onModalChange((open) => {
-    if (!opener) return;
-    document.getElementById('dashboard')!.inert = open;
-    if (!open) {
-      opener.focus({ preventScroll: true });
-      opener = undefined;
-      return;
-    }
-    const active = document.activeElement;
-    for (const layer of document.querySelectorAll<HTMLElement>('#modal-root > .backdrop')) {
-      if (layer.nextElementSibling && active instanceof HTMLElement && layer.contains(active)) returnFocus.set(layer, active);
-      layer.inert = !!layer.nextElementSibling;
-      if (layer.inert) continue;
-      const dialog = layer.querySelector<HTMLElement>(':scope > .modal');
-      if (!dialog || dialog.contains(active)) continue;
-      dialog.tabIndex = -1;
-      const previous = returnFocus.get(layer);
-      previous?.focus({ preventScroll: true });
-      if (!dialog.contains(document.activeElement)) dialog.focus({ preventScroll: true });
-    }
+    if (!open) boardOpen = false;
   });
   connection.net.onStatus((up) => {
-    if (!up && opener) closeAllModals();
+    if (!up && boardOpen) closeAllModals();
   });
   function update() {
     const floor = store.currentFloor();

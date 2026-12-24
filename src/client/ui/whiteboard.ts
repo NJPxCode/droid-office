@@ -264,8 +264,11 @@ export function openWhiteboard(
   const b = board();
   if (opts.card && b && findCard(b, opts.card)) go(opts.card);
   else void (grid.paint(), chrome.paintHeader(), chrome.paintBars());
-  if (!inline || opts.focus !== false) setTimeout(() => alive && el.focus({ preventScroll: true }), 30);
-  if (!inline) return;
+  if (!inline) {
+    if (!el.contains(document.activeElement)) el.focus({ preventScroll: true });
+    return;
+  }
+  if (opts.focus !== false) setTimeout(() => alive && el.focus({ preventScroll: true }), 30);
   return {
     floor,
     cardId: () => card,

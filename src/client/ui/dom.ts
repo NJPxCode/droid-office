@@ -26,6 +26,7 @@ const stack: Modal[] = [];
 const escapeClaims: { owner: HTMLElement; claim: () => boolean }[] = [];
 const listeners = new Set<(open: boolean) => void>();
 export const onModalChange = (fn: (open: boolean) => void) => void listeners.add(fn);
+export const topModal = (): Modal | undefined => stack.at(-1);
 export const modalOpen = (): boolean => stack.length > 0;
 export const readingNow = (): boolean => stack.some((m) => m.reading);
 export const lightboxOpen = (): boolean => stack.some((m) => m.backdrop.classList.contains('wt-lightbox-backdrop'));
@@ -58,7 +59,7 @@ export function openModal(
   document.getElementById('modal-root')!.append(backdrop);
   let closed = false;
   const onKey = (e: KeyboardEvent) => {
-    if (stack[stack.length - 1] !== modal) return;
+    if (topModal() !== modal) return;
     if (e.key === 'Escape' && escapeClaimed(content)) return e.preventDefault(), e.stopPropagation();
     if (e.key === 'Escape' && (typeof opts.escCloses === 'function' ? opts.escCloses(e) : opts.escCloses !== false)) void (e.preventDefault(), e.stopPropagation(), modal.close());
   };
@@ -72,11 +73,13 @@ export function openModal(
       void ((closed = true), backdrop.remove(), window.removeEventListener('keydown', onKey, true));
       const i = stack.indexOf(modal);
       if (i >= 0) stack.splice(i, 1);
-      void (opts.onClose?.(), listeners.forEach((fn) => fn(stack.length > 0)));
+      // Uncover the parent before onClose chooses a more specific focus target.
+      listeners.forEach((fn) => fn(stack.length > 0));
+      opts.onClose?.();
     },
   };
   backdrop.addEventListener('mousedown', (e) => {
-    if (e.target === backdrop && opts.backdropCloses !== false) modal.close();
+    if (e.target === backdrop && opts.backdropCloses !== false) void (e.preventDefault(), modal.close());
   });
   if ((opts.closeButton ?? opts.escCloses !== false) && !content.querySelector('.close')) {
     const x = h('button.btn.close', { type: 'button', 'aria-label': 'Close', title: 'Close (Esc)', onclick: () => modal.close() }, '✕');
@@ -90,7 +93,7 @@ export const closeAllModals = () => {
   while (stack.length) stack[stack.length - 1].close();
 };
 export function closeTopModal(): boolean {
-  const top = stack[stack.length - 1];
+  const top = topModal();
   return !top ? false : (top.close(), true);
 }
 export function toast(text: string, level: 'info' | 'warn' | 'error' = 'info'): HTMLElement {

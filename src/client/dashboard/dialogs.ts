@@ -4,7 +4,7 @@ import type { SettingsCardTitle, SettingsPane } from '../../shared/settings-nav'
 import { loadFonts } from '../fonts';
 import { store } from '../state';
 import { compileWasm } from '../term-engine/wasm';
-import { modalOpen, toast } from '../ui/dom';
+import { $, modalOpen, onModalChange, toast, topModal } from '../ui/dom';
 import { bindSettingsNavigation } from '../ui/settings/navigation';
 import type { DashboardConnection } from './connection';
 import type { OfficeBoard } from './boards';
@@ -20,7 +20,37 @@ type DialogOptions = {
 export function warn(error: string | undefined) {
   if (error) toast(error, 'warn');
 }
+export function bindDialogFocus(dashboard: HTMLElement) {
+  const restore = new WeakMap<HTMLElement, HTMLElement>();
+  let current = dashboard;
+  dashboard.addEventListener('mousedown', (e) => {
+    // Clicking a toolbar dialog would otherwise replace the terminal as the opener before click fires.
+    if (e.button === 0 && e.target instanceof Element && e.target.closest('.dash-tools > button') && document.activeElement?.closest('.dash-pane.focused .office-wterm')) e.preventDefault();
+  });
+  onModalChange(() => {
+    const top = topModal();
+    const next = top?.backdrop ?? dashboard;
+    if (next === current) return;
+    const active = document.activeElement;
+    const entering = current.isConnected;
+    if (entering) {
+      if (active instanceof HTMLElement && current.contains(active)) restore.set(current, active);
+      current.inert = true;
+    }
+    current = next;
+    next.inert = false;
+    const previous = restore.get(next);
+    restore.delete(next);
+    if (!entering && active !== document.body) return;
+    if (previous && next.contains(previous) && !previous.closest('.dash-pane:not(.focused)')) previous.focus({ preventScroll: true });
+    if (top && !next.contains(document.activeElement)) {
+      if (!top.el.hasAttribute('tabindex')) top.el.tabIndex = -1;
+      top.el.focus({ preventScroll: true });
+    }
+  });
+}
 export function createDashboardDialogs({ connection, action, canDismiss, goFloor, openBesideHere, onCardOpened }: DialogOptions) {
+  bindDialogFocus($('dashboard'));
   const { net, live, status } = connection;
   let terminal: typeof import('../ui/terminal') | undefined;
   let whiteboard: typeof import('../ui/whiteboard') | undefined;
