@@ -179,7 +179,7 @@ const choiceKey = (kind: 'model' | 'effort', key: string) => `droid-office.droid
 function rememberedAllowed(id: string): boolean {
   const known = catalogue?.models.find((m) => m.id === id);
   const custom = known ? Boolean(known.custom) : id.startsWith('custom:');
-  return !isModelHidden({ id, custom }, store.hiddenModels, store.hideNativeModels);
+  return !isModelHidden({ id, custom, unlisted: !!catalogue && !known }, store.enabledModels, store.hideNativeModels);
 }
 function rememberedModel(key: string): string | undefined {
   if (key.startsWith('desk:') && !rememberDeskModels()) return undefined;
@@ -247,7 +247,7 @@ function buildFields(id: string, key: string | undefined, initialModel: string |
     void fetchCatalogue()
       .then(({ models }) => {
         const resolved = models.find((m) => m.id === selected);
-        const hidden = key !== undefined && !!selected && isModelHidden({ id: selected, custom: resolved ? Boolean(resolved.custom) : selected.startsWith('custom:') }, store.hiddenModels, store.hideNativeModels);
+        const hidden = key !== undefined && !!selected && isModelHidden({ id: selected, custom: resolved ? Boolean(resolved.custom) : selected.startsWith('custom:'), unlisted: !resolved }, store.enabledModels, store.hideNativeModels);
         const keep = !selected || hidden ? undefined : selected;
         const listed = models.map(pickerModel);
         void (picker.setModels(keep && !resolved ? [unlisted(keep), ...listed] : listed, defaultOption(defaultModel(), models)), picker.set(keep ?? ''));

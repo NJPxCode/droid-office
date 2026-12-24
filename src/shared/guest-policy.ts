@@ -171,7 +171,7 @@ export const GUEST_INBOUND: { readonly [K in ClientMsg['t']]: GuestInbound<Msg<K
   'telemetry.batch': NEVER,
   'subagents.set': NEVER,
   'bundledSkills.set': NEVER,
-  'models.hide': NEVER,
+  'models.enable': NEVER,
   'models.hideNative': NEVER,
   'workerLabels.set': NEVER,
   'workerLabels.test': NEVER,
@@ -235,7 +235,7 @@ export function guestAdmit(g: GuestScopeGrant, msg: unknown, here: string | null
 }
 type Out<K extends ServerMsg['t']> = Extract<ServerMsg, { t: K }>;
 type WelcomeMsg = Out<'welcome'>;
-export type GuestWelcome = Pick<WelcomeMsg, 't' | 'connection' | 'arrival' | 'floors' | 'version' | 'workerAnswerMultiSelect' | 'threadActions' | 'missionControl' | 'building' | 'guest' | 'hiddenModels' | 'hideNativeModels'> & FloorView;
+export type GuestWelcome = Pick<WelcomeMsg, 't' | 'connection' | 'arrival' | 'floors' | 'version' | 'workerAnswerMultiSelect' | 'threadActions' | 'missionControl' | 'building' | 'guest' | 'enabledModels' | 'hideNativeModels'> & FloorView;
 export type GuestServerMsg = Exclude<ServerMsg, { t: 'welcome' }> | GuestWelcome;
 export type GuestSendContext = { via: 'direct' | 'floor' | 'all'; floor?: string; here: string | null; about?: readonly GuestNamed[] };
 export type GuestNamed = Pick<WorkerInfo, 'id'> & Partial<Pick<WorkerInfo, 'repos' | 'kind'>>;
@@ -319,7 +319,7 @@ export const GUEST_OUTBOUND: { readonly [K in ServerMsg['t']]: GuestOutbound<Out
       ...(mission ? { missionControl: mission } : {}),
       ...(m.building ? { building: guestBuilding(m.building, grant, world) } : {}),
       ...(m.guest ? { guest: m.guest } : {}),
-      ...(canWrite(grant) ? { hiddenModels: m.hiddenModels, hideNativeModels: m.hideNativeModels } : {}),
+      ...(canWrite(grant) ? { enabledModels: m.enabledModels, hideNativeModels: m.hideNativeModels } : {}),
       ...view,
     };
     return welcome;
@@ -393,7 +393,7 @@ export const GUEST_OUTBOUND: { readonly [K in ServerMsg['t']]: GuestOutbound<Out
   telemetry: DROP,
   subagents: DROP,
   bundledSkills: DROP,
-  'models.hidden': redact((m, { grant }) => (canWrite(grant) ? m : undefined)),
+  'models.enabled': redact((m, { grant }) => (canWrite(grant) ? m : undefined)),
   workerLabels: DROP,
   visits: redact((m, { grant, world, ctx }) => {
     const floor = ctx.floor ?? ctx.here ?? undefined;

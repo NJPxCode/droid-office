@@ -197,7 +197,7 @@ try {
       .filter({ has: page.locator('textarea[aria-label=Prompt]') })
       .last();
     await dialog.waitFor({ timeout: 15_000 });
-    // The first wanted model the picker offers: native models can be hidden in Settings → Models, and a spent quota refuses a model.
+    // The first wanted model the picker offers: only models enabled in Settings → Models are listed, and a spent quota refuses a model.
     for (const model of candidates) {
       if (!(await page.locator('.mp-list').count())) await dialog.locator('.mp-trigger').first().click();
       // A custom model's row reads "Haiku 5.5 DroidProxy", not its display name "DroidProxy: Haiku 5.5": search by the name alone.

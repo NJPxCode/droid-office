@@ -1,6 +1,6 @@
 import { store } from '../state';
 import { watchFactory } from '../factory';
-import { visibleModels } from '../../shared/model-visibility';
+import { isModelHidden, visibleModels } from '../../shared/model-visibility';
 import { type Child, claimEscape, h } from './dom';
 import { modelLogo, providerLogo } from './model-logo';
 import { availabilityOf, canPick, highlightRanges, multiplierLabel, offersSubscriptions, type PickerModel, pushRecent, scopesOf, type Section, sectionsFor, splitFamily, withAvailability } from './model-search';
@@ -52,7 +52,7 @@ export function modelPicker(opts: ModelPickerOptions): ModelPicker {
   let customValue = '';
   const trigger = h('button.mp-trigger', { type: 'button', id: opts.id, 'aria-label': opts.label, 'aria-haspopup': 'listbox', 'aria-expanded': 'false', class: opts.small ? 'sm' : '' });
   const withLiveAvailability = (models: PickerModel[]) => withAvailability(models, store.subscriptions, Date.now(), store.factory);
-  const listed = (): PickerModel[] => withLiveAvailability(visibleModels(source, store.hiddenModels, store.hideNativeModels));
+  const listed = (): PickerModel[] => withLiveAvailability(visibleModels(source, store.enabledModels, store.hideNativeModels));
   const known = (id: string) => withLiveAvailability(source).find((m) => m.id === id);
   const noneReason = () =>
     availabilityOf(
@@ -190,10 +190,11 @@ export function modelPicker(opts: ModelPickerOptions): ModelPicker {
       nodes.push(h('div.mp-head', { role: 'presentation' }, s.key.startsWith('g:') ? (s.models[0]?.glyph ? pinwheel() : providerLogo(s.label)) : null, s.label, h('small', {}, s.flat ? '' : String(s.models.length))));
       for (const m of s.models) nodes.push(row(m.id, m, !!s.flat));
     }
-    const typedIsHidden = store.hiddenModels.includes(typed) || (store.hideNativeModels && !typed.startsWith('custom:'));
+    const typedIsHidden = store.hideNativeModels && !typed.startsWith('custom:');
     if (opts.allowCustom && isCustomId(typed) && !known(typed) && !typedIsHidden) void ((customValue = typed), nodes.push(row(CUSTOM, undefined, false)));
     let emptyText = 'The list is empty.';
     if (typed) emptyText = `Nothing is called “${typed}”. Clear the search or pick another group.`;
+    else if (store.enabledModels && source.length) emptyText = 'None of these models are enabled. Choose some in Settings → Models.';
     else if (store.hideNativeModels) emptyText = 'Native Factory models are hidden in Settings → Models, and no custom models are configured.';
     ui.list.replaceChildren(...(nodes.length ? nodes : [h('div.mp-empty', {}, h('b', {}, 'No model matches'), h('span', {}, emptyText))]));
     const total = models.length;
@@ -208,7 +209,7 @@ export function modelPicker(opts: ModelPickerOptions): ModelPicker {
     if (selectedAt >= 0 && !typed) rows[selectedAt].el.scrollIntoView({ block: 'center' });
     else ui.list.scrollTop = 0;
   };
-  const stamp = () => JSON.stringify([store.hiddenModels, store.hideNativeModels, listed().map((m) => [m.id, m.reason, m.note]), noneReason(), offersSubscriptions(store.subscriptions)]);
+  const stamp = () => JSON.stringify([store.enabledModels, store.hideNativeModels, listed().map((m) => [m.id, m.reason, m.note]), noneReason(), offersSubscriptions(store.subscriptions)]);
   const paintOffer = () => {
     const offered = offersSubscriptions(store.subscriptions);
     ui.offer.classList.toggle('hidden', !offered);
@@ -234,7 +235,7 @@ export function modelPicker(opts: ModelPickerOptions): ModelPicker {
   function choose(next: string) {
     const target = next ? known(next) : undefined;
     const isNative = target ? !target.custom : !next.startsWith('custom:');
-    if (next && (store.hiddenModels.includes(next) || (store.hideNativeModels && isNative))) return;
+    if (next && isModelHidden({ id: next, custom: !isNative, unlisted: !target }, store.enabledModels, store.hideNativeModels)) return;
     if (next && !canPick(target)) return;
     const changed = next !== value;
     value = next;
@@ -299,7 +300,7 @@ export function modelPicker(opts: ModelPickerOptions): ModelPicker {
     });
     void (input.addEventListener('input', () => void ((query = input.value), paintList())), document.body.append(scrim, pop), trigger.setAttribute('aria-expanded', 'true'));
     void ((withdraw = claimEscape(trigger, () => (!pop ? false : (close(true), true)))), window.addEventListener('resize', place), window.addEventListener('scroll', onScroll, true));
-    const offs = (['subscriptions', 'factory', 'hiddenModels'] as const).map((k) => store.on(k, onSubscriptions));
+    const offs = (['subscriptions', 'factory', 'enabledModels'] as const).map((k) => store.on(k, onSubscriptions));
     const unwatchLimits = watchFactory('limits');
     stopWatching = () => void (offs.forEach((off) => off()), unwatchLimits());
     let minute = Math.floor(Date.now() / 60_000);

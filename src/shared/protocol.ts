@@ -412,7 +412,7 @@ type ClientMessage =
   | { t: 'shellIntegration.set'; on: boolean }
   | { t: 'subagents.set'; settings: SubagentSettings }
   | { t: 'bundledSkills.set'; on?: boolean; disabled?: string[]; reviewModel?: string | null }
-  | { t: 'models.hide'; id: string | null; hidden: boolean }
+  | { t: 'models.enable'; ids: string[] | null }
   | { t: 'models.hideNative'; hidden: boolean }
   | { t: 'workerLabels.set'; settings: WorkerLabelSettings }
   | { t: 'workerLabels.test'; settings: WorkerLabelSettings }
@@ -476,7 +476,7 @@ export type ServerMsg =
       shellIntegration: ShellIntegrationState;
       subagents: SubagentsState;
       bundledSkills?: BundledSkillsState;
-      hiddenModels?: string[];
+      enabledModels?: string[] | null;
       hideNativeModels?: boolean;
       workerLabels?: WorkerLabelState;
       workerAnswerMultiSelect?: boolean;
@@ -544,7 +544,7 @@ export type ServerMsg =
   | { t: 'shellIntegration'; state: ShellIntegrationState }
   | { t: 'subagents'; state: SubagentsState }
   | { t: 'bundledSkills'; state: BundledSkillsState }
-  | { t: 'models.hidden'; ids: string[]; hideNative?: boolean }
+  | { t: 'models.enabled'; ids: string[] | null; hideNative?: boolean }
   | { t: 'workerLabels'; state: WorkerLabelState }
   | { t: 'visits'; visits: Visit[] }
   | { t: 'visit_say'; visit: string; worker: string; text: string }

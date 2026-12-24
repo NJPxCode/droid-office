@@ -30,7 +30,7 @@ export function subagentModelPicker(save: (models: SubagentModel[] | undefined) 
   const paintButtons = () => {
     const changed = !same();
     void (saveBtn.toggleAttribute('disabled', !changed), revert.classList.toggle('hidden', !changed), anyBtn.classList.toggle('hidden', !saved?.length && !picked.size));
-    const total = offeredModels(models, store.hiddenModels, new Set(picked.keys()), store.hideNativeModels).length;
+    const total = offeredModels(models, store.enabledModels, new Set(picked.keys()), store.hideNativeModels).length;
     count.textContent = loaded === 'loading' ? 'Loading Droid models…' : picked.size ? `${picked.size} picked${total ? ` of ${total}` : ''}` : loaded === 'failed' ? 'Model list unavailable' : `None picked: leads can run any of ${total}`;
   };
   const row = (id: string, m: DroidModelOption | undefined) => {
@@ -68,7 +68,7 @@ export function subagentModelPicker(save: (models: SubagentModel[] | undefined) 
           'span.list-main',
           {},
           h('span.list-title', {}, name),
-          h('span.list-meta', {}, isModelHidden({ id, custom: m?.custom ?? id.startsWith('custom:') }, store.hiddenModels, store.hideNativeModels) ? `${line} · hidden from pickers` : line),
+          h('span.list-meta', {}, isModelHidden({ id, custom: m?.custom ?? id.startsWith('custom:'), unlisted: !m }, store.enabledModels, store.hideNativeModels) ? `${line} · hidden from pickers` : line),
         ),
         !m?.custom && m?.tokenMultiplier !== undefined ? h('span.list-end', {}, multiplierLabel(m.tokenMultiplier)) : null,
       ),
@@ -78,7 +78,7 @@ export function subagentModelPicker(save: (models: SubagentModel[] | undefined) 
   };
   const paintList = () => {
     const want = filter.value.trim().toLowerCase();
-    const offered = offeredModels(models, store.hiddenModels, new Set(picked.keys()), store.hideNativeModels);
+    const offered = offeredModels(models, store.enabledModels, new Set(picked.keys()), store.hideNativeModels);
     const known = new Set(offered.map((m) => m.id));
     const rank = (m: DroidModelOption) => (m.custom ? -1 : (m.tokenMultiplier ?? Number.POSITIVE_INFINITY));
     const sorted = [...offered].sort((a, b) => Number(picked.has(b.id)) - Number(picked.has(a.id)) || Number(!!a.legacy) - Number(!!b.legacy) || rank(a) - rank(b));
@@ -115,13 +115,13 @@ export function subagentModelPicker(save: (models: SubagentModel[] | undefined) 
     const typingInList = list.contains(document.activeElement);
     return typingInList ? stateStamp() !== drawnStates : availabilityStamp() !== drawn;
   };
-  const watch = (key: 'subscriptions' | 'factory' | 'hiddenModels', needsPaint: () => boolean) =>
+  const watch = (key: 'subscriptions' | 'factory' | 'enabledModels', needsPaint: () => boolean) =>
     void stops.push(
       store.on(key, () => {
         if (list.isConnected && needsPaint()) paintList();
       }),
     );
-  void (watch('subscriptions', needsAvailabilityPaint), watch('factory', needsAvailabilityPaint), watch('hiddenModels', () => true));
+  void (watch('subscriptions', needsAvailabilityPaint), watch('factory', needsAvailabilityPaint), watch('enabledModels', () => true));
   const unwatchLimits = watchFactory('limits');
   let minute = Math.floor(Date.now() / 60_000);
   const timer = setInterval(() => {

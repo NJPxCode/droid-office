@@ -32,7 +32,7 @@ import { GuestAudit } from '../guest-audit.js';
 import { GuestFunnel } from '../guest-funnel.js';
 import { GuestLinks, type GuestGrant } from '../guest-links.js';
 import { TrackpadHaptics } from '../haptics.js';
-import { HiddenModels } from '../hidden-models.js';
+import { EnabledModels } from '../enabled-models.js';
 import { resolveHireSession } from '../hire-sessions.js';
 import { HostUpdates } from '../host-updates.js';
 import { HotReload, sourceAppDir } from '../hot-reload.js';
@@ -269,7 +269,7 @@ export async function startServer(cfg: Config) {
   let agentPath = resolveAgent(cfg.agentCmd);
   const droidModels = createDroidModelCatalogue({ command: () => agentPath ?? cfg.agentCmd, cwd: cfg.dir });
   const droidCommands = createDroidCommandCatalogue({ command: () => agentPath ?? cfg.agentCmd });
-  const hiddenModels = new HiddenModels(cfg.dataDir);
+  const enabledModels = new EnabledModels(cfg.dataDir);
   const acting = new AsyncLocalStorage<(text: string) => void>();
   const toastAll = (text: string, level: ToastLevel = 'info') => void (acting.getStore()?.(text), broadcast({ t: 'toast', text, level }));
   const warn = (c: Client, error: string | undefined) => {
@@ -1176,8 +1176,8 @@ export async function startServer(cfg: Config) {
       shellIntegration: shellIntegration.state(),
       subagents: subagents.state(),
       bundledSkills: bundledSkills.state(),
-      hiddenModels: hiddenModels.state(),
-      hideNativeModels: hiddenModels.hideNative(),
+      enabledModels: enabledModels.state(),
+      hideNativeModels: enabledModels.hideNative(),
       workerLabels: workerLabels.state(),
       workerAnswerMultiSelect: true,
       threadActions: true,
@@ -2247,11 +2247,11 @@ export async function startServer(cfg: Config) {
         if (typeof msg.on === 'boolean' && msg.on !== wasOn) toastAll(msg.on ? `🧩 ${who} turned bundled skills on` : `🧩 ${who} turned bundled skills off`);
         break;
       }
-      case 'models.hide':
+      case 'models.enable':
       case 'models.hideNative': {
-        const error = msg.t === 'models.hide' ? hiddenModels.set(msg.id, msg.hidden) : hiddenModels.setHideNative(msg.hidden);
+        const error = msg.t === 'models.enable' ? enabledModels.set(msg.ids) : enabledModels.setHideNative(msg.hidden);
         if (error) return stop(error);
-        void (broadcast({ t: 'models.hidden', ids: hiddenModels.state(), hideNative: hiddenModels.hideNative() }), done());
+        void (broadcast({ t: 'models.enabled', ids: enabledModels.state(), hideNative: enabledModels.hideNative() }), done());
         break;
       }
       case 'workerLabels.set': {

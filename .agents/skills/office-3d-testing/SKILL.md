@@ -41,6 +41,8 @@ export default async ({ js, shot, log }) => {
 | `office.state()` / `office.visits()` | Scene snapshot (`floor`, `player`, `using`, `modals`, `terminal`, `workers`, `floors`, `agents`) and active worker visit steps/poses |
 | `office.frameStats({reset?})` / `office.presenterStats({reset?, samples?})` | Drawn pacing and CPU/GPU pass times; Mac Metal presenter counters (`null` in browser) |
 
+**Settings categories:** run `await open('settings')`, then `await page.locator('#settings-tab-<pane>').click()`, with `<pane>` a `SettingsPane` id from `src/shared/settings-nav.ts` (such as `models`). Scope later selectors to `#settings-pane-<pane>`, and click a `details.disclosure > summary` to reach the controls folded inside it. Tabs are matched by id because their text starts with an icon.
+
 ### Over HTTP
 
 Relay commands to the most recently opened non-phone office tab:

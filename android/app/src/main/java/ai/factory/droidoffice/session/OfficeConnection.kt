@@ -75,8 +75,8 @@ private data class SessionEnd(val welcomed: Boolean, val reason: String, val unp
     private val _data = MutableStateFlow(OfficeData())
     val data: StateFlow<OfficeData> = _data.asStateFlow()
     private val _availability = MutableStateFlow<Map<String, ModelAvailability>>(emptyMap())
-    private val _hiddenModels = MutableStateFlow<Set<String>>(emptySet())
-    val hiddenModels = _hiddenModels.asStateFlow()
+    private val _enabledModels = MutableStateFlow<Set<String>?>(null)
+    val enabledModels = _enabledModels.asStateFlow()
     private val _hideNativeModels = MutableStateFlow(false)
     val hideNativeModels = _hideNativeModels.asStateFlow()
     private val _subscriptions = MutableStateFlow<ai.factory.droidoffice.core.SubscriptionState?>(null)
@@ -292,7 +292,7 @@ private data class SessionEnd(val welcomed: Boolean, val reason: String, val unp
     private suspend fun run(d: Desire) {
         val office = d.office
         if (office == null) {
-            _hiddenModels.value = emptySet()
+            _enabledModels.value = null
             _hideNativeModels.value = false
             _subscriptions.value = null
             _factory.value = null
@@ -304,7 +304,7 @@ private data class SessionEnd(val welcomed: Boolean, val reason: String, val unp
             return
         }
         if (_data.value.officeId != office.id) {
-            _hiddenModels.value = emptySet()
+            _enabledModels.value = null
             _hideNativeModels.value = false
             _subscriptions.value = null
             _factory.value = null
@@ -406,7 +406,7 @@ private data class SessionEnd(val welcomed: Boolean, val reason: String, val unp
                 whiteboard.status(true)
                 whiteboard.welcome(msg.view.floor)
                 _availability.value = msg.availability
-                _hiddenModels.value = msg.hiddenModels
+                _enabledModels.value = msg.enabledModels
                 _hideNativeModels.value = msg.hideNativeModels
                 _subscriptions.value = msg.subscriptions
                 _factory.value = msg.factory
@@ -415,7 +415,7 @@ private data class SessionEnd(val welcomed: Boolean, val reason: String, val unp
                 msg.view.project?.name?.ifBlank { null }?.let { p -> scope.launch { store.update(officeId) { it.copy(project = p) } } }
             }
             is ServerMsg.FloorEnter -> { whiteboard.enter(msg.view.floor); enter(officeId, msg.view, null, null, keepOffFloorScreens = true); msg.view.floor?.let { f -> scope.launch { store.update(officeId) { it.copy(lastFloor = f, project = msg.view.project?.name?.ifBlank { null } ?: it.project) } } } }
-            is ServerMsg.HiddenModels -> { _hiddenModels.value = msg.ids; _hideNativeModels.value = msg.hideNative }
+            is ServerMsg.EnabledModels -> { _enabledModels.value = msg.ids; _hideNativeModels.value = msg.hideNative }
             is ServerMsg.Factory -> _factory.value = msg.state
             is ServerMsg.LimitAutoContinue -> _limitAutoContinue.value = msg.state
             is ServerMsg.Floors -> _data.update { val valid = msg.floors.map(FloorInfo::id).toSet(); it.copy(floors = msg.floors, buildingWorkers = it.buildingWorkers.filterKeys(valid::contains), buildingPulls = it.buildingPulls.filterKeys(valid::contains)) }

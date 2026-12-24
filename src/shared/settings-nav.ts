@@ -97,7 +97,7 @@ export const SETTINGS_CARDS = [
   { pane: 'models', title: 'Default worker', keywords: 'default worker model effort agent new hire' },
   { pane: 'models', title: 'Remember models at desks', keywords: 'remember seat desk model effort hire' },
   { pane: 'models', title: 'Hide native Factory models', keywords: 'native factory hosted built-in custom droidproxy byok only auto turn off' },
-  { pane: 'models', title: 'Models shown in pickers', keywords: 'models hide hidden pickers visibility list' },
+  { pane: 'models', title: 'Enabled models', keywords: 'models enable disable select all hide hidden shown pickers visibility list' },
   { pane: 'subagents', title: 'Office MCP', keywords: 'droid office mcp tools subagents whiteboard cards visits on off' },
   { pane: 'subagents', title: 'Build app cards automatically', keywords: 'app cards build npm vite react whiteboard install automatic on off' },
   { pane: 'subagents', title: 'Workers can open cards beside you', keywords: 'present whiteboard card companion split pane beside auto open' },
