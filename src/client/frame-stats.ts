@@ -15,6 +15,7 @@ export type FrameReport = {
   cpu: Record<FramePass | 'total', Spread>;
   gpu: { scene: number | null; hands: number | null };
 };
+export type FrameWindow = Pick<FrameReport, 'frames' | 'frameTime' | 'missed'>;
 const KEEP = 7200;
 export function percentile(sorted: readonly number[], p: number): number {
   if (!sorted.length) return 0;
@@ -69,7 +70,7 @@ export class FrameStats {
     }
     return out;
   }
-  pacing(o: { fpsCap: number; refreshMs: number; since?: number }): Pick<FrameReport, 'frameTime' | 'missed' | 'repeated'> {
+  pacing(o: { fpsCap: number; refreshMs: number; since?: number }): FrameWindow & Pick<FrameReport, 'repeated'> {
     const since = o.since ?? Number.NEGATIVE_INFINITY;
     const filtered = this.collectWindow(since);
     const start = filtered ? 0 : this.firstSince(since);
@@ -89,7 +90,7 @@ export class FrameStats {
       if (extra > 0) missed++;
       repeated += extra;
     }
-    return { frameTime: spread(gaps), missed, repeated };
+    return { frames: gaps.length, frameTime: spread(gaps), missed, repeated };
   }
   report(o: { fpsCap: number; refreshMs: number; gpu?: FrameReport['gpu']; since?: number }): FrameReport {
     const since = o.since ?? Number.NEGATIVE_INFINITY;
@@ -135,6 +136,9 @@ export class FrameStats {
       gpu: o.gpu ?? { scene: null, hands: null },
     };
   }
+}
+export function pacingSample({ frames, frameTime: { p50, p95, p99 }, missed }: FrameWindow) {
+  return frames ? { n: Math.min(frames, 65535), p50, p95, p99, missed } : { n: 0 };
 }
 export function pacingText(r: Pick<FrameReport, 'frameTime' | 'missed' | 'repeated'>): string {
   const t = r.frameTime;

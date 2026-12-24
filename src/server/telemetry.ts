@@ -18,7 +18,7 @@ type Options = {
   clients(): number;
   workers(): WorkerInfo[];
 };
-const source = (c: Client) => ({ cid: c.id, floor: c.floor ?? undefined, surface: c.surface ?? 'office' });
+const source = (c: Client): { cid: string; floor?: string; surface: Surface } => ({ cid: c.id, floor: c.floor ?? undefined, surface: c.owner ? 'agent' : (c.surface ?? 'office') });
 const id = (value: unknown) => (typeof value === 'string' && value ? value.slice(0, 64) : undefined);
 const browserEvents = new Set<TelemetryClientEvent['type']>(['ui.click', 'ui.key', 'ui.view', 'ui.error', 'perf.sample']);
 const workerState = ({ kind, name, status, lead, sessionId, exitCode }: WorkerInfo) => ({ kind, name, status, lead, sessionId, exitCode });
@@ -237,6 +237,7 @@ export class Telemetry {
   }
   out(c: Client, msg: ServerMsg) {
     if (!this.enabled || (msg.t !== 'action.result' && !(msg.t === 'toast' && msg.level !== 'info'))) return;
+    if (c.owner && msg.t === 'action.result' && msg.ok) return;
     const ctx = this.context.getStore();
     const worker = msg.workerId ?? ctx?.worker;
     const sessionId = worker && worker !== ctx?.worker ? this.workers.get(worker)?.sessionId : ctx?.sessionId;

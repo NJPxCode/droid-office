@@ -3,6 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFi
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
+import type { Client } from '../src/server/server-runtime/client.js';
 import { Telemetry } from '../src/server/telemetry.js';
 import { readTelemetry, TelemetryStore, telemetryStatus, type TelemetryEvent } from '../src/server/telemetry/store.js';
 
@@ -85,6 +86,35 @@ test('override locks recording; failed persistence never activates diagnostics o
   assert.equal(console.error, original);
   await normal.stop();
   assert.deepEqual(await rows(options.dataDir), []);
+});
+test('internal owner receipts keep failures on the agent surface without suppressing browser results', async (t) => {
+  const options = office(t);
+  const tel = await Telemetry.start({ ...options, override: true });
+  t.after(() => tel.stop());
+  const bridge = { id: 'internal', floor: 'f1', owner: {} } as Client;
+  const browser = { id: 'browser', floor: 'f1', surface: 'dashboard' } as Client;
+  tel.run({ by: 'mcp', worker: 'lead' }, () => {
+    tel.out(bridge, { t: 'action.result', requestId: 'sent', ok: true });
+    tel.out(bridge, { t: 'action.result', requestId: 'failed', ok: false, error: 'No such worker' });
+    tel.out(bridge, { t: 'toast', level: 'warn', text: 'warning' });
+    tel.out(bridge, { t: 'toast', level: 'error', text: 'error' });
+    tel.out(browser, { t: 'toast', level: 'warn', text: 'warning' });
+  });
+  tel.out(browser, { t: 'action.result', requestId: 'sent', ok: true });
+  tel.out(browser, { t: 'action.result', requestId: 'failed', ok: false, error: 'No such worker' });
+  await tel.stop();
+  const out = (await rows(options.dataDir)).filter((row) => row.type === 'ws.out');
+  assert.deepEqual(
+    out.map(({ surface, rid, d }) => [surface, rid ?? d.level, d.error ?? d.ok ?? d.text]),
+    [
+      ['agent', 'failed', 'No such worker'],
+      ['agent', 'warn', 'warning'],
+      ['agent', 'error', 'error'],
+      ['dashboard', 'warn', 'warning'],
+      ['dashboard', 'sent', true],
+      ['dashboard', 'failed', 'No such worker'],
+    ],
+  );
 });
 test('credentials disappear from nested args, free text, error stacks and desktop IPC, leaving the rest intact', async (t) => {
   const options = office(t);
