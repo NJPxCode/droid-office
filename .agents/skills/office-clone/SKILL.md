@@ -98,4 +98,6 @@ lsof -t "$T"/office/.droid-office/orchestrator/.droid-office/pty.sock "$T"/home/
 rm -rf "$T"
 ```
 
+A Droid helper can write to `$T/home/.factory` for a few seconds after the server stops, so `rm` may report `Directory not empty` or the folder may reappear. Wait about 10 seconds and rerun `rm -rf "$T"`.
+
 Cleanup is complete when the clone's port is free, no socket under `$T` remains open, `$T` is deleted, and every Factory or GitHub resource created for the check is removed.
