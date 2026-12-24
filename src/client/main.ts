@@ -2,7 +2,7 @@ import './term-engine/warm';
 import './style.css';
 import './scrollbars';
 import * as THREE from 'three';
-import { BEANBAGS, SEATING_BY_ID } from '../shared/layout';
+import { GONG, BEANBAGS, SEATING_BY_ID } from '../shared/layout';
 import { OFFICE_SHELL_ID } from '../shared/office-shell';
 import { orchestratorAwake } from './mission-office';
 import type { CarriedIssue } from '../shared/protocol';
@@ -17,6 +17,7 @@ import type { Grip } from './climb';
 import { buildOffice } from './world/office';
 import { loadPropManifest, propScene } from './world/props';
 import { Person } from './world/character';
+import { BrushPast } from './world/brush-past';
 import { Hands } from './world/hands';
 import { Smoke } from './world/smoke';
 import { HAZE_MAX, Sky, type ScreenGlow } from './world/sky';
@@ -223,6 +224,14 @@ const officeWindows = createOfficeWindows({ store, net, office, me, hands, floor
 const showMyProfile = (p: Profile) => void void (me.setColor(p.color), me.setLook(p.look), hands.setColor(p.color), hands.setSkin(me.skinColor));
 const viewFrustum = new THREE.Frustum();
 const projScreenMatrix = new THREE.Matrix4();
+const brushPast = new BrushPast(
+  [...[...office.desks.values()].filter((d) => !d.def.beanbag).map((d) => ({ chair: d.chair, free: () => !d.seatAnchor.children.length && !departures.seated(d.def.id) })), { chair: office.bossChair, free: () => !player.seat }],
+  {
+    x: GONG.x,
+    z: GONG.z,
+    nudge: office.gong.nudge,
+  },
+);
 const bossSeat = SEATING_BY_ID.get('boss-chair')!;
 const workerScene = createWorkerScene({
   scene,
@@ -243,6 +252,10 @@ const workerScene = createWorkerScene({
   renderWaiting: () => hud.renderWaiting(),
   renderTitle: () => hud.renderTitle(),
   renderWake,
+  // At rest, workers move only inside the burst of frames a hand fidget already pays for.
+  get restless() {
+    return !frames.resting() || (!modalOpen() && !!hands.fidgeting);
+  },
   wandOut: () => wandOut(),
   get lastWandShip() {
     return lastWandShip;
@@ -523,6 +536,7 @@ const frames = createFrameLoop({
     return remasterPipeline;
   },
   getSceneMotion,
+  fidgeting: () => !modalOpen() && (!!hands.fidgeting || workerScene.fidgeting()),
   drawFrame,
 });
 const { renderLoop, gpuScene, gpuHands, frameStats } = frames;
@@ -587,7 +601,7 @@ function drawFrame(dt: number, t: number, frame: { at: number; paced: boolean })
   const frameStart = performance.now();
   frames.beginFrame(frame);
   const now = performance.now();
-  void ((thud = Math.max(0, thud - dt * 2.5)), (player.jitter = reduceMotion.matches ? 0 : thud), player.update(dt), navigation.recoverBelowFloor());
+  void ((thud = Math.max(0, thud - dt * 2.5)), (player.jitter = reduceMotion.matches ? 0 : thud), (player.steady = reduceMotion.matches), player.update(dt), navigation.recoverBelowFloor());
   if (sidearm.gunOut && (floorTravel.trip || hanger.active || climber.active || navigation.upTop)) holsterGun(true);
   const grip = climber.grip;
   if (sidearm.gunOut && sidearm.drawnArm !== settings.sidearm) void (holsterGun(true), toggleGun());
@@ -599,7 +613,23 @@ function drawFrame(dt: number, t: number, frame: { at: number; paced: boolean })
     me.update(dt, t, (player.moving && player.grounded) || (grip === 'ladder' && player.moving), !player.grounded && !grip);
   }
   void (hands.setGunPose(gunMotion.pose), hands.setWandPose(wandMotion.pose));
-  hands.update(dt, t, { yaw: player.camYaw, pitch: player.lookPitch, walkPhase: player.walkPhase, walking: player.moving && player.grounded, airborne: !player.grounded, jitter: player.jitter, grip });
+  const wasFidgeting = hands.fidgeting;
+  const handCues = hands.update(dt, t, {
+    yaw: player.camYaw,
+    pitch: player.lookPitch,
+    walkPhase: player.walkPhase,
+    walking: player.moving && player.grounded,
+    airborne: !player.grounded,
+    jitter: player.jitter,
+    grip,
+    running: player.running,
+    still: reduceMotion.matches,
+    fidgets: !modalOpen(),
+    resting: frames.resting(),
+    armBusy: !!gunMotion.doing || !!wandMotion.doing || shotCharge.held,
+  });
+  if (hands.fidgeting && !wasFidgeting) renderWake();
+  for (const cue of handCues) sound.handCue(cue);
   void (gunCues(gunCuesNow), wandCues(wandCuesNow));
   const wandPose = wandMotion.pose;
   const tipNow = wandPose ? wandTipAt(tipWorld) : null;
@@ -622,7 +652,7 @@ function drawFrame(dt: number, t: number, frame: { at: number; paced: boolean })
     void (scene.remove(puffs[i].group), puffs[i].dispose(), puffs.splice(i, 1));
   }
   if (!navigation.upTop) {
-    void ((peopleScratch.length = 1), (peopleScratch[0] = player.pos), departures.fillPositions(peopleScratch), office.update(t, dt, peopleScratch));
+    void ((peopleScratch.length = 1), (peopleScratch[0] = player.pos), departures.fillPositions(peopleScratch), reduceMotion.matches || brushPast.update(dt, player.pos), office.update(t, dt, peopleScratch));
     const climberState = climbersScratch[0];
     void ((climberState.x = player.pos.x), (climberState.y = player.pos.y), (climberState.z = player.pos.z), (climberState.grip = grip), office.stack.update(dt, climbersScratch, camera.position));
     office.jukebox.update(t, dt, sound.beat());

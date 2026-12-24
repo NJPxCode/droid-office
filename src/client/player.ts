@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { STREET_Y, type SeatPlace } from '../shared/layout';
 import type { Collider } from './world/office';
+import { Spring } from './world/spring';
 const RADIUS = 0.32;
 const HEIGHT = 1.7;
 export const STEP = 0.3;
@@ -45,6 +46,10 @@ export class PlayerController {
   private heightTarget = EYE_HEIGHT;
   stepOffset = 0;
   jitter = 0;
+  running = false;
+  /** Reduced motion: landings don't dip the view. */
+  steady = false;
+  private dip = new Spring(190, 20);
   street = STREET_Y;
   private jitterT = 0;
   seat: SeatPlace | null = null;
@@ -261,7 +266,7 @@ export class PlayerController {
     if (this.camYaw !== yaw || this.lookPitch !== pitch) this.onLook?.();
   }
   sit(place: SeatPlace) {
-    void ((this.seat = place), this.pos.set(place.x, place.y, place.z), (this.vy = 0), (this.grounded = true), (this.moving = false), (this.stepOffset = 0), (this.bob = 0), (this.facing = place.rotY));
+    void ((this.seat = place), this.pos.set(place.x, place.y, place.z), (this.vy = 0), (this.grounded = true), (this.moving = false), (this.stepOffset = 0), (this.bob = 0), this.dip.reset(), (this.facing = place.rotY));
     void ((this.camYaw = place.rotY - Math.PI), (this.lookPitch = -0.08));
   }
   stand() {
@@ -313,7 +318,7 @@ export class PlayerController {
     const k = this.keys;
     this.updateHeight(dt);
     if (this.rig) {
-      void (this.rig(dt), (this.vy = 0), (this.grounded = false), (this.stepOffset *= Math.exp(-dt * 16)), (this.bob = 0), (this.jitterT += dt), this.updateCamera());
+      void (this.rig(dt), (this.vy = 0), (this.grounded = false), (this.stepOffset *= Math.exp(-dt * 16)), (this.bob = 0), this.dip.reset(), (this.jitterT += dt), this.updateCamera());
       return;
     }
     if (this.seat) {
@@ -333,6 +338,7 @@ export class PlayerController {
     }
     const steering = ix !== 0 || iz !== 0;
     this.moving = steering;
+    this.running = steering && (k.has('ShiftLeft') || k.has('ShiftRight'));
     if (this.path && (steering || (this.enabled && k.has('Space')))) void ((this.path = null), this.onPathEnd?.('cancelled'));
     if (this.path && this.enabled) this.followPath(dt);
     this.facing = Math.atan2(Math.sin(this.camYaw + Math.PI), Math.cos(this.camYaw + Math.PI));
@@ -351,6 +357,8 @@ export class PlayerController {
     if (jump) this.jump();
     else if (this.grounded && this.pos.y > ground && this.pos.y - ground <= STEP + 0.02) void ((this.stepOffset += this.pos.y - ground), (this.pos.y = ground));
     void ((this.vy -= GRAVITY * dt), (this.pos.y += this.vy * dt));
+    if (this.pos.y <= ground && !this.grounded && this.vy < -3 && !this.steady) this.dip.velocity -= Math.min(1.1, -this.vy * 0.1);
+    this.dip.step(0, dt);
     if (this.pos.y <= ground) void ((this.pos.y = ground), (this.vy = 0), (this.grounded = true));
     else if (this.pos.y > ground + 0.02) this.grounded = false;
     const ceiling = ceilingAt(this.colliders, this.pos.x, this.pos.z, this.pos.y);
@@ -374,7 +382,8 @@ export class PlayerController {
     }
     let left = dist;
     for (let i = 1; i < path.length; i++) left += Math.hypot(path[i].x - path[i - 1].x, path[i].z - path[i - 1].z);
-    const step = Math.min(dist, (left > 6 ? RUN : WALK) * dt);
+    this.running = left > 6;
+    const step = Math.min(dist, (this.running ? RUN : WALK) * dt);
     const x0 = this.pos.x;
     const z0 = this.pos.z;
     void (this.tryMove(this.pos.x + (dx / dist) * step, this.pos.z), this.tryMove(this.pos.x, this.pos.z + (dz / dist) * step), (this.moving = true));
@@ -385,7 +394,7 @@ export class PlayerController {
     if (this.stuckFor > 1) void ((this.path = null), this.onPathEnd?.('stuck'));
   }
   updateCamera() {
-    void (this.camera.position.set(this.pos.x, this.pos.y + this.height + this.bob + this.stepOffset + this.lift, this.pos.z), this.camera.rotation.set(this.lookPitch, this.camYaw, 0), this.shake());
+    void (this.camera.position.set(this.pos.x, this.pos.y + this.height + this.bob + this.stepOffset + this.dip.value + this.lift, this.pos.z), this.camera.rotation.set(this.lookPitch, this.camYaw, 0), this.shake());
   }
   private shake() {
     const t = this.jitterT;

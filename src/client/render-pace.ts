@@ -7,11 +7,12 @@ const SKY_FALL = 0.02;
 export type SceneMotion = { player: boolean; worker: boolean; confetti: boolean; gong: boolean; smoke: boolean; cars: boolean; elevator: boolean; boardCard: boolean; sky: boolean };
 export const SCENE_MOTIONS = ['player', 'worker', 'confetti', 'gong', 'smoke', 'cars', 'elevator', 'boardCard', 'sky'] as const satisfies readonly (keyof SceneMotion)[];
 export const stillScene = (): SceneMotion => ({ player: false, worker: false, confetti: false, gong: false, smoke: false, cars: false, elevator: false, boardCard: false, sky: false });
-export type RenderSignals = { hidden: boolean; covered: boolean; fullRate: boolean; motion: SceneMotion; quietMs: number };
+export type RenderSignals = { hidden: boolean; covered: boolean; fullRate: boolean; motion: SceneMotion; quietMs: number; fidget: boolean };
 export const skyFalling = (rain: number, snow: number): boolean => rain > SKY_FALL || snow > SKY_FALL;
 export const gongRinging = (nowMs: number, struckAtMs: number): boolean => struckAtMs > 0 && nowMs - struckAtMs < GONG_RING_MS;
 export const sceneIsMoving = (motion: SceneMotion): boolean => SCENE_MOTIONS.some((key) => motion[key]);
-export const renderPace = (signals: RenderSignals): RenderPace => (signals.fullRate ? 'full' : signals.hidden || signals.covered ? 'paused' : sceneIsMoving(signals.motion) || signals.quietMs < IDLE_AFTER_MS ? 'full' : 'idle');
+export const renderPace = (signals: RenderSignals): RenderPace =>
+  signals.fullRate ? 'full' : signals.hidden || signals.covered ? 'paused' : sceneIsMoving(signals.motion) || signals.fidget || signals.quietMs < IDLE_AFTER_MS ? 'full' : 'idle';
 export function frameDelta(rawSeconds: number, pace: RenderPace, resumed: boolean): number {
   if (!(rawSeconds > 0) || pace === 'paused') return 0;
   const cap = pace === 'idle' && !resumed ? IDLE_FRAME_MS / 1000 : FRAME_DT_CAP;

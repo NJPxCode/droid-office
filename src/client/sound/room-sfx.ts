@@ -1,7 +1,8 @@
 import { FLOOR, GONG } from '../../shared/layout';
 import type { GongWhy } from '../../shared/protocol';
 import type { AlertKind, Listener, Pos, SynthKit, Typist } from './types';
-import { biquad, blip, createNoise, createPanner, envelope, noiseBurst, panTo, pick, playBuffer, rand, randInt } from './utils';
+import type { HandCue } from '../world/hand-life';
+import { biquad, blip, createNoise, createPanner, envelope, noiseBurst, panTo, pick, playBuffer, rand, randInt, swish } from './utils';
 const GONG_AT: Pos = { x: GONG.x, y: GONG.height - 1.36, z: GONG.z };
 const GONG_PARTIALS = [1, 0.8, 7, 1.51, 0.75, 5.5, 2.13, 0.65, 4.6, 2.66, 0.55, 3.8, 3.19, 0.45, 3.1, 3.84, 0.38, 2.5, 4.48, 0.3, 2, 5.27, 0.22, 1.6, 6.35, 0.16, 1.2, 7.61, 0.1, 0.9, 9.08, 0.07, 0.6];
 const ALERTS: Record<AlertKind, [OscillatorType, number, number, number, number, number, number, number, number]> = {
@@ -39,6 +40,18 @@ export function scheduleTyping(kit: SynthKit, typists: Iterable<Typist>, now: nu
   }
 }
 export const playPaper = (kit: SynthKit) => (playBuffer(kit, kit.buf.rustle, { gain: 0.5, rate: rand(1.1, 1.3) }), kit.count('paper'));
+export function playHandCue(kit: SynthKit, cue: HandCue) {
+  kit.count(`hand.${cue}`);
+  const t0 = kit.ctx.currentTime + 0.005;
+  if (cue === 'cloth') return swish(kit, t0, 0.24, 700, 420, 0.022, 0.8);
+  if (cue === 'tap') return playBuffer(kit, pick(kit.buf.keys), { gain: 0.07, rate: rand(0.6, 0.7) });
+  const pops = randInt(2, 3);
+  for (let i = 0; i < pops; i++) {
+    const at = t0 + i * rand(0.018, 0.04);
+    noiseBurst(kit, { type: 'bandpass', freq: rand(1500, 2300), q: 1.4, t0: at, stop: 0.02, env: [0.001, rand(0.1, 0.17), 0.012, 0] });
+    blip(kit.ctx, kit.ambience, at, rand(210, 290), 0.7, 0.022, 0.05);
+  }
+}
 export function playRung(kit: SynthKit, soft = false) {
   kit.count('rung');
   const [t0, f] = [kit.ctx.currentTime + 0.005, rand(820, 980) * (soft ? 0.7 : 1)];

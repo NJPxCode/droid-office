@@ -47,6 +47,8 @@ export type WorkerSceneHost = {
   renderWaiting(): void;
   renderTitle(): void;
   renderWake(): void;
+  /** Workers may start idle fidgets now. */
+  readonly restless: boolean;
   words: typeof words;
 };
 export function createWorkerScene(host: WorkerSceneHost) {
@@ -205,6 +207,14 @@ export function createWorkerScene(host: WorkerSceneHost) {
     return departures.hasLeavers || casualties.active || visitors.moving || mission.animating;
   }
   const workerPos = new THREE.Vector3();
+  function fidgeting(): boolean {
+    for (const v of workerViews.values()) if (v.model.fidgeting) return true;
+    for (const v of mission.views.values()) if (v.model.fidgeting) return true;
+    return false;
+  }
+  function enliven(model: Worker, camPos: THREE.Vector3) {
+    void ((model.still = reduceMotion.matches), (model.restless = host.restless), (model.watcher = model.held ? camPos : null));
+  }
   function updateWorkers(dt: number, t: number, camPos: THREE.Vector3): number {
     let screens = 0;
     visitors.update(dt);
@@ -213,7 +223,7 @@ export function createWorkerScene(host: WorkerSceneHost) {
       if (!v.worldReady || v.model.animating || visitors.moving) void (v.model.root.getWorldPosition(workerPos), (v.worldReady = true));
       else workerPos.setFromMatrixPosition(v.model.root.matrixWorld);
       const d = workerPos.distanceTo(player.pos);
-      void ((v.model.held = d < (v.model.held ? HOLD_LEAVE : HOLD_NEAR)), (workerPos.y += WORKER_HEAD), v.model.seenFrom(workerPos.distanceTo(camPos)), v.model.update(dt, t));
+      void ((v.model.held = d < (v.model.held ? HOLD_LEAVE : HOLD_NEAR)), (workerPos.y += WORKER_HEAD), v.model.seenFrom(workerPos.distanceTo(camPos)), enliven(v.model, camPos), v.model.update(dt, t));
       const screenVisible = host.screenVisible ? host.screenVisible(v.laptop) : true;
       v.laptop.update(dt, store.screens.get(id), Math.hypot(desk.x - camPos.x, desk.z - camPos.z), screenVisible);
       const glow = (screenGlows[screens] ??= { pos: new THREE.Vector3(), dir: new THREE.Vector3(), power: 0 });
@@ -225,11 +235,31 @@ export function createWorkerScene(host: WorkerSceneHost) {
   function updateMission(dt: number, t: number, camPos: THREE.Vector3) {
     for (const v of mission.views.values()) {
       const d = v.model.root.getWorldPosition(workerPos).distanceTo(player.pos);
-      void ((v.model.held = d < (v.model.held ? HOLD_LEAVE : HOLD_NEAR)), (workerPos.y += WORKER_HEAD), v.model.seenFrom(workerPos.distanceTo(camPos)), v.model.update(dt, t));
+      void ((v.model.held = d < (v.model.held ? HOLD_LEAVE : HOLD_NEAR)), (workerPos.y += WORKER_HEAD), v.model.seenFrom(workerPos.distanceTo(camPos)), enliven(v.model, camPos), v.model.update(dt, t));
     }
     mission.update(reduceMotion.matches ? 0 : dt);
   }
-  return { workerViews, sentHome, shotWorkers, departures, visitors, casualties, syncWorkers, syncMissionControl, anyWorker, engineOf, focusTeam, arrangeSeats, prBadge, paintPrs, sayVisit, workerMoving, updateWorkers, updateMission };
+  return {
+    workerViews,
+    sentHome,
+    shotWorkers,
+    departures,
+    visitors,
+    casualties,
+    syncWorkers,
+    syncMissionControl,
+    anyWorker,
+    engineOf,
+    focusTeam,
+    arrangeSeats,
+    prBadge,
+    paintPrs,
+    sayVisit,
+    workerMoving,
+    fidgeting,
+    updateWorkers,
+    updateMission,
+  };
 }
 export const WORKER_HEAD = 1.6;
 const HOLD_NEAR = 4;

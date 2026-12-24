@@ -7,7 +7,7 @@ const BRASS = '#e5e5e5';
 const LACQUER = '#727272';
 const INK = '#484848';
 const ACCENT = '#ee6018';
-export type Gong = { group: THREE.Group; colliders: Collider[]; interactable: Interactable; strike(strength?: number): void; readonly top: THREE.Vector3; setModel(source: THREE.Object3D): boolean; update(dt: number): void };
+export type Gong = { group: THREE.Group; colliders: Collider[]; interactable: Interactable; strike(strength?: number): void; nudge(): void; readonly top: THREE.Vector3; setModel(source: THREE.Object3D): boolean; update(dt: number): void };
 export function buildGong(): Gong {
   const { x, z, width, height } = GONG;
   const group = new THREE.Group();
@@ -82,6 +82,9 @@ export function buildGong(): Gong {
     },
     strike(strength = 1) {
       void ((swing = Math.min(0.3, swing * 0.5 + 0.16 * strength)), (phase = 0), (glow = Math.min(1, 0.6 + 0.3 * strength)), (waveT = 0), (waveSize = 1 + strength));
+    },
+    nudge() {
+      if (swing < 0.02) void ((swing = 0.028), (phase = 0));
     },
     update(dt) {
       if (swing > 0.001) {

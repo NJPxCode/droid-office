@@ -45,11 +45,13 @@ import {
   WORKER_PIVOTS,
   workerReady,
 } from './character/worker-model';
+import { WorkerLife, type WorkerFidgetId } from './character/worker-life';
 import { applyWorkerLegs, applyWorkerStride, DANCE, type DancingState, type LeavingState, resetWorkerLimbs, type Stage, stepWorkerBoogie, stepWorkerCarry, type WorkerMotionRig } from './character/worker-motion';
 import { TeamKit } from './team-kit';
 import { cardSprite, disposeSprite, textSprite, toonUnique } from './toon';
 export { emoteEnvelope, FADE_FAR, FADE_NEAR, isSharedGeometry, LEVITATE_HEIGHT, LEVITATE_TIME, labelFade, Person, parseWorker, REACH_TIME, reachCurve, STATUS_BULB, setTeamKit, setWorkerModel, WORKER_PIVOTS, workerReady };
 export type { Pose, PrBadge, Stage, VisitPose, WorkerSeat };
+const eyes = new THREE.Vector3();
 export class Worker {
   readonly root = new THREE.Group();
   readonly body = new THREE.Group();
@@ -147,6 +149,19 @@ export class Worker {
   private stride = 0;
   private walkBlend = 0;
   private sitPose = { y: 0, z: 0, lean: 0 };
+  private life = new WorkerLife();
+  private onlooker = { yaw: 0, pitch: 0 };
+  /** The owner's eyes, while they stand close enough to be noticed. */
+  watcher: THREE.Vector3 | null = null;
+  /** Whether a new fidget may start; the scene holds them back while the office rests. */
+  restless = false;
+  still = false;
+  get fidgeting(): WorkerFidgetId | null {
+    return this.life.fidgeting;
+  }
+  fidget(id: WorkerFidgetId) {
+    this.life.fidget(id);
+  }
   constructor(
     name: string,
     private color: string,
@@ -278,7 +293,7 @@ export class Worker {
     if (this.leaving || this.dead || this.split || this.levitating !== null || this.visitPose) return;
     this.paintBulb();
     const d = this.dancing;
-    if (!d) void ((this.dancing = { stage, t: 0 }), (this.twirlT = -1));
+    if (!d) void (this.life.stop(), (this.dancing = { stage, t: 0 }), (this.twirlT = -1));
     else if (d.t > DANCE.up + DANCE.moves) d.t = DANCE.up * (1 - (d.t - DANCE.up - DANCE.moves) / DANCE.down);
     else d.t = Math.min(d.t, DANCE.up);
   }
@@ -338,7 +353,7 @@ export class Worker {
   }
   die(asleep = false) {
     if (this.dead) return;
-    void (this.hush(), (this.visitPose = null), (this.dead = true), (this.asleep = asleep), (this.sitK = 0), this.stopDancing(), (this.bouncing = false), (this.cheerT = 0), (this.bounceT = 0), (this.twirlT = -1));
+    void (this.hush(), this.life.stop(), (this.visitPose = null), (this.dead = true), (this.asleep = asleep), (this.sitK = 0), this.stopDancing(), (this.bouncing = false), (this.cheerT = 0), (this.bounceT = 0), (this.twirlT = -1));
     for (const prop of [this.papers.group, this.globe.group]) prop.visible = false;
     void (this.body.position.set(0, 0, 0), this.body.rotation.set(0, 0, 0), this.body.scale.setScalar(1), this.resetLimbs(), this.bulbOut());
     if (this.bubble) void (this.root.remove(this.bubble), disposeSprite(this.bubble), (this.bubble = null));
@@ -448,6 +463,7 @@ export class Worker {
     const sleeping = isAsleep(this.status);
     const act: Act = hopping ? 'up' : (this.visitPose ?? (this.bouncing && this.status === 'done' ? 'up' : this.status === 'needs_input' ? 'waiting' : this.status === 'working' ? (this.action ?? 'type') : 'rest'));
     const s = this.pose(act, dt, t + this.phase);
+    this.life.apply(s, dt, { act, seated: this.sitK > 0.5, asleep: sleeping, still: this.still, fidgets: this.restless && !this.speech && !this.walking && this.levitating === null, onlooker: this.watching() });
     void (this.armL.rotation.set(s.armLx, 0, s.armLz), this.armR.rotation.set(s.armRx, 0, s.armRz), this.forearmL.rotation.set(s.forearmLx, 0, s.forearmLz), this.forearmR.rotation.set(s.forearmRx, 0, s.forearmRz));
     this.armL.position.set(WORKER_PIVOTS.armL.x + s.reach * 0.045, WORKER_PIVOTS.armL.y - s.drop, WORKER_PIVOTS.armL.z + s.reach * 0.08);
     this.armR.position.set(WORKER_PIVOTS.armR.x - s.reach * 0.045, WORKER_PIVOTS.armR.y - s.drop + s.reach * 0.02, WORKER_PIVOTS.armR.z + s.reach * 0.09);
@@ -505,6 +521,13 @@ export class Worker {
       this.head.rotation.y += swing * 0.055;
       this.kit.syncHead(this.head);
     } else this.stride = 0;
+  }
+  private watching(): { yaw: number; pitch: number } | null {
+    if (!this.watcher || this.walking) return null;
+    const at = this.root.worldToLocal(eyes.copy(this.watcher));
+    this.onlooker.yaw = Math.atan2(at.x, at.z) - this.turnY;
+    this.onlooker.pitch = -Math.atan2(at.y - (this.body.position.y + WORKER_PIVOTS.neck.y), Math.hypot(at.x, at.z));
+    return this.onlooker;
   }
   private pose(act: Act, dt: number, t: number): Stance {
     const k = Math.min(1, dt * 8);
