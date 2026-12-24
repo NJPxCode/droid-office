@@ -52,7 +52,7 @@ export function bindDialogFocus(dashboard: HTMLElement) {
       top.el.focus({ preventScroll: true });
     }
   });
-  // A cloud Thread mounts synchronously, while its hire prompt still keeps the dashboard inert.
+  // The hire prompt keeps the dashboard inert until after the new pane requests focus.
   return (pane: Pane | undefined, worker: string) => {
     if (pane?.workerId() !== worker) return;
     restore.set(dashboard, () => {
