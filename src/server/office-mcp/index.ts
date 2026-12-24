@@ -27,6 +27,7 @@ import { AppPreviews } from '../whiteboard/preview.js';
 import type { WorkerManager } from '../workers.js';
 import { workspaceOf } from '../worktrees.js';
 import { sendResponse, webRequest } from './node-http.js';
+import { failureReason } from './failure.js';
 import { register as registerTeam } from './team.js';
 import { register as registerWhiteboard } from './whiteboard.js';
 import { register as registerVisits } from './visits.js';
@@ -332,6 +333,7 @@ export class OfficeMcpServer {
         const errorCode = result.isError && record(result.structuredContent) ? result.structuredContent.code : undefined;
         const refused = errorCode === 'unknown_tool' || errorCode === 'unknown_worker_id' || errorCode === 'permission_denied';
         const outcome = signal.aborted ? 'cancelled' : invalid ? 'invalid' : refused ? 'refused' : result.isError ? 'error' : 'ok';
+        const reason = outcome === 'error' ? failureReason(result) : undefined;
         const issues = invalid?.issues.map(({ path, code, message }) => ({ path, code, message }));
         const error = thrown && { name: thrown.name, ...(sessionId ? {} : { message: thrown.message, stack: thrown.stack }) };
         // JSON-RPC request IDs and progress tokens are not Factory tool-use IDs.
@@ -344,7 +346,7 @@ export class OfficeMcpServer {
           worker: worker?.id,
           floor: caller?.floor?.id,
           sessionId,
-          d: { tool: params.name, caller: identity, ...details, durationMs: performance.now() - started, outcome, errorCode, issues, error },
+          d: { tool: params.name, caller: identity, ...details, durationMs: performance.now() - started, outcome, errorCode, ...(reason ? { reason } : {}), issues, error },
         });
       }
       return result;

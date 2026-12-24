@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { DESK_BY_ID } from '../../shared/layout.js';
+import { failureReason, markFailure } from '../office-mcp/failure.js';
 import type { WorkerInfo } from '../../shared/protocol.js';
 import type { BlockingToolState, WorkerQueueState } from '../worker-queue.js';
 import type { WorkerInspection } from '../worker-status.js';
@@ -7,7 +8,7 @@ import { cloneWorkerResult, settled, str } from './results.js';
 import { NEWS, PROGRESS_NEWS, WEIGHT, type SubagentRecord, type TeamBoardMember, type TeamDelivery, type TeamEvent, type TeamMember, type TeamNote, type TeamReply } from './types.js';
 export { str };
 export const ok = (body: Record<string, unknown>): TeamReply => ({ status: 200, body });
-export const no = (status: number, error: string): TeamReply => ({ status, body: { error } });
+export const no = (status: number, error: string, reason?: 'starting' | 'needs_input'): TeamReply => ({ status, body: markFailure({ error }, reason) });
 export const clip = (s: string, n: number) => {
   const flat = s.replace(/\s+/g, ' ').trim();
   return flat.length > n ? `${flat.slice(0, n - 1)}…` : flat;
@@ -23,7 +24,11 @@ export const noteAreas = (value: unknown): string[] =>
 export function teamDeliveryReply(results: TeamDelivery[]): TeamReply {
   const sent = results.some((r) => r.delivery);
   const errors = results.map((r) => `${r.name ?? r.id}${r.floor ? ` (${r.floor})` : ''}: ${r.error}`).join('\n');
-  return { status: sent ? 200 : 409, body: { results, ...(!sent ? { error: `No messages delivered: every recipient failed.\n${errors}` } : {}) } };
+  if (sent) return ok({ results });
+  const reason = results.length ? failureReason(results[0]) : undefined;
+  const body = { results, error: `No messages delivered: every recipient failed.\n${errors}` };
+  if (reason && results.every((r) => failureReason(r) === reason)) markFailure(body, reason);
+  return { status: 409, body };
 }
 export const teamBoardText = (members: TeamBoardMember[]): string =>
   members
