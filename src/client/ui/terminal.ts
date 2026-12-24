@@ -123,7 +123,9 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
     () => {
       const focusIn = snapshotFocusReport(document.hasFocus() && document.activeElement === term.textarea, term.modes.sendFocusMode);
       if (focusIn && !term.options.disableStdin) net.send({ t: 'term.input', workerId, data: focusIn });
-      void (disconnected.classList.add('hidden'), requestFit());
+      if (disconnected.classList.contains('hidden')) requestFit();
+      // The cached measurement still includes the disconnect notices until ResizeObserver runs.
+      else void (disconnected.classList.add('hidden'), requestSettledFit());
       if (pendingFind) restoreReader = undefined;
       const restore = restoreReader;
       if (!restore) term.scrollToBottom();
@@ -193,7 +195,7 @@ export function openTerminal(net: Net, workerId: string, onChanges?: () => void,
   const offMission = store.on('missionControl', refresh);
   const unsub = () => void (offWorkers(), offMission());
   const unsubCredits = store.on('factory', refresh);
-  const { requestFit, setFontSize, requestedFontSize } = followTerminalFit(term, () => sizer.markBoxChanged(), sizer.sendSize, readOnly ? null : workspace);
+  const { requestFit, requestSettledFit, setFontSize, requestedFontSize } = followTerminalFit(term, () => sizer.markBoxChanged(), sizer.sendSize, readOnly ? null : workspace);
   const paintZoom = () => header?.zoom(deskThread.isThreadView() ? threadViewPrefs().textSize : termFontSize());
   zoomBy = (dir) => {
     if (deskThread.isThreadView()) {

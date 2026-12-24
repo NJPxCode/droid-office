@@ -1,5 +1,5 @@
 import type { WTermAdapter } from '../../term-engine/wterm';
-export type TerminalSizerOptions = { term: WTermAdapter; readOnly?: boolean; ignoreSameGridGeometry?: boolean; canSend: () => boolean; sendResize: (cols: number, rows: number) => void };
+export type TerminalSizerOptions = { term: Pick<WTermAdapter, 'cols' | 'rows' | 'resize'>; readOnly?: boolean; ignoreSameGridGeometry?: boolean; canSend: () => boolean; sendResize: (cols: number, rows: number) => void };
 export type TerminalSizer = {
   markBoxChanged(): void;
   setAdoptShared(next: boolean): void;
@@ -15,6 +15,7 @@ export function createTerminalSizer(opts: TerminalSizerOptions): TerminalSizer {
   let ptyRows = 0;
   const pendingSizes: string[] = [];
   let boxChanged = false;
+  let lastFit: WTermAdapter['observedDimensions'];
   let adoptSharedSize = false;
   return {
     markBoxChanged() {
@@ -30,14 +31,16 @@ export function createTerminalSizer(opts: TerminalSizerOptions): TerminalSizer {
         return;
       }
       if (!opts.canSend()) return;
-      if (claim || boxChanged) adoptSharedSize = false;
+      const size = dimensions();
+      if (!size) return;
+      // Connection notices can change the box twice without changing its settled grid.
+      if (claim || (boxChanged && lastFit && (size.cols !== lastFit.cols || size.rows !== lastFit.rows))) adoptSharedSize = false;
+      lastFit = size;
       boxChanged = false;
       if (adoptSharedSize) {
         if (ptyCols !== term.cols || ptyRows !== term.rows) term.resize(ptyCols, ptyRows);
         return;
       }
-      const size = dimensions();
-      if (!size) return;
       term.resize(Math.max(20, Math.min(400, size.cols)), Math.max(5, Math.min(200, size.rows)));
       const key = `${term.cols}x${term.rows}`;
       if ((pendingSizes.length || ptyCols !== term.cols || ptyRows !== term.rows) && key !== lastSentSize) void ((lastSentSize = key), pendingSizes.push(key), (adoptSharedSize = false), opts.sendResize(term.cols, term.rows));
