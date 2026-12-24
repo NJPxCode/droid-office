@@ -137,7 +137,10 @@ export class CloudFeature extends SliceFeature<'cloud'> {
       notification: (id, n) => this.streamEvent(id, n),
       liveChanged: (id) => {
         const found = this.session(id);
-        if (found) this.opts.onThreadChange?.(found.info.id);
+        if (!found) return;
+        const usage = this.stream?.threadLive(id, false)?.context;
+        if (usage) found.floor.cloud.update(found.info.id, (w) => (w.contextPercent = Math.min(100, Math.round((100 * usage.used) / usage.limit))));
+        this.opts.onThreadChange?.(found.info.id);
       },
       ask: (id, ask) => this.streamAsk(id, ask),
       waiting: (id) => this.st.asks.has(id) || this.st.wait.has(id),

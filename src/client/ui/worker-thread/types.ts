@@ -37,6 +37,7 @@ export type ThreadOptions = {
   promptWakes?: boolean;
   readOnly?: boolean;
   noTerminal?: boolean;
+  contextInHeader?: boolean;
   sharedView?: boolean;
 };
 export type ThreadRenderOptions = { author?: WorkerInfo; expanded?: Set<string>; toggles?: Map<string, boolean>; diffs?: Set<string>; isLastRow?: boolean; turnEnd?: boolean };

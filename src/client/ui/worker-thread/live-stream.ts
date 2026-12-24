@@ -51,7 +51,8 @@ export function mountLiveStream(ctx: ThreadContext, userToggles: Map<string, boo
     const statusMore = phase?.more ?? 0;
     const statusSince = !headed ? liveView?.turnStartedAt : undefined;
     const holding = active && connected && current && liveView.status !== 'idle';
-    const context = holding && phase?.kind !== 'blocked' ? contextLabel(liveView.context, liveView.contextPercent) : undefined;
+    const inHeader = ctx.opts.contextInHeader && ctx.viewPrefs().showContext && ctx.worker().contextPercent !== undefined;
+    const context = holding && phase?.kind !== 'blocked' ? contextLabel(liveView.context, inHeader ? undefined : liveView.contextPercent) : undefined;
     const thinkingNow = holding && showStream && stream?.kind === 'thinking' ? stream : undefined;
     if (!holding) thoughts = [];
     if (thinkingNow) {

@@ -63,6 +63,12 @@ class ProtocolTest {
         assertEquals("Waiting for your answer", retry.copy(waiting = ThreadLive.Waiting("question")).phase()?.label)
     }
     @Test
+    fun workerContextDistinguishesZeroFromMissing() {
+        fun read(fields: String) = (Protocol.decode("""{"t":"worker.update","worker":{"id":"w"$fields}}""") as ServerMsg.WorkerUpdate).worker.contextPercent
+        assertNull(read(""))
+        assertEquals(0, read(""","contextPercent":0"""))
+    }
+    @Test
     fun externalWorkersAreNotLocalTerminals() {
         val local = Protocol.decode("""{"t":"worker.update","worker":{"id":"local"}}""") as ServerMsg.WorkerUpdate
         val remote = Protocol.decode("""{"t":"worker.update","worker":{"id":"remote","remote":true}}""") as ServerMsg.WorkerUpdate

@@ -25,6 +25,10 @@
 .dash-pane-no { flex: none; display: grid; place-items: center; min-width: 18px; height: 18px; padding: 0 var(--space-1); border: 0; border-radius: var(--radius); box-shadow: inset 0 0 0 1px var(--border-strong); font: 500 10px/1 var(--font-mono); color: var(--text-secondary); transition: background .2s var(--ease), color .2s var(--ease), border-color .2s var(--ease); }
 .dash-pane.focused { border-color: var(--border-strong); } .dash-pane.focused .dash-pane-no { background: var(--accent); box-shadow: none; color: #fff; } .dash-workspace[data-layout=single] .dash-pane-no { display: none; }
 .dash-pane-actions:not(:empty)::before { content: ''; flex: none; width: 1px; height: 16px; margin: 0 var(--space-2) 0 var(--space-1); background: var(--border); } .dash-pane-who, .dash-pane-state { flex: none; display: flex; }
+.dash-pane-context:not([hidden]) { flex: none; display: flex; align-items: center; gap: var(--space-1); font: 500 11px/1 var(--font-mono); color: var(--text-secondary); }
+.dash-pane-context.high { color: var(--warning); }
+.dash-pane-context::before { content: ''; width: 13px; height: 13px; border-radius: 50%; background: conic-gradient(currentColor var(--used), var(--border-strong) 0); mask: radial-gradient(closest-side, transparent 65%, #000 75%); }
+@container pane (max-width: 340px) { .dash-pane-context::before { display: none; } }
 .dash-pane-titles { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: var(--space-2); }
 .dash-pane-name { flex: none; max-width: 50%; overflow: hidden; font-size: 13px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .dash-pane[data-mode=empty] .dash-pane-name { font-size: 12.5px; font-weight: 400; color: var(--text-tertiary); } .dash-workspace[data-layout=single] .dash-pane[data-mode=empty] { border-color: transparent; }

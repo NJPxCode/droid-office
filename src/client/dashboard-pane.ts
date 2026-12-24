@@ -1,12 +1,13 @@
 import type { WorkerInfo } from '../shared/protocol';
 import { ORCHESTRATOR_ID, missionAgent } from '../shared/mission-control';
-import { needsOwnerInput } from '../shared/status';
+import { isAsleep, needsOwnerInput } from '../shared/status';
 import { changedCount } from './ui/whiteboard-view';
 import { WHITEBOARD_PANE_ID } from './dashboard-workspace';
 import { botLine, orchestratorBlocked, orchestratorLine } from './mission';
 import { orchestratorAwake } from './mission-office';
 import { store } from './state';
 import { h } from './ui/dom';
+import { onThreadViewPrefs, threadViewPrefs } from './ui/thread-view-prefs';
 import { grokBotLogo, icon, orchestratorIcon } from './ui/icons';
 import { modelBadgeNode } from './ui/models';
 import { doingLine, workerKind as kind } from './worker-words';
@@ -32,6 +33,7 @@ export function createPane(host: PaneHost, index: number): Pane {
   const task = h('span.dash-pane-task');
   const model = h('span.dash-pane-model');
   const state = h('span.dash-pane-state');
+  const context = h('span.dash-pane-context', { role: 'meter', 'aria-label': 'Context used', 'aria-valuemin': 0, 'aria-valuemax': 100, hidden: true });
   const views = h('div.seg.dash-pane-views', { role: 'group' });
   const flip = h('button.btn.icon.sm.ghost.dash-pane-flip', { type: 'button' });
   const actions = h('div.dash-pane-actions', { role: 'group', 'aria-label': 'Worker actions' });
@@ -42,7 +44,7 @@ export function createPane(host: PaneHost, index: number): Pane {
   const maxBtn = h('button.btn.icon.sm.ghost', { type: 'button', 'data-tel': 'pane.maximize', onclick: () => host.toggleMax(index) });
   const closeBtn = h('button.btn.icon.sm.ghost.dash-pane-close', { type: 'button', 'data-tel': 'pane.close', 'aria-label': 'Close pane', title: 'Close pane', onclick: () => host.close(index) }, icon('x', 14));
   const teamNav = h('nav.dash-team-nav', { 'aria-label': 'Worker team', hidden: true });
-  const head = h('header.dash-pane-head', {}, badge, who, h('span.dash-pane-titles', {}, name, task, model), state, views, flip, actions, maxBtn, closeBtn);
+  const head = h('header.dash-pane-head', {}, badge, who, h('span.dash-pane-titles', {}, name, task, model), context, state, views, flip, actions, maxBtn, closeBtn);
   const question = h('section.dash-question', { 'aria-label': 'Question requiring input', hidden: true });
   const stage = h('div.dash-stage');
   const body = h('div.dash-pane-body', {}, question, stage);
@@ -75,6 +77,20 @@ export function createPane(host: PaneHost, index: number): Pane {
     const bot = w.remote ? missionAgent(host.mission(), w.id) : undefined;
     return bot ? botLine(bot) : (w.task?.name ?? w.title ?? doingLine(w));
   }
+  let shownPercent: number | undefined;
+  function paintContext(w?: WorkerInfo) {
+    const percent = w && !isAsleep(w.status) && host.live() && threadViewPrefs().showContext ? w.contextPercent : undefined;
+    if (shownPercent === percent) return;
+    shownPercent = percent;
+    context.hidden = percent === undefined;
+    if (percent === undefined) return;
+    context.setAttribute('aria-valuenow', String(percent));
+    context.title = `Context used · ${percent}%`;
+    context.textContent = `${percent}%`;
+    context.style.setProperty('--used', context.textContent);
+    context.classList.toggle('high', percent >= 90);
+  }
+  const offContext = onThreadViewPrefs(() => paintContext(host.worker(id)));
   function paintHead(s: PaneState) {
     const w = s.worker;
     const mode = content.mode();
@@ -96,6 +112,7 @@ export function createPane(host: PaneHost, index: number): Pane {
       s.canMaximize,
       host.live(),
     ]);
+    paintContext(w);
     if (key === headKey) return;
     void ((headKey = key), el.setAttribute('aria-label', isBoard ? `Pane ${index + 1}: Whiteboard` : w ? `Pane ${index + 1}: ${w.name}` : `Pane ${index + 1}: empty`), (badge.draggable = (isBoard || !!w) && !pinned));
     void ((badge.title = pinned ? '' : 'Drag to swap panes'), (closeBtn.hidden = (!isBoard && !w) || pinned), (maxBtn.hidden = !s.canMaximize), maxBtn.replaceChildren(icon(s.maximized ? 'minimize' : 'maximize', 13)));
@@ -173,7 +190,7 @@ export function createPane(host: PaneHost, index: number): Pane {
     restoreBoardCard: content.restoreBoardCard,
     dispose() {
       if (disposed) return;
-      void (content.teardown(), (disposed = true), el.remove());
+      void (offContext(), content.teardown(), (disposed = true), el.remove());
     },
   };
   return pane;

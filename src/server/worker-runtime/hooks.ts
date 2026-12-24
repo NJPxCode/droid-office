@@ -80,6 +80,7 @@ export class WorkerHooks {
     const transcript = report.transcript_path;
     if (typeof transcript === 'string' && path.isAbsolute(transcript) && path.basename(transcript) === `${session}.jsonl`) w.transcript = transcript;
     let reply: string | undefined;
+    if (event === 'SessionStart') delete w.info.contextPercent;
     if (event === 'SessionStart' && report.source === 'compact') {
       w.info.sessionId = session;
       if (w.info.activity === COMPACTING) w.info.activity = undefined;

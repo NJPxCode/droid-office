@@ -10,7 +10,7 @@ import { DropStore } from './drops.js';
 import { pickUniqueWorkerName } from './floor-watch.js';
 import { clockWork } from './workers.js';
 const FILE = 'cloud-workers.json';
-const LIVE: readonly (keyof WorkerInfo)[] = ['open'];
+const LIVE: readonly (keyof WorkerInfo)[] = ['open', 'contextPercent'];
 export type CloudSeating = { deskTaken(deskId: string): boolean; names(): Iterable<string>; liveNamesElsewhere?(): Iterable<string>; allNamesElsewhere?(): Iterable<string>; pool: { names: readonly string[]; colors: readonly string[] } };
 export type CloudEvents = { update(info: WorkerInfo): void; remove(workerId: string): void; screen?(workerId: string, frame: CloudScreenFrame): void; watches?(clientId: string): boolean };
 type Cloudie = { info: WorkerInfo; turn: CloudTurn; seen?: { count: number; updatedAt: number }; polledAt: number; sent: string; screen?: { frame: CloudScreenFrame; json: string } };

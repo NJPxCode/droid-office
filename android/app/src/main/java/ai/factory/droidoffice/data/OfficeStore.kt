@@ -25,6 +25,7 @@ data class AppSettings(
     val hireEffort: String? = null,
     val recentModels: List<String> = emptyList(),
     val quickKeys: List<String>? = null,
+    val showContext: Boolean = false,
     val groupToolSteps: Boolean = true,
     val artworkId: String? = null,
     val look: AppearanceLook = AppearanceLook(),
@@ -59,6 +60,7 @@ class OfficeStore internal constructor(private val store: OfficePreferences, sco
                 hireEffort = p[HIRE_EFFORT],
                 recentModels = p[RECENT_MODELS]?.split('\n')?.filter { it.isNotBlank() }?.distinct()?.take(4).orEmpty(),
                 quickKeys = QuickKeys.decode(p[QUICK_KEYS]),
+                showContext = p[SHOW_CONTEXT].toBoolean(),
                 groupToolSteps = p[GROUP_TOOL_STEPS]?.toBooleanStrictOrNull() ?: true,
                 artworkId = p[ArtworkPreference.key],
                 look = AppearancePreference.read(p),
@@ -110,6 +112,7 @@ class OfficeStore internal constructor(private val store: OfficePreferences, sco
             s.hireEffort?.let { p[HIRE_EFFORT] = it } ?: p.remove(HIRE_EFFORT)
             p[RECENT_MODELS] = s.recentModels.take(4).joinToString("\n")
             s.quickKeys?.let { p[QUICK_KEYS] = QuickKeys.encode(it) } ?: p.remove(QUICK_KEYS)
+            p[SHOW_CONTEXT] = s.showContext.toString()
             p[GROUP_TOOL_STEPS] = s.groupToolSteps.toString()
             ArtworkPreference.write(p, s.artworkId)
             AppearancePreference.write(p, s.look)
@@ -127,8 +130,9 @@ class OfficeStore internal constructor(private val store: OfficePreferences, sco
         private const val HIRE_EFFORT = "hire_effort"
         private const val RECENT_MODELS = "recent_models"
         private const val QUICK_KEYS = "quick_keys"
+        private const val SHOW_CONTEXT = "show_context"
         private const val GROUP_TOOL_STEPS = "group_tool_steps"
-        internal val booleanKeys = setOf(STAY, NOTIFY_INPUT, NOTIFY_DONE, HAPTICS, GROUP_TOOL_STEPS)
+        internal val booleanKeys = setOf(STAY, NOTIFY_INPUT, NOTIFY_DONE, HAPTICS, SHOW_CONTEXT, GROUP_TOOL_STEPS)
         private fun tokenKey(id: String) = "token.$id"
     }
 }

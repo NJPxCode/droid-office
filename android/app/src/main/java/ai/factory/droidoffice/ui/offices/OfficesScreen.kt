@@ -87,7 +87,11 @@ import kotlinx.coroutines.launch
                     Toggle(OfficeIcons.Sparkle, "When a worker finishes", "Its turn is done and the result is waiting.", store.settings.notifyDone, Tags.Offices.NOTIFY_DONE) { on -> settings { it.copy(notifyDone = on) } }
                 }
                 Eyebrow("Thread", Modifier.padding(start = 4.dp, top = 26.dp, bottom = 8.dp))
-                Column(Modifier.fillMaxWidth().panel()) { Toggle(OfficeIcons.Layers, "Group tool steps", "Show each script statement as one step you can open, rather than each of its calls.", store.settings.groupToolSteps, Tags.Offices.GROUP_TOOL_STEPS) { on -> settings { it.copy(groupToolSteps = on) } } }
+                Column(Modifier.fillMaxWidth().panel()) {
+                    Toggle(OfficeIcons.Agent, "Show context usage", "Show the percentage of context used in Thread and TTY headers.", store.settings.showContext, Tags.Offices.SHOW_CONTEXT) { on -> settings { it.copy(showContext = on) } }
+                    HorizontalDivider(color = Palette.Border)
+                    Toggle(OfficeIcons.Layers, "Group tool steps", "Show each script statement as one step you can open, rather than each of its calls.", store.settings.groupToolSteps, Tags.Offices.GROUP_TOOL_STEPS) { on -> settings { it.copy(groupToolSteps = on) } }
+                }
                 Eyebrow("Feel", Modifier.padding(start = 4.dp, top = 26.dp, bottom = 8.dp))
                 Column(Modifier.fillMaxWidth().panel()) { Toggle(OfficeIcons.Keyboard, "Haptics", "A light tap on keys, sends and alerts.", store.settings.haptics, Tags.Offices.HAPTICS) { on -> settings { it.copy(haptics = on) } } }
                 Eyebrow("About", Modifier.padding(start = 4.dp, top = 26.dp, bottom = 8.dp))

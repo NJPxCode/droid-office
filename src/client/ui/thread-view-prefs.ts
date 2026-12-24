@@ -1,4 +1,4 @@
-import { savedPrefs, type PrefOptions } from './saved-prefs';
+import { savedPrefs } from './saved-prefs';
 export const THREAD_TEXT_SIZES = ['sm', 'md', 'lg', 'xl'] as const;
 export const THREAD_FONTS = ['sans', 'serif', 'mono'] as const;
 export const THREAD_SPACINGS = ['compact', 'default', 'relaxed'] as const;
@@ -8,6 +8,7 @@ export const THREAD_STEPS = ['statements', 'calls'] as const;
 export const THREAD_TOOLS = ['folded', 'open'] as const;
 export const THREAD_THINKING = ['hidden', 'folded', 'open'] as const;
 export type ThreadViewPrefs = {
+  showContext: boolean;
   textSize: (typeof THREAD_TEXT_SIZES)[number];
   font: (typeof THREAD_FONTS)[number];
   spacing: (typeof THREAD_SPACINGS)[number];
@@ -17,8 +18,8 @@ export type ThreadViewPrefs = {
   tools: (typeof THREAD_TOOLS)[number];
   thinking: (typeof THREAD_THINKING)[number];
 };
-export const THREAD_VIEW_DEFAULTS: Readonly<ThreadViewPrefs> = Object.freeze({ textSize: 'md', font: 'sans', spacing: 'default', width: 'default', work: 'fold', steps: 'statements', tools: 'folded', thinking: 'folded' });
-const OPTIONS: PrefOptions<ThreadViewPrefs> = { textSize: THREAD_TEXT_SIZES, font: THREAD_FONTS, spacing: THREAD_SPACINGS, width: THREAD_WIDTHS, work: THREAD_WORK, steps: THREAD_STEPS, tools: THREAD_TOOLS, thinking: THREAD_THINKING };
+export const THREAD_VIEW_DEFAULTS = Object.freeze<ThreadViewPrefs>({ showContext: false, textSize: 'md', font: 'sans', spacing: 'default', width: 'default', work: 'fold', steps: 'statements', tools: 'folded', thinking: 'folded' });
+const OPTIONS = { showContext: [true, false], textSize: THREAD_TEXT_SIZES, font: THREAD_FONTS, spacing: THREAD_SPACINGS, width: THREAD_WIDTHS, work: THREAD_WORK, steps: THREAD_STEPS, tools: THREAD_TOOLS, thinking: THREAD_THINKING };
 const prefs = savedPrefs('droid-office.thread-view', THREAD_VIEW_DEFAULTS, OPTIONS);
 export const normalizeThreadViewPrefs = prefs.normalize;
 export const isDefaultThreadViewPrefs = prefs.isDefault;

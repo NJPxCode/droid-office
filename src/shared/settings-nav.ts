@@ -75,6 +75,7 @@ export const SETTINGS_CARDS = [
   { pane: 'thread', title: 'Text size', keywords: 'thread text size font bigger smaller larger zoom scale small large conversation chat reading' },
   { pane: 'thread', title: 'Font', keywords: 'thread font typeface sans serif mono monospace text conversation chat reading' },
   { pane: 'thread', title: 'Spacing', keywords: 'thread spacing gap line height leading compact relaxed density padding conversation chat reading' },
+  { pane: 'thread', title: 'Show context usage', keywords: 'thread tty companion header tokens window percentage meter compaction' },
   { pane: 'thread', title: 'Column width', keywords: 'thread column width measure narrow wide full line length margin conversation chat reading' },
   { pane: 'thread', title: 'Work between replies', keywords: 'thread work between replies steps fold collapse activity summary one line tools thinking conversation chat' },
   { pane: 'thread', title: 'Tool steps', keywords: 'thread tool steps top-level statements individual calls cluster group script collapse conversation chat' },

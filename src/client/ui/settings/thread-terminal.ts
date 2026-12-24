@@ -14,6 +14,11 @@ export function threadRows() {
       () => threadViewPrefs()[key],
       (value) => setThreadViewPrefs({ [key]: value } as Partial<ThreadViewPrefs>),
     );
+  const context = toggle(
+    'Show context usage',
+    () => threadViewPrefs().showContext,
+    (showContext) => setThreadViewPrefs({ showContext }),
+  );
   const textSize = choose('textSize', 'Text size', [
     ['sm', 'Small'],
     ['md', 'Default'],
@@ -55,7 +60,7 @@ export function threadRows() {
   ]);
   const restore = h('button.btn', { type: 'button', onclick: resetThreadViewPrefs }, 'Restore defaults') as HTMLButtonElement;
   const paint = () => {
-    for (const radio of [textSize, font, spacing, width, work, steps, tools, thinking]) radio.paint();
+    for (const radio of [context, textSize, font, spacing, width, work, steps, tools, thinking]) radio.paint();
     restore.disabled = isDefaultThreadViewPrefs(threadViewPrefs());
   };
   paint();
@@ -67,6 +72,7 @@ export function threadRows() {
         card('Text size', { desc: desc('Scales messages, code, tools and the composer.'), control: textSize.row }),
         card('Font', { desc: desc('Applies to messages and thinking. Code and tools keep their fonts.'), control: font.row }),
         card('Spacing', { desc: desc('Adjust line height and gaps between messages.'), control: spacing.row }),
+        card('Show context usage', { desc: desc('Show the percentage of context used in companion headers for Thread and TTY.'), control: context.el }),
         card('Column width', { desc: desc('Sets the width of the conversation, plan and composer.'), control: width.row }),
       ),
       group(

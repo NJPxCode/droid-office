@@ -698,7 +698,9 @@ test("a subagent's hooks don't take over its worker's session (droid's own hook 
   void (assert.equal(hook('PostToolUse', { ...task, tool_response: 'session_id: sub-session' }), true), assert.equal(status(), 'working'), assert.equal(hook('Stop', {}), true), await settleIdle(workers, worker.id));
   void (assert.equal(status(), 'done'), hook('UserPromptSubmit', { prompt: 'again' }), sub('SessionStart', { source: 'startup', calling_session_id: 'lead-session' }), sub('PreToolUse', execute));
   void (sub('Notification', { notification_type: 'permission_prompt' }), assert.equal(status(), 'needs_input'), hook('PostToolUse', task), assert.equal(status(), 'working'));
+  assert.equal(workers.get(worker.id)?.contextPercent, 4, 'the footer reading survives tool calls and subagent starts');
   void (hook('SessionStart', { source: 'clear' }, 'new-session'), assert.equal(workers.get(worker.id)?.task, undefined, 'clear removes both generated labels and prompt previews'));
+  assert.equal(workers.get(worker.id)?.contextPercent, undefined);
   void (assert.ok(workers.get(worker.id)?.taskSince, 'clear excludes old text even if Droid reuses the session file'), hook('UserPromptSubmit', { prompt: CARRY_ON_PROMPT }, 'new-session'));
   void (assert.equal(workers.get(worker.id)?.task, undefined, 'restart recovery notices are not owner task previews'), hook('UserPromptSubmit', { prompt: '/clear' }, 'new-session'));
   void (assert.equal(workers.get(worker.id)?.task, undefined, 'slash commands are not task previews'), hook('UserPromptSubmit', { prompt: 'Check the new task' }, 'new-session'));

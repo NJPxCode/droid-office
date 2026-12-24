@@ -33,7 +33,7 @@ enum class Effort(val wire: String, val label: String) {
 @Serializable data class LimitAutoContinueState(val on: Boolean = false, val droidCoreFallback: String = "allow", val resumeOn: String = "either", val by: String? = null, val at: Long? = null)
 @Serializable data class WorkerInfo(
     val id: String, val kind: String = "agent", val remote: Boolean = false, val model: String? = null,
-    val effort: String? = null, val activeModel: String? = null, val activeEffort: String? = null,
+    val effort: String? = null, val activeModel: String? = null, val activeEffort: String? = null, val contextPercent: Int? = null,
     val deskId: String = "", val name: String = "", val color: String = "#8c8c8c", val status: String = "idle",
     val acked: Boolean = true, val waitingSince: Long? = null, val createdBy: String = "", val createdAt: Long = 0,
     val prompt: String? = null, val worktree: WorktreeRef? = null, val repos: List<WorkerRepo> = emptyList(),

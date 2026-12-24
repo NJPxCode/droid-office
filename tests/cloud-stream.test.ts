@@ -399,6 +399,7 @@ test('only a watched cloud turn reads context through the loaded client and retr
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.deepEqual(changes, [r.worker.id, r.worker.id]);
   assert.deepEqual(r.feature.threadLive(r.worker.id)?.context, { used: 20125, limit: 872000 });
+  assert.equal(r.worker.contextPercent, 2);
   r.client.notify(DELTA);
   assert.equal(r.feature.threadLive(r.worker.id)?.retry, undefined);
   assert.deepEqual(r.client.loads, ['session']);

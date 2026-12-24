@@ -201,7 +201,7 @@ internal val themedPhoneWorker: Boolean
             tty -> { -> TerminalNavActions(terminalNav) } else -> null
         }
         val inHeader = compactWorkerWindow && viewSwitch != null
-        Header(worker, embedded, link.phase == Phase.Connected, onBack, onSendHome = { if (mission) orchestratorMenu = true else sendingHome = true }, mission = mission, blocked = blocked != null, views = if (inHeader) viewSwitch else null)
+        Header(worker, embedded, link.phase == Phase.Connected, onBack, onSendHome = { if (mission) orchestratorMenu = true else sendingHome = true }, mission = mission, blocked = blocked != null, showContext = store.settings.showContext, views = if (inHeader) viewSwitch else null)
         if (threadable && !cloud) Column(Modifier.fillMaxWidth().background(if (themedPhoneWorker) Color.Transparent else Palette.Bg)) {
             Actions(worker, lead = if (inHeader) null else viewSwitch, resumable = !mission, square = true)
             if (mission) TeamStrip(MissionControl.team(orchestrator), onOpen = { followTeamMember?.invoke(it) })
@@ -338,7 +338,7 @@ internal val themedPhoneWorker: Boolean
         openedQuestionMenu?.let { menu -> QuestionWorkspaceDialog(worker = worker, menu = menu, onDismiss = { openedQuestionMenu = null }, onRaw = { openedQuestionMenu = null; if (!worker.isCloud) ttyChoice = true }) }
     }
 }
-@Composable private fun Header(w: WorkerInfo, embedded: Boolean, connected: Boolean, onBack: () -> Unit, onSendHome: () -> Unit, mission: Boolean = false, blocked: Boolean = false, views: (@Composable () -> Unit)? = null) {
+@Composable private fun Header(w: WorkerInfo, embedded: Boolean, connected: Boolean, onBack: () -> Unit, onSendHome: () -> Unit, mission: Boolean = false, blocked: Boolean = false, showContext: Boolean, views: (@Composable () -> Unit)? = null) {
     val now = rememberNow()
     val graph = LocalGraph.current
     val data by graph.connection.data.collectAsStateWithLifecycle()
@@ -362,6 +362,13 @@ internal val themedPhoneWorker: Boolean
                 val effort = Workers.effort(w)?.takeIf { modelAt >= 0 }
                 val spoken = parts.toMutableList().apply { if (effort != null) add(modelAt + 1, EffortDial.label(effort)) }.joinToString(" · ")
                 MetaLine(parts, Modifier.weight(1f).tagged(Tags.Worker.META), spoken, effort?.let { e -> { EffortDialMark(e, Modifier.padding(start = 6.dp)) } }, modelAt.coerceAtLeast(0))
+                if (showContext && connected && !w.state.asleep) w.contextPercent?.takeIf { it in 0..100 }?.let { percent ->
+                    val tint = if (percent >= 90) Palette.Warning else Palette.TextSecondary
+                    Row(Modifier.clearAndSetSemantics { automationTag(Tags.Worker.CONTEXT_USAGE); contentDescription = "Context used $percent%" }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        CircularProgressIndicator(progress = { percent / 100f }, modifier = Modifier.size(13.dp), color = tint, strokeWidth = 2.dp, trackColor = Palette.BorderStrong)
+                        Text("$percent%", style = LocalOfficeType.current.eyebrow, color = tint)
+                    }
+                }
             }
         }
         if (connected) StatusIcon(w.state, Modifier.padding(horizontal = 6.dp), acked = w.acked, tag = Tags.Worker.STATUS, blocked = blocked, size = 20.dp)

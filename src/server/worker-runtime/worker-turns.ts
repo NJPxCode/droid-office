@@ -72,7 +72,11 @@ export function createWorkerTurns(ctx: WorkerTurnsDependencies) {
   }
   function droidScreen(w: Worker) {
     const rows = screenRows(w);
-    if (w.screenParse?.rows !== rows) w.screenParse = { rows, state: readDroidScreen(rows), model: readLiveScreen(rows).model };
+    if (w.screenParse?.rows !== rows) {
+      const { model, contextPercent } = readLiveScreen(rows);
+      w.screenParse = { rows, state: readDroidScreen(rows), model };
+      if (contextPercent !== undefined && contextPercent !== w.info.contextPercent) void ((w.info.contextPercent = contextPercent), ctx.emitUpdate(w));
+    }
     return w.screenParse;
   }
   function reconcile(now = Date.now()) {

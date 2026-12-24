@@ -134,6 +134,7 @@ export function createPaneContent({ host, works, owns, pinned, tty, slot, worker
                 if (!orchestrator || orchestratorAwake(host.mission())) host.setView(w.id, 'terminal');
               },
         ...(tty ? {} : { noTerminal: true }),
+        contextInHeader: true,
         sharedView: !owns,
         floor: intended,
         ...(works ? {} : { readOnly: true }),

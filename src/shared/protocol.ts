@@ -53,6 +53,7 @@ export type WorkerInfo = {
   effort?: AgentEffort;
   activeModel?: string;
   activeEffort?: AgentEffort;
+  contextPercent?: number;
   deskId: string;
   name: string;
   color: string;
