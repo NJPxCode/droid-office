@@ -8,6 +8,7 @@ import type { Card, FileRef } from '../shared/whiteboard.js';
 import type { ThreadEntry, ThreadImage } from '../shared/worker-thread.js';
 import { dropName, type DropStore, pictureExt, pictureType } from './drops.js';
 import { sendResponse } from './office-mcp/node-http.js';
+import { markFailure } from './office-mcp/failure.js';
 import { DROP_IMAGE_ID, imageSize } from './thread-images.js';
 import type { WhiteboardStore } from './whiteboard.js';
 import { cardFolderAt, cardFolderName, officePlace } from './whiteboard/card-files.js';
@@ -302,7 +303,7 @@ export class OfficeImageStore {
       const card = cardMap.get(item);
       if (card && opts.whiteboard) {
         const cardImgs = this.collectCardImages(opts.whiteboard, card);
-        if (!cardImgs.length) return { ok: false, error: `Whiteboard card ${item} contains no PNG, JPEG, GIF or WebP images (use png: true in whiteboard_read to render HTML/Markdown cards).` };
+        if (!cardImgs.length) return markFailure({ ok: false, error: `Whiteboard card ${item} contains no PNG, JPEG, GIF or WebP images (use png: true in whiteboard_read to render HTML/Markdown cards).` }, 'card_no_image');
         for (const img of cardImgs) pushUnique(img);
         continue;
       }
@@ -319,10 +320,13 @@ export class OfficeImageStore {
       if (preStat.size > DROP_MAX_BYTES) return { ok: false, error: `Image file exceeds ${DROP_MAX_BYTES / 1024 / 1024} MB: ${item}` };
       const real = safeRealpath(abs);
       if (!real || !allowedRoots.some((root) => isWithinRoot(real, root))) {
-        return {
-          ok: false,
-          error: `Image path must stay inside your working folder, floor repository, or the Office daemon's temp directory: ${item}. On macOS, /tmp may be a different directory. Copy the image into a non-hidden folder such as artifacts/ in your working folder and retry with the new path.`,
-        };
+        return markFailure(
+          {
+            ok: false,
+            error: `Image path must stay inside your working folder, floor repository, or the Office daemon's temp directory: ${item}. On macOS, /tmp may be a different directory. Copy the image into a non-hidden folder such as artifacts/ in your working folder and retry with the new path.`,
+          },
+          'image_scope',
+        );
       }
       const forbidden = forbiddenWorkerFileReason(real, opts.workerId);
       if (forbidden) return { ok: false, error: `${forbidden} (${item})` };

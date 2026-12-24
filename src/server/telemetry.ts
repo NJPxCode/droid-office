@@ -25,11 +25,15 @@ const workerState = ({ kind, name, status, lead, sessionId, exitCode }: WorkerIn
 const lengthOf = (value: unknown) => (typeof value === 'string' ? value.length : 0);
 
 // Never fall back to text for a Droid that's still starting or a target that disappeared.
-function actionDetails(msg: ClientMsg, shell: boolean) {
+function actionDetails(msg: ClientMsg, shell: boolean, failed: boolean) {
   switch (msg.t) {
-    case 'worker.spawn':
+    case 'worker.spawn': {
       if (shell) return { message: msg };
-      return { deskId: msg.deskId, kind: msg.kind, worktree: msg.worktree, issue: msg.issue, forkSessionId: msg.forkSessionId, length: lengthOf(msg.prompt) };
+      const details = { deskId: msg.deskId, kind: msg.kind, worktree: msg.worktree, issue: msg.issue, forkSessionId: msg.forkSessionId, length: lengthOf(msg.prompt) };
+      if (!failed) return details;
+      const modes = [msg.setupRevision !== undefined && 'setup', msg.resumeSessionId !== undefined && 'resume', msg.forkSessionId !== undefined && 'fork'].filter(Boolean);
+      return modes.length === 1 ? { ...details, hireMode: modes[0] } : details;
+    }
     case 'worker.fork':
       return { sourceWorker: msg.workerId, length: lengthOf(msg.prompt) };
     case 'worker.prompt':
@@ -199,7 +203,7 @@ export class Telemetry {
       settled = true;
       if (msg.t === 'term.input' || msg.t === 'shell.input') return this.input(keys, msg, start, msg.t === 'shell.input' || before?.kind === 'shell', error);
       const state = worker === target && before ? before : worker ? this.workers.get(worker) : undefined;
-      const d = { t: msg.t, ...actionDetails(msg, state?.kind === 'shell'), durationMs: performance.now() - start, ok: !error, error };
+      const d = { t: msg.t, ...actionDetails(msg, state?.kind === 'shell', !!error), durationMs: performance.now() - start, ok: !error, error };
       this.record({ ...keys, worker, sessionId: state?.sessionId, src: 'ws', type: 'ws.action', d });
     };
     this.run({ ...keys, by: c.guest ? 'guest' : 'owner' }, () => handle(finish));

@@ -4,6 +4,7 @@ import { PROMPT_IMAGES_MAX } from '../../../shared/drops.js';
 import { OfficeImageStore, type StoredImageMeta } from '../../office-images.js';
 import { officeAccess, officeError, officeResult, ownFloor, type OfficeMcpCaller, type OfficeMcpDeps, type OfficeMcpServer } from '../index.js';
 import { changesState, reply, text } from './shared.js';
+import { failureReason, markFailure } from '../failure.js';
 export function registerReporting(server: OfficeMcpServer, deps: OfficeMcpDeps): void {
   const resultSchema = z
     .strictObject({
@@ -162,7 +163,7 @@ export function registerReporting(server: OfficeMcpServer, deps: OfficeMcpDeps):
       const floor = ownFloor(caller);
       const { images: rawImages, ...reportArgs } = args;
       const ingested = resolveSubagentImages(caller, rawImages, reportArgs.text);
-      if (!ingested.ok) return officeError(ingested.error);
+      if (!ingested.ok) return markFailure(officeError(ingested.error), failureReason(ingested));
       const result = await floor.team.handle(caller.worker, { action: 'report', ...reportArgs, ...(ingested.images.length ? { images: ingested.images } : {}) });
       if (result.status >= 400) return reply(result, () => '');
       if (ingested.images.length) result.body.images = ingested.store.withUrls(ingested.images, caller.remoteOrigin);

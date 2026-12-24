@@ -5,7 +5,7 @@ import { once } from 'node:events';
 import { createServer, request } from 'node:http';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
+import os, { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { z } from 'zod';
@@ -100,7 +100,7 @@ async function rig(t: { after(fn: () => void | Promise<void>): void }, probes = 
     await client.connect(new StreamableHTTPClientTransport(via, { requestInit: { headers: { ...(id ? { [OFFICE_MCP_WORKER_HEADER]: id } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...headers } } }));
     return client;
   };
-  return { dir, settings, people, tokens, connect, url, origin, office, workers, team };
+  return { dir, settings, people, tokens, connect, url, origin, office, workers, team, whiteboard };
 }
 test('real MCP integrates and hands off committed worker work, then returns structured conflicts', async (t) => {
   const r = await rig(t, false);
@@ -337,6 +337,58 @@ test('discovery and direct calls apply the same permissions per caller, includin
   void (assert.deepEqual(await names(lead), ['office_whoami', 'test_error']), assert.equal((await lead.callTool({ name: 'test_visit', arguments: {} })).isError, true), (r.settings.officeMcp = false));
   void (await assert.rejects(lead.listTools(), /Office MCP requires/), (r.settings.officeMcp = true), r.tokens.delete('lead'));
   await assert.rejects(lead.callTool({ name: 'office_whoami', arguments: {} }), /Office MCP requires/);
+});
+test('MCP telemetry names a delivery refusal only when every target has the same known reason', async (t) => {
+  const { telemetry, events } = mcpTelemetry();
+  const r = await rig(t, false, { telemetry });
+  r.people.get('lead')!.sessionId = 'bound';
+  r.people.get('sub')!.status = 'starting';
+  const second = worker('other', { lead: 'lead', status: 'starting' });
+  r.people.set(second.id, second);
+  const client = await r.connect('lead');
+  const send = async (target: object, reason?: string, success = false) => {
+    const result = await client.callTool({ name: 'team_message', arguments: { ...target, text: 'private-message' } });
+    const call = events.findLast((e) => e.type === 'mcp.tool_call')!.d;
+    assert.equal(call.outcome, success ? 'ok' : 'error');
+    assert.equal(call.errorCode, success ? undefined : 'conflict');
+    assert.equal(call.reason, reason);
+    assert.equal('reason' in call, !!reason);
+    assert.doesNotMatch(JSON.stringify(result), /"reason"/);
+  };
+  await send({ worker: 'sub' }, 'starting');
+  await send({ all: true }, 'starting');
+  second.status = 'needs_input';
+  await send({ worker: second.id }, 'needs_input');
+  await send({ all: true });
+  await send({ workers: ['sub', 'private-unknown'] });
+  second.status = 'idle';
+  await send({ all: true }, undefined, true);
+  assert.doesNotMatch(JSON.stringify(events), /private-|still starting up|waiting on an answer/);
+});
+test('MCP telemetry distinguishes report image scope and empty cards without copying paths or inputs', async (t) => {
+  const { telemetry, events } = mcpTelemetry();
+  const r = await rig(t, false, { telemetry });
+  r.people.get('sub')!.sessionId = 'bound';
+  const client = await r.connect('sub');
+  const card = 'c-private';
+  const author = { kind: 'worker' as const, id: 'sub', name: 'Worker', color: '#fff' };
+  assert.equal(r.whiteboard.apply({ epoch: r.whiteboard.issueEpoch(), seq: 1, ops: [{ op: 'card.create', card, title: 'Empty', kind: 'canvas' }] }, author, 'agent').kind, 'ack');
+  const outside = path.join(temporary(t), 'private-file.png');
+  writeFileSync(outside, 'not read outside permitted roots');
+  t.mock.method(os, 'tmpdir', () => r.dir);
+  for (const [image, reason] of [
+    [outside, 'image_scope'],
+    [card, 'card_no_image'],
+    ['private-missing.png', undefined],
+  ] as const) {
+    const result = await client.callTool({ name: 'team_report', arguments: { text: 'private-report', images: [image] } });
+    assert.equal(result.structuredContent?.code, 'bad_argument');
+    const call = events.findLast((e) => e.type === 'mcp.tool_call')!.d;
+    assert.equal(call.errorCode, 'bad_argument');
+    assert.equal(call.reason, reason);
+    assert.doesNotMatch(JSON.stringify(result), /"reason"/);
+  }
+  assert.doesNotMatch(JSON.stringify(events), /private|Image path|contains no PNG/);
 });
 test('tool failures return useful errors without internal diagnostics', async (t) => {
   const { telemetry, events } = mcpTelemetry();
